@@ -85,6 +85,21 @@ static class DesktopTests
         var capture = await Task.Run(() => WindowFrame.Capture(target));
         Check(capture.Jpeg.Length is > 2000 and <= 194560 &&
             capture.Preview.PixelWidth >= 500, "selected window JPEG with rendered content");
+        // Check both modal outcomes with a local fixture only. No network or microphone.
+        foreach (var choice in new[] { false, true })
+        {
+            var dialogClosed = false;
+            var dismiss = bar.Dispatcher.InvokeAsync(() =>
+            {
+                var review = bar.OwnedWindows.Cast<Window>().Single();
+                review.DialogResult = choice;
+                dialogClosed = true;
+            }, DispatcherPriority.ApplicationIdle);
+            var result = bar.Review(capture, "cn", "offline");
+            await dismiss.Task;
+            Check(dialogClosed && result == choice && bar.IsVisible && bar.IsActive,
+                choice ? "preview accepted locally, no model connection" : "preview rejected locally, no model connection");
+        }
         var model = new FakeWire("desktop");
         using (var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(8)))
             await bar.VoicePreviewAsync(model, model.Audio(), capture, deadline);

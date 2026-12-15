@@ -11,7 +11,7 @@ public partial class DesktopBar
     bool voiceBusy;
     bool updatingText;
 
-    bool Review(WindowFrame frame, string region, string model)
+    internal bool Review(WindowFrame frame, string region, string model)
     {
         var panel = new StackPanel { Margin = new Thickness(20) };
         var location = region == "cn" ? "北京" : "新加坡";
@@ -49,6 +49,7 @@ public partial class DesktopBar
         using var source = new CancellationTokenSource(TimeSpan.FromSeconds(5));
         request = source;
         voiceBusy = true;
+        var localTitle = AppName.Text;
         VoiceButton.Content = "停止";
         try
         {
@@ -63,9 +64,15 @@ public partial class DesktopBar
                 return;
             }
             source.CancelAfter(TimeSpan.FromSeconds(25));
+            AppName.Text = "正与百炼共享已确认的窗口图像和本次语音";
             Hint.Text = "正在连接 Qwen…";
             using var wire = new DashScopeWire();
             await wire.ConnectAsync(key, source.Token, region, model);
+            if (request != source || !IsActive || target.Frame != frame.Bounds || source.IsCancellationRequested)
+            {
+                if (request == source) Cancel("窗口已变化，请重新确认");
+                return;
+            }
             await VoicePreviewAsync(wire, MainWindow.Record(), frame, source);
         }
         catch (Exception)
@@ -76,6 +83,7 @@ public partial class DesktopBar
         {
             if (request == source) request = null;
             voiceBusy = false;
+            AppName.Text = localTitle;
             VoiceButton.Content = "语音";
         }
     }

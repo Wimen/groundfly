@@ -3,13 +3,23 @@ on:
   push:
     branches: [main]
   workflow_dispatch:
+    inputs:
+      source_run:
+        description: Optional successful Windows run ID to attach to a draft. Leave empty for a new build.
+        type: string
+        default: ''
+      draft_id:
+        description: Optional existing private preview draft ID. Leave empty for a new build.
+        type: string
+        default: ''
 permissions:
   contents: read
 concurrency:
-  group: windows-${{ github.ref }}
+  group: windows-${{ github.ref }}-${{ inputs.draft_id || 'build' }}
   cancel-in-progress: true
 jobs:
   windows:
+    if: github.event_name == 'push' || (inputs.source_run == '' && inputs.draft_id == '')
     runs-on: windows-latest
     timeout-minutes: 12
     steps:
@@ -40,3 +50,47 @@ jobs:
             artifacts/app/NOTICES.txt
           if-no-files-found: error
           retention-days: ${{ github.event_name == 'workflow_dispatch' && 30 || 2 }}
+  attach-to-draft:
+    if: github.event_name == 'workflow_dispatch' && inputs.draft_id != '' && inputs.source_run != '' && github.ref == 'refs/heads/main' && github.event.repository.private
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: read
+      contents: write
+    steps:
+      - name: Attach one verified archive to an existing private draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ inputs.source_run }}
+          DRAFT_ID: ${{ inputs.draft_id }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$RUN_ID" =~ ^[0-9]+$ && "$DRAFT_ID" =~ ^[0-9]+$ ]]
+          base="repos/$GITHUB_REPOSITORY"
+          gh api "$base" --jq '.private' | grep -qx true
+          run=$(gh api "$base/actions/runs/$RUN_ID")
+          jq -e '.path == ".github/workflows/windows.yml" and .conclusion == "success" and .head_branch == "main" and (.event == "push" or .event == "workflow_dispatch")' <<<"$run" >/dev/null
+          revision=$(jq -r .head_sha <<<"$run")
+          [[ "$revision" =~ ^[a-f0-9]{40}$ ]]
+          draft=$(gh api "$base/releases/$DRAFT_ID")
+          jq -e --arg sha "$revision" '.draft and .prerelease and .target_commitish == $sha and (.assets|length) == 0' <<<"$draft" >/dev/null
+          tag=$(jq -r .tag_name <<<"$draft")
+          [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+-preview\.[0-9]+$ ]]
+          file="Groundfly-${tag#v}-win-x64.zip"
+          artifact=$(gh api "$base/actions/runs/$RUN_ID/artifacts" | jq -ce '[.artifacts[]|select(.name == "Groundfly-win-x64" and .expired == false)] | select(length == 1) | .[0]')
+          id=$(jq -r .id <<<"$artifact")
+          digest=$(jq -r .digest <<<"$artifact")
+          [[ "$digest" =~ ^sha256:[a-f0-9]{64}$ ]]
+          gh api "$base/actions/artifacts/$id/zip" > "$file"
+          echo "${digest#sha256:}  $file" | sha256sum --check
+          test "$(unzip -Z1 "$file" | sort | paste -sd, -)" = "Groundfly.exe,NOTICES.txt,SHA256SUMS.txt,START.txt"
+          executable=$(unzip -p "$file" Groundfly.exe | sha256sum | cut -d' ' -f1)
+          unzip -p "$file" SHA256SUMS.txt | tr -d '\r' | grep -Fxq "$executable  Groundfly.exe"
+          # Do not create a tag, publish, overwrite or accept a user-supplied upload host.
+          gh api "$base/releases/$DRAFT_ID" --jq '.draft' | grep -qx true
+          curl --fail --silent --show-error --max-time 120 --request POST \
+            --header "Authorization: Bearer $GH_TOKEN" --header 'Content-Type: application/zip' \
+            --data-binary "@$file" "https://uploads.github.com/$base/releases/$DRAFT_ID/assets?name=$file" > result.json
+          jq -e --arg digest "$digest" '.state == "uploaded" and .digest == $digest' result.json >/dev/null
+          echo "Verified $file at $revision ($digest)"

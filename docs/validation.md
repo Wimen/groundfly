@@ -59,3 +59,7 @@ The five audio files are synthetic test fixtures. Mandarin speech was generated 
 ## Manual acceptance on a Windows PC
 
 Check the global shortcut and microphone input on the intended machine. Compare a high-DPI monitor with a standard one if available. Check the window preview before consenting. Cancel a proposed edit, move the target window, and switch to a different application. Verify the original control remains unchanged in each case. Test microphone permissions, acoustic noise, and app-specific UI Automation support separately. Cloud-hosted synthetic tests cannot measure these factors.
+
+## Private preview archives
+
+Leave the two optional numeric IDs blank to build and test the current revision. To keep a previously verified package beyond artifact expiry, the Windows workflow can attach an existing successful run to a matching private preview draft. Supply both the source run ID and the existing draft release ID. This manual path checks the repository, workflow, commit, ZIP digest, expected file names and executable checksum. It does not check out or run the archive. It cannot publish a release or replace an existing asset. Only this explicit attachment job requests write access to releases. Normal push builds retain read-only permissions.

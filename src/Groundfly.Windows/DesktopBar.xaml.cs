@@ -248,6 +248,11 @@ public partial class DesktopBar : Window
         var token = timeout.Token;
         try
         {
+            // Let WPF finish removing the non-activating overlay and resizing
+            // the bar before checking the target again.
+            await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+            token.ThrowIfCancellationRequested();
+            if (GetForegroundWindow() != hwnd || !IsActive) throw new InvalidOperationException("Review window lost focus");
             var result = await Task.Run(() => target.Commit(match, hwnd, token), token).WaitAsync(token);
             // Wait for a provider's posted focus transfer before restoring
             // the bar. Never take focus back from a third application.

@@ -43,7 +43,7 @@ internal static class Native
     [DllImport("user32.dll", EntryPoint = "SetWindowLongPtrW")] internal static extern nint SetStyle(nint hwnd, int index, nint style);
 }
 
-internal enum Mechanism { Highlight, Fill, Toggle, Invoke, Select, Expand, Scroll, Navigate }
+internal enum Mechanism { Highlight, Fill, StandardEdit, Toggle, Invoke, Select, Expand, Scroll, Navigate }
 
 internal sealed record DesktopMatch(DesktopCommand Command, Rect Frame, Rect Bounds, int[] Id,
     Mechanism Method, ToggleState? Checked = null, double? ScrollPercent = null)
@@ -138,10 +138,14 @@ internal sealed class DesktopTarget
             if (command.Action == DesktopAction.Fill)
             {
                 if (command.Target != null && !Named(info, command.Target)) continue;
-                if (!item.TryGetCurrentPattern(ValuePattern.Pattern, out var p)) continue;
-                var value = ((ValuePattern)p).Current;
-                if (value.IsReadOnly || value.Value.Length != 0) continue;
-                method = Mechanism.Fill;
+                if (item.TryGetCurrentPattern(ValuePattern.Pattern, out var p))
+                {
+                    var value = ((ValuePattern)p).Current;
+                    if (value.IsReadOnly || value.Value.Length != 0) continue;
+                    method = Mechanism.Fill;
+                }
+                else if (ClassicEdit.Empty(this, info.NativeWindowHandle)) method = Mechanism.StandardEdit;
+                else continue;
             }
             else if (scroll)
             {
@@ -197,9 +201,12 @@ internal sealed class DesktopTarget
         void Check()
         {
             ct.ThrowIfCancellationRequested();
-            if (GetForegroundWindow() != bar || Frame != expected.Frame || element.Current.IsOffscreen ||
-                element.Current.BoundingRectangle != expected.Bounds || !element.Current.IsEnabled || element.Current.IsPassword)
-                throw new InvalidOperationException();
+            if (Frame != expected.Frame) throw new InvalidOperationException("Window moved before dispatch");
+            var info = element.Current;
+            if (info.IsOffscreen) throw new InvalidOperationException("Control offscreen before dispatch");
+            if (info.BoundingRectangle != expected.Bounds) throw new InvalidOperationException("Bounds changed before dispatch");
+            if (!info.IsEnabled || info.IsPassword) throw new InvalidOperationException("Control unavailable before dispatch");
+            if (GetForegroundWindow() != bar) throw new InvalidOperationException("Bar lost foreground before dispatch");
             ct.ThrowIfCancellationRequested();
         }
         Applied Result(Func<bool> verify, string message)
@@ -216,6 +223,9 @@ internal sealed class DesktopTarget
         }
         switch (expected.Method)
         {
+            case Mechanism.StandardEdit:
+                return ClassicEdit.Fill(this, element, expected.Command.Value, Check, ct)
+                    ? new(Outcome.Done, "已核对输入内容") : new(Outcome.Unverified, "已请求输入，请核对结果");
             case Mechanism.Fill:
                 var edit = (ValuePattern)element.GetCurrentPattern(ValuePattern.Pattern);
                 if (edit.Current.IsReadOnly || edit.Current.Value.Length != 0) throw new InvalidOperationException();

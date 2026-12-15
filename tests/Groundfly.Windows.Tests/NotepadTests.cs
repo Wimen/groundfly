@@ -34,7 +34,21 @@ static class NotepadTests
                     await Task.Delay(350);
                     bar.Command.Text = "输入 Groundfly 测试";
                     await bar.PreviewAsync();
-                    if (!bar.Ready || !bar.Highlighted) throw new InvalidOperationException($"No Notepad preview, {bar.Hint.Text}");
+                    if (!bar.Ready || !bar.Highlighted)
+                    {
+                        await Task.Run(() =>
+                        {
+                            var root = AutomationElement.FromHandle(target.Handle);
+                            foreach (AutomationElement item in root.FindAll(TreeScope.Descendants, System.Windows.Automation.Condition.TrueCondition))
+                            {
+                                var c = item.Current;
+                                Console.WriteLine($"Notepad control {c.ControlType.ProgrammaticName} class {c.ClassName} hwnd {c.NativeWindowHandle != 0}, " +
+                                    $"offscreen {c.IsOffscreen}, enabled {c.IsEnabled}, same process {c.ProcessId == target.Pid}, inside {target.Frame.Contains(c.BoundingRectangle)}, " +
+                                    $"value pattern {item.TryGetCurrentPattern(ValuePattern.Pattern, out _)}");
+                            }
+                        });
+                        throw new InvalidOperationException($"No Notepad preview, {bar.Hint.Text}");
+                    }
                     await bar.ConfirmAsync();
                     await Task.Delay(200);
                     var result = await Task.Run(() =>

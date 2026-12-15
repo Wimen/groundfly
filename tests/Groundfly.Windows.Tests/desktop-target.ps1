@@ -31,6 +31,15 @@ $dupA = Add-TestControl 'Button' 'Duplicate' 25 205
 $dupB = Add-TestControl 'Button' 'Duplicate' 260 205
 $reset = Add-TestControl 'Button' 'Reset' 25 265
 $reset.Add_Click({ $check.Checked = $false; $edit.Clear(); $form.Text = 'Groundfly UIA test' })
+$expected = "NOTE " + (Get-Random -Minimum 1100 -Maximum 9900)
+$blue = Add-TestControl 'Button' $expected 500 25
+$blue.UseVisualStyleBackColor = $false
+$blue.FlatStyle = 'Flat'
+$blue.Font = New-Object System.Drawing.Font('Segoe UI',16)
+$blue.Height = 66
+$blue.BackColor = [System.Drawing.Color]::FromArgb(22, 84, 202)
+$blue.ForeColor = [System.Drawing.Color]::White
+$blue.Add_Click({ $form.Text = 'Blue button selected' })
 $form.KeyPreview = $true
 $form.Add_KeyDown({
     if ($_.KeyCode -eq [System.Windows.Forms.Keys]::End) { $form.Text = 'End key received' }
@@ -43,6 +52,7 @@ foreach ($control in $form.Controls) {
 }
 $form.Add_Shown({
     [Console]::WriteLine($form.Handle.ToInt64())
+    [Console]::WriteLine($expected)
     [Console]::Out.Flush()
 })
 [System.Windows.Forms.Application]::Run($form)

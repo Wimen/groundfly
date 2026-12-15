@@ -5,7 +5,7 @@ on:
       scenario:
         type: choice
         description: Test case (one synthetic session, 14 second ceiling)
-        options: [chart, correction, desktop-text, practice]
+        options: [chart, correction, desktop-text, practice, vision]
       region:
         type: choice
         description: Region of the DashScope key
@@ -43,6 +43,9 @@ jobs:
       - name: Verify the desktop fixture locally
         if: inputs.scenario == 'desktop-text'
         run: dotnet tests/Groundfly.Windows.Tests/bin/Release/net10.0-windows/Groundfly.Windows.Tests.dll --desktop
+      - name: Verify the randomized visual target locally
+        if: inputs.scenario == 'vision'
+        run: dotnet tests/Groundfly.Windows.Tests/bin/Release/net10.0-windows/Groundfly.Windows.Tests.dll --vision
       - name: Verify automation in the isolated practice application
         if: inputs.scenario == 'practice'
         run: dotnet tests/Groundfly.Windows.Tests/bin/Release/net10.0-windows/Groundfly.Windows.Tests.dll --practice
@@ -58,6 +61,7 @@ jobs:
           $case = switch ($env:CASE) {
             "chart" { "--live" }
             "desktop-text" { "--desktop-text-live" }
+            "vision" { "--vision-live" }
             "practice" { "--practice-live" }
             "correction" { "--correction-live" }
             default { throw "Unknown scenario" }

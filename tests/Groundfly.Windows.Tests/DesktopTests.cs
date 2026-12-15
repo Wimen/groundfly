@@ -9,7 +9,7 @@ using Groundfly.Core;
 
 static class DesktopTests
 {
-    public static int Run(bool live)
+    public static int Run(bool live, bool vision = false)
     {
         var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
         app.Startup += async (_, _) =>
@@ -29,8 +29,15 @@ static class DesktopTests
                     var line = await child.StandardOutput.ReadLineAsync().WaitAsync(TimeSpan.FromSeconds(15));
                     var target = new DesktopTarget((nint)long.Parse(line!));
                     if (target.Pid != child.Id) throw new InvalidOperationException("Test window identity");
-                    if (live) await TestPlan(child, target, true);
-                    else await Exercise(child, target).WaitAsync(TimeSpan.FromSeconds(60));
+                    var expected = await child.StandardOutput.ReadLineAsync().WaitAsync(TimeSpan.FromSeconds(5));
+                    if (expected == null || expected.Length != 9 || !expected.StartsWith("NOTE ")) throw new InvalidDataException();
+                    if (vision) await TestVision(child, target, expected, live);
+                    else if (live) await TestPlan(child, target, true);
+                    else
+                    {
+                        await Exercise(child, target).WaitAsync(TimeSpan.FromSeconds(60));
+                        await TestVision(child, target, expected, false);
+                    }
                 }
                 finally { if (!child.HasExited) child.Kill(); }
                 app.Shutdown(0);
@@ -43,6 +50,46 @@ static class DesktopTests
             }
         };
         return app.Run();
+    }
+
+    static async Task TestVision(Process child, DesktopTarget target, string expected, bool live)
+    {
+        const string query = "请点击画面中唯一蓝底白字的按钮。只返回一步 click。value 必须抄写按钮上完整的英文和数字，保留原空格。";
+        if (child.HasExited || target.Pid != child.Id || query.Contains(expected)) throw new InvalidOperationException();
+        await Task.Delay(250);
+        var frame = await Task.Run(() => WindowFrame.Capture(target));
+        var clock = Stopwatch.StartNew();
+        void Mark(string stage) => Console.WriteLine($"{clock.ElapsedMilliseconds} ms  {stage}");
+        using var client = live ? new DashScopeWire() : null;
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(14));
+        using var hardStop = deadline.Token.Register(() => client?.Dispose());
+        if (client != null) await Program.ConnectForTest(client, deadline.Token);
+        // Only the offline simulator knows the expected label. The real model
+        // receives a generic color instruction and an image of the test form.
+        var wire = new SessionWire(client == null ? new PlanWire(System.Text.Json.JsonSerializer.Serialize(
+            new { steps = new[] { new { action = "click", value = expected } } })) : client, Mark);
+        var plan = await new QwenTurn(wire).PlanTextAsync(query, frame.Jpeg, deadline.Token);
+        client?.Dispose();
+        Mark($"connection ended, steps {plan?.Steps.Count ?? 0}");
+        if (plan?.Steps.Count != 1 || plan.Steps[0].Action != DesktopAction.Click || plan.Steps[0].Value != expected)
+            throw new InvalidDataException("Unexpected visual label");
+        var bar = new DesktopBar(target);
+        bar.Show();
+        bar.Activate();
+        await Task.Delay(300);
+        using var work = new CancellationTokenSource(TimeSpan.FromSeconds(8));
+        var attempt = bar.ExecutePlanAsync(plan, true, work.Token);
+        while (!attempt.IsCompleted && !bar.Ready) await Task.Delay(20, work.Token);
+        if (!bar.Ready || !bar.Highlighted || bar.CurrentCommand?.Value != expected || target.Pid != child.Id)
+            throw new InvalidOperationException("Missing review");
+        await bar.ConfirmAsync();
+        await attempt;
+        await Task.Delay(350);
+        child.Refresh();
+        if (child.MainWindowTitle != "Blue button selected") throw new InvalidDataException("Expected visual control");
+        if (bar.IsVisible) bar.Close();
+        Mark(live ? "PASS / image-only random label matched, confirmed click verified" :
+            "PASS / offline random button and manual confirmation verified");
     }
 
     static async Task TestPlan(Process child, DesktopTarget target, bool live)

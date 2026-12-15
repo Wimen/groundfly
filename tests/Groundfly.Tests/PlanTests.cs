@@ -32,7 +32,7 @@ static class PlanTests
     }
 }
 
-sealed class PlanWire : IRealtimeWire
+sealed class PlanWire(string args = PlanTests.Good) : IRealtimeWire
 {
     internal readonly List<string> Sent = [];
     int stage;
@@ -62,7 +62,7 @@ sealed class PlanWire : IRealtimeWire
     }
     public Task<string> ReceiveAsync(CancellationToken ct)
     {
-        var call = new { type = "function_call", name = "propose_steps", status = "completed", call_id = "pc", arguments = PlanTests.Good };
+        var call = new { type = "function_call", name = "propose_steps", status = "completed", call_id = "pc", arguments = args };
         return Task.FromResult(++stage switch
         {
             1 => """{"type":"session.created"}""",

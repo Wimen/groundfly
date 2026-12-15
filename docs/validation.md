@@ -26,11 +26,12 @@ The [manual live workflow](../.github/workflows/voice.yml) only runs from main w
 | correction | A second spoken request arrives during the orange preview. Only the corrected blue bar chart may be committed. |
 | desktop-text | A typed request plus the isolated WinForms image. Confirm the exact proposed text and checkbox and check the target application's state after each edit. |
 | practice | One continuous desktop connection with synthetic audio and changing meeting-note images. Verify the two real control changes and the tool receipt. The independent Preview check happens after disconnecting. |
+| redirect | Start a second spoken title during the first preview. Require a cancellation receipt, exactly one change and independent verification of the revised title in the other process. |
 | vision | A generic request identifies the only blue button. Its randomly assigned four digits exist only in the image sent to Qwen. Require the exact visible label, then confirm the test button and verify its effect. |
 
 The test harness never uploads a user's microphone, files or full desktop. Test-owned screenshots are limited to synthetic windows. Diagnostic output uses fixed event names, counts, time stamps, error categories and an allowlist of schema field names. It excludes raw model text, argument values, secrets, provider messages and endpoint names.
 
-The three audio files are synthetic test fixtures. Mandarin speech was generated offline with [MeloTTS](https://huggingface.co/csukuangfj/vits-melo-tts-zh_en) through sherpa-onnx and resampled to 16 kHz mono PCM. Their SHA-256 digests are checked before playback. They are not included in Groundfly.exe.
+The five audio files are synthetic test fixtures. Mandarin speech was generated offline with [MeloTTS](https://huggingface.co/csukuangfj/vits-melo-tts-zh_en) through sherpa-onnx and resampled to 16 kHz mono PCM. Their SHA-256 digests are checked before playback. They are not included in Groundfly.exe.
 
 ## Manual acceptance on a Windows PC
 

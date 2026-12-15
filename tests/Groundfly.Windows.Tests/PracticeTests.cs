@@ -13,7 +13,7 @@ static partial class Program
 {
     const string MeetingHash = "6035F43F838F0A6830538CED9878B15133734A8E634C5E34A504A2DDF3D72923";
 
-    static int Practice(bool live)
+    static int Practice(bool live, bool redirect = false)
     {
         var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
         app.Startup += async (_, _) =>
@@ -39,7 +39,7 @@ static partial class Program
                     if (target.Pid != child.Id || child.HasExited || !child.MainWindowTitle.Contains("会议便笺"))
                         throw new InvalidOperationException("Practice window");
                     await Task.Delay(350);
-                    await Meeting(child, target, live);
+                    await Meeting(child, target, live, redirect);
                 }
                 finally { if (!child.HasExited) child.Kill(); }
                 app.Shutdown(0);
@@ -54,9 +54,12 @@ static partial class Program
         return app.Run();
     }
 
-    static async Task Meeting(Process child, DesktopTarget target, bool live)
+    static async Task Meeting(Process child, DesktopTarget target, bool live, bool redirect)
     {
-        var pcm = LoadFixture("meeting.wav", MeetingHash);
+        byte[][] phrases = redirect ?
+            [LoadFixture("initial-title.wav", "0AE9A1ED5CFF21E1E748C540765C775BDDD8C27DA978F6BBF76349C2176E39C3"),
+             LoadFixture("revised-title.wav", "DB40AFAEFC90B9E2C7F3E0FA0FE7D2FE812DED9374589652B488089520D3F536")] :
+            [LoadFixture("meeting.wav", MeetingHash)];
         var bar = new DesktopBar(target);
         if (!live) bar.StepFailed += error => Console.Error.WriteLine(error);
         bar.Show();
@@ -73,31 +76,43 @@ static partial class Program
         using var hardStop = deadline.Token.Register(() => client?.Dispose());
         if (client != null) await ConnectForTest(client, deadline.Token);
         var wire = new SessionWire(client == null ? mock! : client, Mark);
+        int seen = 0, verified = 0, confirmations = 0;
+        long revisedAt = 0, stoppedAt = 0;
         async IAsyncEnumerable<byte[]> Mic([EnumeratorCancellation] CancellationToken token = default)
         {
             var blank = new byte[FrameSize];
             int interval = live ? 40 : 8;
             for (int i = 0; i < 5; i++) { yield return blank; await Task.Delay(interval, token); }
-            Mark("begin synthetic meeting request");
-            mock?.Start();
-            for (int offset = 0; offset < pcm.Length; offset += FrameSize)
+            foreach (var pcm in phrases)
             {
-                var part = new byte[FrameSize];
-                Array.Copy(pcm, offset, part, 0, Math.Min(FrameSize, pcm.Length - offset));
-                yield return part;
-                await Task.Delay(interval, token);
+                bool correction = pcm != phrases[0];
+                if (correction)
+                {
+                    while (seen == 0) { yield return blank; await Task.Delay(interval, token); }
+                    revisedAt = Clock.ElapsedMilliseconds;
+                }
+                Mark(correction ? "begin revised spoken title" : "begin synthetic meeting request");
+                for (int offset = 0; offset < pcm.Length; offset += FrameSize)
+                {
+                    var part = new byte[FrameSize];
+                    Array.Copy(pcm, offset, part, 0, Math.Min(FrameSize, pcm.Length - offset));
+                    yield return part;
+                    if (offset == FrameSize * 4) mock?.Start(correction);
+                    await Task.Delay(interval, token);
+                }
+                Mark("finished synthetic meeting request");
+                for (int i = 0; i < 4; i++) { yield return blank; await Task.Delay(interval, token); }
+                mock?.Finish(redirect, correction);
             }
-            Mark("finished synthetic meeting request");
-            mock?.Finish();
             while (true) { yield return blank; await Task.Delay(interval, token); }
         }
-        int seen = 0, verified = 0, confirmations = 0;
         bool wrong = false;
         void Observe(DesktopMatch match)
         {
             if (child.HasExited || target.Pid != child.Id ||
                 !(seen == 0 && match.Method == Mechanism.Fill && match.Command.Value == "项目复盘" ||
-                  seen == 1 && match.Method == Mechanism.Toggle && match.Command.Value == "显示议程" &&
+                  seen == 1 && redirect && verified == 0 && match.Method == Mechanism.Fill && match.Command.Value == "测试会议" ||
+                  seen == 1 && !redirect && match.Method == Mechanism.Toggle && match.Command.Value == "显示议程" &&
                   match.Checked == ToggleState.Off))
             {
                 wrong = true;
@@ -116,8 +131,14 @@ static partial class Program
         {
             while (!session.IsCompleted && !deadline.IsCancellationRequested && !wrong)
             {
-                if (wire.Responses == 1 && !wire.LastWasTool || wire.Receipts == 1 && wire.Responses >= 2) break;
-                if (bar.Ready && seen > 0 && verified < seen)
+                if (redirect && stoppedAt == 0 && revisedAt > 0 && !bar.Highlighted)
+                {
+                    stoppedAt = Clock.ElapsedMilliseconds;
+                    Mark($"old field preview revoked after {stoppedAt - revisedAt} ms");
+                }
+                if (wire.Responses > 0 && !wire.LastWasTool ||
+                    wire.Receipts == phrases.Length && wire.Responses > phrases.Length) break;
+                if (bar.Ready && seen > 0 && verified < seen && (!redirect || seen == 2))
                 {
                     Mark($"test approved the reviewed practice control {++confirmations}");
                     await bar.ConfirmAsync();
@@ -135,8 +156,10 @@ static partial class Program
         }
         Mark($"connection ended, verified {verified}, approvals {confirmations}, frames {wire.Images}");
         if (!live) Mark($"practice status {string.Join(",", wire.Outcomes)}, visible {bar.IsVisible}, active {bar.IsActive}");
-        if (seen != 2 || wrong || verified != 2 || wire.Images < 2 || !wire.Outcomes.SequenceEqual(["Done"]))
-            throw new InvalidDataException("Expected two verified steps");
+        string[] required = redirect ? ["Stopped", "Done"] : ["Done"];
+        if (seen != 2 || wrong || verified != (redirect ? 1 : 2) || wire.Images < 2 || !wire.Outcomes.SequenceEqual(required) ||
+            (redirect && (revisedAt == 0 || stoppedAt <= revisedAt)))
+            throw new InvalidDataException("Unexpected session outcome");
         // Prove the actual application consumed both values via its normal preview command.
         bar.Command.Text = "点击 预览";
         await bar.PreviewAsync();
@@ -148,17 +171,19 @@ static partial class Program
             var root = AutomationElement.FromHandle(target.Handle);
             var title = root.FindFirst(TreeScope.Descendants, new PropertyCondition(AutomationElement.AutomationIdProperty, "TitleLine"));
             var details = root.FindFirst(TreeScope.Descendants, new PropertyCondition(AutomationElement.AutomationIdProperty, "Details"));
-            return title?.Current.Name == "项目复盘" && details?.Current.IsOffscreen == false;
+            return redirect ? title?.Current.Name == "测试会议" && details?.Current.IsOffscreen != false :
+                title?.Current.Name == "项目复盘" && details?.Current.IsOffscreen == false;
         });
         if (!actual) throw new InvalidDataException("Practice rendering mismatch");
         if (!live)
         {
             var result = await Task.Run(() => WindowFrame.Capture(target));
             Directory.CreateDirectory("artifacts/smoke");
-            File.WriteAllBytes("artifacts/smoke/practice.jpg", result.Jpeg);
+            File.WriteAllBytes(redirect ? "artifacts/smoke/revised.jpg" : "artifacts/smoke/practice.jpg", result.Jpeg);
         }
         if (bar.IsVisible) bar.Close();
-        Mark("PASS / meeting title and agenda verified in the separate practice application");
+        Mark(redirect ? "PASS / only the revised title appeared in the external editor" :
+            "PASS / meeting title and agenda verified in the separate practice application");
     }
 }
 
@@ -167,16 +192,21 @@ sealed class MeetingWire : IRealtimeWire
     readonly Channel<string> queue = Channel.CreateUnbounded<string>();
     public MeetingWire() => Emit(new { type = "session.created" });
     void Emit(object value) => queue.Writer.TryWrite(JsonSerializer.Serialize(value));
-    public void Start() => Emit(new { type = "input_audio_buffer.speech_started", item_id = "spoken" });
-    public void Finish()
+    static string Turn(bool correction) => correction ? "second" : "first";
+    public void Start(bool correction) => Emit(new { type = "input_audio_buffer.speech_started", item_id = Turn(correction) });
+    public void Finish(bool redirect, bool correction)
     {
-        Emit(new { type = "input_audio_buffer.speech_stopped", item_id = "spoken" });
-        Emit(new { type = "input_audio_buffer.committed", item_id = "spoken" });
-        Emit(new { type = "response.created", response = new { id = "plan" } });
-        const string args = """{"steps":[{"action":"type","value":"项目复盘","target":"会议主题"},{"action":"click","value":"显示议程","x":110,"y":320}]}""";
-        Emit(new { type = "response.function_call_arguments.done", response_id = "plan", call_id = "call", name = "propose_steps", arguments = args });
-        var output = new { type = "function_call", status = "completed", name = "propose_steps", arguments = args, call_id = "call" };
-        Emit(new { type = "response.done", response = new { id = "plan", status = "completed", output = new[] { output } } });
+        var turn = Turn(correction);
+        var id = "plan-" + turn;
+        var call = "call-" + turn;
+        Emit(new { type = "input_audio_buffer.speech_stopped", item_id = turn });
+        Emit(new { type = "input_audio_buffer.committed", item_id = turn });
+        Emit(new { type = "response.created", response = new { id } });
+        string args = !redirect ? """{"steps":[{"action":"type","value":"项目复盘","target":"会议主题"},{"action":"click","value":"显示议程","x":110,"y":320}]}"""
+            : JsonSerializer.Serialize(new { steps = new[] { new { action = "type", value = correction ? "测试会议" : "项目复盘", target = "会议主题" } } });
+        Emit(new { type = "response.function_call_arguments.done", response_id = id, call_id = call, name = "propose_steps", arguments = args });
+        var output = new { type = "function_call", status = "completed", name = "propose_steps", arguments = args, call_id = call };
+        Emit(new { type = "response.done", response = new { id, status = "completed", output = new[] { output } } });
     }
 
     public Task SendAsync(string json, CancellationToken token)

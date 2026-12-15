@@ -43,6 +43,8 @@ try {
     try {
         dotnet run --project tests/Groundfly.Windows.Tests -c Release --no-build -- --practice
         if ($LASTEXITCODE -ne 0) { $failed.Add("Practice voice replay") }
+        dotnet run --project tests/Groundfly.Windows.Tests -c Release --no-build -- --redirect
+        if ($LASTEXITCODE -ne 0) { $failed.Add("Spoken redirection in the practice window") }
     } finally { $env:GROUNDFLY_PACKAGED_TEST = $null }
     $proc = Start-Process -FilePath $app -ArgumentList "--smoke-test" -PassThru -WorkingDirectory $out
     if (-not $proc.WaitForExit(45000)) {

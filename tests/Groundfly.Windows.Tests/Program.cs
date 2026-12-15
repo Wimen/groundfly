@@ -26,6 +26,7 @@ static partial class Program
     static int Main(string[] args)
     {
         if (args is ["--notepad"]) return NotepadTests.Run();
+        if (args is ["--redirect"] or ["--redirect-live"]) return Practice(args[0] == "--redirect-live", true);
         if (args is ["--practice"] or ["--practice-live"]) return Practice(args[0] == "--practice-live");
         if (args is ["--vision"] or ["--vision-live"]) return DesktopTests.Run(args[0] == "--vision-live", true);
         if (args is ["--desktop"] or ["--desktop-text-live"]) return DesktopTests.Run(args[0] == "--desktop-text-live");

@@ -1,0 +1,91 @@
+<Window x:Class="Groundfly.Windows.MainWindow"
+ xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+ xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+ Title="Groundfly · 图表工作台" Width="1040" Height="740" MinWidth="916" MinHeight="680"
+ WindowStartupLocation="CenterScreen" Background="#F3F5F8" Foreground="#142838"
+ FontFamily="Segoe UI, Microsoft YaHei UI" FontSize="14" UseLayoutRounding="True">
+ <Window.Resources>
+  <Style TargetType="Button">
+   <Setter Property="Background" Value="#F1F4F8"/>
+   <Setter Property="Foreground" Value="#284359"/>
+   <Setter Property="BorderBrush" Value="Transparent"/>
+   <Setter Property="BorderThickness" Value="2"/>
+   <Setter Property="Padding" Value="10,7"/>
+   <Setter Property="Margin" Value="0,0,5,0"/>
+   <Setter Property="Cursor" Value="Hand"/>
+   <Setter Property="Template">
+    <Setter.Value><ControlTemplate TargetType="Button">
+     <Border Background="{TemplateBinding Background}" CornerRadius="7" BorderThickness="{TemplateBinding BorderThickness}" BorderBrush="{TemplateBinding BorderBrush}" Padding="{TemplateBinding Padding}">
+      <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+     </Border>
+     <ControlTemplate.Triggers>
+      <Trigger Property="IsMouseOver" Value="True"><Setter Property="Opacity" Value=".79"/></Trigger>
+      <Trigger Property="IsPressed" Value="True"><Setter Property="Opacity" Value=".58"/></Trigger>
+      <Trigger Property="IsEnabled" Value="False"><Setter Property="Opacity" Value=".45"/></Trigger>
+     </ControlTemplate.Triggers>
+    </ControlTemplate></Setter.Value>
+   </Setter>
+  </Style>
+  <Style TargetType="TextBlock" x:Key="Caption"><Setter Property="Foreground" Value="#566E82"/><Setter Property="FontSize" Value="13"/></Style>
+  <Style TargetType="Border" x:Key="Sheet"><Setter Property="Background" Value="White"/><Setter Property="CornerRadius" Value="14"/><Setter Property="Padding" Value="22"/></Style>
+ </Window.Resources>
+ <Grid Margin="26,18,26,22">
+  <Grid.RowDefinitions><RowDefinition Height="56"/><RowDefinition/><RowDefinition Height="12"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+  <DockPanel>
+   <Button DockPanel.Dock="Right" Content="停止  Esc" Click="Stop" Background="#FCE9E5" Foreground="#9D381E" Margin="0" VerticalAlignment="Center" AutomationProperties.AutomationId="Stop"/>
+   <TextBlock Text="Groundfly" FontSize="24" FontWeight="Bold" VerticalAlignment="Center"/>
+   <TextBlock Text="图表工作台    /    仅操作此演示窗口" Margin="16,5,0,0" VerticalAlignment="Center" Style="{StaticResource Caption}"/>
+  </DockPanel>
+  <Grid Grid.Row="1">
+   <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="12"/><ColumnDefinition Width="275"/></Grid.ColumnDefinitions>
+   <Border Style="{StaticResource Sheet}" x:Name="Board">
+    <Grid>
+     <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+     <TextBlock Text="每月新增用户" FontWeight="SemiBold" FontSize="22"/>
+     <TextBlock Grid.Row="1" Text="1 月至 6 月    /    示例数据（人）" Margin="0,6,0,0" Style="{StaticResource Caption}"/>
+     <Canvas Grid.Row="2" x:Name="Plot" Margin="0,18,0,15" ClipToBounds="True"/>
+     <StackPanel Grid.Row="3">
+      <Separator Background="#DEE6EF" Margin="0,0,0,10"/>
+      <WrapPanel x:Name="Controls">
+       <Button Tag="Line" Content="折线图" Click="Choose"/>
+       <Button Tag="Bar" Content="柱状图" Click="Choose"/>
+       <Button Tag="Right" Content="右侧" Margin="12,0,5,0" Click="Choose" ToolTip="图例靠右"/>
+       <Button Tag="Bottom" Content="底部" Click="Choose" ToolTip="图例靠下"/>
+       <Button Tag="Blue" Content="蓝色" Margin="12,0,5,0" Click="Choose"/>
+       <Button Tag="Orange" Content="橙色" Click="Choose"/>
+      </WrapPanel>
+     </StackPanel>
+    </Grid>
+   </Border>
+   <Border Grid.Column="2" Style="{StaticResource Sheet}">
+    <Grid>
+     <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+     <TextBlock Text="操作记录" FontSize="17" FontWeight="SemiBold"/>
+     <TextBlock Grid.Row="1" Text="先标出目标，再执行并检查结果。" Style="{StaticResource Caption}" Margin="0,6,0,12"/>
+     <ListBox Grid.Row="2" x:Name="Activity" BorderThickness="0" ScrollViewer.HorizontalScrollBarVisibility="Disabled" IsHitTestVisible="False" Focusable="False">
+      <ListBox.ItemTemplate><DataTemplate>
+       <TextBlock Text="{Binding}" FontSize="13" Foreground="#284359" TextWrapping="Wrap" Margin="0,3,0,6"/>
+      </DataTemplate></ListBox.ItemTemplate>
+     </ListBox>
+     <Button Grid.Row="3" Click="Reset" Content="恢复初始图表" Margin="0,10,0,0"/>
+    </Grid>
+   </Border>
+  </Grid>
+  <Border Grid.Row="3" Style="{StaticResource Sheet}">
+   <StackPanel>
+    <DockPanel>
+     <Button DockPanel.Dock="Right" Content="执行" Foreground="White" Background="#2456CF" Click="Submit" Padding="22,10" Margin="8,0,0,0" AutomationProperties.AutomationId="Run"/>
+     <Button DockPanel.Dock="Right" Visibility="Collapsed" x:Name="Voice" Click="ToggleVoice" Content="语音指令" Margin="8,0,0,0"/>
+     <TextBox x:Name="Input" Text="把折线图改成柱状图，图例放右边，颜色改成橙色" FontSize="16" VerticalContentAlignment="Center" Padding="10,8" BorderBrush="#C8D6E3" KeyDown="OnEnter" AutomationProperties.Name="中文指令"/>
+    </DockPanel>
+    <WrapPanel Margin="0,12,0,0">
+     <Button Content="指出柱状图在哪里" Click="Example"/>
+     <Button Content="改成柱状图，图例放右边" Click="Example"/>
+     <Button Content="等等，图例放到底部" Click="Example"/>
+     <Button Content="改成蓝色" Click="Example"/>
+    </WrapPanel>
+    <TextBlock x:Name="Status" Margin="0,12,0,0" Style="{StaticResource Caption}" TextWrapping="Wrap" Text="本地模式 · Enter 执行，Esc 停止。输入新指令会取消未完成的步骤。"/>
+   </StackPanel>
+  </Border>
+ </Grid>
+</Window>

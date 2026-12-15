@@ -1,0 +1,12 @@
+**/bin/
+**/obj/
+**/.vs/
+artifacts/
+TestResults/
+*.user
+*.log
+.env
+.env.*
+*.pfx
+*.wav
+*.pcm

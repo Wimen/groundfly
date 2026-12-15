@@ -1,0 +1,74 @@
+using Groundfly.Core;
+
+int count = 0;
+void Check(bool result, string name)
+{
+    if (!result) throw new InvalidOperationException(name);
+    Console.WriteLine($"PASS {++count}: {name}");
+}
+
+var board = new Board();
+var loop = new ControlLoop(board, () => Task.CompletedTask);
+var goal = Commands.Parse("把折线图改成柱状图，图例放右边，颜色改成橙色")!;
+Check(goal is { Mode: Mode.Apply } && goal.Targets.SequenceEqual([Target.Bar, Target.Right, Target.Orange]), "Chinese compound goal");
+var ticket = loop.Interrupt();
+Check(await loop.RunAsync(ticket, goal!) == Outcome.Done && board.Clicks == 3 && board.State == new Chart(Target.Bar, Target.Right, Target.Orange), "three verified actions");
+Check(await loop.RunAsync(ticket, goal!) == Outcome.Duplicate, "duplicate receipt ignored");
+Check(await loop.RunAsync(loop.Interrupt(), goal!) == Outcome.Done && board.Clicks == 3, "skip existing state");
+Check(await loop.RunAsync(loop.Interrupt(), Commands.Parse("指出柱状图在哪里")!) == Outcome.Pointed && board.Clicks == 3, "point without executing");
+foreach (var text in new[] { "", "不要改成橙色", "删除文件", "蓝色和橙色", "图例放右边，然后提交订单" })
+    Check(Commands.Parse(text) == null, "reject ambiguous or unknown text: " + text);
+
+var one = Commands.Parse("改成橙色")!;
+async Task<Outcome> Race(Action<Board, ControlLoop> between)
+{
+    var b = new Board();
+    var pause = new TaskCompletionSource();
+    var ctl = new ControlLoop(b, () => pause.Task);
+    var request = ctl.RunAsync(ctl.Interrupt(), one);
+    between(b, ctl);
+    pause.SetResult();
+    var result = await request;
+    if (b.Clicks != 0 || b.Marked != null) throw new Exception("unexpected side effects");
+    return result;
+}
+Check(await Race((_, c) => c.Interrupt()) == Outcome.Stopped, "stop during preview");
+Check(await Race((b, _) => b.IsActive = false) == Outcome.LostFocus, "focus lost");
+Check(await Race((b, _) => b.State = new Chart(Target.Bar)) == Outcome.Stale, "chart changed");
+Check(await Race((b, _) => b.Enabled = false) == Outcome.Stale, "missing button");
+var broken = new Board { IgnoreClick = true };
+var verify = new ControlLoop(broken, () => Task.CompletedTask);
+Check(await verify.RunAsync(verify.Interrupt(), goal!) == Outcome.Unverified && broken.Clicks == 1, "stop on unverified change");
+for (int i = 0; i < 100; i++)
+{
+    var b = new Board();
+    var pause = new TaskCompletionSource();
+    var ctl = new ControlLoop(b, () => pause.Task);
+    var old = ctl.RunAsync(ctl.Interrupt(), goal!);
+    var fresh = ctl.RunAsync(ctl.Interrupt(), one);
+    pause.SetResult();
+    if (await old != Outcome.Stopped || await fresh != Outcome.Done || b.Clicks != 1 ||
+        b.State != new Chart(Color: Target.Orange)) throw new Exception("cancel race");
+}
+Check(true, "100 superseded requests cannot affect the next command");
+Console.WriteLine($"{count} checks passed");
+
+sealed class Board : IChartSurface
+{
+    public bool IsActive { get; set; } = true;
+    public bool Enabled { get; set; } = true;
+    public bool IgnoreClick { get; set; }
+    public Chart State { get; set; } = new();
+    public int Clicks { get; private set; }
+    public Target? Marked { get; private set; }
+    public Chart Read() => State;
+    public void Preview(Target target) => Marked = target;
+    public void ClearPreview() => Marked = null;
+    public bool TryClick(Target target)
+    {
+        if (!Enabled || Marked != target) return false;
+        Clicks++;
+        if (!IgnoreClick) State = State.With(target);
+        return true;
+    }
+}

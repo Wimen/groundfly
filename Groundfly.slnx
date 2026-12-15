@@ -1,0 +1,9 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/Groundfly.Core/Groundfly.Core.csproj" />
+    <Project Path="src/Groundfly.Windows/Groundfly.Windows.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/Groundfly.Tests/Groundfly.Tests.csproj" />
+  </Folder>
+</Solution>

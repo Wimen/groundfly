@@ -128,6 +128,9 @@ public partial class HomeWindow : Window
         if (Path.GetFileNameWithoutExtension(start.FileName).Equals("dotnet", StringComparison.OrdinalIgnoreCase))
             start.ArgumentList.Add(Path.Combine(AppContext.BaseDirectory, "Groundfly.dll"));
         start.ArgumentList.Add(option);
+        // Leave foreground ownership with the launcher until its own command
+        // bar is active. A second process may not give foreground back on demand.
+        if (option == "--day") start.ArgumentList.Add("--with-bar");
         start.Environment.Remove("DASHSCOPE_API_KEY");
         start.Environment.Remove("DASHSCOPE_BASE_URL");
         return Process.Start(start) ?? throw new InvalidOperationException();
@@ -163,19 +166,36 @@ public partial class HomeWindow : Window
             await Task.Delay(350);
             child.Refresh();
             if (!IsVisible || bar != null || child.HasExited || child.MainWindowHandle == 0 ||
-                !child.MainWindowTitle.StartsWith("日程与食谱", StringComparison.Ordinal)) return;
+                !child.MainWindowTitle.StartsWith("日程与食谱", StringComparison.Ordinal))
+            {
+                Notice.Text = "没有找到日程示例，请关闭示例后重试。";
+                return;
+            }
             var owner = GetForegroundWindow();
             if (owner != child.MainWindowHandle && owner != new WindowInteropHelper(this).Handle)
             {
                 Notice.Text = "已切换应用，未启动演示。可以在日程窗口按 Ctrl+Alt+G。";
                 return;
             }
-            var session = StartSession(child.MainWindowHandle, child.Id);
+            var target = new DesktopTarget(child.MainWindowHandle);
+            if (target.Pid != child.Id || !SetWindowPos(target.Handle, 0, 0, 0, 0, 0, 0x0013))
+                throw new InvalidOperationException();
+            var session = StartSession(target.Handle);
             if (session == null) return;
             await Task.Delay(300);
-            if (!session.IsActive || !session.IsVisible) return;
+            if (!session.IsActive || !session.IsVisible)
+            {
+                Notice.Text = "指令栏没有获得焦点。请在日程窗口按 Ctrl+Alt+G。";
+                if (session.IsVisible) session.Close();
+                return;
+            }
             Notice.Text = "日程与食谱已打开。重新开始时会使用新的配方用量。";
-            if (guided) await session.RunDayDemoAsync(child);
+            if (guided)
+            {
+                Notice.Text = "正在运行离线演示。";
+                await session.RunDayDemoAsync(child);
+                Notice.Text = session.IsVisible ? session.Hint.Text : "离线演示已关闭。";
+            }
             else
             {
                 session.Command.Text = "把创意评审移到明天，再把配方里的食材和用量填入采购清单，用顿号分隔。";

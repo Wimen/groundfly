@@ -58,14 +58,14 @@
       <Button DockPanel.Dock="Right" Margin="8,0,0,0" Content="刷新" Click="RefreshList"/>
       <ComboBox Name="WindowsList" DisplayMemberPath="Title" VerticalContentAlignment="Center" Padding="8,5" SelectionChanged="SelectWindow" AutomationProperties.Name="选择应用窗口"/>
      </DockPanel>
-     <TextBlock x:Name="Notice" Style="{StaticResource Fine}" Margin="0,14,0,0" Text="本地定位可以离线使用。看屏和语音会先让你检查共享画面。"/>
+     <TextBlock x:Name="Notice" AutomationProperties.AutomationId="Notice" Style="{StaticResource Fine}" Margin="0,14,0,0" Text="本地定位可以离线使用。看屏和语音会先让你检查共享画面。"/>
     </StackPanel>
    </Border>
    <DockPanel Margin="2,22,0,8">
     <TextBlock Text="体验一次协作" FontSize="17" FontWeight="SemiBold"/>
     <TextBlock Text="日程改期   /   中途改口   /   配方整理" Margin="14,0,0,0" VerticalAlignment="Center" Style="{StaticResource Fine}"/>
    </DockPanel>
-   <TextBlock Style="{StaticResource Fine}" Margin="2,0" Text="离线演示会在独立窗口中实际操作。指令为模拟输入，不会开麦、联网或修改真实日历。演示中请暂时松开鼠标。"/>
+   <TextBlock Style="{StaticResource Fine}" Margin="2,0" Text="在独立窗口中演示。模拟输入，不开麦、不联网。演示时请暂时松开鼠标。"/>
    <WrapPanel Margin="0,14,0,0">
     <Button Name="DemoButton" Content="一键离线演示" Click="Demo" Background="#205FCC" Foreground="White" AutomationProperties.AutomationId="DayDemo"/>
     <Button Name="DayButton" Content="日程与食谱" Margin="9,0,0,0" Click="Day" AutomationProperties.AutomationId="DayPractice"/>

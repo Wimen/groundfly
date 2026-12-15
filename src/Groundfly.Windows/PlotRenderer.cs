@@ -9,14 +9,14 @@ namespace Groundfly.Windows;
 internal static class PlotRenderer
 {
     public static SolidColorBrush Paint(string color) => (SolidColorBrush)new BrushConverter().ConvertFromString(color)!;
-    static readonly int[] Data = [118, 193, 151, 226, 252, 322];
+    static ReadOnlySpan<int> Data => ChartWorkbook.Data;
 
     public static void Draw(Canvas plot, Chart state)
     {
         plot.Children.Clear();
         double w = plot.ActualWidth, h = plot.ActualHeight;
         if (w < 230 || h < 100) return;
-        Brush accent = Paint(state.Color == Target.Blue ? "#3465DF" : "#E17424");
+        Brush accent = Paint("#" + ChartWorkbook.Accent(state.Color));
         bool side = state.Legend == Target.Right;
         double area = w - (side ? 140 : 52), baseline = h - (side ? 28 : 58);
         double Y(int value) => baseline - value * (baseline - 16) / 400;

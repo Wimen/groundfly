@@ -56,6 +56,7 @@ Check(DesktopCommand.Parse("点击  预览") == new DesktopCommand(DesktopAction
 Check(DesktopCommand.Parse("TYPE hello  world") == new DesktopCommand(DesktopAction.Fill, "hello  world"), "fill preserves internal spaces");
 foreach (var invalid in new[] { "", "点击", "打开文件", "type a\nb", "click x\t", new string('字', 260) })
     Check(DesktopCommand.Parse(invalid) == null, "reject unsupported desktop syntax");
+WorkbookTests.Run(Check);
 await VoiceTests.Run(Check);
 await PlanTests.Run(Check);
 await ConversationTests.Run(Check);

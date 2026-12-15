@@ -63,6 +63,10 @@ static class DayTests
         try
         {
             await WaitWindow(home);
+            var launcher = home.MainWindowHandle;
+            Native.SetForegroundWindow(launcher);
+            await Task.Delay(200);
+            Console.WriteLine($"Launched with foreground={Native.GetForegroundWindow() == launcher}");
             var old = Process.GetProcessesByName("Groundfly").Select(p => p.Id).ToHashSet();
             var start = (InvokePattern)Field(home.MainWindowHandle, "DayDemo").GetCurrentPattern(InvokePattern.Pattern);
             start.Invoke();
@@ -79,9 +83,19 @@ static class DayTests
             var x = Field(h, "Meeting").Current.BoundingRectangle.Left;
             var expected = Items(Field(h, "Recipe").Current.Name);
             bool moved = false;
+            string? notice = null;
             for (int i = 0; i < 180; i++)
             {
                 await Task.Delay(120);
+                if (i % 6 == 0)
+                {
+                    var status = Field(launcher, "Notice").Current.Name;
+                    if (status != notice)
+                    {
+                        notice = status;
+                        Console.WriteLine("Offline launcher state: " + notice);
+                    }
+                }
                 var title = Field(h, "DayLabel").Current.Name;
                 moved |= title.StartsWith("明天");
                 var text = Edit(h);

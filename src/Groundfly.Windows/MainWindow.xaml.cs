@@ -141,6 +141,30 @@ public partial class MainWindow : Window, IChartSurface
     }
 
     void Stop(object sender, RoutedEventArgs e) => Halt();
+
+    void Export(object sender, RoutedEventArgs e)
+    {
+        Halt();
+        var picker = new Microsoft.Win32.SaveFileDialog
+        {
+            Title = "导出可编辑的 Excel 图表", FileName = "每月新增用户.xlsx", Filter = "Excel 工作簿 (*.xlsx)|*.xlsx",
+            DefaultExt = ".xlsx", AddExtension = true, OverwritePrompt = true
+        };
+        if (picker.ShowDialog(this) != true) return;
+        if (!Path.GetExtension(picker.FileName).Equals(".xlsx", StringComparison.OrdinalIgnoreCase))
+        {
+            Log("请使用 .xlsx 文件名。");
+            return;
+        }
+        try
+        {
+            using var buffer = new MemoryStream();
+            ChartWorkbook.Write(buffer, chart);
+            File.WriteAllBytes(picker.FileName, buffer.ToArray());
+            Log("已导出工作簿。修改 C5 到 C10 的数字即可更新图表。");
+        }
+        catch (Exception) { Log("无法保存，请检查文件是否被占用，或换一个保存位置。"); }
+    }
     void Reset(object sender, RoutedEventArgs e)
     {
         Halt();
@@ -208,6 +232,15 @@ public partial class MainWindow : Window, IChartSurface
         try
         {
             await Task.Delay(200);
+            if (await Run("在哪里改图表类型？") != Outcome.Pointed || clicks != 0 ||
+                await Run("改成柱状图，图例放到底部") != Outcome.Done || chart != new Chart(Target.Bar) ||
+                await Run("保留柱状图，图例移到右边") != Outcome.Done ||
+                chart != new Chart(Target.Bar, Target.Right) || clicks != 2)
+                throw new Exception("Chart guidance, change and revised legend");
+            using (var file = File.Create("editable-chart.xlsx")) ChartWorkbook.Write(file, chart);
+            chart = new();
+            clicks = 0;
+            Refresh();
             if (await Run("指出柱状图在哪里") != Outcome.Pointed || clicks != 0) throw new Exception("Preview");
             if (await Run(Input.Text) != Outcome.Done || chart != new Chart(Target.Bar, Target.Right, Target.Orange) || clicks != 3)
                 throw new Exception("Three-step intent");
@@ -224,7 +257,7 @@ public partial class MainWindow : Window, IChartSurface
             if (jpeg.Length is < 1000 or > 194560) throw new Exception("JPEG");
             File.WriteAllBytes("smoke-board.jpg", jpeg);
             CaptureDemoWindow();
-            File.WriteAllText("smoke-result.txt", "PASS: WPF preview, three clicks, stop, correction, orange chart pixels, JPEG");
+            File.WriteAllText("smoke-result.txt", "PASS: WPF preview, three clicks, stop, correction, orange chart pixels, JPEG, chart guidance and editable Excel chart");
             Application.Current.Shutdown(0);
         }
         catch (Exception ex)

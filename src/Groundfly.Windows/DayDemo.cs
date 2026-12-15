@@ -14,13 +14,18 @@ public partial class DesktopBar
     internal async Task RunDayDemoAsync(Process child)
     {
         if (child.HasExited || child.Id != target.Pid || child.MainWindowHandle != target.Handle ||
-            !OwnsFocus() || request != null) return;
+            !OwnsFocus() || request != null)
+        {
+            Hint.Text = "演示窗口或焦点已变化，未开始操作。";
+            return;
+        }
         using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(35));
         request = stop;
         var ct = stop.Token;
         AppName.Foreground = Brushes.LightGreen;
         EntryPanel.Visibility = Confirm.Visibility = Pace.Visibility = Visibility.Collapsed;
         bool success = false;
+        int stage = 0;
         var frame = target.Frame;
         void Check()
         {
@@ -31,6 +36,7 @@ public partial class DesktopBar
         void Cue(int step, string text)
         {
             Check();
+            stage = step;
             AppName.Text = $"离线演示    {step} / 4     ·     模拟指令    /    未开麦";
             Hint.Text = text;
         }
@@ -80,7 +86,7 @@ public partial class DesktopBar
         }
         catch (Exception)
         {
-            if (request == stop) Cancel("演示暂停。请核对已完成的操作，重新演示会打开新窗口。");
+            if (request == stop) Cancel($"演示在第 {stage} 步暂停。请核对已完成的操作，重新演示会打开新窗口。");
         }
         finally
         {

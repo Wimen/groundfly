@@ -35,12 +35,14 @@ public static class Commands
         ["蓝色"] = Target.Blue, ["橙色"] = Target.Orange
     };
     static readonly Regex Tokens = new(string.Join("|", Words.Keys), RegexOptions.CultureInvariant);
-    static readonly Regex Filler = new(@"等等|等一下|还是|请|帮我|把|将|这个|图表|图例|颜色|改成|改为|换成|换为|切换到|设为|设置为|放在|放到|移到|挪到|放|到|在|一下|并且|并|再|然后|同时|和|吧|了|呢|的|[\s、,，。.!！?？]", RegexOptions.CultureInvariant);
+    static readonly Regex Filler = new(@"等等|等一下|还是|保持|保留|不变|请|帮我|把|将|这个|图表|图例|颜色|改成|改为|换成|换为|切换到|设为|设置为|放在|放到|移到|挪到|放|到|在|一下|并且|并|再|然后|同时|和|吧|了|呢|的|[\s、,，。.!！?？]", RegexOptions.CultureInvariant);
     static readonly Regex Point = new("在哪里|在哪|哪里|指出|指一下|指给我看|圈出|标出|找到|找一下");
 
     public static Goal? Parse(string text)
     {
         if (text.Length > 120) return null;
+        if (text.Trim().TrimEnd('？', '?', '。') is "在哪里改图表类型" or "图表类型在哪里" or "怎么改图表类型")
+            return new(Mode.Point, [Target.Line, Target.Bar]);
         text = Regex.Replace(text, "(折线图|柱状图|柱形图)(?=改成|换成|改为|换为)", "图表");
         var matches = Tokens.Matches(text);
         var rest = Tokens.Replace(text, "");

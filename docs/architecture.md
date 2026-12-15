@@ -5,33 +5,21 @@
 Groundfly runs as a standard Windows user. The WPF client owns the selected window, visual overlay, input devices, consent and execution. Qwen Omni Realtime interprets cloud requests and proposes steps. A simple local grammar also works offline. There is no Groundfly application server.
 
 ```mermaid
-flowchart LR
-    subgraph PC["Windows · Groundfly"]
-      direction TB
-      W["Select one window<br/>Ctrl+Alt+G or picker"]
-      R["Review sharing<br/>text, one request or continuous audio"]
-      A["PCM microphone frames<br/>JPEG client area"]
-      P["Validate response and ordered steps"]
-      H["Highlight + explain<br/>check focus and state"]
-      X["Confirm each change<br/>or opt in to limited automation"]
-      I["Esc, new speech or takeover"]
-      W --> R --> A
-      W -->|Offline command| H
-      P --> H --> X
-      I -.->|Cancel pending steps| X
-    end
-    subgraph Cloud["Alibaba Cloud · DashScope"]
-      Q["Qwen Omni Realtime<br/>speech, vision, planning"]
-    end
-    subgraph App["Selected application"]
-      T["Accessible controls<br/>and current window content"]
-    end
-    A -->|WebSocket over TLS| Q
-    Q -->|Tool proposal or text| P
-    X -->|UI Automation or approved navigation key| T
-    T -->|Read back state| H
-    T -->|Next changed frame| A
-    X -->|Outcome in continuous sessions| Q
+flowchart TB
+    Window["Choose one Windows app<br/>Ctrl+Alt+G or window picker"]
+    Window -->|Speak or type| Review["Review the window image<br/>and approve sharing"]
+    Window -->|Literal command| Local["Parse offline"]
+    Review -->|Voice or text + image| Cloud["Alibaba Cloud<br/>Qwen Omni Realtime"]
+    Cloud -->|Proposed steps| Plan["Validate the response<br/>and up to 5 steps"]
+    Plan --> Target["Locate one control<br/>Highlight and explain"]
+    Local --> Target
+    Target --> Gate["Wait for confirmation<br/>or approved automation"]
+    Stop["Esc, new speech<br/>or mouse takeover"] -.->|Cancel| Gate
+    Gate --> Execute["Recheck identity and state<br/>Apply one step"]
+    Execute --> App["Read the result<br/>from the selected app"]
+    App -.->|Next step| Target
+    classDef remote fill:#DCEBFF,stroke:#2969DB,color:#102D56,stroke-width:2px
+    class Cloud remote
 ```
 
 ## Design references

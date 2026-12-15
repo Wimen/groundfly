@@ -37,5 +37,6 @@ jobs:
             artifacts/app/Groundfly.exe
             artifacts/app/SHA256SUMS.txt
             artifacts/app/START.txt
+            artifacts/app/NOTICES.txt
           if-no-files-found: error
           retention-days: ${{ github.event_name == 'workflow_dispatch' && 30 || 2 }}

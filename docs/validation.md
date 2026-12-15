@@ -2,6 +2,28 @@
 
 [README](../README.md) · [Architecture](architecture.md) · [Windows workflow](../.github/workflows/windows.yml)
 
+## Preview 0.1.0 · December 15, 2026
+
+The [Windows build](https://github.com/Wimen/groundfly/actions/runs/49523320962) at [06e287e](https://github.com/Wimen/groundfly/commit/06e287ea8c891b461816039f07dd73b4eed96556) passed the core checks, launcher, standalone meeting-note window, chart, WinForms and Notepad tests. An [independent build of the same source](https://github.com/Wimen/groundfly/actions/runs/49522745749) produced the same executable digest.
+
+`Groundfly.exe` SHA-256 is `4c81931a1693a7e683c538e4f136fc5246970bacd73efbe3bb36564ac21687ba`.
+
+Selected runs used synthetic inputs with Qwen 3.8 Omni Flash Realtime in the Beijing region. The following observations are single measurements on hosted Windows runners. They are sensitive to network latency and model behavior.
+
+| Check | What the test observed |
+| --- | --- |
+| [Visual target](https://github.com/Wimen/groundfly/actions/runs/49521548809) | The model read an unpredictable button label from a JPEG. The connection lasted 2.8 s. A separate application confirmed the correct click 4.45 s after starting the request. |
+| [Meeting note](https://github.com/Wimen/groundfly/actions/runs/49522744532) | Four window frames and one synthetic utterance. First visible preview 1.71 s after the last spoken input block. The editor reported both the new subject and the checkbox change after 4.22 s. The app then rendered the expected result when the test invoked Preview locally. |
+| [Spoken correction](https://github.com/Wimen/groundfly/actions/runs/49523300323) | New voice input revoked a pending write after 171 ms. The model returned a revised plan. The external app received exactly one write, with the revised title. The 171 ms interval measures local revocation, not time to understand a sentence. |
+| [Chart correction](https://github.com/Wimen/groundfly/actions/runs/49516144747) | A corrected request revoked the orange preview after 143 ms. Only the blue bar chart was committed. |
+| [Typed two-step plan](https://github.com/Wimen/groundfly/actions/runs/49517064296) | An earlier two-step test confirmed the text in a single empty field and the checkbox change in a WinForms process. The test used the unique field directly. The current product asks for manual review if the proposed field label does not match. |
+
+Earlier live trials exposed [a missing second proposal](https://github.com/Wimen/groundfly/actions/runs/49514949234), [an unusable typed plan](https://github.com/Wimen/groundfly/actions/runs/49516573156) and [an unclassified provider error](https://github.com/Wimen/groundfly/actions/runs/49518863674). Subsequent trials passed after changes to prompting, plan structure and the timing of screen updates. The precise cause of the provider error is unknown. No microphone hardware or private user documents were used.
+
+The image below comes from the corresponding **offline** packaged-app replay. The displayed title reflects only the corrected request.
+
+![Meeting note after spoken correction](revised.jpg)
+
 ## What runs without cloud access
 
 The normal build has no DashScope credentials and never opens a microphone. Run `./scripts/test-windows.ps1` on a Windows x64 desktop using PowerShell 7 and the .NET 10 SDK. Keep the desktop available to the isolated test windows while they run.
@@ -13,6 +35,7 @@ The normal build has no DashScope credentials and never opens a microphone. Run 
 | --correction | Two utterances on a simulated connection. Checks the first preview is revoked before it clicks, then verifies only blue bars are committed. |
 | --desktop | Starts a separate test-owned WinForms process. Exercises the window picker, screenshot review, named controls, invalid targets, multiple confirmations, navigation keys and a randomized button. |
 | --practice | Starts the distributed app's practice window as a separate process. Replays a synthetic meeting request, checks the edit and checkbox state, and invokes Preview locally to verify rendered text and agenda visibility. |
+| --redirect | Revoke a pending text entry on a second utterance and verify the external app only displayed the corrected title. |
 | --notepad | GitHub-hosted Windows runner only. Opens a fresh unsaved Notepad document and checks literal Unicode input independently through accessibility APIs. |
 | Packaged executable | Starts and closes the default launcher, starts the x64 binary with --smoke-test, verifies the WPF chart behavior, saves test-only images and checks that its SHA-256 did not change. |
 

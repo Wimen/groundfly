@@ -11,7 +11,7 @@ The WPF app runs on Windows x64. A small set of literal commands works offline. 
 ## First run
 
 1. Open a successful [Windows validation](https://github.com/Wimen/groundfly/actions/workflows/windows.yml) run and download **Groundfly-win-x64**. Sign in to GitHub with repository access.
-2. Extract the ZIP. The unsigned preview contains `Groundfly.exe`, `START.txt` and `SHA256SUMS.txt`. Check its source and digest before running it. Follow your device's application policies. No separate .NET install or administrator access is required.
+2. Extract the ZIP. The unsigned preview includes `Groundfly.exe`, `START.txt` and `SHA256SUMS.txt`. Release packages also include third-party notices. Check its source and digest before running it. Follow your device's application policies. No separate .NET install or administrator access is required.
 3. Start `Groundfly.exe`. Select **打开练习窗口** to open a disposable meeting note in a separate process. On that window, press **Ctrl+Alt+G**. You can also select a visible window on the home screen and click **开始协作**.
 4. Type `圈出 预览` and press Enter. Then try `输入 产品周会`, `点击 显示议程` and `点击 预览` separately. Check each outlined target and click **确认执行** for each change. The practice app never saves its contents.
 

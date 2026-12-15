@@ -21,6 +21,18 @@ try {
     $sum = (Get-FileHash $app -Algorithm SHA256).Hash.ToLowerInvariant()
     "$sum  Groundfly.exe" | Set-Content "artifacts/app/SHA256SUMS.txt" -Encoding ascii
     Copy-Item "docs/START.txt" "artifacts/app/START.txt"
+    $notices = Join-Path $repo "artifacts/app/NOTICES.txt"
+    Copy-Item "docs/THIRD-PARTY-NOTICES.txt" $notices
+    $deps = Get-Content "src/Groundfly.Windows/bin/Release/net10.0-windows/win-x64/Groundfly.deps.json" -Raw | ConvertFrom-Json -AsHashtable
+    $runtime = $deps.libraries.Keys | Where-Object { $_ -like "runtimepack.Microsoft.NETCore.App.Runtime.win-x64/*" }
+    $runtimeVersion = ($runtime -split "/")[-1]
+    $assets = Get-Content "src/Groundfly.Windows/obj/project.assets.json" -Raw | ConvertFrom-Json -AsHashtable
+    $noticeSource = $assets.packageFolders.Keys | ForEach-Object {
+        Join-Path $_ "microsoft.netcore.app.runtime.win-x64/$runtimeVersion/THIRD-PARTY-NOTICES.TXT"
+    } | Where-Object { Test-Path $_ } | Select-Object -First 1
+    if (-not $noticeSource) { throw "Runtime notices not found" }
+    Add-Content -Path $notices -Value ""
+    Get-Content -Raw $noticeSource | Add-Content -Path $notices
     Write-Host "Windows x64 executable SHA256 $sum"
     # Launch the exact packaged executable with no test switches first.
     $launcher = Start-Process -FilePath $app -PassThru -WorkingDirectory $out

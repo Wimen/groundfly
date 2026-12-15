@@ -32,8 +32,8 @@
    <Border Grid.Column="2" BorderBrush="#C9DBF3" BorderThickness="1" Background="#E5EFFF" CornerRadius="10" Padding="22">
     <StackPanel>
      <TextBlock Text="周三    14:00 – 14:30" Foreground="#365888"/>
-     <TextBlock Text="待填写主题" FontSize="21" FontWeight="SemiBold" Margin="0,18,0,10" TextWrapping="Wrap" MaxHeight="62" TextTrimming="CharacterEllipsis" x:Name="TitleLine"/>
-     <TextBlock Text="产品演示    /    问题反馈    /    下周安排" TextWrapping="Wrap" x:Name="Details" Visibility="Collapsed"/>
+     <TextBlock Text="待填写主题" FontSize="21" FontWeight="SemiBold" Margin="0,18,0,10" TextWrapping="Wrap" MaxHeight="62" TextTrimming="CharacterEllipsis" x:Name="TitleLine" AutomationProperties.AutomationId="TitleLine"/>
+     <TextBlock Text="产品演示    /    问题反馈    /    下周安排" TextWrapping="Wrap" x:Name="Details" AutomationProperties.AutomationId="Details" Visibility="Collapsed"/>
     </StackPanel>
    </Border>
   </Grid>

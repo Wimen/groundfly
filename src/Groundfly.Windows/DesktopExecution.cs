@@ -80,8 +80,10 @@ public partial class DesktopBar
                 touched = true;
                 applied?.Invoke(result);
                 if (result.Outcome != Outcome.Done) verified = false;
-                Check();
-                Hint.Text = prefix + result.Message;
+                // A completed edit remains verified if its provider took focus.
+                // Only subsequent steps require a still-active session.
+                if (i + 1 < plan.Steps.Count) Check();
+                if (ticket == version) Hint.Text = prefix + result.Message;
                 if (i + 1 < plan.Steps.Count) await Task.Delay(240, ct);
             }
             if (explanation != null) Hint.Text = explanation;

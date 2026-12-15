@@ -33,7 +33,7 @@
    <Setter Property="Padding" Value="9,4"/><Setter Property="Margin" Value="5,0,0,0"/>
   </Style>
  </Window.Resources>
- <ScrollViewer VerticalScrollBarVisibility="Auto">
+ <ScrollViewer Background="#F6F8FA" VerticalScrollBarVisibility="Auto">
   <StackPanel Margin="30,24">
    <DockPanel LastChildFill="False">
     <Path Fill="#2665D5" Width="31" Height="29" Stretch="Uniform" Data="M 1,3 L 32,3 L 17,14 L 1,10 Z M 1,14 L 17,18 L 32,7 L 32,15 L 18,26 L 1,22 Z"/>

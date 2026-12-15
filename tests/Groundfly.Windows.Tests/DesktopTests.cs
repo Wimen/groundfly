@@ -71,6 +71,7 @@ static class DesktopTests
         using var work = new CancellationTokenSource(TimeSpan.FromSeconds(12));
         var task = bar.ExecutePlanAsync(plan, false, work.Token, applied: r =>
         {
+            Mark($"read back {r.Outcome} active {bar.IsActive}, visible {bar.IsVisible}");
             if (r.Outcome != Outcome.Done) throw new InvalidDataException("Unverified step");
             completed++;
         });
@@ -89,10 +90,18 @@ static class DesktopTests
                 throw new InvalidOperationException("Unexpected external app state");
             Mark($"verified edit {i + 1} in the test process");
         }
-        if (await task != Outcome.Done || completed != 2) throw new InvalidOperationException("Incomplete plan");
+        var outcome = await task;
+        if (outcome != Outcome.Done || completed != 2) throw new InvalidOperationException($"Incomplete plan {outcome}, verified {completed}");
         Mark("PASS / model plan and two verified external edits");
         if (!live)
         {
+            if (!bar.IsVisible)
+            {
+                bar = new DesktopBar(target);
+                bar.Show();
+                bar.Activate();
+                await Task.Delay(200);
+            }
             bar.Command.Text = "click Reset";
             await bar.PreviewAsync();
             if (!bar.Ready) throw new Exception("Missing reset");

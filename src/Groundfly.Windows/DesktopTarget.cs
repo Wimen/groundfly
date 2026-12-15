@@ -200,8 +200,18 @@ internal sealed class DesktopTarget
                 throw new InvalidOperationException();
             ct.ThrowIfCancellationRequested();
         }
-        Applied Result(bool ok, string message) => ok ? new(Outcome.Done, message) :
-            new(Outcome.Unverified, "已发出操作，请核对应用中的结果");
+        Applied Result(Func<bool> verify, string message)
+        {
+            // Some UIA providers post their changes to another thread. Read
+            // back for a short time without issuing a second action.
+            for (int attempt = 0; attempt < 12; attempt++)
+            {
+                if (ct.IsCancellationRequested || Frame != expected.Frame) break;
+                if (verify()) return new(Outcome.Done, message);
+                ct.WaitHandle.WaitOne(35);
+            }
+            return new(Outcome.Unverified, "已发出操作，请核对应用中的结果");
+        }
         switch (expected.Method)
         {
             case Mechanism.Fill:
@@ -209,28 +219,28 @@ internal sealed class DesktopTarget
                 if (edit.Current.IsReadOnly || edit.Current.Value.Length != 0) throw new InvalidOperationException();
                 Check();
                 edit.SetValue(expected.Command.Value);
-                return Result(edit.Current.Value == expected.Command.Value, "已核对输入内容");
+                return Result(() => edit.Current.Value == expected.Command.Value, "已核对输入内容");
             case Mechanism.Toggle:
                 var toggle = (TogglePattern)element.GetCurrentPattern(TogglePattern.Pattern);
                 if (toggle.Current.ToggleState != expected.Checked) throw new InvalidOperationException();
                 Check();
                 toggle.Toggle();
-                return Result(toggle.Current.ToggleState != expected.Checked, "已核对勾选状态");
+                return Result(() => toggle.Current.ToggleState != expected.Checked, "已核对勾选状态");
             case Mechanism.Select:
                 var select = (SelectionItemPattern)element.GetCurrentPattern(SelectionItemPattern.Pattern);
                 Check();
                 select.Select();
-                return Result(select.Current.IsSelected, "已核对选中状态");
+                return Result(() => select.Current.IsSelected, "已核对选中状态");
             case Mechanism.Expand:
                 var expand = (ExpandCollapsePattern)element.GetCurrentPattern(ExpandCollapsePattern.Pattern);
                 Check();
                 expand.Expand();
-                return Result(expand.Current.ExpandCollapseState == ExpandCollapseState.Expanded, "已核对展开状态");
+                return Result(() => expand.Current.ExpandCollapseState == ExpandCollapseState.Expanded, "已核对展开状态");
             case Mechanism.Scroll:
                 var scroll = (ScrollPattern)element.GetCurrentPattern(ScrollPattern.Pattern);
                 Check();
                 scroll.Scroll(ScrollAmount.NoAmount, expected.Command.Value == "up" ? ScrollAmount.LargeDecrement : ScrollAmount.LargeIncrement);
-                return Result(scroll.Current.VerticalScrollPercent != expected.ScrollPercent, "已核对滚动位置");
+                return Result(() => scroll.Current.VerticalScrollPercent != expected.ScrollPercent, "已核对滚动位置");
             case Mechanism.Invoke:
                 var button = (InvokePattern)element.GetCurrentPattern(InvokePattern.Pattern);
                 Check();

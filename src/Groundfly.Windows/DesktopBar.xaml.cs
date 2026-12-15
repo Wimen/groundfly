@@ -247,8 +247,14 @@ public partial class DesktopBar : Window
         try
         {
             var result = await Task.Run(() => target.Commit(match, hwnd, token), token).WaitAsync(token);
-            if (IsVisible && GetForegroundWindow() == target.Handle && !ct.IsCancellationRequested) Activate();
-            if (!IsActive) await Task.Delay(100, token);
+            // Wait for a provider's posted focus transfer before restoring
+            // the bar. Never take focus back from a third application.
+            await Task.Delay(100, token);
+            if (IsVisible && GetForegroundWindow() == target.Handle && !ct.IsCancellationRequested)
+            {
+                Activate();
+                if (!IsActive) await Task.Delay(120, token);
+            }
             return result;
         }
         finally

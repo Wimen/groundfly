@@ -25,6 +25,7 @@ static partial class Program
     [STAThread]
     static int Main(string[] args)
     {
+        if (args is ["--practice"] or ["--practice-live"]) return Practice(args[0] == "--practice-live");
         if (args is ["--desktop"] or ["--desktop-text-live"]) return DesktopTests.Run(args[0] == "--desktop-text-live");
         if (args is not (["--offline"] or ["--live"] or ["--correction"] or ["--correction-live"])) return 2;
         var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };

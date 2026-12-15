@@ -13,7 +13,9 @@ static class WorkbookTests
         foreach (var color in new[] { Target.Orange, Target.Blue })
         {
             using var stream = new MemoryStream();
-            ChartWorkbook.Write(stream, new(type, position, color));
+            var state = new Chart(type, position, color);
+            if (color == Target.Orange) state = state.With(new MonthEdit(3, 280)).With(new MonthEdit(3, 260));
+            ChartWorkbook.Write(stream, state);
             stream.Position = 0;
             using var file = SpreadsheetDocument.Open(stream, false);
             var errors = new OpenXmlValidator().Validate(file).Take(4).ToArray();
@@ -30,7 +32,8 @@ static class WorkbookTests
                     (position == Target.Right ? Charts.LegendPositionValues.Right : Charts.LegendPositionValues.Bottom) &&
                 plot.OuterXml.Contains(ChartWorkbook.Accent(color), StringComparison.Ordinal) &&
                 refRange.Formula!.Text == "'月报'!$C$5:$C$10" &&
-                series.SequenceEqual(ChartWorkbook.Data.ToArray()) &&
+                series.SequenceEqual(state.Series.Values) &&
+                series[2] == (color == Target.Orange ? 260 : 151) &&
                 series.SequenceEqual(Enumerable.Range(5, 6).Select(n => int.Parse(cells["C" + n].CellValue!.Text))) &&
                 cells["C12"].CellFormula!.Text == "SUM(C5:C10)" &&
                 int.Parse(cells["C12"].CellValue!.Text) == series.Sum() &&

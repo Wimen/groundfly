@@ -31,7 +31,8 @@ public partial class MainWindow
         {
             var location = options.Region == "cn" ? "北京" : "新加坡";
             var result = MessageBox.Show(this,
-                $"每次点击语音指令，将向阿里云百炼（{location}，{options.Model}）发送麦克风音频及一张示例图表。仅收取一句，最长 25 秒。可能产生 API 费用，Esc 可终止。是否启用本次运行的语音功能？",
+                $"每次点击语音指令，将向阿里云百炼（{location}，{options.Model}）发送麦克风音频及一张示例图表。仅收取一句，最长 25 秒。可能产生 API 费用，Esc 可终止。" +
+                (excel != null ? "指令还将同步到新建的 Excel 示例。不会上传 Excel 窗口。" : "") + "是否启用语音？",
                 "启用云端语音", MessageBoxButton.YesNo, MessageBoxImage.Information, MessageBoxResult.No);
             if (result != MessageBoxResult.Yes) return;
             informed = true;

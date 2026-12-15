@@ -68,7 +68,9 @@ Check(await Ask("保留柱状图，图例移到右边") == Outcome.Done && demo.
 Check(await guide.RunAsync(guide.Interrupt(), new Goal(Mode.Apply, [Target.Line, Target.Bar])) == Outcome.Rejected &&
     await guide.RunAsync(guide.Interrupt(), new Goal(Mode.Point, [Target.Bar, Target.Bar])) == Outcome.Rejected &&
     demo.Clicks == 2, "never apply conflicting edits or point at duplicate targets");
+await MonthlyTests.Run(Check);
 WorkbookTests.Run(Check);
+ExcelObjectTests.Run(Check);
 await VoiceTests.Run(Check);
 await PlanTests.Run(Check);
 await ConversationTests.Run(Check);
@@ -84,7 +86,16 @@ sealed class Board : IChartSurface
     public Target? Marked { get; private set; }
     public Chart Read() => State;
     public void Preview(Target target) => Marked = target;
-    public void ClearPreview() => Marked = null;
+    public MonthEdit? MarkedMonth { get; private set; }
+    public void Preview(MonthEdit month) => MarkedMonth = month;
+    public void ClearPreview() { Marked = null; MarkedMonth = null; }
+    public bool TryEdit(MonthEdit month)
+    {
+        if (!Enabled || month != MarkedMonth) return false;
+        Clicks++;
+        if (!IgnoreClick) State = State.With(month);
+        return true;
+    }
     public bool TryClick(Target target)
     {
         if (!Enabled || Marked != target) return false;

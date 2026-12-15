@@ -12,6 +12,7 @@ sealed class FakeWire(string scenario) : IRealtimeWire
     string Expected => scenario switch
     {
         "desktop" => """{"steps":[{"action":"click","value":"Preview"}]}""",
+        "monthly" => """{"mode":"apply","month":3,"count":270}""",
         "replay" => OrangeBar, _ => Ok
     };
     string Tool => scenario == "desktop" ? "propose_steps" : "chart_goal";

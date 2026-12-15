@@ -13,7 +13,8 @@ public partial class MainWindow
         if (profile == null) { Log(problem); return; }
         var location = profile.Options.Region == "cn" ? "北京" : "新加坡";
         if (MessageBox.Show(this, $"将持续发送麦克风音频、示例图表画面和操作结果给阿里云百炼（{location}）。" +
-                "最长 60 秒，每秒最多一张图。可能产生费用。仅操作本页图表，可随时改口、按 Esc 或切出窗口停止。",
+                "最长 60 秒，每秒最多一张图。可能产生费用。可随时改口、按 Esc 或切出窗口停止。" +
+                (excel != null ? "指令还将同步到新建的 Excel 示例。不会上传 Excel 窗口。" : "仅操作本页示例。"),
                 "开始连续协作？", MessageBoxButton.OKCancel, MessageBoxImage.Information,
                 MessageBoxResult.Cancel) != MessageBoxResult.OK) return;
         using var session = new CancellationTokenSource(TimeSpan.FromSeconds(60));
@@ -50,6 +51,7 @@ public partial class MainWindow
                 if (!Current()) return;
                 if (marked != null) observe?.Invoke("preview interrupted");
                 loop.Interrupt();
+                CancelExcelWrite();
                 running = false;
             },
             message => { if (Current()) Log(message); });
@@ -57,7 +59,7 @@ public partial class MainWindow
         {
             ct.ThrowIfCancellationRequested();
             if (!Current()) return Outcome.Stopped;
-            var action = Apply(loop.Interrupt(), goal, ct);
+            var action = RunModelGoal(goal, ct);
             if (marked != null) observe?.Invoke("preview shown");
             var result = await action;
             observe?.Invoke($"action {result}");

@@ -17,6 +17,8 @@ public partial class MainWindow : Window, IChartSurface
     bool running;
     Chart chart = new();
     Button? marked;
+    MonthEdit? markedMonth;
+    bool fromLoop;
     int clicks;
     internal int ClickCount => clicks;
 
@@ -27,10 +29,18 @@ public partial class MainWindow : Window, IChartSurface
         loop = new ControlLoop(this, () => Task.Delay(previewMs ?? (smoke ? 120 : 850)));
         foreach (Button button in Controls.Children)
             AutomationProperties.SetAutomationId(button, $"chart-{button.Tag}");
+        for (int m = 1; m <= 6; m++)
+        {
+            var button = new Button { Tag = m, Padding = new Thickness(2, 5, 2, 5), FontSize = 13,
+                ToolTip = $"点击填写 {m} 月的新数值  ·  C{m + 4}" };
+            AutomationProperties.SetAutomationId(button, $"month-{m}");
+            button.Click += PickMonth;
+            Months.Children.Add(button);
+        }
         Plot.SizeChanged += (_, _) => Draw(Plot, chart);
         PreviewKeyDown += (_, e) =>
         {
-            if (e.Key == Key.Escape) { Halt(); e.Handled = true; }
+            if (e.Key == Key.Escape) { opening?.Cancel(); Halt(); e.Handled = true; }
             else if ((running || voiceRequest != null) && e.Key != Key.Enter) Halt();
         };
         PreviewMouseDown += (_, _) =>
@@ -39,7 +49,7 @@ public partial class MainWindow : Window, IChartSurface
             if (running || voiceRequest != null) Halt();
         };
         Deactivated += (_, _) => { if (!smoke) Halt(); };
-        Closing += (_, _) => Halt();
+        Closing += (_, _) => { Halt(); DisconnectExcel(null); };
         Refresh();
     }
 
@@ -58,16 +68,36 @@ public partial class MainWindow : Window, IChartSurface
             b.Background = Paint(selected ? "#DDEBFF" : "#F1F4F8");
             b.Foreground = Paint(selected ? "#1846AE" : "#334E65");
         }
+        for (int i = 0; i < Months.Children.Count; i++)
+        {
+            var month = (Button)Months.Children[i];
+            month.Content = $"{i + 1}月  {chart.Series[i + 1]}";
+            month.Background = Paint("#F0F5FA");
+        }
+        Total.Text = $"示例数据    /    合计 {chart.Series.Total:N0} 人";
         Draw(Plot, chart);
     }
 
-    void Choose(object sender, RoutedEventArgs e)
+    void PickMonth(object sender, RoutedEventArgs e)
+    {
+        Halt();
+        int m = (int)((Button)sender).Tag;
+        string prefix = $"把{m}月改成";
+        Input.Text = prefix + chart.Series[m];
+        Input.Focus();
+        Input.Select(prefix.Length, Input.Text.Length - prefix.Length);
+        Log($"输入 {m} 月的新人数（0 到 9999），按 Enter 预览。");
+    }
+
+    async void Choose(object sender, RoutedEventArgs e)
     {
         var choice = Enum.Parse<Target>((string)((Button)sender).Tag);
+        var before = chart;
         chart = chart.With(choice);
         clicks++;
         Refresh();
         Log($"已选择 {choice.Label()}");
+        if (!fromLoop && before != chart) await PublishExcel(before, chart, CancellationToken.None);
     }
 
     bool IChartSurface.IsActive => IsVisible && WindowState != WindowState.Minimized && (smoke || IsActive);
@@ -87,8 +117,32 @@ public partial class MainWindow : Window, IChartSurface
         Log($"目标  ·  {t.Label()}");
     }
 
+    public void Preview(MonthEdit month)
+    {
+        ClearPreview();
+        if (!month.Valid || Months.Children[month.Month - 1] is not Button { IsEnabled: true, IsVisible: true } b) return;
+        markedMonth = month;
+        marked = b;
+        b.BorderBrush = Paint("#ED8B20");
+        var amount = chart.Series[month.Month];
+        Log(month.Count is int proposed
+            ? $"{month.Month} 月 · {month.Cell}   {amount} → {proposed} 人"
+            : $"{month.Month} 月 · {month.Cell}   {amount} 人");
+    }
+
+    public bool TryEdit(MonthEdit month)
+    {
+        if (month != markedMonth || marked is not { IsEnabled: true, IsVisible: true } ||
+            Months.Children[month.Month - 1] != marked || !Equals(marked.Tag, month.Month)) return false;
+        chart = chart.With(month);
+        Refresh();
+        Log($"已将 {month.Month} 月改成 {month.Count} 人，合计 {chart.Series.Total:N0} 人");
+        return true;
+    }
+
     public void ClearPreview()
     {
+        markedMonth = null;
         marked?.ClearValue(Control.BorderBrushProperty);
         marked = null;
     }
@@ -96,13 +150,16 @@ public partial class MainWindow : Window, IChartSurface
     public bool TryClick(Target t)
     {
         if (marked == null || Resolve(t) != marked) return false;
-        marked.RaiseEvent(new RoutedEventArgs(Button.ClickEvent, marked));
+        fromLoop = true;
+        try { marked.RaiseEvent(new RoutedEventArgs(Button.ClickEvent, marked)); }
+        finally { fromLoop = false; }
         return true;
     }
 
     void Halt()
     {
         loop.Interrupt();
+        CancelExcelWrite();
         var wasActive = running || voiceRequest != null;
         CancelVoice();
         if (wasActive) Log("已停止，保留已完成的修改");
@@ -112,35 +169,47 @@ public partial class MainWindow : Window, IChartSurface
     async Task<Outcome> Apply(long ticket, Goal goal, CancellationToken ct = default)
     {
         if (!loop.Current(ticket)) return Outcome.Stopped;
+        var before = chart;
         running = true;
         var result = await loop.RunAsync(ticket, goal, ct);
+        if (excel != null && before != chart)
+        {
+            if (result != Outcome.Done || !loop.Current(ticket) || ct.IsCancellationRequested)
+                DisconnectExcel("本次仅完成部分调整，已断开联动。请对照 Excel 核对。");
+            else if (!await PublishExcel(before, chart, ct))
+                result = Outcome.Unverified;
+        }
         if (loop.Current(ticket))
         {
             running = false;
             Log(result switch
             {
+                Outcome.Done when goal.Edit is { } edit => $"{edit.Cell} 已更新为 {edit.Count} 人，合计 {chart.Series.Total:N0} 人。",
                 Outcome.Done => "已检查图表状态，操作完成",
                 Outcome.Pointed => "已标出位置，图表未修改",
+                Outcome.Unverified => "未能核对结果。已暂停，请检查本页及联动工作簿。",
                 _ => $"已暂停，未继续执行 ({result})"
             });
         }
         return result;
     }
 
-    async Task<Outcome> Run(string text)
+    internal Task<Outcome> RunModelGoal(Goal goal, CancellationToken ct) => Apply(loop.Interrupt(), goal, ct);
+
+    internal async Task<Outcome> Run(string text)
     {
         Halt();
         if (text.Trim() is "停止" or "取消" or "停") return Outcome.Stopped;
         var goal = Commands.Parse(text);
         if (goal == null)
         {
-            Log("未执行。请试试“图例放右边”或“改成橙色”。");
+            Log("未执行。试试“图例放右边”或“把三月改成280”。每次只改一个月份。");
             return Outcome.Rejected;
         }
         return await Apply(loop.Interrupt(), goal);
     }
 
-    void Stop(object sender, RoutedEventArgs e) => Halt();
+    void Stop(object sender, RoutedEventArgs e) { opening?.Cancel(); Halt(); }
 
     void Export(object sender, RoutedEventArgs e)
     {
@@ -165,12 +234,14 @@ public partial class MainWindow : Window, IChartSurface
         }
         catch (Exception) { Log("无法保存，请检查文件是否被占用，或换一个保存位置。"); }
     }
-    void Reset(object sender, RoutedEventArgs e)
+    async void Reset(object sender, RoutedEventArgs e)
     {
         Halt();
+        var before = chart;
         chart = new Chart();
         Refresh();
         Log("已重置图表");
+        if (before != chart) await PublishExcel(before, chart, CancellationToken.None);
     }
 
     async void Submit(object sender, RoutedEventArgs e) => await Run(Input.Text);
@@ -213,7 +284,7 @@ public partial class MainWindow : Window, IChartSurface
         return buffer.ToArray();
     }
 
-    void CaptureDemoWindow()
+    internal void CaptureDemoWindow(string path = "smoke-window.png")
     {
         // Only the app's own visual tree, only in the synthetic smoke test.
         var view = (FrameworkElement)Content;
@@ -223,7 +294,7 @@ public partial class MainWindow : Window, IChartSurface
         image.Render(view);
         var encoder = new PngBitmapEncoder();
         encoder.Frames.Add(BitmapFrame.Create(image));
-        using var file = File.Create("smoke-window.png");
+        using var file = File.Create(path);
         encoder.Save(file);
     }
 
@@ -237,6 +308,14 @@ public partial class MainWindow : Window, IChartSurface
                 await Run("保留柱状图，图例移到右边") != Outcome.Done ||
                 chart != new Chart(Target.Bar, Target.Right) || clicks != 2)
                 throw new Exception("Chart guidance, change and revised legend");
+            if (await Run("指出三月") != Outcome.Pointed || chart.Series.March != 151 ||
+                await Run("把三月改成280") != Outcome.Done || chart.Series.March != 280 ||
+                await Run("C7=260") != Outcome.Done || chart.Series.March != 260 || chart.Series.Total != 1371)
+                throw new Exception("Point, edit, correct and recalculate");
+            var abandoned = Run("把三月改成360");
+            if (markedMonth?.Cell != "C7") throw new Exception("Monthly preview");
+            Halt();
+            if (await abandoned != Outcome.Stopped || chart.Series.March != 260) throw new Exception("Stop monthly write");
             using (var file = File.Create("editable-chart.xlsx")) ChartWorkbook.Write(file, chart);
             chart = new();
             clicks = 0;
@@ -257,7 +336,7 @@ public partial class MainWindow : Window, IChartSurface
             if (jpeg.Length is < 1000 or > 194560) throw new Exception("JPEG");
             File.WriteAllBytes("smoke-board.jpg", jpeg);
             CaptureDemoWindow();
-            File.WriteAllText("smoke-result.txt", "PASS: WPF preview, three clicks, stop, correction, orange chart pixels, JPEG, chart guidance and editable Excel chart");
+            File.WriteAllText("smoke-result.txt", "PASS: WPF preview, three clicks, stop, correction, orange chart pixels, JPEG, chart guidance, corrected C7=260, total=1371 and editable Excel chart");
             Application.Current.Shutdown(0);
         }
         catch (Exception ex)

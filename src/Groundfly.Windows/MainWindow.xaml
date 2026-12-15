@@ -30,23 +30,27 @@
   <Style TargetType="Border" x:Key="Sheet"><Setter Property="Background" Value="White"/><Setter Property="CornerRadius" Value="14"/><Setter Property="Padding" Value="22"/></Style>
  </Window.Resources>
  <Grid Background="#F3F5F8">
- <Grid Margin="26,18,26,22">
+ <Grid x:Name="Workspace" Margin="26,18,26,22">
   <Grid.RowDefinitions><RowDefinition Height="56"/><RowDefinition/><RowDefinition Height="12"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
   <DockPanel>
    <Button DockPanel.Dock="Right" Content="停止  Esc" Click="Stop" Background="#FCE9E5" Foreground="#9D381E" Margin="0" VerticalAlignment="Center" AutomationProperties.AutomationId="Stop"/>
    <Button DockPanel.Dock="Right" Content="百炼设置" Click="Settings" Margin="0,0,10,0" VerticalAlignment="Center" AutomationProperties.AutomationId="Settings"/>
-   <Button DockPanel.Dock="Right" Content="导出 Excel" Click="Export" Background="#D8F3E8" Foreground="#12633C" Margin="0,0,10,0" VerticalAlignment="Center" AutomationProperties.AutomationId="ExportWorkbook"/>
+   <Button DockPanel.Dock="Right" x:Name="ExportButton" Content="导出 Excel" Click="Export" Background="#D8F3E8" Foreground="#12633C" Margin="0,0,10,0" VerticalAlignment="Center" AutomationProperties.AutomationId="ExportWorkbook"/>
+   <Button DockPanel.Dock="Right" x:Name="LinkButton" Content="联动 Excel" Click="ToggleExcel" Background="#14734E" Foreground="White" Margin="0,0,10,0" VerticalAlignment="Center" AutomationProperties.AutomationId="LinkExcel" ToolTip="使用桌面版 Microsoft Excel，新建一份示例表并同步指令"/>
    <TextBlock Text="Groundfly" FontSize="24" FontWeight="Bold" VerticalAlignment="Center"/>
-   <TextBlock Text="图表工作台    /    示例数据" Margin="16,5,0,0" VerticalAlignment="Center" Style="{StaticResource Caption}"/>
+   <TextBlock x:Name="WorkspaceTitle" Text="图表工作台    /    示例数据" Margin="16,5,0,0" VerticalAlignment="Center" Style="{StaticResource Caption}"/>
   </DockPanel>
   <Grid Grid.Row="1">
-   <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="12"/><ColumnDefinition Width="275"/></Grid.ColumnDefinitions>
+   <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition x:Name="Gap" Width="12"/><ColumnDefinition x:Name="Sidebar" Width="275"/></Grid.ColumnDefinitions>
    <Border Style="{StaticResource Sheet}" x:Name="Board">
     <Grid>
      <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
-     <TextBlock Text="每月新增用户" FontWeight="SemiBold" FontSize="22"/>
-     <TextBlock Grid.Row="1" Text="1 月至 6 月    /    示例数据（人）" Margin="0,6,0,0" Style="{StaticResource Caption}"/>
-     <Canvas Grid.Row="2" x:Name="Plot" Margin="0,18,0,15" ClipToBounds="True"/>
+     <DockPanel>
+      <TextBlock x:Name="Total" DockPanel.Dock="Right" VerticalAlignment="Center" Style="{StaticResource Caption}"/>
+      <TextBlock Text="每月新增用户" FontWeight="SemiBold" FontSize="21"/>
+     </DockPanel>
+     <UniformGrid Grid.Row="1" Rows="1" Columns="6" x:Name="Months" Margin="0,10,0,0"/>
+     <Canvas Grid.Row="2" x:Name="Plot" Margin="0,4,0,8" ClipToBounds="True"/>
      <StackPanel Grid.Row="3">
       <Separator Background="#DEE6EF" Margin="0,0,0,10"/>
       <WrapPanel x:Name="Controls">
@@ -60,11 +64,11 @@
      </StackPanel>
     </Grid>
    </Border>
-   <Border Grid.Column="2" Style="{StaticResource Sheet}">
+   <Border Grid.Column="2" x:Name="History" Style="{StaticResource Sheet}">
     <Grid>
      <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
      <TextBlock Text="操作记录" FontSize="17" FontWeight="SemiBold"/>
-     <TextBlock Grid.Row="1" Text="先标出目标，再执行并检查结果。" Style="{StaticResource Caption}" Margin="0,6,0,12"/>
+     <TextBlock Grid.Row="1" Text="点选月份可修改数据。Esc 可中止。" Style="{StaticResource Caption}" Margin="0,6,0,12"/>
      <ListBox Grid.Row="2" x:Name="Activity" BorderThickness="0" ScrollViewer.HorizontalScrollBarVisibility="Disabled" Focusable="False">
       <ListBox.ItemTemplate><DataTemplate>
        <TextBlock Text="{Binding}" FontSize="13" Foreground="#284359" TextWrapping="Wrap" Margin="0,3,0,6"/>
@@ -86,8 +90,11 @@
      <Button Content="在哪里改图表类型？" Click="Example"/>
      <Button Content="改成柱状图，图例放到底部" Click="Example"/>
      <Button Content="保留柱状图，图例移到右边" Click="Example"/>
+     <Button Content="把三月改成280" Click="Example"/>
+     <Button Content="把三月改成260" Click="Example"/>
      <Button Content="改成蓝色" Click="Example"/>
     </WrapPanel>
+    <TextBlock x:Name="ExcelNotice" Visibility="Collapsed" Margin="0,9,0,0" TextWrapping="Wrap" Foreground="#14583F" FontSize="13"/>
     <TextBlock x:Name="Status" Margin="0,12,0,0" Style="{StaticResource Caption}" TextWrapping="Wrap" Text="本地模式 · Enter 执行，Esc 停止。输入新指令会取消未完成的步骤。"/>
    </StackPanel>
   </Border>

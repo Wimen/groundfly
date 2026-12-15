@@ -15,6 +15,8 @@ try {
     if ($LASTEXITCODE -ne 0) { $failed.Add("Desktop integration") }
     $out = Join-Path $repo "artifacts/smoke"
     New-Item -Path $out -ItemType Directory -Force | Out-Null
+    dotnet run --project tests/Groundfly.Windows.Tests -c Release --no-build -- --chart-workspace
+    if ($LASTEXITCODE -ne 0) { $failed.Add("Chart data entry and optional Excel link") }
     dotnet publish src/Groundfly.Windows -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:EnableCompressionInSingleFile=true -p:DebugType=None -o artifacts/app
     if ($LASTEXITCODE -ne 0) { throw "Windows publish failed" }
     $app = Join-Path $repo "artifacts/app/Groundfly.exe"

@@ -8,7 +8,6 @@ namespace Groundfly.Core;
 // external relationships, macros or existing Office documents are accepted.
 public static class ChartWorkbook
 {
-    public static ReadOnlySpan<int> Data => [118, 193, 151, 226, 252, 322];
     public static string Accent(Target color) => color switch
     {
         Target.Blue => "3465DF", Target.Orange => "E17424", _ => throw new ArgumentException(nameof(color))
@@ -16,6 +15,7 @@ public static class ChartWorkbook
 
     public static void Write(Stream destination, Chart chart)
     {
+        var data = chart.Series.Values;
         var legend = chart.Legend switch
         {
             Target.Right => "r", Target.Bottom => "b", _ => throw new ArgumentException(nameof(chart))
@@ -83,12 +83,12 @@ public static class ChartWorkbook
         var rows = new StringBuilder();
         var months = new StringBuilder();
         var values = new StringBuilder();
-        for (int i = 0; i < Data.Length; i++)
+        for (int i = 0; i < data.Length; i++)
         {
             int row = i + 5;
-            rows.Append($"""<row r="{row}"><c r="B{row}" s="2" t="inlineStr"><is><t>{i + 1} 月</t></is></c><c r="C{row}" s="2"><v>{Data[i]}</v></c></row>""");
+            rows.Append($"""<row r="{row}"><c r="B{row}" s="2" t="inlineStr"><is><t>{i + 1} 月</t></is></c><c r="C{row}" s="2"><v>{data[i]}</v></c></row>""");
             months.Append($"""<c:pt idx="{i}"><c:v>{i + 1} 月</c:v></c:pt>""");
-            values.Append($"""<c:pt idx="{i}"><c:v>{Data[i]}</c:v></c:pt>""");
+            values.Append($"""<c:pt idx="{i}"><c:v>{data[i]}</c:v></c:pt>""");
         }
         Part("xl/worksheets/sheet1.xml", $"""
             <worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
@@ -99,7 +99,7 @@ public static class ChartWorkbook
               <row r="2" ht="34" customHeight="1"><c r="B2" s="3" t="inlineStr"><is><t>每月新增用户</t></is></c></row>
               <row r="4"><c r="B4" s="1" t="inlineStr"><is><t>月份</t></is></c><c r="C4" s="1" t="inlineStr"><is><t>新增用户</t></is></c></row>
               {rows}
-              <row r="12"><c r="B12" s="1" t="inlineStr"><is><t>合计</t></is></c><c r="C12" s="1"><f>SUM(C5:C10)</f><v>{Data.ToArray().Sum()}</v></c></row>
+              <row r="12"><c r="B12" s="1" t="inlineStr"><is><t>合计</t></is></c><c r="C12" s="1"><f>SUM(C5:C10)</f><v>{chart.Series.Total}</v></c></row>
               <row r="17"><c r="B17" t="inlineStr"><is><t>示例数据（人）    /    修改 C5 到 C10 的数值，图表会随之更新。</t></is></c></row>
              </sheetData>
              <mergeCells count="2"><mergeCell ref="B2:N2"/><mergeCell ref="B17:N17"/></mergeCells>

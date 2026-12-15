@@ -33,14 +33,24 @@ static partial class Program
         if (args is ["--practice"] or ["--practice-live"]) return Practice(args[0] == "--practice-live");
         if (args is ["--vision"] or ["--vision-live"]) return DesktopTests.Run(args[0] == "--vision-live", true);
         if (args is ["--desktop"] or ["--desktop-text-live"]) return DesktopTests.Run(args[0] == "--desktop-text-live");
-        if (args is not (["--offline"] or ["--live"] or ["--correction"] or ["--correction-live"])) return 2;
+        if (args is not (["--chart-workspace"] or ["--excel-installed"] or ["--offline"] or ["--live"] or ["--correction"] or ["--correction-live"])) return 2;
         var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
-        var window = new MainWindow(smoke: true, previewMs: args[0].StartsWith("--correction") ? 850 : 120);
+        var window = new MainWindow(smoke: args[0] != "--excel-installed", previewMs: args[0] switch
+        {
+            "--chart-workspace" => 720, "--excel-installed" => 1100, "--correction" or "--correction-live" => 850, _ => 120
+        });
         window.Loaded += async (_, _) =>
         {
             try
             {
                 await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+                if (args[0] is "--chart-workspace" or "--excel-installed")
+                {
+                    if (args[0] == "--chart-workspace") await ChartWorkspaceTests.Run(window);
+                    else await ChartWorkspaceTests.Installed(window);
+                    app.Shutdown(0);
+                    return;
+                }
                 if (args[0] == "--offline") await SettingsTests.Run(window);
                 if (args[0].StartsWith("--correction")) await CheckCorrection(window, args[0] == "--correction-live");
                 else await Check(window, args[0] == "--live");
@@ -48,6 +58,7 @@ static partial class Program
             }
             catch (Exception ex)
             {
+                if (args[0] == "--chart-workspace") Console.Error.WriteLine(ex);
                 // Never print raw WebSocket messages, host names, headers or exception bodies.
                 Console.Error.WriteLine($"FAIL at {phase} ({ex.GetType().Name})");
                 app.Shutdown(1);

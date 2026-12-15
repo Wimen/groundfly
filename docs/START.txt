@@ -1,4 +1,4 @@
-Groundfly 0.2  |  Windows x64
+Groundfly 0.2 preview 2  |  Windows x64
 https://github.com/Wimen/groundfly
 
 第一次演示
@@ -12,8 +12,13 @@ https://github.com/Wimen/groundfly
 3. 也可以选择「日程与食谱」，按 Enter 运行预填的离线指令，逐步确认。
    可以输入「把创意评审移回今天」更正日期，或在空白清单中试「整理采购清单」。
 4. 打开「图表与 Excel」。依次点「在哪里改图表类型？」「改成柱状图，图例放到底部」
-   「保留柱状图，图例移到右边」。点击「导出 Excel」另存 .xlsx。
-   在 Excel 中改 C5 到 C10 的数值，图表和合计会更新。
+   「保留柱状图，图例移到右边」。再试「把三月改成280」和「把三月改成260」。
+   三月数据对应 C7，合计应变为 1371。点击「导出 Excel」保存 .xlsx。
+   也可点击任一月份，输入 0 到 9999 的人数后按 Enter，图表和合计会更新。
+5. 已安装 Microsoft Excel 桌面版时，可先点「联动 Excel」打开未保存的示例表。
+   回到 Groundfly 执行上面的指令，查看 Excel 是否同步。完成后先点「结束联动」，
+   再自行另存文件。联动功能为实验版，不能接入已有工作簿。核对失败会断开，
+   请检查 Excel 中已完成的操作。无 Office 或无法联动时可在本页编辑再导出。
 
 用真实的语音或文字
 
@@ -38,7 +43,10 @@ Extract the ZIP and run Groundfly.exe. The unsigned preview includes .NET.
 Verify the hash and follow your device policies. Click 一键离线演示, then
 leave the pointer still. Scripted instructions operate an independent Windows
 sample with real controls. No microphone or network is used. Press Esc to stop.
-图表与 Excel opens the chart workspace. 导出 Excel writes an editable .xlsx.
+图表与 Excel opens the chart workspace. Try C7=260, then 导出 Excel for an
+editable .xlsx. 联动 Excel can send edits to a new unsaved workbook in
+desktop Microsoft Excel. This optional integration is experimental. End
+the link before saving manually. No existing workbook is opened.
 For optional cloud speech, enter your own DashScope API key and console Base
 URL under 百炼设置. Open 日程与食谱 and review the window image before
 sharing. Continuous speech shares audio and the changing selected window

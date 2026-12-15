@@ -4,9 +4,11 @@ namespace Groundfly.Core;
 
 public enum Target { Line, Bar, Right, Bottom, Blue, Orange }
 public enum Mode { Point, Apply }
-public sealed record Goal(Mode Mode, IReadOnlyList<Target> Targets);
+public sealed record Goal(Mode Mode, IReadOnlyList<Target> Targets, MonthEdit? Edit = null);
 public sealed record Chart(Target Kind = Target.Line, Target Legend = Target.Bottom, Target Color = Target.Blue)
 {
+    public MonthlySeries Series { get; init; } = MonthlySeries.Sample;
+    public Chart With(MonthEdit edit) => this with { Series = Series.With(edit) };
     public Chart With(Target target) => target switch
     {
         Target.Line or Target.Bar => this with { Kind = target },
@@ -41,6 +43,7 @@ public static class Commands
     public static Goal? Parse(string text)
     {
         if (text.Length > 120) return null;
+        if (MonthEdit.Parse(text.Trim()) is { } data) return data;
         if (text.Trim().TrimEnd('？', '?', '。') is "在哪里改图表类型" or "图表类型在哪里" or "怎么改图表类型")
             return new(Mode.Point, [Target.Line, Target.Bar]);
         text = Regex.Replace(text, "(折线图|柱状图|柱形图)(?=改成|换成|改为|换为)", "图表");

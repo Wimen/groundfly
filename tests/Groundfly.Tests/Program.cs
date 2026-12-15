@@ -51,6 +51,7 @@ for (int i = 0; i < 100; i++)
         b.State != new Chart(Color: Target.Orange)) throw new Exception("cancel race");
 }
 Check(true, "100 superseded requests cannot affect the next command");
+await VoiceTests.Run(Check);
 Console.WriteLine($"{count} checks passed");
 
 sealed class Board : IChartSurface

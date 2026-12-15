@@ -28,7 +28,7 @@ public sealed class ControlLoop(IChartSurface surface, Func<Task> previewDelay)
 
     public bool Current(long ticket) => generation == ticket;
 
-    public async Task<Outcome> RunAsync(long ticket, Goal goal)
+    public async Task<Outcome> RunAsync(long ticket, Goal goal, CancellationToken ct = default)
     {
         if (!Current(ticket) || ticket <= 0) return Outcome.Stopped;
         if (consumed) return Outcome.Duplicate;
@@ -42,14 +42,14 @@ public sealed class ControlLoop(IChartSurface surface, Func<Task> previewDelay)
         {
             foreach (var target in steps)
             {
-                if (!Current(ticket)) return Outcome.Stopped;
+                if (!Current(ticket) || ct.IsCancellationRequested) return Outcome.Stopped;
                 if (!surface.IsActive) return Outcome.LostFocus;
                 var before = surface.Read();
                 var expected = before.With(target);
                 if (goal.Mode == Mode.Apply && before == expected) continue;
                 surface.Preview(target);
                 await previewDelay();
-                if (!Current(ticket)) return Outcome.Stopped;
+                if (!Current(ticket) || ct.IsCancellationRequested) return Outcome.Stopped;
                 if (!surface.IsActive) return Outcome.LostFocus;
                 if (surface.Read() != before) return Outcome.Stale;
                 if (goal.Mode == Mode.Point) continue;

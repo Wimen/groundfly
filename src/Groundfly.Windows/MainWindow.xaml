@@ -29,6 +29,7 @@
   <Style TargetType="TextBlock" x:Key="Caption"><Setter Property="Foreground" Value="#566E82"/><Setter Property="FontSize" Value="13"/></Style>
   <Style TargetType="Border" x:Key="Sheet"><Setter Property="Background" Value="White"/><Setter Property="CornerRadius" Value="14"/><Setter Property="Padding" Value="22"/></Style>
  </Window.Resources>
+ <Grid Background="#F3F5F8">
  <Grid Margin="26,18,26,22">
   <Grid.RowDefinitions><RowDefinition Height="56"/><RowDefinition/><RowDefinition Height="12"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
   <DockPanel>
@@ -75,7 +76,7 @@
    <StackPanel>
     <DockPanel>
      <Button DockPanel.Dock="Right" Content="执行" Foreground="White" Background="#2456CF" Click="Submit" Padding="22,10" Margin="8,0,0,0" AutomationProperties.AutomationId="Run"/>
-     <Button DockPanel.Dock="Right" Visibility="Collapsed" x:Name="Voice" Click="ToggleVoice" Content="语音指令" Margin="8,0,0,0"/>
+     <Button DockPanel.Dock="Right" x:Name="Voice" Click="ToggleVoice" Content="语音指令" Margin="8,0,0,0"/>
      <TextBox x:Name="Input" Text="把折线图改成柱状图，图例放右边，颜色改成橙色" FontSize="16" VerticalContentAlignment="Center" Padding="10,8" BorderBrush="#C8D6E3" KeyDown="OnEnter" AutomationProperties.Name="中文指令"/>
     </DockPanel>
     <WrapPanel Margin="0,12,0,0">
@@ -87,5 +88,6 @@
     <TextBlock x:Name="Status" Margin="0,12,0,0" Style="{StaticResource Caption}" TextWrapping="Wrap" Text="本地模式 · Enter 执行，Esc 停止。输入新指令会取消未完成的步骤。"/>
    </StackPanel>
   </Border>
+ </Grid>
  </Grid>
 </Window>

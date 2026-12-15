@@ -32,7 +32,7 @@ public partial class MainWindow : Window, IChartSurface
             if (e.Key == Key.Escape) { Halt(); e.Handled = true; }
             else if (running && e.Key != Key.Enter) Halt();
         };
-        PreviewMouseDown += (_, _) => { if (running) Halt(); };
+        PreviewMouseDown += (_, _) => { if (running && !(voiceRequest != null && Voice.IsMouseOver)) Halt(); };
         Deactivated += (_, _) => { if (!smoke) Halt(); };
         Closing += (_, _) => Halt();
         Refresh();
@@ -104,11 +104,11 @@ public partial class MainWindow : Window, IChartSurface
         running = false;
     }
 
-    async Task<Outcome> Apply(long ticket, Goal goal)
+    async Task<Outcome> Apply(long ticket, Goal goal, CancellationToken ct = default)
     {
         if (!loop.Current(ticket)) return Outcome.Stopped;
         running = true;
-        var result = await loop.RunAsync(ticket, goal);
+        var result = await loop.RunAsync(ticket, goal, ct);
         if (loop.Current(ticket))
         {
             running = false;
@@ -184,6 +184,20 @@ public partial class MainWindow : Window, IChartSurface
         return buffer.ToArray();
     }
 
+    void CaptureDemoWindow()
+    {
+        // Only the app's own visual tree, only in the synthetic smoke test.
+        var view = (FrameworkElement)Content;
+        view.UpdateLayout();
+        var image = new RenderTargetBitmap((int)view.ActualWidth, (int)view.ActualHeight,
+            96, 96, PixelFormats.Pbgra32);
+        image.Render(view);
+        var encoder = new PngBitmapEncoder();
+        encoder.Frames.Add(BitmapFrame.Create(image));
+        using var file = File.Create("smoke-window.png");
+        encoder.Save(file);
+    }
+
     async void Smoke(object sender, RoutedEventArgs e)
     {
         try
@@ -204,6 +218,7 @@ public partial class MainWindow : Window, IChartSurface
             var jpeg = CaptureBoard(verifyBars: true);
             if (jpeg.Length is < 1000 or > 194560) throw new Exception("JPEG");
             File.WriteAllBytes("smoke-board.jpg", jpeg);
+            CaptureDemoWindow();
             File.WriteAllText("smoke-result.txt", "PASS: WPF preview, three clicks, stop, correction, orange chart pixels, JPEG");
             Application.Current.Shutdown(0);
         }

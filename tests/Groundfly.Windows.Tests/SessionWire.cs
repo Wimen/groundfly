@@ -38,7 +38,10 @@ sealed class SessionWire(IRealtimeWire inner, Action<string> log) : IRealtimeWir
             case "input_audio_buffer.speech_started": log("server speech start"); break;
             case "input_audio_buffer.committed": log("server input committed"); break;
             case "response.created": log("response started"); break;
-            case "response.function_call_arguments.done": log("tool proposal received"); break;
+            case "response.function_call_arguments.done":
+                log("tool proposal received");
+                if (packet.GetProperty("name").GetString() == "propose_steps") Inspect(packet.GetProperty("arguments").GetString()!);
+                break;
             case "response.done":
                 Responses++;
                 var response = packet.GetProperty("response");
@@ -64,5 +67,42 @@ sealed class SessionWire(IRealtimeWire inner, Action<string> log) : IRealtimeWir
                 break;
         }
         return json;
+    }
+
+    // Describe JSON shape without printing the prompt, labels or any argument value.
+    void Inspect(string args)
+    {
+        try
+        {
+            using var data = JsonDocument.Parse(args);
+            var root = data.RootElement;
+            if (root.ValueKind != JsonValueKind.Object || !root.TryGetProperty("steps", out var steps))
+            {
+                log($"missing steps, root type {root.ValueKind}");
+                return;
+            }
+            log($"plan fields {root.EnumerateObject().Count()}, steps type {steps.ValueKind}, validated {DesktopPlan.Decode(args) != null}");
+            if (steps.ValueKind != JsonValueKind.Array) return;
+            foreach (var step in steps.EnumerateArray().Take(6))
+            {
+                if (step.ValueKind != JsonValueKind.Object) { log($"step type {step.ValueKind}"); continue; }
+                var fields = step.EnumerateObject().Select(p =>
+                {
+                    var name = p.Name is "action" or "value" or "target" or "x" or "y" ? p.Name : "extra";
+                    if (p.Value.ValueKind == JsonValueKind.String)
+                    {
+                        var s = p.Value.GetString()!;
+                        if (name == "action" && s is "type" or "click" or "point" or "key" or "scroll" or "explain")
+                            return $"action={s}";
+                        return $"{name}=string({s.Length})";
+                    }
+                    if (p.Value.ValueKind == JsonValueKind.Number)
+                        return $"{name}=validCoordinate({p.Value.TryGetInt32(out var xy) && xy is >= 0 and <= 1000})";
+                    return $"{name}={p.Value.ValueKind}";
+                });
+                log("step " + string.Join(" ", fields.Take(8)));
+            }
+        }
+        catch (JsonException) { log("invalid tool JSON"); }
     }
 }

@@ -15,6 +15,8 @@ public sealed partial class QwenTurn
         type 的 value 只包含用户要输入的内容，不附加引号或回车。明确指定输入框时，可用 target 填写该控件名，否则省略。
         scroll 的 value 只能是 up 或 down。key 只能为 tab、shift+tab、pageup、pagedown、home、end、left、right、up、down、ctrl+f、ctrl+z、ctrl+b、ctrl+i。
         explain 的 value 用一句话解释画面、步骤或需用户确认的内容。只问如何操作时用 point 和 explain，不要点击。
+        steps 必须是 JSON 数组。不要填写多余字段，只有 type 可以有 target，只有 point 和 click 可以有 x、y，坐标必须是整数。
+        例如在标题框填写日报再点击预览：{"steps":[{"action":"type","target":"标题","value":"日报"},{"action":"click","value":"预览","x":500,"y":500}]}
         """;
 
     static object PlanConfig(bool live) => new

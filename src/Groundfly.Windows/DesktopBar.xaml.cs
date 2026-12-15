@@ -86,7 +86,7 @@ public partial class DesktopBar : Window
             if (e.Key == Key.Escape) { e.Handled = true; Close(); }
             if (e.Key == Key.Enter) { e.Handled = true; if (!e.IsRepeat) await PreviewAsync(); }
         };
-        Deactivated += (_, _) => { if (IsVisible) Close(); };
+        Deactivated += (_, _) => { if (IsVisible && consent == null) Close(); };
         Closed += (_, _) => { watch.Stop(); Cancel(""); };
     }
 
@@ -121,6 +121,14 @@ public partial class DesktopBar : Window
             (int)Math.Ceiling(bounds.Width) + 10, (int)Math.Ceiling(bounds.Height) + 10, 0x0010);
     }
 
+    void ShowMatch(DesktopMatch match)
+    {
+        Position(match.Bounds);
+        DrawRing(match.Bounds);
+        pending = match;
+        Confirm.IsEnabled = match.Command.Action != DesktopAction.Point;
+    }
+
     void Clear()
     {
         pending = null;
@@ -139,7 +147,7 @@ public partial class DesktopBar : Window
 
     void Changed(object sender, TextChangedEventArgs e)
     {
-        if (IsLoaded) Cancel("Enter 重新定位 · 输入新指令会取消旧目标");
+        if (IsLoaded && !updatingText) Cancel("Enter 重新定位 · 输入新指令会取消旧目标");
     }
 
     async void Locate(object sender, RoutedEventArgs e) => await PreviewAsync();
@@ -158,10 +166,7 @@ public partial class DesktopBar : Window
         {
             var match = await Task.Run(() => target.Locate(command, token), token).WaitAsync(token);
             if (request != source || token.IsCancellationRequested || !IsActive || target.Frame != match.Frame) return;
-            Position(match.Bounds);
-            DrawRing(match.Bounds);
-            pending = match;
-            Confirm.IsEnabled = command.Action != DesktopAction.Point;
+            ShowMatch(match);
             Hint.Text = Ready ? "检查蓝框位置，再点「确认执行」。修改指令可取消。" : "已标出位置，未执行操作。";
         }
         catch (Exception)

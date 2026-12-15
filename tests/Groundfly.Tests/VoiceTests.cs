@@ -4,6 +4,11 @@ static class VoiceTests
 {
     public static async Task Run(Action<bool,string> check)
     {
+        check(QwenTurn.DecodeDesktop("""{"action":"click","value":"Preview"}""") ==
+            new DesktopCommand(DesktopAction.Click, "Preview"), "desktop preview decoded");
+        foreach (var invalid in new[] { "{}", FakeWire.Ok, """{"action":"run","value":"x"}""",
+            """{"action":"type","value":"hi","key":"Enter"}""", """{"action":"click","value":"a","value":"b"}""" })
+            check(QwenTurn.DecodeDesktop(invalid) == null, "reject invalid desktop preview");
         check(QwenTurn.Decode(FakeWire.Ok)?.Targets.SequenceEqual([Target.Bar, Target.Right]) == true, "strict Qwen goal decoder");
         check(QwenTurn.Decode("""{"mode":"point","color":"blue"}""")?.Mode == Mode.Point, "voice preview only");
         foreach (string bad in new[] { "{", "[]", """{"mode":"apply"}""", """{"mode":"apply","kind":"other"}""",

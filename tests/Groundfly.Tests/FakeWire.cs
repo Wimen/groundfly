@@ -9,7 +9,12 @@ sealed class FakeWire(string scenario) : IRealtimeWire
     const string Changed = """{"mode":"apply","color":"orange"}""";
 
     const string OrangeBar = """{"mode":"apply","kind":"bar","color":"orange"}""";
-    string Expected => scenario == "replay" ? OrangeBar : Ok;
+    string Expected => scenario switch
+    {
+        "desktop" => """{"action":"click","value":"Preview"}""",
+        "replay" => OrangeBar, _ => Ok
+    };
+    string Tool => scenario == "desktop" ? "desktop_preview" : "chart_goal";
     public void AudioPlayed() => frame.TrySetResult();
 
     readonly TaskCompletionSource frame = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -35,6 +40,8 @@ sealed class FakeWire(string scenario) : IRealtimeWire
         if (Sent[^1] == "session.update")
         {
             var session = d.RootElement.GetProperty("session");
+            if (session.GetProperty("tools")[0].GetProperty("function").GetProperty("name").GetString() != Tool)
+                throw new Exception("Unexpected tool");
             var vad = session.GetProperty("turn_detection");
             var fmt = session.GetProperty("audio").GetProperty("input").GetProperty("format");
             if (vad.GetProperty("type").GetString() != "semantic_vad" || vad.TryGetProperty("create_response", out _) ||
@@ -45,7 +52,7 @@ sealed class FakeWire(string scenario) : IRealtimeWire
         {
             var item = d.RootElement.GetProperty("item");
             if (item.GetProperty("type").GetString() != "function_call_output" ||
-                item.GetProperty("call_id").GetString() != "call1" || !item.GetProperty("output").GetString()!.Contains("Done"))
+                item.GetProperty("call_id").GetString() != "call1" || !item.GetProperty("output").GetString()!.Contains(scenario == "desktop" ? "Pointed" : "Done"))
                 throw new Exception("Wrong receipt");
         }
         if (Sent[^1] == "input_image_buffer.append" && scenario != "replay") AudioPlayed();
@@ -54,7 +61,7 @@ sealed class FakeWire(string scenario) : IRealtimeWire
 
     public async Task<string> ReceiveAsync(CancellationToken token)
     {
-        var call = new { type="function_call", name=scenario=="unknown"?"shell":"chart_goal", call_id="call1",
+        var call = new { type="function_call", name=scenario=="unknown"?"shell":Tool, call_id="call1",
             status="completed", arguments=scenario=="changed"? Changed : Expected };
         switch (++i)
         {
@@ -67,7 +74,7 @@ sealed class FakeWire(string scenario) : IRealtimeWire
             case 5: return """{"type":"input_audio_buffer.committed"}""";
             case 6: return """{"type":"response.created","response":{"id":"r1"}}""";
             case 7: return JsonSerializer.Serialize(new { type="response.function_call_arguments.done",
-                response_id="r1", call_id="call1", name="chart_goal", arguments=Expected });
+                response_id="r1", call_id="call1", name=Tool, arguments=Expected });
             case 8: return JsonSerializer.Serialize(new { type="response.done", response = new
                 { id=scenario=="stale"?"r0":"r1", status=scenario=="aborted"?"cancelled":"completed",
                   output=scenario=="duplicate"?new[]{call, call}:new[]{call} } });

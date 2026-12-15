@@ -88,7 +88,7 @@ public partial class MainWindow
 
     // The audio callback must never wait for the network. Abort instead of
     // silently losing the start or a negation when the sender falls behind.
-    static async IAsyncEnumerable<byte[]> Record([EnumeratorCancellation] CancellationToken ct = default)
+    internal static async IAsyncEnumerable<byte[]> Record([EnumeratorCancellation] CancellationToken ct = default)
     {
         var queue = Channel.CreateBounded<byte[]>(50);
         using var mic = new WaveInEvent

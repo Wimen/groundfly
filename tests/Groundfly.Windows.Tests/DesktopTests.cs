@@ -82,8 +82,16 @@ static class DesktopTests
         Check(!bar.Highlighted && !bar.Ready, "ambiguous name rejected");
         await Preview("point Private");
         Check(!bar.Highlighted, "password excluded");
-        await Preview("点击 Preview");
-        Check(bar.Ready, "button resolved");
+        var capture = await Task.Run(() => WindowFrame.Capture(target));
+        Check(capture.Jpeg.Length is > 2000 and <= 194560 &&
+            capture.Preview.PixelWidth >= 500, "selected window JPEG with rendered content");
+        var model = new FakeWire("desktop");
+        using (var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(8)))
+            await bar.VoicePreviewAsync(model, model.Audio(), capture, deadline);
+        child.Refresh();
+        Check(bar.Ready && bar.Highlighted && bar.Command.Text == "点击 Preview" &&
+            model.Sent.Contains("input_image_buffer.append") && child.MainWindowTitle == "Groundfly UIA test",
+            "mock voice preview uses selected window with no automatic click");
         bar.Command.Text = "point Gridlines";
         await bar.ConfirmAsync();
         child.Refresh();

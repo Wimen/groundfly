@@ -245,6 +245,14 @@ static class DesktopTests
         Check(bar.Ready, "fresh button preview");
         await bar.ConfirmAsync();
         await VerifyTitle("Clicked", "confirmed button invoked in external process");
+        await Preview("key end");
+        Check(bar.Ready, "allowed navigation key requires a preview");
+        await bar.ConfirmAsync();
+        await VerifyTitle("End key received", "a confirmed navigation gesture reached the selected test window");
+        await Preview("scroll down");
+        Check(bar.Ready, "scroll fallback is shown for manual confirmation");
+        await bar.ConfirmAsync();
+        await VerifyTitle("Page down received", "confirmed Page Down reached the selected test window");
         if (bar.IsVisible) bar.Close();
     }
 }

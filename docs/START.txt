@@ -1,0 +1,35 @@
+Groundfly  |  Windows x64 preview
+https://github.com/Wimen/groundfly
+
+中文快速上手
+
+1. 解压并打开 Groundfly.exe。无需安装 .NET，无需管理员权限。
+   这是未签名预览版。请确认来源，核对 SHA256SUMS.txt，再按你的设备策略运行。
+2. 点击「打开练习窗口」，切到会议便笺，按 Ctrl+Alt+G。
+3. 不联网也可以试。在指令栏输入「指出 预览」按 Enter。
+   再逐条试「输入 产品周会」「点击 显示议程」「点击 预览」并核对每一步。
+4. 需要看屏和语音时，在主窗口「百炼设置」填写完整的 API Key。
+   北京的 Qwen 3.8 建议复制百炼 API Key 页面左侧按量付费 Base URL，
+   以 /compatible-mode/v1 结尾。无需单独填写工作空间 ID。
+   本次设置仅保存在进程内。GitHub 上的密钥不会被打包。
+5. 在练习窗口按 Ctrl+Alt+G，选择「连续语音」并检查共享画面。
+   等到「正在听」，说“会议主题输入项目复盘，然后勾选显示议程”。
+   也可以用「看屏发送」发文字和截图，这时不会打开麦克风。
+6. 按 Esc 或再按一次 Ctrl+Alt+G 停止。已经完成的修改会保留。
+
+只在你信任的窗口中使用。确认前请核对实际控件，避开密码、付款和敏感信息。
+云端功能会向所选地域的阿里云百炼发送已确认的内容，并可能产生费用。
+连续语音每次最长 60 秒，后续出现的窗口内容也会共享。部分应用无法截取或定位控件。
+若快捷键已被占用，可在主窗口刷新列表并选择应用。
+
+English quick start
+
+Extract the ZIP and run Groundfly.exe as a standard Windows user. This unsigned
+preview includes .NET. Check the source and compare the SHA-256 digest before use.
+Open the practice window (打开练习窗口), then press Ctrl+Alt+G over it.
+Try “point 预览”, “type Hello” and “click 预览” separately. Check each
+highlight and approve changes with 确认执行. Press Esc to stop.
+For optional, potentially billable cloud features, open 百炼设置, enter your own
+DashScope key and the console Base URL for your region. Review the picture before
+sharing. Continuous speech shares microphone audio and the changing selected
+window for up to 60 seconds. Keep sensitive information out of view.

@@ -31,6 +31,11 @@ $dupA = Add-TestControl 'Button' 'Duplicate' 25 205
 $dupB = Add-TestControl 'Button' 'Duplicate' 260 205
 $reset = Add-TestControl 'Button' 'Reset' 25 265
 $reset.Add_Click({ $check.Checked = $false; $edit.Clear(); $form.Text = 'Groundfly UIA test' })
+$form.KeyPreview = $true
+$form.Add_KeyDown({
+    if ($_.KeyCode -eq [System.Windows.Forms.Keys]::End) { $form.Text = 'End key received' }
+    if ($_.KeyCode -eq [System.Windows.Forms.Keys]::PageDown) { $form.Text = 'Page down received' }
+})
 $form.Add_Shown({
     [Console]::WriteLine($form.Handle.ToInt64())
     [Console]::Out.Flush()

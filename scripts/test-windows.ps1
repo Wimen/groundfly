@@ -12,11 +12,20 @@ try {
     if ($LASTEXITCODE -ne 0) { throw "Multi-turn correction failed" }
     dotnet run --project tests/Groundfly.Windows.Tests -c Release --no-build -- --desktop
     if ($LASTEXITCODE -ne 0) { throw "Desktop integration failed" }
-    dotnet run --project tests/Groundfly.Windows.Tests -c Release --no-build -- --practice
-    if ($LASTEXITCODE -ne 0) { throw "Practice voice replay failed" }
     $out = Join-Path $repo "artifacts/smoke"
     New-Item -Path $out -ItemType Directory -Force | Out-Null
-    $app = Join-Path $repo "src/Groundfly.Windows/bin/Release/net10.0-windows/Groundfly.exe"
+    dotnet publish src/Groundfly.Windows -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:EnableCompressionInSingleFile=true -p:DebugType=None -o artifacts/app
+    if ($LASTEXITCODE -ne 0) { throw "Windows publish failed" }
+    $app = Join-Path $repo "artifacts/app/Groundfly.exe"
+    $sum = (Get-FileHash $app -Algorithm SHA256).Hash.ToLowerInvariant()
+    "$sum  Groundfly.exe" | Set-Content "artifacts/app/SHA256SUMS.txt" -Encoding ascii
+    Copy-Item "docs/START.txt" "artifacts/app/START.txt"
+    Write-Host "Windows x64 executable SHA256 $sum"
+    $env:GROUNDFLY_PACKAGED_TEST = $app
+    try {
+        dotnet run --project tests/Groundfly.Windows.Tests -c Release --no-build -- --practice
+        if ($LASTEXITCODE -ne 0) { throw "Practice voice replay failed" }
+    } finally { $env:GROUNDFLY_PACKAGED_TEST = $null }
     $proc = Start-Process -FilePath $app -ArgumentList "--smoke-test" -PassThru -WorkingDirectory $out
     if (-not $proc.WaitForExit(45000)) {
         $proc.Kill()
@@ -25,8 +34,11 @@ try {
     $proc.Refresh()
     Get-Content (Join-Path $out "smoke-result.txt")
     if ($proc.ExitCode -ne 0) { throw "WPF smoke test failed" }
-    dotnet publish src/Groundfly.Windows -c Release -r win-x64 --self-contained true -o artifacts/app
-    if ($LASTEXITCODE -ne 0) { throw "Windows publish failed" }
+    if ($env:GITHUB_ACTIONS -eq "true") {
+        dotnet run --project tests/Groundfly.Windows.Tests -c Release --no-build -- --notepad
+        if ($LASTEXITCODE -ne 0) { throw "Notepad integration failed" }
+    }
+    if ((Get-FileHash $app -Algorithm SHA256).Hash.ToLowerInvariant() -ne $sum) { throw "Published binary changed" }
 } finally {
     Pop-Location
 }

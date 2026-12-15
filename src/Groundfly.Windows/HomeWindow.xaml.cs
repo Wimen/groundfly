@@ -128,7 +128,7 @@ public partial class HomeWindow : Window
         {
             var start = new ProcessStartInfo(Environment.ProcessPath!) { UseShellExecute = false };
             if (Path.GetFileNameWithoutExtension(start.FileName).Equals("dotnet", StringComparison.OrdinalIgnoreCase))
-                start.ArgumentList.Add(System.Reflection.Assembly.GetEntryAssembly()!.Location);
+                start.ArgumentList.Add(Path.Combine(AppContext.BaseDirectory, "Groundfly.dll"));
             start.ArgumentList.Add("--practice");
             start.Environment.Remove("DASHSCOPE_API_KEY");
             start.Environment.Remove("DASHSCOPE_BASE_URL");

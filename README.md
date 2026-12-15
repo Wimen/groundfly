@@ -42,18 +42,16 @@ The chart's offline parser accepts a small Chinese vocabulary covering chart typ
 
 ## Optional voice test
 
-Only `DASHSCOPE_API_KEY` is required by the app. From PowerShell 7 in the extracted folder, run the following. Keep the key out of source files, chat and logs.
+Open **百炼设置** in the main window. Paste the complete API key and the left-hand **Base URL** shown on the DashScope API Key page. The URL should start with `https://` and end in `/compatible-mode/v1`. Groundfly derives the region and builds the Realtime WebSocket URL. A masked key or an Anthropic address will be rejected. Settings entered here last until the app exits. Saving them makes no network request.
 
-```powershell
-$env:DASHSCOPE_API_KEY = Read-Host "DashScope API key" -MaskInput
-try {
-    Start-Process -FilePath .\Groundfly.exe
-} finally {
-    Remove-Item Env:DASHSCOPE_API_KEY
-}
-```
+For [GitHub Actions](https://github.com/Wimen/groundfly/actions/workflows/voice.yml) or environment-based setup, use these names. Keep credentials out of code, chat and workflow inputs.
 
-The default matches [Qwen Live Harness](https://github.com/QwenLM/Qwen-Live-Harness/blob/b2d17b8706b226ff7792683ecd8f050f18f9752e/packages/qwen-live-harness/src/config.ts#L149-L150) — Beijing and `qwen3.8-omni-flash-realtime`. Set `GROUNDFLY_REGION=sg` for a Singapore key. The [DashScope WebSocket guide](https://help.aliyun.com/zh/model-studio/omni-realtime-websocket-access) specifies a dedicated endpoint for 3.8. A live connection through the public regional endpoint is unverified. To explicitly select an older model supported on the public endpoint, set `GROUNDFLY_MODEL=qwen3.5-omni-flash-realtime` before launch. The app never changes models or regions automatically.
+| Setting | Value | GitHub location |
+| --- | --- | --- |
+| `DASHSCOPE_API_KEY` | Full key for the selected region | [Repository secret](https://github.com/Wimen/groundfly/settings/secrets/actions/new) |
+| `DASHSCOPE_BASE_URL` | Dedicated console Base URL, recommended for 3.8 | [Repository variable](https://github.com/Wimen/groundfly/settings/variables/actions/new) |
+
+With a key alone the app uses the [Qwen Live Harness public endpoint](https://github.com/QwenLM/Qwen-Live-Harness/blob/b2d17b8706b226ff7792683ecd8f050f18f9752e/packages/qwen-live-harness/src/config.ts#L149-L150). The [current WebSocket guide](https://help.aliyun.com/zh/model-studio/omni-realtime-websocket-access) specifies a dedicated endpoint for `qwen3.8-omni-flash-realtime`. The console URL supplies the workspace prefix. The app does not ask for a separate workspace ID. Optional overrides are `GROUNDFLY_REGION` (cn or sg) and `GROUNDFLY_MODEL` (3.8 by default or `qwen3.5-omni-flash-realtime`). No automatic fallback or cross-region retries.
 
 - **Desktop.** Click **语音** in the floating bar. Inspect the exact window image before approving upload. Cancel if it contains private data or looks blank. Once listening starts, ask “请指出预览按钮”. The model can propose one target or draft. Review the blue outline and text before confirming any change.
 - **Chart.** Click **语音指令** and review the consent prompt. Wait for **正在收音**, then say “请把图表改成橙色的柱状图”. A valid chart edit can run automatically inside the sample.

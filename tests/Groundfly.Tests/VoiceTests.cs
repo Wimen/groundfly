@@ -20,6 +20,25 @@ static class VoiceTests
             "wss://dashscope-intl.aliyuncs.com/api-ws/v1/realtime?model=qwen3.8-omni-flash-realtime", "Singapore endpoint");
         check(DashScopeWire.Endpoint(model: DashScopeWire.EarlierModel).Query == "?model=qwen3.5-omni-flash-realtime",
             "explicit older model on regional endpoint");
+        const string demoHost = "llm-example.cn-beijing.maas.aliyuncs.com";
+        var dedicated = new DashScopeOptions(baseUrl: $" https://{demoHost}/compatible-mode/v1/ ");
+        check(dedicated.Region == "cn" && dedicated.Dedicated && dedicated.Endpoint.AbsoluteUri ==
+            $"wss://{demoHost}/api-ws/v1/realtime?model=qwen3.8-omni-flash-realtime", "use only workspace host from console Base URL");
+        check(!dedicated.ToString().Contains(demoHost), "redact workspace host in options diagnostic");
+        check(new DashScopeOptions(baseUrl: "https://llm-test.ap-southeast-1.maas.aliyuncs.com").Region == "sg",
+            "infer Singapore from dedicated Base URL");
+        check(DashScopeWire.Endpoint(baseUrl: "https://dashscope.aliyuncs.com/compatible-mode/v1") == DashScopeWire.Endpoint(),
+            "regional compatibility Base URL");
+        foreach (var badUrl in new[] { $"http://{demoHost}", $"https://user@{demoHost}", $"https://{demoHost}:443/",
+            $"https://{demoHost}/apps/anthropic", $"https://{demoHost}/compatible-mode/v1?test=1", $"https://{demoHost}#frag",
+            "https://extra.a.cn-beijing.maas.aliyuncs.com", $"https://{demoHost}.example.org", "https://unknown.aliyuncs.com",
+            $"wss://{demoHost}/api-ws/v1/realtime", "https://-bad.cn-beijing.maas.aliyuncs.com", "sk-not-a-url" })
+        {
+            try { _ = new DashScopeOptions(baseUrl: badUrl); throw new Exception("Invalid Base URL"); }
+            catch (ArgumentException) { check(true, "reject unrecognized console address"); }
+        }
+        try { _ = new DashScopeOptions("sg", baseUrl: $"https://{demoHost}"); throw new Exception("Region mismatch"); }
+        catch (ArgumentException) { check(true, "region conflict fails before connection"); }
         foreach (var value in new[] { "", "x@bad", "a.b", "example/path", "x?model=bad", "x#bad" })
         {
             try { DashScopeWire.Endpoint(value); throw new Exception("Unsafe endpoint"); }
@@ -27,7 +46,7 @@ static class VoiceTests
             try { DashScopeWire.Endpoint(model: value); throw new Exception("Unsafe model"); }
             catch (ArgumentException) { check(true, "reject invalid model"); }
         }
-        foreach (string invalid in new[] { "", " ", "fixture\r\ninvalid" })
+        foreach (string invalid in new[] { "", " ", "fixture\r\ninvalid", "sk-12****89" })
         {
             using var client = new DashScopeWire();
             try { await client.ConnectAsync(invalid, CancellationToken.None); throw new Exception("Unsafe key"); }

@@ -22,22 +22,14 @@ public partial class MainWindow
     {
         if (voiceRequest != null) { Halt(); return; }
         Halt();
-        var key = Environment.GetEnvironmentVariable("DASHSCOPE_API_KEY");
-        var model = Environment.GetEnvironmentVariable("GROUNDFLY_MODEL") ?? DashScopeWire.DefaultModel;
-        if (string.IsNullOrWhiteSpace(key))
-        {
-            Log("语音需要百炼 API Key，请按 README 配置。");
-            return;
-        }
-        string region = Environment.GetEnvironmentVariable("GROUNDFLY_REGION") ?? "cn";
-        if (region is not ("cn" or "sg")) { Log("区域请使用 cn 或 sg"); return; }
-        if (model is not (DashScopeWire.DefaultModel or DashScopeWire.EarlierModel))
-        { Log("不支持该模型，请检查 GROUNDFLY_MODEL"); return; }
+        var profile = CloudProfile.Current(out var problem);
+        if (profile == null) { Log(problem); return; }
+        var options = profile.Options;
         if (!informed)
         {
-            var location = region == "cn" ? "北京" : "新加坡";
+            var location = options.Region == "cn" ? "北京" : "新加坡";
             var result = MessageBox.Show(this,
-                $"每次点击语音指令，将向阿里云百炼（{location}，{model}）发送麦克风音频及一张示例图表。仅收取一句，最长 25 秒。可能产生 API 费用，Esc 可终止。是否启用本次运行的语音功能？",
+                $"每次点击语音指令，将向阿里云百炼（{location}，{options.Model}）发送麦克风音频及一张示例图表。仅收取一句，最长 25 秒。可能产生 API 费用，Esc 可终止。是否启用本次运行的语音功能？",
                 "启用云端语音", MessageBoxButton.YesNo, MessageBoxImage.Information, MessageBoxResult.No);
             if (result != MessageBoxResult.Yes) return;
             informed = true;
@@ -53,7 +45,7 @@ public partial class MainWindow
         try
         {
             using var wire = new DashScopeWire();
-            await wire.ConnectAsync(key, timeout.Token, region, model);
+            await wire.ConnectAsync(profile.Key, timeout.Token, options);
             if (!loop.Current(ticket)) return;
             var turn = new QwenTurn(wire);
             var result = await turn.ListenAsync(Record(), CaptureBoard(), text =>

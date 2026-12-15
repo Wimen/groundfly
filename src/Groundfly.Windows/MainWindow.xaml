@@ -34,7 +34,8 @@
   <Grid.RowDefinitions><RowDefinition Height="56"/><RowDefinition/><RowDefinition Height="12"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
   <DockPanel>
    <Button DockPanel.Dock="Right" Content="停止  Esc" Click="Stop" Background="#FCE9E5" Foreground="#9D381E" Margin="0" VerticalAlignment="Center" AutomationProperties.AutomationId="Stop"/>
-   <TextBlock DockPanel.Dock="Right" x:Name="DesktopHint" Text="切到其他应用按 Ctrl+Alt+G  ·  桌面模式" VerticalAlignment="Center" Margin="0,0,16,0" Foreground="#315B8B"/>
+   <Button DockPanel.Dock="Right" Content="百炼设置" Click="Settings" Margin="0,0,10,0" VerticalAlignment="Center" AutomationProperties.AutomationId="Settings"/>
+   <TextBlock DockPanel.Dock="Right" x:Name="DesktopHint" Text="桌面模式  Ctrl+Alt+G" VerticalAlignment="Center" Margin="0,0,16,0" Foreground="#315B8B"/>
    <TextBlock Text="Groundfly" FontSize="24" FontWeight="Bold" VerticalAlignment="Center"/>
    <TextBlock Text="图表工作台    /    本页仅操作示例图表" Margin="16,5,0,0" VerticalAlignment="Center" Style="{StaticResource Caption}"/>
   </DockPanel>

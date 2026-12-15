@@ -42,18 +42,16 @@ Groundfly 是一个 Windows 桌面助手原型。你可以让它在另一个应�
 
 ## 可选语音测试
 
-应用只要求填写 `DASHSCOPE_API_KEY`。在解压目录中打开 PowerShell 7，执行以下命令。不要把密钥写入代码、聊天或日志。
+在主窗口点「百炼设置」。进入百炼控制台的「API Key」页面，填写完整密钥，复制「按量付费 Base URL」左侧的整条地址，以 `https://` 开头、以 `/compatible-mode/v1` 结尾。程序会识别地域并构造实时 WebSocket 地址。带星号的密钥和右侧的 Anthropic 地址会被拒绝。设置只在本次运行有效，保存时不联网。
 
-```powershell
-$env:DASHSCOPE_API_KEY = Read-Host "DashScope API key" -MaskInput
-try {
-    Start-Process -FilePath .\Groundfly.exe
-} finally {
-    Remove-Item Env:DASHSCOPE_API_KEY
-}
-```
+如果使用 [GitHub Actions](https://github.com/Wimen/groundfly/actions/workflows/voice.yml) 测试，或通过环境变量启动，请使用下列名称。不要把密钥放在代码、聊天或工作流输入框里。
 
-默认沿用 [Qwen Live Harness](https://github.com/QwenLM/Qwen-Live-Harness/blob/b2d17b8706b226ff7792683ecd8f050f18f9752e/packages/qwen-live-harness/src/config.ts#L149-L150) 的北京公共地址和 `qwen3.8-omni-flash-realtime`。新加坡密钥需在启动前设置 `$env:GROUNDFLY_REGION = "sg"`。[百炼 WebSocket 文档](https://help.aliyun.com/zh/model-studio/omni-realtime-websocket-access) 对 3.8 标明了专属地址要求，公共地址尚未通过真实连接验证。也可在启动前明确设置 `$env:GROUNDFLY_MODEL = "qwen3.5-omni-flash-realtime"`，选择支持公共地址的旧型号。应用不会自行切换模型或地域。
+| 名称 | 内容 | GitHub 中的配置位置 |
+| --- | --- | --- |
+| `DASHSCOPE_API_KEY` | 所选地域的完整 API Key | [仓库 Secret](https://github.com/Wimen/groundfly/settings/secrets/actions/new) |
+| `DASHSCOPE_BASE_URL` | 控制台左侧的完整专属 Base URL，使用 3.8 时建议填写 | [仓库 Variable](https://github.com/Wimen/groundfly/settings/variables/actions/new) |
+
+仅填密钥时沿用 [Qwen Live Harness 的公共地址](https://github.com/QwenLM/Qwen-Live-Harness/blob/b2d17b8706b226ff7792683ecd8f050f18f9752e/packages/qwen-live-harness/src/config.ts#L149-L150)。[百炼实时文档](https://help.aliyun.com/zh/model-studio/omni-realtime-websocket-access) 要求默认的 `qwen3.8-omni-flash-realtime` 使用业务空间专属地址。控制台 URL 已包含该信息，不需要另填空间 ID。可选环境变量包括 `GROUNDFLY_REGION`（cn 北京或 sg 新加坡）和 `GROUNDFLY_MODEL`（默认 3.8，另支持 `qwen3.5-omni-flash-realtime`）。程序不会自动切换地域或模型。
 
 - **桌面模式**。点悬浮栏的「语音」，查看实际要发出的窗口截图。如果画面包含隐私信息或是空白，请取消。确认后等到开始收音，再说“请指出预览按钮”。模型只能提出一个预览。请核对蓝框和指令内容，再确认是否执行。
 - **图表模式**。点「语音指令」，阅读并确认提示。显示「正在收音」后说“请把图表改成橙色的柱状图”。在自带示例内，合法指令会自动执行。

@@ -42,10 +42,9 @@ public partial class DesktopBar
         if (submitting) return;
         if (voiceBusy) { Cancel("语音已取消"); return; }
         Cancel("准备窗口预览…");
-        var key = Environment.GetEnvironmentVariable("DASHSCOPE_API_KEY");
-        if (string.IsNullOrWhiteSpace(key)) { Hint.Text = "请先配置 DASHSCOPE_API_KEY"; return; }
-        var region = Environment.GetEnvironmentVariable("GROUNDFLY_REGION") ?? "cn";
-        var model = Environment.GetEnvironmentVariable("GROUNDFLY_MODEL") ?? DashScopeWire.DefaultModel;
+        var profile = CloudProfile.Current(out var problem);
+        if (profile == null) { Hint.Text = problem; return; }
+        var options = profile.Options;
         using var source = new CancellationTokenSource(TimeSpan.FromSeconds(5));
         request = source;
         voiceBusy = true;
@@ -53,11 +52,10 @@ public partial class DesktopBar
         VoiceButton.Content = "停止";
         try
         {
-            _ = DashScopeWire.Endpoint(region, model);
             var frame = await Task.Run(() => WindowFrame.Capture(target), source.Token).WaitAsync(source.Token);
             if (request != source || !IsActive) return;
             source.CancelAfter(Timeout.InfiniteTimeSpan);
-            if (!Review(frame, region, model) || request != source || !IsActive ||
+            if (!Review(frame, options.Region, options.Model) || request != source || !IsActive ||
                 target.Frame != frame.Bounds || source.IsCancellationRequested)
             {
                 if (request == source) Cancel("已取消共享或窗口发生变化");
@@ -67,7 +65,7 @@ public partial class DesktopBar
             AppName.Text = "正与百炼共享已确认的窗口图像和本次语音";
             Hint.Text = "正在连接 Qwen…";
             using var wire = new DashScopeWire();
-            await wire.ConnectAsync(key, source.Token, region, model);
+            await wire.ConnectAsync(profile.Key, source.Token, options);
             if (request != source || !IsActive || target.Frame != frame.Bounds || source.IsCancellationRequested)
             {
                 if (request == source) Cancel("窗口已变化，请重新确认");

@@ -34,6 +34,7 @@ static class Program
             try
             {
                 await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+                if (args[0] == "--offline") await SettingsTests.Run(window);
                 await Check(window, args[0] == "--live");
                 app.Shutdown(0);
             }
@@ -101,12 +102,11 @@ static class Program
         {
             Mark("checking DASHSCOPE_API_KEY");
             var key = Environment.GetEnvironmentVariable("DASHSCOPE_API_KEY");
-            var model = Environment.GetEnvironmentVariable("GROUNDFLY_MODEL") ?? DashScopeWire.DefaultModel;
-            var region = Environment.GetEnvironmentVariable("GROUNDFLY_REGION") ?? "cn";
-            if (string.IsNullOrWhiteSpace(key))
-                throw new InvalidOperationException();
-            Mark("connecting to DashScope");
-            await client.ConnectAsync(key, timeout.Token, region, model);
+            if (!DashScopeOptions.UsableKey(key)) throw new InvalidOperationException();
+            Mark("validating DashScope connection settings");
+            var options = DashScopeOptions.FromEnvironment();
+            Mark(options.Dedicated ? "connecting to dedicated endpoint" : "connecting to public endpoint");
+            await client.ConnectAsync(key!, timeout.Token, options);
         }
 
         Mark("configuring semantic VAD");

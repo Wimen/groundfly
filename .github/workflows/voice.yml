@@ -36,6 +36,7 @@ jobs:
       - name: Send one utterance to DashScope
         env:
           DASHSCOPE_API_KEY: ${{ secrets.DASHSCOPE_API_KEY }}
+          DASHSCOPE_BASE_URL: ${{ vars.DASHSCOPE_BASE_URL }}
           GROUNDFLY_REGION: ${{ inputs.region }}
           GROUNDFLY_MODEL: ${{ inputs.model }}
         run: dotnet tests/Groundfly.Windows.Tests/bin/Release/net10.0-windows/Groundfly.Windows.Tests.dll --live

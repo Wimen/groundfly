@@ -4,7 +4,7 @@ using System.Text.Json;
 
 namespace Groundfly.Core;
 
-// One authenticated connection per explicitly requested utterance. The model
+// One authenticated connection per explicitly requested session. The model
 // can only propose chart settings or a desktop preview. No shell or key injection.
 public interface IRealtimeWire
 {
@@ -19,27 +19,14 @@ public sealed class DashScopeWire : IRealtimeWire, IDisposable
     public const string DefaultModel = "qwen3.8-omni-flash-realtime";
     public const string EarlierModel = "qwen3.5-omni-flash-realtime";
 
-    public static Uri Endpoint(string region = "cn", string model = DefaultModel)
-    {
-        // Match Qwen Live Harness. Do not send credentials to a user-supplied URL.
-        var host = region switch
-        {
-            "cn" => "dashscope.aliyuncs.com",
-            "sg" => "dashscope-intl.aliyuncs.com",
-            _ => throw new ArgumentException("Unsupported DashScope region")
-        };
-        if (model is not (DefaultModel or EarlierModel))
-            throw new ArgumentException("Unsupported realtime model");
-        return new($"wss://{host}/api-ws/v1/realtime?model={model}");
-    }
+    public static Uri Endpoint(string? region = null, string model = DefaultModel, string? baseUrl = null) =>
+        new DashScopeOptions(region, model, baseUrl).Endpoint;
 
-    public Task ConnectAsync(string key, CancellationToken token, string region = "cn", string model = DefaultModel)
+    public Task ConnectAsync(string key, CancellationToken token, DashScopeOptions? options = null)
     {
-        var endpoint = Endpoint(region, model);
-        if (string.IsNullOrWhiteSpace(key) || key.Any(char.IsWhiteSpace))
-            throw new ArgumentException("Invalid DashScope key");
+        if (!DashScopeOptions.UsableKey(key)) throw new ArgumentException("Invalid DashScope key");
         socket.Options.SetRequestHeader("Authorization", "Bearer " + key);
-        return socket.ConnectAsync(endpoint, token);
+        return socket.ConnectAsync((options ?? new DashScopeOptions()).Endpoint, token);
     }
 
     public Task SendAsync(string json, CancellationToken token) =>

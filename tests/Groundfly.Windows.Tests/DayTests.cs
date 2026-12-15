@@ -82,11 +82,13 @@ static class DayTests
             var target = new DesktopTarget(h);
             var x = Field(h, "Meeting").Current.BoundingRectangle.Left;
             var expected = Items(Field(h, "Recipe").Current.Name);
+            var recorder = new DayRecorder(target, home.Id);
             bool moved = false;
             string? notice = null;
             for (int i = 0; i < 180; i++)
             {
                 await Task.Delay(120);
+                recorder.Snapshot();
                 if (i % 6 == 0)
                 {
                     var status = Field(launcher, "Notice").Current.Name;
@@ -102,7 +104,8 @@ static class DayTests
                 if (text.Contains("一盒")) throw new InvalidOperationException("Superseded write occurred");
                 if (text.Length > 0) break;
             }
-            await Task.Delay(550);
+            await Task.Delay(675);
+            recorder.Snapshot();
             File.WriteAllBytes("artifacts/smoke/day-demo.jpg", WindowFrame.Capture(target).Jpeg);
             Console.WriteLine($"Day walk-through observed move={moved}, fields={Items(Edit(h)).Length}");
             Verify(h, x, expected);

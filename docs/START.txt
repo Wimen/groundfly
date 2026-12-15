@@ -1,35 +1,43 @@
-Groundfly  |  Windows x64 preview
+Groundfly 0.2  |  Windows x64
 https://github.com/Wimen/groundfly
 
-中文快速上手
+第一次演示
 
-1. 解压并打开 Groundfly.exe。无需安装 .NET，无需管理员权限。
-   这是未签名预览版。请确认来源，核对 SHA256SUMS.txt，再按你的设备策略运行。
-2. 点击「打开练习窗口」，切到会议便笺，按 Ctrl+Alt+G。
-3. 不联网也可以试。在指令栏输入「指出 预览」按 Enter。
-   再逐条试「输入 产品周会」「点击 显示议程」「点击 预览」并核对每一步。
-4. 需要看屏和语音时，在主窗口「百炼设置」填写完整的 API Key。
-   北京的 Qwen 3.8 建议复制百炼 API Key 页面左侧按量付费 Base URL，
-   以 /compatible-mode/v1 结尾。无需单独填写工作空间 ID。
-   本次设置仅保存在进程内。GitHub 上的密钥不会被打包。
-5. 在练习窗口按 Ctrl+Alt+G，选择「连续语音」并检查共享画面。
-   等到「正在听」，说“会议主题输入项目复盘，然后勾选显示议程”。
-   也可以用「看屏发送」发文字和截图，这时不会打开麦克风。
-6. 按 Esc 或再按一次 Ctrl+Alt+G 停止。已经完成的修改会保留。
+1. 解压后打开 Groundfly.exe。程序自带 .NET，不需要管理员权限。预览版未签名，
+   请确认来源，核对 SHA256SUMS.txt，遵循你所在组织的设备策略。
+2. 点击「一键离线演示」，暂时松开鼠标。约十秒内，助手会圈出创意评审，
+   把日程移到明天，取消“买一盒布朗尼”，按随机配方填入四项食材和用量。
+   指令为模拟输入，实际操作独立的 Windows 练习窗口。不开麦、不联网。
+   按 Esc 或再次按 Ctrl+Alt+G 退出。已完成的修改保留，关闭练习窗口后清除。
+3. 打开「图表与 Excel」。依次点「在哪里改图表类型？」「改成柱状图，图例放到底部」
+   「保留柱状图，图例移到右边」。点击「导出 Excel」另存 .xlsx。
+   在 Excel 中改 C5 到 C10 的数值，图表和合计会更新。
 
-只在你信任的窗口中使用。确认前请核对实际控件，避开密码、付款和敏感信息。
-云端功能会向所选地域的阿里云百炼发送已确认的内容，并可能产生费用。
-连续语音每次最长 60 秒，后续出现的窗口内容也会共享。部分应用无法截取或定位控件。
-若快捷键已被占用，可在主窗口刷新列表并选择应用。
+用真实的语音或文字
+
+1. 主窗口「百炼设置」填入完整的 API Key 和百炼 API Key 页左侧的按量付费 Base URL，
+   地址以 /compatible-mode/v1 结尾。北京 Qwen 3.8 使用专属地址，无需单填空间 ID。
+   设置仅本次运行有效。下载包不包含 GitHub 密钥。
+2. 选「日程与食谱」打开空白示例。点「看屏发送」提交预填的图文请求，
+   或点「连续语音」，检查共享预览。按需勾选实时字幕和提前定位。
+3. 等到「正在听」，说“把创意评审移到明天，再把配方中的食材和用量填入采购清单”。
+   核对每步蓝框和内容后确认。说话时的字幕可能修订，只用于提前定位。
+   已执行的操作不会自动撤回。麦克风不可用时可使用图文模式。
+4. 切到其他受支持的程序按 Ctrl+Alt+G。离线可试「圈出 预览」「勾选 移到明天」
+   「输入 你好」。不要共享含有密码、付款或敏感信息的窗口。
+
+云端会发送所选窗口图像和指令，语音模式还会发送麦克风音频，可能产生费用。
+连续语音最长 60 秒。后续出现的窗口内容也会共享，每秒最多上传一张图。
+字幕会启用百炼 Qwen ASR，可能额外计费。应用不上传整个桌面。
 
 English quick start
 
-Extract the ZIP and run Groundfly.exe as a standard Windows user. This unsigned
-preview includes .NET. Check the source and compare the SHA-256 digest before use.
-Open the practice window (打开练习窗口), then press Ctrl+Alt+G over it.
-Try “point 预览”, “type Hello” and “click 预览” separately. Check each
-highlight and approve changes with 确认执行. Press Esc to stop.
-For optional, potentially billable cloud features, open 百炼设置, enter your own
-DashScope key and the console Base URL for your region. Review the picture before
-sharing. Continuous speech shares microphone audio and the changing selected
-window for up to 60 seconds. Keep sensitive information out of view.
+Extract the ZIP and run Groundfly.exe. The unsigned preview includes .NET.
+Verify the hash and follow your device policies. Click 一键离线演示, then
+leave the pointer still. Scripted instructions operate an independent Windows
+sample with real controls. No microphone or network is used. Press Esc to stop.
+图表与 Excel opens the chart workspace. 导出 Excel writes an editable .xlsx.
+For optional cloud speech, enter your own DashScope API key and console Base
+URL under 百炼设置. Open 日程与食谱 and review the window image before
+sharing. Continuous speech shares audio and the changing selected window
+for up to 60 seconds. Captions are optional. Cloud charges can apply.

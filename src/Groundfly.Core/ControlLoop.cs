@@ -35,7 +35,8 @@ public sealed class ControlLoop(IChartSurface surface, Func<Task> previewDelay)
         consumed = true;
         var steps = goal.Targets.ToArray();
         if (!Enum.IsDefined(goal.Mode) || steps.Length is < 1 or > 3 ||
-            steps.Any(t => !Enum.IsDefined(t)) || steps.GroupBy(t => (int)t / 2).Any(g => g.Count() > 1))
+            steps.Any(t => !Enum.IsDefined(t)) || steps.Distinct().Count() != steps.Length ||
+            (goal.Mode == Mode.Apply && steps.GroupBy(t => (int)t / 2).Any(g => g.Count() > 1)))
             return Outcome.Rejected;
 
         try

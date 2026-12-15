@@ -56,6 +56,18 @@ Check(DesktopCommand.Parse("点击  预览") == new DesktopCommand(DesktopAction
 Check(DesktopCommand.Parse("TYPE hello  world") == new DesktopCommand(DesktopAction.Fill, "hello  world"), "fill preserves internal spaces");
 foreach (var invalid in new[] { "", "点击", "打开文件", "type a\nb", "click x\t", new string('字', 260) })
     Check(DesktopCommand.Parse(invalid) == null, "reject unsupported desktop syntax");
+var demo = new Board();
+var guide = new ControlLoop(demo, () => Task.CompletedTask);
+async Task<Outcome> Ask(string phrase) => await guide.RunAsync(guide.Interrupt(), Commands.Parse(phrase)!);
+Check(await Ask("在哪里改图表类型？") == Outcome.Pointed && demo.Clicks == 0,
+    "guide to both mutually exclusive chart controls without changing the chart");
+Check(await Ask("改成柱状图，图例放到底部") == Outcome.Done && demo.State == new Chart(Target.Bar) && demo.Clicks == 1,
+    "convert to bars while leaving the bottom legend alone");
+Check(await Ask("保留柱状图，图例移到右边") == Outcome.Done && demo.State == new Chart(Target.Bar, Target.Right) && demo.Clicks == 2,
+    "second chart instruction only moves the legend");
+Check(await guide.RunAsync(guide.Interrupt(), new Goal(Mode.Apply, [Target.Line, Target.Bar])) == Outcome.Rejected &&
+    await guide.RunAsync(guide.Interrupt(), new Goal(Mode.Point, [Target.Bar, Target.Bar])) == Outcome.Rejected &&
+    demo.Clicks == 2, "never apply conflicting edits or point at duplicate targets");
 WorkbookTests.Run(Check);
 await VoiceTests.Run(Check);
 await PlanTests.Run(Check);

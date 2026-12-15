@@ -164,7 +164,7 @@ public partial class DesktopBar
     {
         var first = true;
         bool CanShare() => !ct.IsCancellationRequested && IsVisible && frame.Bounds == target.Frame &&
-            (IsActive || (submitting && GetForegroundWindow() == target.Handle));
+            (OwnsFocus() || (submitting && GetForegroundWindow() == target.Handle));
         async Task<byte[]> Snapshot(CancellationToken token)
         {
             if (first) { first = false; return frame.Jpeg; }

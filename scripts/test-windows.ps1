@@ -22,6 +22,23 @@ try {
     "$sum  Groundfly.exe" | Set-Content "artifacts/app/SHA256SUMS.txt" -Encoding ascii
     Copy-Item "docs/START.txt" "artifacts/app/START.txt"
     Write-Host "Windows x64 executable SHA256 $sum"
+    # Launch the exact packaged executable with no test switches first.
+    $launcher = Start-Process -FilePath $app -PassThru -WorkingDirectory $out
+    try {
+        for ($i = 0; $i -lt 200; $i++) {
+            $launcher.Refresh()
+            if ($launcher.HasExited) { throw "Launcher exited early" }
+            if ($launcher.MainWindowHandle -ne 0 -and $launcher.MainWindowTitle -eq "Groundfly") { break }
+            Start-Sleep -Milliseconds 100
+        }
+        if ($launcher.MainWindowHandle -eq 0 -or $launcher.MainWindowTitle -ne "Groundfly") { throw "Launcher not visible" }
+        if (-not $launcher.CloseMainWindow() -or -not $launcher.WaitForExit(7000)) { throw "Launcher did not close normally" }
+        if ($launcher.ExitCode -ne 0) { throw "Launcher exited with an error" }
+        Write-Host "PASS / packaged launcher opened and closed normally"
+    } finally {
+        if (-not $launcher.HasExited) { $launcher.Kill() }
+        $launcher.Dispose()
+    }
     $env:GROUNDFLY_PACKAGED_TEST = $app
     try {
         dotnet run --project tests/Groundfly.Windows.Tests -c Release --no-build -- --practice

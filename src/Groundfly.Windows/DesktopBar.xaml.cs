@@ -21,6 +21,7 @@ public partial class DesktopBar : Window
     TaskCompletionSource? approval;
     WindowNavigation.Point? guard;
     bool submitting;
+    uint? providerTick;
     int version, pace;
     int PreviewMs => pace switch { 1 => 1500, 2 => 430, _ => 850 };
     internal bool Highlighted => ring?.IsVisible == true;
@@ -45,6 +46,11 @@ public partial class DesktopBar : Window
         watch.Tick += (_, _) =>
         {
             if (!target.Visible) { Close(); return; }
+            if (providerTick != null && !submitting && consent == null)
+            {
+                if (GetForegroundWindow() == new WindowInteropHelper(this).Handle) providerTick = null;
+                else if (!OwnsFocus()) { Close(); return; }
+            }
             if (pending != null && pending.Frame != target.Frame) Cancel("窗口已移动，请重新定位");
             if (guard != null && MouseTakenOver()) Cancel("鼠标已接管，后续操作已取消");
             if (sharedUntil > 0)
@@ -78,6 +84,17 @@ public partial class DesktopBar : Window
             });
         };
         Closed += (_, _) => { watch.Stop(); Cancel(""); };
+    }
+
+    // Some UIA providers transfer native foreground ownership during a
+    // successful edit, even while WPF reports the bar active. Only retain
+    // that exact target while the user's OS input timestamp is unchanged.
+    bool OwnsFocus()
+    {
+        if (!IsVisible || !IsActive) return false;
+        var owner = GetForegroundWindow();
+        return owner == new WindowInteropHelper(this).Handle ||
+            (owner == target.Handle && providerTick != null && LastInputTick() == providerTick);
     }
 
     internal string FocusOwner()
@@ -264,17 +281,20 @@ public partial class DesktopBar : Window
             // an overlay can change foreground ownership on some desktops.
             await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
             token.ThrowIfCancellationRequested();
-            if (GetForegroundWindow() != hwnd || !IsActive)
-                throw new InvalidOperationException($"Review window lost focus ({FocusOwner()})");
-            var result = await Task.Run(() => target.Commit(match, hwnd, token), token).WaitAsync(token);
+            if (!OwnsFocus()) throw new InvalidOperationException($"Review window lost focus ({FocusOwner()})");
+            var inherited = GetForegroundWindow() == target.Handle ? providerTick : null;
+            var before = LastInputTick();
+            var result = await Task.Run(() => target.Commit(match, hwnd, inherited, token), token).WaitAsync(token);
             // Wait for a provider's posted focus transfer before restoring
             // the bar. Never take focus back from a third application.
             await Task.Delay(100, token);
             if (IsVisible && GetForegroundWindow() == target.Handle && !ct.IsCancellationRequested)
             {
-                Activate();
-                if (!IsActive) await Task.Delay(120, token);
+                SetForegroundWindow(hwnd);
+                if (GetForegroundWindow() != hwnd || !IsActive) await Task.Delay(120, token);
             }
+            providerTick = IsActive && GetForegroundWindow() == target.Handle && before == LastInputTick() &&
+                match.Method != Mechanism.Navigate ? before : null;
             return result;
         }
         finally

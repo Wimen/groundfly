@@ -21,7 +21,7 @@ public partial class DesktopBar
         {
             ct.ThrowIfCancellationRequested();
             if (ticket != version) throw new OperationCanceledException();
-            if (!IsActive || !IsVisible || frame.IsEmpty || frame != target.Frame) throw new InvalidOperationException();
+            if (!OwnsFocus() || frame.IsEmpty || frame != target.Frame) throw new InvalidOperationException();
         }
         try
         {

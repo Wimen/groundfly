@@ -5,6 +5,10 @@
     <UseWPF>true</UseWPF>
     <AssemblyName>Groundfly</AssemblyName>
     <RootNamespace>Groundfly.Windows</RootNamespace>
+    <Product>Groundfly</Product>
+    <Description>Windows desktop assistant with optional Qwen Omni Realtime support</Description>
+    <Version>0.1.0-preview.1</Version>
+    <ApplicationIcon>Assets/Groundfly.ico</ApplicationIcon>
     <ApplicationManifest>app.manifest</ApplicationManifest>
   </PropertyGroup>
   <ItemGroup>

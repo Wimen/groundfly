@@ -30,6 +30,17 @@ internal static class Native
         return GetMonitorInfo(MonitorFromWindow(hwnd, 2), ref info) ? info.Work.Rect : Rect.Empty;
     }
 
+    [StructLayout(LayoutKind.Sequential)]
+    struct LastInput { public uint Size, Tick; }
+    [DllImport("user32.dll")] static extern bool GetLastInputInfo(ref LastInput value);
+
+    // The OS exposes only an input timestamp here. We never inspect what was typed.
+    internal static uint? LastInputTick()
+    {
+        var value = new LastInput { Size = (uint)Marshal.SizeOf<LastInput>() };
+        return GetLastInputInfo(ref value) ? value.Tick : null;
+    }
+
     [DllImport("user32.dll")] internal static extern nint GetForegroundWindow();
     [DllImport("user32.dll")] internal static extern bool SetForegroundWindow(nint handle);
     [DllImport("user32.dll")] internal static extern uint GetWindowThreadProcessId(nint hwnd, out int pid);
@@ -183,7 +194,7 @@ internal sealed class DesktopTarget
 
     public DesktopMatch Locate(DesktopCommand command, CancellationToken ct) => Find(command, ct).Match;
 
-    public Applied Commit(DesktopMatch expected, nint bar, CancellationToken ct)
+    public Applied Commit(DesktopMatch expected, nint bar, uint? providerTick, CancellationToken ct)
     {
         if (expected.ReadOnly) throw new InvalidOperationException();
         var (current, element) = Find(expected.Command, ct);
@@ -206,7 +217,9 @@ internal sealed class DesktopTarget
             if (info.IsOffscreen) throw new InvalidOperationException("Control offscreen before dispatch");
             if (info.BoundingRectangle != expected.Bounds) throw new InvalidOperationException("Bounds changed before dispatch");
             if (!info.IsEnabled || info.IsPassword) throw new InvalidOperationException("Control unavailable before dispatch");
-            if (GetForegroundWindow() != bar) throw new InvalidOperationException("Bar lost foreground before dispatch");
+            var owner = GetForegroundWindow();
+            if (owner != bar && (owner != Handle || providerTick == null || LastInputTick() != providerTick))
+                throw new InvalidOperationException("Foreground changed before dispatch");
             ct.ThrowIfCancellationRequested();
         }
         Applied Result(Func<bool> verify, string message)

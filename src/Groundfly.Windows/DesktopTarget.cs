@@ -183,9 +183,11 @@ internal sealed class DesktopTarget
     {
         if (expected.ReadOnly) throw new InvalidOperationException();
         var (current, element) = Find(expected.Command, ct);
-        if (!current.Id.SequenceEqual(expected.Id) || current.Bounds != expected.Bounds ||
-            current.Frame != expected.Frame || current.Checked != expected.Checked || current.Method != expected.Method ||
-            current.ScrollPercent != expected.ScrollPercent) throw new InvalidOperationException();
+        if (!current.Id.SequenceEqual(expected.Id)) throw new InvalidOperationException("Control identity changed");
+        if (current.Bounds != expected.Bounds || current.Frame != expected.Frame)
+            throw new InvalidOperationException("Control moved");
+        if (current.Checked != expected.Checked || current.Method != expected.Method ||
+            current.ScrollPercent != expected.ScrollPercent) throw new InvalidOperationException("Control state changed");
         if (expected.Method == Mechanism.Navigate)
         {
             WindowNavigation.Navigate(this, expected, bar, ct);

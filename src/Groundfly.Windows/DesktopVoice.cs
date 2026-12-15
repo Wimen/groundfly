@@ -145,10 +145,10 @@ public partial class DesktopBar
             if (plan == null) { Hint.Text = "没有收到可用步骤，请换个说法。未执行操作。"; return; }
             await ExecutePlanAsync(plan, allowSimple, ct);
         }
-        catch (Exception)
+        catch (Exception ex)
         {
-            if (request == source) Cancel(ct.IsCancellationRequested ? "本次会话已结束。请核对窗口中已完成的操作。" :
-                "已停止。请检查窗口是否可见、百炼设置、网络及麦克风权限。");
+            if (request == source) Cancel(ProviderErrors.Explain(ex) ?? (ct.IsCancellationRequested ? "本次会话已结束。请核对窗口中已完成的操作。" :
+                "已停止。请检查窗口是否可见、百炼设置、网络及麦克风权限。"));
         }
         finally
         {

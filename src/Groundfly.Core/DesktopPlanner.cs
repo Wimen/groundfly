@@ -94,7 +94,7 @@ public sealed partial class QwenTurn
             {
                 case "error":
                 case "input_image_buffer.rejected":
-                    throw new InvalidDataException("Desktop request rejected");
+                    throw ProviderErrors.Reject(e);
                 case "session.created" when !configured:
                     await Send("session.update", ct, "session", PlanConfig(false));
                     configured = true;

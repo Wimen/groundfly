@@ -23,11 +23,20 @@ public sealed class DashScopeWire : IRealtimeWire, IDisposable
     public static Uri Endpoint(string? region = null, string model = DefaultModel, string? baseUrl = null) =>
         new DashScopeOptions(region, model, baseUrl).Endpoint;
 
-    public Task ConnectAsync(string key, CancellationToken token, DashScopeOptions? options = null)
+    public async Task ConnectAsync(string key, CancellationToken token, DashScopeOptions? options = null)
     {
         if (!DashScopeOptions.UsableKey(key)) throw new ArgumentException("Invalid DashScope key");
         socket.Options.SetRequestHeader("Authorization", "Bearer " + key);
-        return socket.ConnectAsync((options ?? new DashScopeOptions()).Endpoint, token);
+        socket.Options.CollectHttpResponseDetails = true;
+        try { await socket.ConnectAsync((options ?? new DashScopeOptions()).Endpoint, token); }
+        catch (WebSocketException) when ((int?)socket.HttpStatusCode is 402 or 429)
+        {
+            throw ProviderErrors.Reject(FailureKind.BillingOrLimit);
+        }
+        catch (WebSocketException) when ((int?)socket.HttpStatusCode is 401 or 403)
+        {
+            throw ProviderErrors.Reject(FailureKind.Permission);
+        }
     }
 
     public Task SendAsync(string json, CancellationToken token) =>
@@ -169,7 +178,7 @@ public sealed partial class QwenTurn(IRealtimeWire wire)
             var e = packet.RootElement;
             switch (Str(e, "type"))
             {
-                case "error": throw new InvalidDataException("Tool output rejected");
+                case "error": throw ProviderErrors.Reject(e);
                 case "response.created":
                     continuation = Str(e.GetProperty("response"), "id");
                     break;
@@ -226,7 +235,7 @@ public sealed partial class QwenTurn(IRealtimeWire wire)
                 switch (Str(e, "type"))
                 {
                     case "input_image_buffer.rejected":
-                    case "error": throw new InvalidDataException("Server rejected the realtime request");
+                    case "error": throw ProviderErrors.Reject(e);
                     case "session.created" when !configured:
                         await Send("session.update", ct, "session", config);
                         configured = true;

@@ -1,0 +1,58 @@
+using System.Text.Json;
+
+namespace Groundfly.Core;
+
+public enum FailureKind { BillingOrLimit, Permission, Image, Audio, Tool, Parameters, Service, Unknown }
+
+public static class ProviderErrors
+{
+    // Classify locally. Messages and identifiers from an untrusted server are
+    // never put into exceptions or shown verbatim in the application or CI.
+    public static FailureKind Classify(JsonElement packet)
+    {
+        if (RealtimeResponse.Str(packet, "type") == "input_image_buffer.rejected") return FailureKind.Image;
+        if (packet.ValueKind != JsonValueKind.Object || !packet.TryGetProperty("error", out var error))
+            return FailureKind.Unknown;
+        var detail = (error.ValueKind == JsonValueKind.Object
+            ? string.Join(" ", error.EnumerateObject().Where(p => p.Name is "type" or "code" or "message" or "param" or "status")
+                .Select(p => p.Value.ToString()))
+            : error.ToString()).ToLowerInvariant();
+        bool Has(params string[] words) => words.Any(s => detail.Contains(s, StringComparison.Ordinal));
+        if (Has("quota", "billing", "arrear", "insufficient", "balance", "overdue", "payment",
+            "throttl", "rate_limit", "ratelimit", "rate limit", "too many requests", "429", "402", "欠费",
+            "余额", "额度", "限流", "计费", "欠款")) return FailureKind.BillingOrLimit;
+        if (Has("auth", "api_key", "apikey", "accessdenied", "access_denied", "permission", "forbidden",
+            "workspace", "unauthorized", "401", "403", "权限", "密钥")) return FailureKind.Permission;
+        if (Has("image", "jpeg", "video", "picture", "图片", "图像")) return FailureKind.Image;
+        if (Has("audio", "vad", "pcm", "音频")) return FailureKind.Audio;
+        if (Has("function_call", "tool_call", "function call", "tool call", "tools", "工具")) return FailureKind.Tool;
+        if (Has("invalid", "parameter", "badrequest", "bad_request", "unsupported", "参数")) return FailureKind.Parameters;
+        if (Has("server", "internal", "unavailable", "timeout", "service", "503", "超时")) return FailureKind.Service;
+        return FailureKind.Unknown;
+    }
+
+    public static InvalidDataException Reject(JsonElement packet) => Reject(Classify(packet));
+
+    public static InvalidDataException Reject(FailureKind cause)
+    {
+        var error = new InvalidDataException($"Provider rejected request ({cause})");
+        error.Data[nameof(FailureKind)] = cause;
+        return error;
+    }
+
+    public static string? Explain(Exception exception)
+    {
+        if (exception.Data[nameof(FailureKind)] is not FailureKind cause) return null;
+        return cause switch
+        {
+            FailureKind.BillingOrLimit => "百炼提示配额、计费或限流问题。已停止，请先在控制台检查用量与账户。",
+            FailureKind.Permission => "百炼拒绝了访问。请检查 API Key、地域、Base URL 和模型权限。",
+            FailureKind.Image => "百炼未接受窗口图像。请检查共享预览是否正常。",
+            FailureKind.Audio => "百炼未接受音频。请检查麦克风和输入设备。",
+            FailureKind.Tool => "百炼未接受工具调用。已停止，请核对当前窗口。",
+            FailureKind.Parameters => "百炼未接受本次请求格式。请检查模型和接入地址。",
+            FailureKind.Service => "百炼暂时无法响应。本次会话已结束。",
+            _ => "百炼返回错误，已停止共享。请核对当前窗口，没有自动重试。"
+        };
+    }
+}

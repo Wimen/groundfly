@@ -31,7 +31,7 @@ public partial class MainWindow
         catch (Exception ex)
         {
             if (voiceRequest == session)
-                Log(session.IsCancellationRequested ? "本次共享已结束。" : $"连接中断，已停止共享（{ex.GetType().Name}）");
+                Log(ProviderErrors.Explain(ex) ?? (session.IsCancellationRequested ? "本次共享已结束。" : $"连接中断，已停止共享（{ex.GetType().Name}）"));
         }
         finally
         {

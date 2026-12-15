@@ -53,6 +53,7 @@ static class DesktopTests
         using var client = live ? new DashScopeWire() : null;
         var clock = Stopwatch.StartNew();
         using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(14));
+        using var hardStop = deadline.Token.Register(() => client?.Dispose());
         void Mark(string stage) => Console.WriteLine($"{clock.ElapsedMilliseconds} ms  {stage}");
         if (client != null) await Program.ConnectForTest(client, deadline.Token);
         var wire = new SessionWire(client == null ? new PlanWire() : client, Mark);

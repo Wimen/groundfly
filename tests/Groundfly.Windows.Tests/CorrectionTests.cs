@@ -18,6 +18,7 @@ static partial class Program
         using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(live ? 14 : 20));
         using var stop = CancellationTokenSource.CreateLinkedTokenSource(deadline.Token);
         using var client = live ? new DashScopeWire() : null;
+        using var hardStop = deadline.Token.Register(() => client?.Dispose());
         var mock = live ? null : new CorrectionWire();
         if (client != null) await ConnectForTest(client, deadline.Token);
         var wire = new SessionWire(client is null ? mock! : client, Mark);
@@ -93,7 +94,12 @@ static partial class Program
         if (!DashScopeOptions.UsableKey(key)) throw new InvalidOperationException();
         var options = DashScopeOptions.FromEnvironment();
         Mark(options.Dedicated ? "connecting to dedicated endpoint" : "connecting to public endpoint");
-        await client.ConnectAsync(key!, ct, options);
+        try { await client.ConnectAsync(key!, ct, options); }
+        catch (InvalidDataException ex) when (ex.Data[nameof(FailureKind)] is FailureKind)
+        {
+            Mark($"provider connection error category {ex.Data[nameof(FailureKind)]}");
+            throw;
+        }
     }
 }
 

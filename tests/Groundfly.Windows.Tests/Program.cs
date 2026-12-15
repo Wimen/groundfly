@@ -100,6 +100,7 @@ static partial class Program
 
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(live ? 14 : 25));
         using var client = live ? new DashScopeWire() : null;
+        using var hardStop = timeout.Token.Register(() => client?.Dispose());
         var fake = live ? null : new FakeWire("replay");
         if (client != null)
         {

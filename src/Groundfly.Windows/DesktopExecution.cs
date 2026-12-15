@@ -5,6 +5,7 @@ namespace Groundfly.Windows;
 
 public partial class DesktopBar
 {
+    internal event Action<Exception>? StepFailed;
     // Every step resolves a new target. A subsequent user command, microphone
     // onset or focus loss invalidates outstanding confirmations and previews.
     internal async Task<Outcome> ExecutePlanAsync(DesktopPlan plan, bool allowSimple, CancellationToken ct,
@@ -94,8 +95,9 @@ public partial class DesktopBar
             if (ticket == version) InterruptPlan();
             return Outcome.Stopped;
         }
-        catch (Exception)
+        catch (Exception failure)
         {
+            StepFailed?.Invoke(failure);
             if (ticket == version)
             {
                 InterruptPlan();

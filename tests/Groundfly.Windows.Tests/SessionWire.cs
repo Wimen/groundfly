@@ -54,16 +54,9 @@ sealed class SessionWire(IRealtimeWire inner, Action<string> log) : IRealtimeWir
                 var kind = tool ? "tool" : "no tool";
                 log($"response {Responses} ended ({kind}), reported tokens so far {Tokens}");
                 break;
+            case "input_image_buffer.rejected":
             case "error":
-                var code = packet.TryGetProperty("error", out var error) && error.ValueKind == JsonValueKind.Object &&
-                    error.TryGetProperty("code", out var field) ? field.ToString() : "";
-                log(code switch
-                {
-                    "InvalidApiKey" or "AccessDenied" => "authentication or permission error",
-                    "InvalidParameter" or "InvalidRequest" => "provider rejected parameters",
-                    "Throttling" or "QuotaExceeded" or "Arrearage" or "DataInspectionFailed" => "stop for account or service limit",
-                    _ => "server returned an error"
-                });
+                log($"provider error category {ProviderErrors.Classify(packet)}");
                 break;
         }
         return json;

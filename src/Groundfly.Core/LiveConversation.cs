@@ -103,7 +103,7 @@ internal sealed class LiveConversation<T>(
                 case "session.updated" when configured:
                     return;
                 case "error":
-                    throw new InvalidDataException("Session setup rejected");
+                    throw ProviderErrors.Reject(message.RootElement);
             }
         }
     }
@@ -148,12 +148,13 @@ internal sealed class LiveConversation<T>(
         {
             case "error":
             case "input_image_buffer.rejected":
-                throw new InvalidDataException("Realtime event rejected");
+                throw ProviderErrors.Reject(e);
             case "input_audio_buffer.speech_started":
                 var speech = Id(e, "item_id");
                 if (!inputs.Add(speech)) break;
                 await InterruptAsync(media, ct);
                 speaking = speech;
+                media.AcceptScreens();
                 input.Status("听到了 · 正在收音");
                 break;
             case "input_audio_buffer.speech_stopped":
@@ -184,6 +185,7 @@ internal sealed class LiveConversation<T>(
                 var end = e.GetProperty("response");
                 if (response == null || Str(end, "id") != response.Id) break;
                 var completed = response;
+                if (!summary) media.AcceptScreens();
                 response = null;
                 if (summary || IsTextOnly(end))
                 {

@@ -64,9 +64,9 @@ public partial class MainWindow
         catch (Exception ex)
         {
             if (loop.Current(ticket))
-                Log(attempted ? "语音回执未完成，操作状态以当前图表为准" :
+                Log(ProviderErrors.Explain(ex) ?? (attempted ? "语音回执未完成，操作状态以当前图表为准" :
                     timeout.IsCancellationRequested ? "语音超时，未执行" :
-                    $"语音未完成，请检查麦克风、网络和模型权限（{ex.GetType().Name}）");
+                    $"语音未完成，请检查麦克风、网络和模型权限（{ex.GetType().Name}）"));
             return;
         }
         finally

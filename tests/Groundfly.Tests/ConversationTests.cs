@@ -12,10 +12,53 @@ static class ConversationTests
     public static async Task Run(Action<bool, string> check)
     {
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(16));
+        foreach (var (error, expected) in new[]
+        {
+            ("insufficient_quota", FailureKind.BillingOrLimit), ("Throttling.RateQuota", FailureKind.BillingOrLimit),
+            ("欠费", FailureKind.BillingOrLimit), ("QuotaExceeded", FailureKind.BillingOrLimit),
+            ("invalid_api_key", FailureKind.Permission), ("input_image_buffer.append", FailureKind.Image),
+            ("input_audio_buffer.commit", FailureKind.Audio), ("invalid_value", FailureKind.Parameters),
+            ("function_call", FailureKind.Tool), ("service_unavailable", FailureKind.Service),
+            ("unclassified", FailureKind.Unknown)
+        })
+        {
+            var message = JsonSerializer.SerializeToElement(new { type = "error", error = new { code = error, message = "do not echo" } });
+            var ex = ProviderErrors.Reject(message);
+            check(ProviderErrors.Classify(message) == expected && !ex.Message.Contains("do not echo") &&
+                ProviderErrors.Explain(ex) is { Length: > 0 } text && !text.Contains("do not echo"), $"safe error class {expected}");
+        }
+        await PauseDuringResponse(check, timeout.Token);
         await ManyTurns(check, timeout.Token);
         await SharingEnds(check, timeout.Token);
         await StaleResponse(check, timeout.Token);
         await CloseDuringAction(check, timeout.Token);
+    }
+
+    static async Task PauseDuringResponse(Action<bool,string> check, CancellationToken timeout)
+    {
+        var wire = new Script();
+        using var stop = CancellationTokenSource.CreateLinkedTokenSource(timeout);
+        var run = new QwenTurn(wire).ConverseAsync(Source(wire, _ => { }), (_, _) => Task.FromResult(Outcome.Done), stop.Token);
+        wire.Open();
+        wire.Pcm.Writer.TryWrite(Quiet);
+        await wire.WaitFor("input_image_buffer.append", 1, timeout);
+        wire.Begin("new-audio");
+        wire.End("new-audio");
+        wire.Created("thinking");
+        // Cross a full screen-sampling tick with a response still outstanding.
+        for (int i = 0; i < 14; i++)
+        {
+            wire.Pcm.Writer.TryWrite(Quiet);
+            await Task.Delay(90, timeout);
+        }
+        check(wire.Sent.Count(t => t == "input_image_buffer.append") == 1 &&
+            wire.Sent.Count(t => t == "input_audio_buffer.append") >= 14,
+            "screen frame waits during model generation while live audio continues");
+        wire.Tool("thinking", "first", FakeWire.Ok, created: true);
+        await wire.WaitFor("input_image_buffer.append", 2, timeout);
+        check(wire.Receipts.SequenceEqual(["Done"]), "resume capture after the completed proposal");
+        stop.Cancel();
+        try { await run; } catch (OperationCanceledException) when (stop.IsCancellationRequested) { }
     }
 
     static async Task ManyTurns(Action<bool, string> check, CancellationToken timeout)

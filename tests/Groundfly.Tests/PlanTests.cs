@@ -18,6 +18,12 @@ static class PlanTests
             """{"steps":[{"action":"type","value":"x","x":123,"y":456}]}""", """{"steps":[{"action":"click","value":"x","extra":true}]}""",
             JsonSerializer.Serialize(new {steps = Enumerable.Repeat(new { action="click", value="x" }, 6)}) })
             check(DesktopPlan.Decode(bad) == null, "reject invalid desktop plan");
+        check(DesktopCommand.Parse("圈出 预览") == new DesktopCommand(DesktopAction.Point, "预览", Shape: MarkerShape.Circle),
+            "circle is a read-only hint");
+        check(DesktopPlan.Decode("""{"steps":[{"action":"point","value":"Card","shape":"arrow","x":132,"y":634}]}""")
+            ?.Steps.Single().Shape == MarkerShape.Arrow, "draw an arrow at normalized image coordinates");
+        check(DesktopPlan.Decode("""{"steps":[{"action":"click","value":"OK","shape":"circle"}]}""") == null,
+            "drawing modifiers cannot change a click");
         var fake = new PlanWire();
         var result = await new QwenTurn(fake).PlanTextAsync("Hello", [255,216,255,217], CancellationToken.None);
         check(result?.Steps.Count == 2 && fake.Sent.SequenceEqual(["session.update","input_audio_buffer.append",

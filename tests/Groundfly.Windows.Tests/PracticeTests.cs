@@ -58,6 +58,7 @@ static partial class Program
     {
         var pcm = LoadFixture("meeting.wav", MeetingHash);
         var bar = new DesktopBar(target);
+        if (!live) bar.StepFailed += error => Console.Error.WriteLine(error);
         bar.Show();
         bar.Activate();
         await Task.Delay(350);
@@ -131,6 +132,7 @@ static partial class Program
             client?.Dispose();
         }
         Mark($"connection ended, verified {verified}, approvals {confirmations}, frames {wire.Images}");
+        if (!live) Mark($"practice status {string.Join(",", wire.Outcomes)}, visible {bar.IsVisible}, active {bar.IsActive}");
         if (seen != 2 || wrong || verified != 2 || wire.Images < 2 || !wire.Outcomes.SequenceEqual(["Done"]))
             throw new InvalidDataException("Expected two verified steps");
         // Prove the actual application consumed both values via its normal preview command.

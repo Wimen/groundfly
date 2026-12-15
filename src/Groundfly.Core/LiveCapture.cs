@@ -65,18 +65,29 @@ internal sealed class LiveMedia(IRealtimeWire wire, LiveCapture input) : IDispos
     readonly TaskCompletionSource firstAudio = new(TaskCreationOptions.RunContinuationsAsynchronously);
     int bufferVersion, audioVersion = -1;
 
-    public void NewAudioBuffer() => Interlocked.Increment(ref bufferVersion);
+    // Do not race an image for a new turn against the previous turn's
+    // response. PCM remains live so interruption detection still works.
+    int responsePending;
+    public void NewAudioBuffer()
+    {
+        Volatile.Write(ref responsePending, 1);
+        Interlocked.Increment(ref bufferVersion);
+    }
+    public void AcceptScreens() => Volatile.Write(ref responsePending, 0);
+    bool ReadyForImage(int version) => Volatile.Read(ref responsePending) == 0 &&
+        version == Volatile.Read(ref bufferVersion) && version == Volatile.Read(ref audioVersion);
     public Task<bool> NextOnset(CancellationToken ct) => onsets.Reader.ReadAsync(ct).AsTask();
 
-    public async Task SendAsync(string json, CancellationToken ct, int? frameVersion = null)
+    public async Task<bool> SendAsync(string json, CancellationToken ct, int? frameVersion = null)
     {
         await sender.WaitAsync(ct);
         try
         {
             ct.ThrowIfCancellationRequested();
             if (!input.CanShare()) throw new InvalidOperationException("Capture permission ended");
-            if (frameVersion != null && frameVersion != Volatile.Read(ref bufferVersion)) return;
+            if (frameVersion is { } version && !ReadyForImage(version)) return false;
             await wire.SendAsync(json, ct);
+            return true;
         }
         finally { sender.Release(); }
     }
@@ -108,16 +119,18 @@ internal sealed class LiveMedia(IRealtimeWire wire, LiveCapture input) : IDispos
             ct.ThrowIfCancellationRequested();
             if (!input.CanShare()) throw new InvalidOperationException("Window changed");
             int version = Volatile.Read(ref bufferVersion);
-            if (version == Volatile.Read(ref audioVersion))
+            if (ReadyForImage(version))
             {
                 var jpeg = await input.Snapshot(ct).WaitAsync(ct);
                 QwenTurn.CheckImage(jpeg);
                 if (version != lastVersion || !jpeg.AsSpan().SequenceEqual(lastFrame))
                 {
-                    await SendAsync(QwenTurn.Packet("input_image_buffer.append", "image", Convert.ToBase64String(jpeg)),
-                        ct, version);
-                    lastFrame = jpeg;
-                    lastVersion = version;
+                    if (await SendAsync(QwenTurn.Packet("input_image_buffer.append", "image", Convert.ToBase64String(jpeg)),
+                        ct, version))
+                    {
+                        lastFrame = jpeg;
+                        lastVersion = version;
+                    }
                 }
             }
             // Delay from the previous send. Slow captures never cause a burst.

@@ -5,7 +5,7 @@ on:
       scenario:
         type: choice
         description: Test case (one synthetic session, 14 second ceiling)
-        options: [chart, correction, desktop-text, practice, vision, redirect]
+        options: [chart, correction, desktop-text, practice, vision, redirect, day]
       region:
         type: choice
         description: Region of the DashScope key
@@ -52,6 +52,9 @@ jobs:
       - name: Verify spoken correction in the practice window locally
         if: inputs.scenario == 'redirect'
         run: dotnet tests/Groundfly.Windows.Tests/bin/Release/net10.0-windows/Groundfly.Windows.Tests.dll --redirect
+      - name: Verify isolated calendar and recipe extraction locally
+        if: inputs.scenario == 'day'
+        run: dotnet tests/Groundfly.Windows.Tests/bin/Release/net10.0-windows/Groundfly.Windows.Tests.dll --day
       - name: Run one bounded session against DashScope
         env:
           DASHSCOPE_API_KEY: ${{ secrets.DASHSCOPE_API_KEY }}
@@ -62,6 +65,7 @@ jobs:
         shell: pwsh
         run: |
           $case = switch ($env:CASE) {
+            "day" { "--day-live" }
             "chart" { "--live" }
             "desktop-text" { "--desktop-text-live" }
             "vision" { "--vision-live" }

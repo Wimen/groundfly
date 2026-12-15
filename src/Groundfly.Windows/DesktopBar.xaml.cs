@@ -186,6 +186,7 @@ public partial class DesktopBar : Window
     void InterruptPlan()
     {
         version++;
+        RetireCue();
         approval?.TrySetCanceled();
         approval = null;
         Clear();
@@ -221,6 +222,7 @@ public partial class DesktopBar : Window
         {
             var match = await LocateAsync(command, source.Token);
             if (request != source || source.IsCancellationRequested || !IsActive || target.Frame != match.Frame) return;
+            if (match.AlreadySet) { Hint.Text = "已是所需状态，无需切换。"; return; }
             ShowMatch(match);
             Hint.Text = Ready ? "请核对蓝框与操作，确认后执行。修改指令可取消。" : "已标出位置，未执行操作。";
         }

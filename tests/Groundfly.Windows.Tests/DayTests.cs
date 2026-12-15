@@ -1,0 +1,197 @@
+using System.Diagnostics;
+using System.IO;
+using System.Text.Json;
+using System.Text.RegularExpressions;
+using System.Windows;
+using System.Windows.Automation;
+using Groundfly.Core;
+using Groundfly.Windows;
+
+static class DayTests
+{
+    const string Prompt = "把创意评审移到明天，勾选「移到明天」。再把图片中布朗尼配方的四种食材和用量原样填入「采购清单」，用顿号分隔。只做这两步。";
+    static AutomationElement Field(nint handle, string id) =>
+        AutomationElement.FromHandle(handle).FindFirst(TreeScope.Descendants,
+            new PropertyCondition(AutomationElement.AutomationIdProperty, id)) ??
+            throw new InvalidOperationException("Missing sample field " + id);
+
+    static string[] Items(string text) => Regex.Matches(text.Replace(" ", ""), @"(?:低筋面粉|黄油|可可粉|鸡蛋)[0-9]+[克枚]")
+        .Select(m => m.Value).OrderBy(t => t, StringComparer.Ordinal).ToArray();
+
+    static string Edit(nint handle) =>
+        ((ValuePattern)Field(handle, "Shopping").GetCurrentPattern(ValuePattern.Pattern)).Current.Value;
+
+    static void Verify(nint handle, double initialX, string[] expected)
+    {
+        var pos = Field(handle, "Meeting").Current.BoundingRectangle;
+        if (!Field(handle, "DayLabel").Current.Name.StartsWith("明天") || pos.Left <= initialX + 90)
+            throw new InvalidDataException("Meeting did not move");
+        var entered = Edit(handle);
+        if (expected.Length != 4 || !Items(entered).SequenceEqual(expected) || entered.Contains("一盒") ||
+            !Field(handle, "Count").Current.Name.Contains("4")) throw new InvalidDataException("Ingredients mismatch");
+    }
+
+    static Process Launch(string path, bool sample)
+    {
+        var start = new ProcessStartInfo(path) { UseShellExecute = false };
+        if (sample) start.ArgumentList.Add("--day");
+        start.Environment.Remove("DASHSCOPE_API_KEY");
+        start.Environment.Remove("DASHSCOPE_BASE_URL");
+        return Process.Start(start)!;
+    }
+
+    static async Task WaitWindow(Process app)
+    {
+        for (int i = 0; i < 150; i++)
+        {
+            app.Refresh();
+            if (app.HasExited) break;
+            if (app.MainWindowHandle != 0) { await Task.Delay(400); return; }
+            await Task.Delay(100);
+        }
+        throw new InvalidOperationException("No window");
+    }
+
+    // Only use this entry point on the isolated Windows CI runner. Interact
+    // with an ordinary launch of the shipped EXE through accessibility.
+    public static async Task<int> Tour()
+    {
+        if (Environment.GetEnvironmentVariable("GITHUB_ACTIONS") != "true") return 2;
+        var path = Environment.GetEnvironmentVariable("GROUNDFLY_PACKAGED_TEST")!;
+        using var home = Launch(path, false);
+        Process? day = null;
+        try
+        {
+            await WaitWindow(home);
+            var old = Process.GetProcessesByName("Groundfly").Select(p => p.Id).ToHashSet();
+            var start = (InvokePattern)Field(home.MainWindowHandle, "DayDemo").GetCurrentPattern(InvokePattern.Pattern);
+            start.Invoke();
+            for (int i = 0; i < 130 && day == null; i++)
+            {
+                await Task.Delay(100);
+                day = Process.GetProcessesByName("Groundfly").SingleOrDefault(p => !old.Contains(p.Id) &&
+                    p.MainWindowTitle.StartsWith("日程与食谱") && p.MainModule?.FileName == path);
+            }
+            if (day == null) throw new InvalidOperationException("No sample launched");
+            await WaitWindow(day);
+            var h = day.MainWindowHandle;
+            var target = new DesktopTarget(h);
+            var x = Field(h, "Meeting").Current.BoundingRectangle.Left;
+            var expected = Items(Field(h, "Recipe").Current.Name);
+            bool moved = false;
+            for (int i = 0; i < 180; i++)
+            {
+                await Task.Delay(120);
+                var title = Field(h, "DayLabel").Current.Name;
+                moved |= title.StartsWith("明天");
+                var text = Edit(h);
+                if (text.Contains("一盒")) throw new InvalidOperationException("Superseded write occurred");
+                if (text.Length > 0) break;
+            }
+            await Task.Delay(550);
+            File.WriteAllBytes("artifacts/smoke/day-demo.jpg", WindowFrame.Capture(target).Jpeg);
+            Console.WriteLine($"Day walk-through observed move={moved}, fields={Items(Edit(h)).Length}");
+            Verify(h, x, expected);
+            Console.WriteLine("PASS / packaged home button, real independent day window, moved meeting, only corrected recipe list");
+            return 0;
+        }
+        finally
+        {
+            if (day is { HasExited: false }) day.CloseMainWindow();
+            day?.Dispose();
+            if (!home.HasExited) home.CloseMainWindow();
+            if (!home.WaitForExit(3000)) home.Kill();
+        }
+    }
+
+    public static int Run(bool live)
+    {
+        var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
+        app.Startup += async (_, _) =>
+        {
+            using var child = Launch(Environment.GetEnvironmentVariable("GROUNDFLY_PACKAGED_TEST") ??
+                Path.Combine(AppContext.BaseDirectory, "Groundfly.exe"), true);
+            try
+            {
+                await WaitWindow(child);
+                var h = child.MainWindowHandle;
+                var target = new DesktopTarget(h);
+                if (target.Pid != child.Id || !child.MainWindowTitle.StartsWith("日程与食谱")) throw new InvalidDataException();
+                var start = await Task.Run(() => Field(h, "Meeting").Current.BoundingRectangle.Left);
+                var expected = await Task.Run(() => Items(Field(h, "Recipe").Current.Name));
+                if (expected.Length != 4) throw new InvalidDataException("Missing recipe");
+                var image = await Task.Run(() => WindowFrame.Capture(target));
+                Directory.CreateDirectory("artifacts/smoke");
+                if (!live) File.WriteAllBytes("artifacts/smoke/day-before.jpg", image.Jpeg);
+                var plan = await GetPlan(live, expected, image);
+                if (plan?.Steps.Count != 2 || plan.Steps[0] is not { Action: DesktopAction.Check or DesktopAction.Click, Value: "移到明天" }
+                    || plan.Steps[1].Action != DesktopAction.Fill || !Items(plan.Steps[1].Value).SequenceEqual(expected))
+                    throw new InvalidDataException("Unexpected day proposal");
+                // The entire plan must match this fixture before a single step can start.
+                var bar = new DesktopBar(target);
+                if (!live) bar.StepFailed += e => Console.Error.WriteLine(e);
+                bar.Show();
+                bar.Activate();
+                await Task.Delay(350);
+                using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+                if (!live)
+                {
+                    bar.UpdateCue("请把创意评审移到明天", limit.Token);
+                    for (int i = 0; i < 60 && !bar.ShowingCue; i++) await Task.Delay(30);
+                    if (!bar.ShowingCue || bar.Ready) throw new InvalidOperationException("No safe early point");
+                    bar.UpdateCue("等等，不要", limit.Token);
+                    if (bar.Highlighted) throw new InvalidOperationException("Marker survived a correction");
+                    bar.UpdateCue("勾选移到明天", limit.Token);
+                    bar.UpdateCue(null, limit.Token);
+                    await Task.Delay(250);
+                    if (bar.Highlighted || await Task.Run(() => Field(h, "DayLabel").Current.Name.StartsWith("明天")))
+                        throw new InvalidOperationException("Early cue committed a change");
+                    Console.WriteLine("PASS / partial speech pointed without writing and was revoked");
+                }
+                var task = bar.ExecutePlanAsync(plan, true, limit.Token);
+                while (!task.IsCompleted)
+                {
+                    if (bar.Ready) await bar.ConfirmAsync();
+                    await Task.Delay(40, limit.Token);
+                }
+                if (await task != Outcome.Done) throw new InvalidDataException("Failed day task");
+                await Task.Delay(300);
+                await Task.Run(() => Verify(h, start, expected));
+                bar.Command.Text = "勾选 移到明天";
+                await bar.PreviewAsync();
+                if (bar.Ready || !bar.Hint.Text.Contains("无需切换")) throw new InvalidOperationException("Repeated toggle");
+                await Task.Run(() => Verify(h, start, expected));
+                Console.WriteLine("PASS / meeting moved once and four changing quantities verified from the target process");
+                if (bar.IsVisible) bar.Close();
+                app.Shutdown(0);
+            }
+            catch (Exception ex)
+            {
+                Console.Error.WriteLine(live ? "FAIL / day task (" + ex.GetType().Name + ")" : ex.ToString());
+                app.Shutdown(1);
+            }
+            finally { if (!child.HasExited) child.Kill(); }
+        };
+        return app.Run();
+    }
+
+    static async Task<DesktopPlan?> GetPlan(bool live, string[] expected, WindowFrame image)
+    {
+        using var client = live ? new DashScopeWire() : null;
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(14));
+        using var hardStop = deadline.Token.Register(() => client?.Dispose());
+        var clock = Stopwatch.StartNew();
+        void Mark(string message) => Console.WriteLine($"{clock.ElapsedMilliseconds} ms  {message}");
+        try
+        {
+            if (client != null) await Program.ConnectForTest(client, deadline.Token);
+            // Only the offline fixture receives the answer. Live input is the
+            // reviewed sample picture plus a prompt with no ingredient values.
+            IRealtimeWire wire = client != null ? client : new PlanWire(JsonSerializer.Serialize(new
+                { steps = new object[] { new { action = "check", value = "移到明天" },
+                    new { action = "type", target = "采购清单", value = string.Join("、", expected) } } }));
+            return await new QwenTurn(new SessionWire(wire, Mark)).PlanTextAsync(Prompt, image.Jpeg, deadline.Token);
+        }
+        finally { client?.Dispose(); Mark("connection ended"); }
+    }
+}

@@ -24,6 +24,15 @@ static class PlanTests
             ?.Steps.Single().Shape == MarkerShape.Arrow, "draw an arrow at normalized image coordinates");
         check(DesktopPlan.Decode("""{"steps":[{"action":"click","value":"OK","shape":"circle"}]}""") == null,
             "drawing modifiers cannot change a click");
+        check(DesktopCommand.Parse("勾选 重要")?.Action == DesktopAction.Check &&
+            DesktopPlan.Decode("""{"steps":[{"action":"uncheck","value":"重要"}]}""")?.Steps[0].Action ==
+            DesktopAction.Uncheck, "explicit checkbox state in both local and model plans");
+        foreach (var (text, expected) in new[] { ("把创意评审移到明天", "创意评审"), ("请在会议主题里输入甲，然后点击", "会议主题"),
+            ("请帮我圈出预览。", "预览"), ("会议主题输入项目复盘", "会议主题"), ("勾选显示议程", "显示议程") })
+            check(SpeechCue.Point(text) is { Action: DesktopAction.Point, Point: null } cue && cue.Value == expected,
+                "partial speech can only name a read-only control");
+        foreach (var text in new[] { "点击预览，不要", "输入正文", "按键 tab", "不要勾选", "等等", "点击\n发送", "点击预览，算了" })
+            check(SpeechCue.Point(text) == null, "no speculative hint on ambiguous, negated or unnamed speech");
         var fake = new PlanWire();
         var result = await new QwenTurn(fake).PlanTextAsync("Hello", [255,216,255,217], CancellationToken.None);
         check(result?.Steps.Count == 2 && fake.Sent.SequenceEqual(["session.update","input_audio_buffer.append",

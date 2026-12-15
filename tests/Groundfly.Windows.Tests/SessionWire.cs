@@ -5,6 +5,7 @@ using Groundfly.Core;
 // credentials, URLs and raw provider errors are never written to CI.
 sealed class SessionWire(IRealtimeWire inner, Action<string> log) : IRealtimeWire
 {
+    internal int Captions { get; private set; }
     internal int Images { get; private set; }
     internal bool LastWasTool { get; private set; }
     internal int Responses { get; private set; }
@@ -34,6 +35,10 @@ sealed class SessionWire(IRealtimeWire inner, Action<string> log) : IRealtimeWir
         var packet = parsed.RootElement;
         switch (packet.GetProperty("type").GetString())
         {
+            case "conversation.item.input_audio_transcription.delta":
+                if (++Captions == 1) log("first partial caption received");
+                break;
+            case "conversation.item.input_audio_transcription.failed": log("no partial captions"); break;
             case "session.updated": log("session ready"); break;
             case "input_audio_buffer.speech_started": log("server speech start"); break;
             case "input_audio_buffer.committed": log("server input committed"); break;

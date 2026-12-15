@@ -60,7 +60,10 @@ internal sealed record DesktopMatch(DesktopCommand Command, Rect Frame, Rect Bou
     Mechanism Method, ToggleState? Checked = null, double? ScrollPercent = null)
 {
     internal bool ReadOnly => Method == Mechanism.Highlight;
-    internal bool CanRunWithConsent => Method is Mechanism.Fill or Mechanism.Toggle or Mechanism.Scroll;
+    internal bool AlreadySet => Method == Mechanism.Toggle && (Command.Action, Checked) is
+        (DesktopAction.Check, ToggleState.On) or (DesktopAction.Uncheck, ToggleState.Off);
+    internal bool CanRunWithConsent => Method is Mechanism.Fill or Mechanism.Scroll ||
+        Method == Mechanism.Toggle && (Command.Action != DesktopAction.Click || Checked == ToggleState.Off);
     internal string Label => Method switch
     {
         Mechanism.Toggle => Checked == ToggleState.Off ? $"勾选「{Command.Value}」" : $"取消勾选「{Command.Value}」",
@@ -95,7 +98,7 @@ internal sealed class DesktopTarget
             new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Edit),
             new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Document)),
         DesktopAction.Scroll => new PropertyCondition(AutomationElement.IsScrollPatternAvailableProperty, true),
-        DesktopAction.Point or DesktopAction.Click =>
+        DesktopAction.Point or DesktopAction.Click or DesktopAction.Check or DesktopAction.Uncheck =>
             new PropertyCondition(AutomationElement.NameProperty, command.Value, PropertyConditionFlags.IgnoreCase),
         _ => throw new InvalidOperationException()
     };
@@ -171,11 +174,16 @@ internal sealed class DesktopTarget
                 if (!Named(info, command.Value)) continue;
                 if (type == ControlType.Text || type == ControlType.TitleBar || type == ControlType.Window) continue;
                 if (command.Action == DesktopAction.Point) method = Mechanism.Highlight;
-                else if (command.Action == DesktopAction.Click && ActionFor(item, type) is { } known)
+                else if (command.Action is DesktopAction.Click or DesktopAction.Check or DesktopAction.Uncheck &&
+                    ActionFor(item, type) is { } known)
                 {
                     method = known;
+                    if (command.Action != DesktopAction.Click && known != Mechanism.Toggle) continue;
                     if (known == Mechanism.Toggle)
+                    {
                         state = ((TogglePattern)item.GetCurrentPattern(TogglePattern.Pattern)).Current.ToggleState;
+                        if (state == ToggleState.Indeterminate) continue;
+                    }
                 }
                 else continue;
             }
@@ -196,7 +204,7 @@ internal sealed class DesktopTarget
 
     public Applied Commit(DesktopMatch expected, nint bar, uint? providerTick, CancellationToken ct)
     {
-        if (expected.ReadOnly) throw new InvalidOperationException();
+        if (expected.ReadOnly || expected.AlreadySet) throw new InvalidOperationException();
         var (current, element) = Find(expected.Command, ct);
         if (!current.Id.SequenceEqual(expected.Id)) throw new InvalidOperationException("Control identity changed");
         if (current.Bounds != expected.Bounds || current.Frame != expected.Frame)
@@ -250,7 +258,8 @@ internal sealed class DesktopTarget
                 if (toggle.Current.ToggleState != expected.Checked) throw new InvalidOperationException();
                 Check();
                 toggle.Toggle();
-                return Result(() => toggle.Current.ToggleState != expected.Checked, "已核对勾选状态");
+                var desired = expected.Checked == ToggleState.Off ? ToggleState.On : ToggleState.Off;
+                return Result(() => toggle.Current.ToggleState == desired, "已核对勾选状态");
             case Mechanism.Select:
                 var select = (SelectionItemPattern)element.GetCurrentPattern(SelectionItemPattern.Pattern);
                 Check();

@@ -1,4 +1,5 @@
 using System.Buffers.Binary;
+using System.Diagnostics;
 using System.Threading.Channels;
 
 namespace Groundfly.Core;
@@ -10,7 +11,13 @@ public sealed record LiveCapture(
     Func<CancellationToken, Task<byte[]>> Snapshot,
     Func<bool> CanShare,
     Action Interrupt,
-    Action<string> Status);
+    Action<string> Status)
+{
+    // Opt-in live captions are presentation only. A null value retires the hint.
+    public Action<string?>? Caption { get; init; }
+    public Action<double>? Level { get; init; }
+    public Action<bool>? Observed { get; init; }
+}
 
 // This detector can only cancel work. Interpretation and end-of-speech
 // decisions remain with the remote semantic VAD and multimodal model.
@@ -19,6 +26,7 @@ internal sealed class SpeechOnset
     int voicedSamples, quietSamples;
     bool high;
     double floor = 0.0015;
+    public double Level { get; private set; }
 
     public bool Push(ReadOnlySpan<byte> pcm)
     {
@@ -32,6 +40,7 @@ internal sealed class SpeechOnset
         }
         // Remove DC so an audio driver offset cannot trigger the interrupt.
         var rms = Math.Sqrt(Math.Max(0, squares / count - Math.Pow(sum / count, 2)));
+        Level = Math.Clamp(rms * 9, 0, 1);
         if (rms >= Math.Max(0.012, 3.5 * floor))
         {
             voicedSamples += count;
@@ -62,6 +71,7 @@ internal sealed class LiveMedia(IRealtimeWire wire, LiveCapture input) : IDispos
 {
     readonly SemaphoreSlim sender = new(1, 1);
     readonly Channel<bool> onsets = Channel.CreateBounded<bool>(1);
+    readonly Channel<byte[]> samples = Channel.CreateBounded<byte[]>(25);
     readonly TaskCompletionSource firstAudio = new(TaskCreationOptions.RunContinuationsAsynchronously);
     int bufferVersion, audioVersion = -1;
 
@@ -92,7 +102,9 @@ internal sealed class LiveMedia(IRealtimeWire wire, LiveCapture input) : IDispos
         finally { sender.Release(); }
     }
 
-    public async Task AudioAsync(CancellationToken ct)
+    // Keep local interruption independent of a slow WebSocket or JPEG upload.
+    // A backlog of one second of normal 40 ms blocks ends the session.
+    public async Task ListenAsync(CancellationToken ct)
     {
         var detector = new SpeechOnset();
         await foreach (var pcm in input.Audio.WithCancellation(ct))
@@ -100,13 +112,22 @@ internal sealed class LiveMedia(IRealtimeWire wire, LiveCapture input) : IDispos
             ct.ThrowIfCancellationRequested();
             QwenTurn.CheckAudio(pcm);
             if (detector.Push(pcm)) onsets.Writer.TryWrite(true);
+            input.Level?.Invoke(detector.Level);
+            if (!samples.Writer.TryWrite(pcm)) throw new InvalidDataException("Audio sender fell behind");
+        }
+        ct.ThrowIfCancellationRequested();
+        throw new InvalidDataException("Microphone stream stopped");
+    }
+
+    public async Task AudioAsync(CancellationToken ct)
+    {
+        await foreach (var pcm in samples.Reader.ReadAllAsync(ct))
+        {
             int version = Volatile.Read(ref bufferVersion);
             await SendAsync(QwenTurn.Packet("input_audio_buffer.append", "audio", Convert.ToBase64String(pcm)), ct);
             Volatile.Write(ref audioVersion, version);
             firstAudio.TrySetResult();
         }
-        ct.ThrowIfCancellationRequested();
-        throw new InvalidDataException("Microphone stream stopped");
     }
 
     public async Task ScreensAsync(CancellationToken ct)
@@ -114,27 +135,38 @@ internal sealed class LiveMedia(IRealtimeWire wire, LiveCapture input) : IDispos
         await firstAudio.Task.WaitAsync(ct);
         byte[]? lastFrame = null;
         var lastVersion = -1;
+        long? lastSent = null;
         while (true)
         {
             ct.ThrowIfCancellationRequested();
             if (!input.CanShare()) throw new InvalidOperationException("Window changed");
             int version = Volatile.Read(ref bufferVersion);
-            if (ReadyForImage(version))
+            // Desktop observation continues locally through inference. No queue of
+            // old frames builds up. Recheck the turn and permission after capture.
+            var observing = input.Observed != null;
+            if (observing || ReadyForImage(version))
             {
                 var jpeg = await input.Snapshot(ct).WaitAsync(ct);
+                ct.ThrowIfCancellationRequested();
+                if (!input.CanShare()) throw new InvalidOperationException("Capture permission ended");
                 QwenTurn.CheckImage(jpeg);
-                if (version != lastVersion || !jpeg.AsSpan().SequenceEqual(lastFrame))
+                var uploaded = false;
+                if (ReadyForImage(version) && (lastSent == null ||
+                    Stopwatch.GetElapsedTime(lastSent.Value) >= TimeSpan.FromSeconds(1)) &&
+                    (version != lastVersion || !jpeg.AsSpan().SequenceEqual(lastFrame)))
                 {
                     if (await SendAsync(QwenTurn.Packet("input_image_buffer.append", "image", Convert.ToBase64String(jpeg)),
                         ct, version))
                     {
                         lastFrame = jpeg;
                         lastVersion = version;
+                        lastSent = Stopwatch.GetTimestamp();
+                        uploaded = true;
                     }
                 }
+                input.Observed?.Invoke(uploaded);
             }
-            // Delay from the previous send. Slow captures never cause a burst.
-            await Task.Delay(TimeSpan.FromSeconds(1), ct);
+            await Task.Delay(observing ? 250 : 1000, ct);
         }
     }
 

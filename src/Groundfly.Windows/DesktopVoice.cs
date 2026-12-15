@@ -11,13 +11,13 @@ internal enum ShareMode { Text, Once, Live }
 public partial class DesktopBar
 {
     Window? consent;
-    bool sharing, allowSimple;
+    bool sharing, allowSimple, captions;
     long sharedUntil;
     string sharedMode = "";
 
     internal bool Review(WindowFrame frame, string region, string model, ShareMode mode = ShareMode.Once)
     {
-        allowSimple = false;
+        captions = allowSimple = false;
         var panel = new StackPanel { Margin = new Thickness(22) };
         var location = region == "cn" ? "北京" : "新加坡";
         var details = mode switch
@@ -43,6 +43,12 @@ public partial class DesktopBar
         {
             Text = "默认每一步先确认。按钮点击和快捷键始终需要确认。", Foreground = Brushes.SlateGray, FontSize = 13
         });
+        var partialSpeech = new CheckBox
+        {
+            Content = "实时字幕和提前定位（启用百炼 Qwen ASR，可能额外计费）",
+            Margin = new Thickness(0, 12, 0, 0), FontSize = 14
+        };
+        if (mode == ShareMode.Live) panel.Children.Add(partialSpeech);
         var actions = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right,
             Margin = new Thickness(0, 16, 0, 0) };
         var cancel = new Button { Content = "取消", IsCancel = true, Padding = new Thickness(16, 7, 16, 7) };
@@ -56,13 +62,16 @@ public partial class DesktopBar
         panel.Children.Add(actions);
         consent = new Window { Owner = this, Title = "Groundfly · 确认本次共享", WindowStartupLocation = WindowStartupLocation.CenterScreen,
             Width = 600, SizeToContent = SizeToContent.Height, ResizeMode = ResizeMode.NoResize,
-            ShowInTaskbar = false, Topmost = true, Background = Brushes.White, Content = panel,
+            ShowInTaskbar = false, Topmost = true, Background = Brushes.White,
+            MaxHeight = Math.Max(240, SystemParameters.WorkArea.Height - 36),
+            Content = new ScrollViewer { Content = panel, VerticalScrollBarVisibility = ScrollBarVisibility.Auto },
             FontFamily = new FontFamily("Segoe UI, Microsoft YaHei UI") };
         allow.Click += (_, _) => consent.DialogResult = true;
         try
         {
             if (consent.ShowDialog() != true) return false;
             allowSimple = automatic.IsChecked == true;
+            captions = mode == ShareMode.Live && partialSpeech.IsChecked == true;
             return true;
         }
         finally { consent = null; }
@@ -75,6 +84,7 @@ public partial class DesktopBar
     void EndSharing()
     {
         sharedUntil = 0;
+        HideMedia();
         AppName.Text = app + "    /    本地";
         AppName.Foreground = Brushes.White;
         LiveButton.Content = "连续语音";
@@ -126,7 +136,7 @@ public partial class DesktopBar
                 if (request != source || !IsActive || target.Frame != frame.Bounds) throw new InvalidOperationException();
                 if (mode == ShareMode.Live)
                 {
-                    await RunDesktopSessionAsync(wire, MainWindow.Record(), frame, allowSimple, ct);
+                    await RunDesktopSessionAsync(wire, MainWindow.Record(), frame, allowSimple, ct, subtitles: captions);
                     return;
                 }
                 var turn = new QwenTurn(wire);
@@ -159,8 +169,9 @@ public partial class DesktopBar
         }
     }
 
-    internal Task RunDesktopSessionAsync(IRealtimeWire wire, IAsyncEnumerable<byte[]> audio, WindowFrame frame,
-        bool automatic, CancellationToken ct, Action<DesktopMatch>? preview = null, Action<Applied>? applied = null)
+    internal async Task RunDesktopSessionAsync(IRealtimeWire wire, IAsyncEnumerable<byte[]> audio, WindowFrame frame,
+        bool automatic, CancellationToken ct, Action<DesktopMatch>? preview = null, Action<Applied>? applied = null,
+        bool subtitles = false)
     {
         var first = true;
         bool CanShare() => !ct.IsCancellationRequested && IsVisible && frame.Bounds == target.Frame &&
@@ -172,10 +183,26 @@ public partial class DesktopBar
             if (frame.Bounds != changed.Bounds) throw new InvalidOperationException();
             return changed.Jpeg;
         }
+        int observed = 0, sent = 0;
+        LivePanel.Visibility = Visibility.Visible;
+        Heard.Text = subtitles ? "等待实时字幕" : "麦克风已启用";
         var capture = new LiveCapture(audio, Snapshot, CanShare,
             () => { if (!ct.IsCancellationRequested) InterruptPlan(); },
-            message => { if (CanShare()) Hint.Text = message; });
-        return new QwenTurn(wire).ConverseDesktopAsync(capture,
-            (plan, token) => ExecutePlanAsync(plan, automatic, token, preview, applied), ct);
+            message => { if (CanShare()) Hint.Text = message; })
+        {
+            Caption = subtitles ? text => UpdateCue(text, ct) : null,
+            Level = value => MicLevel.Value = value,
+            Observed = uploaded =>
+            {
+                if (uploaded) sent++;
+                ScreenCount.Text = $"看屏 {++observed}   ·   已发 {sent} 张";
+            }
+        };
+        try
+        {
+            await new QwenTurn(wire).ConverseDesktopAsync(capture,
+                (plan, token) => ExecutePlanAsync(plan, automatic, token, preview, applied), ct);
+        }
+        finally { HideMedia(); }
     }
 }

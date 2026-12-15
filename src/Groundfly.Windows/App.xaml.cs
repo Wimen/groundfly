@@ -15,7 +15,8 @@ public partial class App : Application
             window.Show();
             return;
         }
-        if (e.Args.Contains("--practice")) new PracticeWindow().Show();
+        if (e.Args.Contains("--day")) new DayWindow().Show();
+        else if (e.Args.Contains("--practice")) new PracticeWindow().Show();
         else new HomeWindow().Show();
     }
 }

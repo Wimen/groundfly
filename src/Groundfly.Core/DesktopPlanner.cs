@@ -13,6 +13,7 @@ public sealed partial class QwenTurn
         一次最多 5 步。不要操作未授权窗口，不要请求密码、支付、删除文件或打开终端。不明确时用 explain 询问。
         point 用于指出位置，click 用于点击，value 采用界面上实际可见的完整控件名，保持原语言。也给出图片归一化中心 x、y，左上为 (0,0)，右下为 (1000,1000)。
         只有 point 允许 shape，可选 circle、arrow、box，表示圈出、箭头指示、方框标注。
+        勾选复选框用 check，取消勾选用 uncheck，value 是复选框的完整名称。不要重复切换已满足的状态。
         type 的 value 只包含用户要输入的内容，不附加引号或回车。明确指定输入框时，可用 target 填写该控件名，否则省略。
         scroll 的 value 只能是 up 或 down。key 只能为 tab、shift+tab、pageup、pagedown、home、end、left、right、up、down、ctrl+f、ctrl+z、ctrl+b、ctrl+i。
         explain 的 value 用一句话解释画面、步骤或需用户确认的内容。只问如何操作时用 point 和 explain，不要点击。
@@ -20,11 +21,12 @@ public sealed partial class QwenTurn
         例如在标题框填写日报再点击预览：{"steps":[{"action":"type","target":"标题","value":"日报"},{"action":"click","value":"预览","x":500,"y":500}]}
         """;
 
-    static object PlanConfig(bool live) => new
+    static object PlanConfig(bool live, bool captions = false) => new
     {
         modalities = new[] { "text" },
         audio = new { input = new { format = new { type = "pcm", sample_rate = 16000 } } },
         turn_detection = live ? new { type = "semantic_vad" } : null,
+        input_audio_transcription = captions ? new { model = "qwen3-asr-flash-realtime" } : null,
         instructions = DesktopInstructions,
         tools = new[]
         {
@@ -48,7 +50,7 @@ public sealed partial class QwenTurn
                                     type = "object",
                                     properties = new
                                     {
-                                        action = Choices("point", "click", "type", "scroll", "key", "explain"),
+                                        action = Choices("point", "click", "check", "uncheck", "type", "scroll", "key", "explain"),
                                         value = new { type = "string" }, target = new { type = "string" },
                                         shape = Choices("box", "circle", "arrow"),
                                         x = new { type = "integer", minimum = 0, maximum = 1000 },
@@ -66,7 +68,7 @@ public sealed partial class QwenTurn
     };
 
     public Task ConverseDesktopAsync(LiveCapture input, Func<DesktopPlan, CancellationToken, Task<Outcome>> execute,
-        CancellationToken ct) => new LiveConversation<DesktopPlan>(wire, input, PlanConfig(true),
+        CancellationToken ct) => new LiveConversation<DesktopPlan>(wire, input, PlanConfig(true, input.Caption != null),
             PlanTool, DesktopPlan.Decode, execute).RunAsync(ct);
 
     public async Task<DesktopPlan?> ListenPlanAsync(IAsyncEnumerable<byte[]> audio, byte[] jpeg,

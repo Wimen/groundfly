@@ -77,6 +77,7 @@ static partial class Program
         if (client != null) await ConnectForTest(client, deadline.Token);
         var wire = new SessionWire(client == null ? mock! : client, Mark);
         int seen = 0, verified = 0, confirmations = 0;
+        bool early = false;
         long revisedAt = 0, stoppedAt = 0;
         async IAsyncEnumerable<byte[]> Mic([EnumeratorCancellation] CancellationToken token = default)
         {
@@ -97,7 +98,13 @@ static partial class Program
                     var part = new byte[FrameSize];
                     Array.Copy(pcm, offset, part, 0, Math.Min(FrameSize, pcm.Length - offset));
                     yield return part;
-                    if (offset == FrameSize * 4) mock?.Start(correction);
+                    if (offset == FrameSize * 4) mock?.Start(correction, !redirect);
+                    if (bar.ShowingCue && !early)
+                    {
+                        early = true;
+                        if (seen != 0 || bar.Ready) throw new InvalidDataException("Premature change");
+                        Mark("read-only target visible while speech is still playing");
+                    }
                     await Task.Delay(interval, token);
                 }
                 Mark("finished synthetic meeting request");
@@ -126,7 +133,7 @@ static partial class Program
             if (!live) Mark($"after edit foreground {bar.FocusOwner()}");
             if (result.Outcome == Outcome.Done) Mark($"verified practice edit {++verified}");
         }
-        var session = bar.RunDesktopSessionAsync(wire, Mic(), frame, true, stop.Token, Observe, Verify);
+        var session = bar.RunDesktopSessionAsync(wire, Mic(), frame, true, stop.Token, Observe, Verify, subtitles: !redirect);
         try
         {
             while (!session.IsCompleted && !deadline.IsCancellationRequested && !wrong)
@@ -156,6 +163,8 @@ static partial class Program
         }
         Mark($"connection ended, verified {verified}, approvals {confirmations}, frames {wire.Images}");
         if (!live) Mark($"practice status {string.Join(",", wire.Outcomes)}, visible {bar.IsVisible}, active {bar.IsActive}");
+        if (!redirect && !live && !early) throw new InvalidDataException("Missing early hint");
+        if (!redirect) Mark($"caption updates {wire.Captions}, early read-only hint {early}");
         string[] required = redirect ? ["Stopped", "Done"] : ["Done"];
         if (seen != 2 || wrong || verified != (redirect ? 1 : 2) || wire.Images < 2 || !wire.Outcomes.SequenceEqual(required) ||
             (redirect && (revisedAt == 0 || stoppedAt <= revisedAt)))
@@ -193,7 +202,12 @@ sealed class MeetingWire : IRealtimeWire
     public MeetingWire() => Emit(new { type = "session.created" });
     void Emit(object value) => queue.Writer.TryWrite(JsonSerializer.Serialize(value));
     static string Turn(bool correction) => correction ? "second" : "first";
-    public void Start(bool correction) => Emit(new { type = "input_audio_buffer.speech_started", item_id = Turn(correction) });
+    public void Start(bool correction, bool captions)
+    {
+        Emit(new { type = "input_audio_buffer.speech_started", item_id = Turn(correction) });
+        if (captions) Emit(new { type = "conversation.item.input_audio_transcription.delta",
+            item_id = Turn(correction), text = "会议主题", stash = "输入项目" });
+    }
     public void Finish(bool redirect, bool correction)
     {
         var turn = Turn(correction);

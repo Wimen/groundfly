@@ -19,6 +19,7 @@ internal sealed class LiveConversation<T>(
 
     readonly HashSet<string> inputs = [], responses = [], calls = [];
     string? speaking;
+    string? captionItem;
     Awaiting awaiting;
     RealtimeResponse? response;
     bool summary;
@@ -36,6 +37,7 @@ internal sealed class LiveConversation<T>(
         await ConfigureAsync(media, ct);
         input.Status("正在听 · 可随时改口，Esc 停止");
         var audio = media.AudioAsync(ct);
+        var listening = media.ListenAsync(ct);
         var screens = media.ScreensAsync(ct);
         var onset = media.NextOnset(ct);
         Task<string>? packet = null;
@@ -45,9 +47,10 @@ internal sealed class LiveConversation<T>(
             {
                 ct.ThrowIfCancellationRequested();
                 packet ??= wire.ReceiveAsync(ct);
-                if (running == null) await Task.WhenAny(audio, screens, onset, packet);
-                else await Task.WhenAny(audio, screens, onset, packet, running);
+                if (running == null) await Task.WhenAny(listening, audio, screens, onset, packet);
+                else await Task.WhenAny(listening, audio, screens, onset, packet, running);
                 ct.ThrowIfCancellationRequested();
+                if (listening.IsCompleted) await listening;
                 if (audio.IsCompleted) await audio;
                 if (screens.IsCompleted) await screens;
                 if (!input.CanShare()) throw new InvalidOperationException("Capture ended");
@@ -75,10 +78,11 @@ internal sealed class LiveConversation<T>(
         {
             session.Cancel();
             action?.Cancel();
+            input.Caption?.Invoke(null);
             input.Interrupt();
             // Join every producer before disposing the socket and mic. Preserve
             // the error from the event loop rather than a secondary cancellation.
-            foreach (var task in new Task?[] { running, audio, screens, onset, packet })
+            foreach (var task in new Task?[] { running, listening, audio, screens, onset, packet })
             {
                 if (task == null) continue;
                 try { await task; } catch (Exception) when (ct.IsCancellationRequested) { }
@@ -111,6 +115,7 @@ internal sealed class LiveConversation<T>(
     async Task InterruptAsync(LiveMedia media, CancellationToken ct)
     {
         action?.Cancel();
+        ClearCaption();
         input.Interrupt();
         hasPreview = false;
         response = null;
@@ -142,6 +147,12 @@ internal sealed class LiveConversation<T>(
         Str(element, field) is { Length: > 0 and <= 256 } value && !string.IsNullOrWhiteSpace(value)
             ? value : throw new InvalidDataException("Missing event identifier");
 
+    void ClearCaption()
+    {
+        if (captionItem != null) input.Caption?.Invoke(null);
+        captionItem = null;
+    }
+
     async Task HandleAsync(JsonElement e, LiveMedia media, CancellationToken ct)
     {
         switch (Str(e, "type"))
@@ -154,14 +165,27 @@ internal sealed class LiveConversation<T>(
                 if (!inputs.Add(speech)) break;
                 await InterruptAsync(media, ct);
                 speaking = speech;
+                captionItem = speech;
                 media.AcceptScreens();
                 input.Status("听到了 · 正在收音");
+                break;
+            case "conversation.item.input_audio_transcription.delta":
+            case "conversation.item.input_audio_transcription.completed":
+                if (input.Caption == null || captionItem == null || Str(e, "item_id") != captionItem) break;
+                // Qwen sends a complete stable prefix and a revisable suffix, not
+                // append-only chunks. Never pass either to the tool dispatcher.
+                var heard = Str(e, "transcript") ?? ((Str(e, "text") ?? "") + Str(e, "stash"));
+                input.Caption(DesktopCommand.Literal(heard, 256) ? heard.Trim() : null);
+                break;
+            case "conversation.item.input_audio_transcription.failed":
+                if (captionItem != null && Str(e, "item_id") == captionItem) ClearCaption();
                 break;
             case "input_audio_buffer.speech_stopped":
                 if (Str(e, "item_id") == speaking) input.Status("正在理解这句话…");
                 break;
             case "input_audio_buffer.committed":
                 if (Id(e, "item_id") != speaking) break;
+                ClearCaption();
                 if (awaiting != Awaiting.Nothing)
                     throw new InvalidDataException("Unresolved response at turn boundary");
                 speaking = null;

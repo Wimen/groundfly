@@ -122,20 +122,69 @@ public partial class HomeWindow : Window
         return 0;
     }
 
+    static Process OpenExample(string option)
+    {
+        var start = new ProcessStartInfo(Environment.ProcessPath!) { UseShellExecute = false };
+        if (Path.GetFileNameWithoutExtension(start.FileName).Equals("dotnet", StringComparison.OrdinalIgnoreCase))
+            start.ArgumentList.Add(Path.Combine(AppContext.BaseDirectory, "Groundfly.dll"));
+        start.ArgumentList.Add(option);
+        start.Environment.Remove("DASHSCOPE_API_KEY");
+        start.Environment.Remove("DASHSCOPE_BASE_URL");
+        return Process.Start(start) ?? throw new InvalidOperationException();
+    }
+
     void Practice(object sender, RoutedEventArgs e)
     {
         try
         {
-            var start = new ProcessStartInfo(Environment.ProcessPath!) { UseShellExecute = false };
-            if (Path.GetFileNameWithoutExtension(start.FileName).Equals("dotnet", StringComparison.OrdinalIgnoreCase))
-                start.ArgumentList.Add(Path.Combine(AppContext.BaseDirectory, "Groundfly.dll"));
-            start.ArgumentList.Add("--practice");
-            start.Environment.Remove("DASHSCOPE_API_KEY");
-            start.Environment.Remove("DASHSCOPE_BASE_URL");
-            Process.Start(start)?.Dispose();
+            OpenExample("--practice").Dispose();
             Notice.Text = "在练习窗口按 Ctrl+Alt+G，输入「指出 预览」后按 Enter。";
         }
         catch (Exception) { Notice.Text = "无法打开练习窗口，请尝试图表示例。"; }
+    }
+
+    async void Demo(object sender, RoutedEventArgs e) => await OpenDayAsync(true);
+    async void Day(object sender, RoutedEventArgs e) => await OpenDayAsync(false);
+
+    internal async Task OpenDayAsync(bool guided)
+    {
+        if (!DayButton.IsEnabled || bar != null) return;
+        DemoButton.IsEnabled = DayButton.IsEnabled = false;
+        Notice.Text = "正在打开独立的日程窗口…";
+        try
+        {
+            using var child = OpenExample("--day");
+            for (int i = 0; i < 120 && child.MainWindowHandle == 0; i++)
+            {
+                await Task.Delay(100);
+                if (!IsVisible || child.HasExited || bar != null) return;
+                child.Refresh();
+            }
+            await Task.Delay(350);
+            child.Refresh();
+            if (!IsVisible || bar != null || child.HasExited || child.MainWindowHandle == 0 ||
+                !child.MainWindowTitle.StartsWith("日程与食谱", StringComparison.Ordinal)) return;
+            var owner = GetForegroundWindow();
+            if (owner != child.MainWindowHandle && owner != new WindowInteropHelper(this).Handle)
+            {
+                Notice.Text = "已切换应用，未启动演示。可以在日程窗口按 Ctrl+Alt+G。";
+                return;
+            }
+            var session = StartSession(child.MainWindowHandle, child.Id);
+            if (session == null) return;
+            await Task.Delay(300);
+            if (!session.IsActive || !session.IsVisible) return;
+            Notice.Text = "日程与食谱已打开。重新开始时会使用新的配方用量。";
+            if (guided) await session.RunDayDemoAsync(child);
+            else
+            {
+                session.Command.Text = "把创意评审移到明天，再把配方里的食材和用量填入采购清单，用顿号分隔。";
+                session.Command.SelectAll();
+                session.Hint.Text = "选择「看屏发送」提交示例，或选「连续语音」自己说。离线可用「勾选 移到明天」。";
+            }
+        }
+        catch (Exception) { Notice.Text = "无法启动演示，请在日程窗口按 Ctrl+Alt+G 后试试「圈出 创意评审」。"; }
+        finally { DemoButton.IsEnabled = DayButton.IsEnabled = true; }
     }
 
     void Chart(object sender, RoutedEventArgs e)

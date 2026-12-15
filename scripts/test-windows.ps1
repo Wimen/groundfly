@@ -53,6 +53,12 @@ try {
     }
     $env:GROUNDFLY_PACKAGED_TEST = $app
     try {
+        dotnet run --project tests/Groundfly.Windows.Tests -c Release --no-build -- --day
+        if ($LASTEXITCODE -ne 0) { $failed.Add("Day tasks and early pointing") }
+        if ($env:GITHUB_ACTIONS -eq "true") {
+            dotnet run --project tests/Groundfly.Windows.Tests -c Release --no-build -- --tour
+            if ($LASTEXITCODE -ne 0) { $failed.Add("Packaged one-click demonstration") }
+        }
         dotnet run --project tests/Groundfly.Windows.Tests -c Release --no-build -- --practice
         if ($LASTEXITCODE -ne 0) { $failed.Add("Practice voice replay") }
         dotnet run --project tests/Groundfly.Windows.Tests -c Release --no-build -- --redirect

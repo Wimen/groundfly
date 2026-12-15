@@ -25,6 +25,8 @@ static partial class Program
     [STAThread]
     static int Main(string[] args)
     {
+        if (args is ["--day"] or ["--day-live"]) return DayTests.Run(args[0] == "--day-live");
+        if (args is ["--tour"]) return DayTests.Tour().GetAwaiter().GetResult();
         if (args is ["--notepad"]) return NotepadTests.Run();
         if (args is ["--redirect"] or ["--redirect-live"]) return Practice(args[0] == "--redirect-live", true);
         if (args is ["--practice"] or ["--practice-live"]) return Practice(args[0] == "--practice-live");

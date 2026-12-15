@@ -3,7 +3,7 @@ using System.Text.Json;
 
 namespace Groundfly.Core;
 
-public enum DesktopAction { Point, Click, Fill, Scroll, Key, Explain }
+public enum DesktopAction { Point, Click, Fill, Scroll, Key, Explain, Check, Uncheck }
 public enum MarkerShape { Box, Circle, Arrow }
 public readonly record struct ImagePoint(int X, int Y);
 
@@ -14,6 +14,8 @@ public sealed record DesktopCommand(DesktopAction Action, string Value, string? 
     {
         DesktopAction.Point => (Shape switch { MarkerShape.Circle => "圈出 ", MarkerShape.Arrow => "指向 ", _ => "指出 " }) + Value,
         DesktopAction.Click => "点击 " + Value,
+        DesktopAction.Check => "勾选 " + Value,
+        DesktopAction.Uncheck => "取消勾选 " + Value,
         DesktopAction.Fill => (Target == null ? "输入 " : $"在「{Target}」输入 ") + Value,
         DesktopAction.Scroll => Value == "up" ? "向上滚动" : "向下滚动",
         DesktopAction.Key => "按键 " + Value,
@@ -45,6 +47,8 @@ public sealed record DesktopCommand(DesktopAction Action, string Value, string? 
         foreach (var (verb, action) in new[]
         {
             ("指出", DesktopAction.Point), ("点击", DesktopAction.Click), ("输入", DesktopAction.Fill),
+            ("勾选", DesktopAction.Check), ("取消勾选", DesktopAction.Uncheck),
+            ("check ", DesktopAction.Check), ("uncheck ", DesktopAction.Uncheck),
             ("point ", DesktopAction.Point), ("click ", DesktopAction.Click), ("type ", DesktopAction.Fill),
             ("按键 ", DesktopAction.Key), ("key ", DesktopAction.Key)
         })
@@ -127,6 +131,8 @@ public sealed record DesktopPlan(IReadOnlyList<DesktopCommand> Steps)
         {
             "point" when v.Length <= 80 => new(DesktopAction.Point, v, Point: point, Shape: shape ?? MarkerShape.Box),
             "click" when v.Length <= 80 => new(DesktopAction.Click, v, Point: point),
+            "check" when v.Length <= 80 => new(DesktopAction.Check, v),
+            "uncheck" when v.Length <= 80 => new(DesktopAction.Uncheck, v),
             "type" => new(DesktopAction.Fill, value, target),
             "scroll" when v is "up" or "down" => new(DesktopAction.Scroll, v),
             "key" when DesktopCommand.AllowedKey(v.ToLowerInvariant()) => new(DesktopAction.Key, v.ToLowerInvariant()),

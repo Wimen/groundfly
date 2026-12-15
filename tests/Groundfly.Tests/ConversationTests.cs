@@ -11,7 +11,7 @@ static class ConversationTests
 
     public static async Task Run(Action<bool, string> check)
     {
-        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(16));
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(32));
         foreach (var (error, expected) in new[]
         {
             ("insufficient_quota", FailureKind.BillingOrLimit), ("Throttling.RateQuota", FailureKind.BillingOrLimit),
@@ -27,6 +27,8 @@ static class ConversationTests
             check(ProviderErrors.Classify(message) == expected && !ex.Message.Contains("do not echo") &&
                 ProviderErrors.Explain(ex) is { Length: > 0 } text && !text.Contains("do not echo"), $"safe error class {expected}");
         }
+        await Captions(check, timeout.Token);
+        await SlowSender(check, timeout.Token);
         await PauseDuringResponse(check, timeout.Token);
         await ManyTurns(check, timeout.Token);
         await SharingEnds(check, timeout.Token);
@@ -34,11 +36,78 @@ static class ConversationTests
         await CloseDuringAction(check, timeout.Token);
     }
 
+    static async Task Captions(Action<bool, string> check, CancellationToken timeout)
+    {
+        var wire = new Script();
+        var changes = new ConcurrentQueue<string?>();
+        using var stop = CancellationTokenSource.CreateLinkedTokenSource(timeout);
+        int actions = 0;
+        var run = new QwenTurn(wire).ConverseDesktopAsync(Source(wire, _ => { }) with
+            { Caption = changes.Enqueue }, (_, _) => { actions++; return Task.FromResult(Outcome.Done); }, stop.Token);
+        wire.Open();
+        wire.Pcm.Writer.TryWrite(Quiet);
+        await wire.WaitFor("input_image_buffer.append", 1, timeout);
+        wire.Begin("live");
+        wire.Delta("wrong", "点击", "预览");
+        wire.Delta("live", "请在会议", "主题里输入");
+        wire.Delta("live", "请在会议主题里", "输入项目");
+        await wire.WaitUntil(() => changes.Count == 2, timeout);
+        check(wire.AskedForCaptions && changes.SequenceEqual(["请在会议主题里输入", "请在会议主题里输入项目"]) &&
+              actions == 0, "stable prefix plus revisable suffix replaces the preview before commit");
+        wire.End("live");
+        wire.Delta("live", "点击", "发送");
+        wire.Begin("next");
+        wire.Delta("next", "圈出", "预览");
+        await wire.WaitUntil(() => changes.Count >= 4, timeout);
+        check(changes.ToArray()[2] == null && changes.Last() == "圈出预览" && actions == 0,
+            "stale captions retired without dispatch on commit or change of speaker turn");
+        stop.Cancel();
+        try { await run; } catch (OperationCanceledException) when (stop.IsCancellationRequested) { }
+        check(changes.Last() == null && wire.MicClosed, "closed session clears transcript and microphone");
+    }
+
+    static async Task SlowSender(Action<bool, string> check, CancellationToken timeout)
+    {
+        var wire = new Script();
+        using var stop = CancellationTokenSource.CreateLinkedTokenSource(timeout);
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var revoked = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var run = new QwenTurn(wire).ConverseAsync(Source(wire, _ => { }), async (_, token) =>
+        {
+            started.TrySetResult();
+            try { await Task.Delay(Timeout.Infinite, token); }
+            finally { revoked.TrySetResult(); }
+            return Outcome.Stopped;
+        }, stop.Token);
+        wire.Open();
+        wire.Pcm.Writer.TryWrite(Quiet);
+        await wire.WaitFor("input_image_buffer.append", 1, timeout);
+        wire.Begin("u1");
+        wire.End("u1");
+        wire.Tool("r1", "c1", FakeWire.Ok);
+        await started.Task.WaitAsync(timeout);
+        wire.BlockAudio = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        wire.Pcm.Writer.TryWrite(Quiet);
+        await wire.Blocked.Task.WaitAsync(timeout);
+        wire.Pcm.Writer.TryWrite(Sound);
+        wire.Pcm.Writer.TryWrite(Sound);
+        await revoked.Task.WaitAsync(timeout);
+        check(wire.Receipts.IsEmpty && !wire.BlockAudio.Task.IsCompleted,
+            "local speech stops a pending action while the network sender is blocked");
+        wire.BlockAudio.TrySetResult();
+        await wire.WaitFor("conversation.item.create", 1, timeout);
+        stop.Cancel();
+        try { await run; } catch (OperationCanceledException) when (stop.IsCancellationRequested) { }
+        check(wire.MaxWrites == 1 && wire.Receipts.SequenceEqual(["Stopped"]), "no duplicate receipt after recovery");
+    }
+
     static async Task PauseDuringResponse(Action<bool,string> check, CancellationToken timeout)
     {
         var wire = new Script();
         using var stop = CancellationTokenSource.CreateLinkedTokenSource(timeout);
-        var run = new QwenTurn(wire).ConverseAsync(Source(wire, _ => { }), (_, _) => Task.FromResult(Outcome.Done), stop.Token);
+        int samples = 0;
+        var feed = Source(wire, _ => { }) with { Observed = _ => Interlocked.Increment(ref samples) };
+        var run = new QwenTurn(wire).ConverseAsync(feed, (_, _) => Task.FromResult(Outcome.Done), stop.Token);
         wire.Open();
         wire.Pcm.Writer.TryWrite(Quiet);
         await wire.WaitFor("input_image_buffer.append", 1, timeout);
@@ -51,12 +120,14 @@ static class ConversationTests
             wire.Pcm.Writer.TryWrite(Quiet);
             await Task.Delay(90, timeout);
         }
+        check(Volatile.Read(ref samples) >= 4, "local window sampling continues during the pending response");
         check(wire.Sent.Count(t => t == "input_image_buffer.append") == 1 &&
             wire.Sent.Count(t => t == "input_audio_buffer.append") >= 14,
             "screen frame waits during model generation while live audio continues");
         wire.Tool("thinking", "first", FakeWire.Ok, created: true);
         await wire.WaitFor("input_image_buffer.append", 2, timeout);
-        check(wire.Receipts.SequenceEqual(["Done"]), "resume capture after the completed proposal");
+        await wire.WaitFor("conversation.item.create", 1, timeout);
+        check(wire.Receipts.SequenceEqual(["Done"]), "resume upload after the completed proposal");
         stop.Cancel();
         try { await run; } catch (OperationCanceledException) when (stop.IsCancellationRequested) { }
     }
@@ -212,6 +283,11 @@ static class ConversationTests
         internal readonly ConcurrentQueue<string> Sent = new();
         internal readonly ConcurrentQueue<string> Receipts = new();
         int writes;
+        internal bool AskedForCaptions;
+        internal TaskCompletionSource? BlockAudio;
+        internal TaskCompletionSource Blocked = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        internal void Delta(string id, string text, string stash) =>
+            Emit(new { type = "conversation.item.input_audio_transcription.delta", item_id = id, text, stash });
         public int MaxWrites { get; private set; }
         public bool MicClosed { get; private set; }
 
@@ -230,6 +306,14 @@ static class ConversationTests
                 await Task.Yield();
                 using var doc = JsonDocument.Parse(json);
                 var type = doc.RootElement.GetProperty("type").GetString()!;
+                if (type == "session.update")
+                    AskedForCaptions = doc.RootElement.GetProperty("session").TryGetProperty("input_audio_transcription", out var a) &&
+                        a.ValueKind == JsonValueKind.Object && a.GetProperty("model").GetString() == "qwen3-asr-flash-realtime";
+                if (type == "input_audio_buffer.append" && BlockAudio != null)
+                {
+                    Blocked.TrySetResult();
+                    await BlockAudio.Task.WaitAsync(token);
+                }
                 if (type == "conversation.item.create")
                 {
                     using var output = JsonDocument.Parse(doc.RootElement.GetProperty("item").GetProperty("output").GetString()!);

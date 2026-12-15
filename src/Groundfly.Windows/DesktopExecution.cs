@@ -50,6 +50,12 @@ public partial class DesktopBar
                     mismatch = true;
                 }
                 Check();
+                if (match.AlreadySet)
+                {
+                    touched = true;
+                    Hint.Text = prefix + "已是所需状态，无需切换。";
+                    continue;
+                }
                 var automatic = !mismatch && allowSimple && verified && match.CanRunWithConsent;
                 if (automatic && WindowNavigation.GetCursorPos(out var cursor)) guard = cursor;
                 else automatic = false;

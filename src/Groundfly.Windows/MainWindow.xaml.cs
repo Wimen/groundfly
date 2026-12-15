@@ -157,12 +157,26 @@ public partial class MainWindow : Window, IChartSurface
         await Run(Input.Text);
     }
 
-    byte[] CaptureBoard()
+    byte[] CaptureBoard(bool verifyBars = false)
     {
+        // A click updates the model synchronously, but WPF may not have measured
+        // the new bars yet. Never send a pre-layout frame to the vision model.
+        Board.UpdateLayout();
         var scale = Math.Min(1.5, 1000 / Board.ActualWidth);
         var image = new RenderTargetBitmap((int)(Board.ActualWidth * scale), (int)(Board.ActualHeight * scale),
             scale * 96, scale * 96, PixelFormats.Pbgra32);
         image.Render(Board);
+        if (verifyBars)
+        {
+            var stride = image.PixelWidth * 4;
+            var pixels = new byte[stride * image.PixelHeight];
+            image.CopyPixels(pixels, stride, 0);
+            int orange = 0;
+            for (int i = 0; i < pixels.Length; i += 4)
+                if (pixels[i + 2] > 190 && pixels[i + 1] is > 70 and < 170 && pixels[i] < 90) orange++;
+            if (orange < image.PixelWidth * image.PixelHeight / 25)
+                throw new InvalidDataException($"Orange bars missing: {orange} pixels");
+        }
         var encoder = new JpegBitmapEncoder { QualityLevel = 78 };
         encoder.Frames.Add(BitmapFrame.Create(image));
         using var buffer = new MemoryStream();
@@ -186,10 +200,11 @@ public partial class MainWindow : Window, IChartSurface
             var next = Run("等等，图例放到底部");
             if (await old != Outcome.Stopped || await next != Outcome.Done || chart.Kind != Target.Bar ||
                 chart.Legend != Target.Bottom || clicks != 4) throw new Exception("Correction");
-            var jpeg = CaptureBoard();
+            await System.Windows.Threading.Dispatcher.Yield(System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+            var jpeg = CaptureBoard(verifyBars: true);
             if (jpeg.Length is < 1000 or > 194560) throw new Exception("JPEG");
             File.WriteAllBytes("smoke-board.jpg", jpeg);
-            File.WriteAllText("smoke-result.txt", "PASS: WPF preview, three clicks, stop, correction, JPEG");
+            File.WriteAllText("smoke-result.txt", "PASS: WPF preview, three clicks, stop, correction, orange chart pixels, JPEG");
             Application.Current.Shutdown(0);
         }
         catch (Exception ex)

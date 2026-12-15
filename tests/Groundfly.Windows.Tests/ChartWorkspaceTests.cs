@@ -13,8 +13,14 @@ static class ChartWorkspaceTests
         public Chart State = new();
         public readonly List<Chart> Updates = [];
         public bool Disposed, Fail;
+        public TaskCompletionSource? Hold;
         public async Task UpdateAsync(Chart previous, Chart current, CancellationToken token)
         {
+            if (Hold is { } gate)
+            {
+                gate.TrySetResult();
+                await Task.Delay(Timeout.Infinite, token);
+            }
             await Task.Delay(15, token);
             if (Fail || Disposed || previous != State) throw new InvalidOperationException();
             State = current;
@@ -88,9 +94,14 @@ static class ChartWorkspaceTests
         var button = (Button)window.Months.Children[2];
         button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent, button));
         Ensure(window.Input.SelectedText == "260", "month entry selection");
-        var first = window.Run("把三月改成400");
+        var superseded = new List<Task<Outcome>>();
+        for (int i = 0; i < 12; ++i) superseded.Add(window.Run($"把三月改成{400+i}"));
         var next = window.Run("把三月改成300");
-        Ensure(await first == Outcome.Stopped && await next == Outcome.Done && probe.Updates.Count == 1 &&
+        var stopped = await Task.WhenAll(superseded);
+        var outcome = await next;
+        Console.WriteLine($"Rapid changes: stopped={stopped.Count(x => x == Outcome.Stopped)}, latest={outcome}, " +
+            $"linked={!probe.Disposed}, writes={probe.Updates.Count}, march={probe.State.Series.March}, total={probe.State.Series.Total}");
+        Ensure(stopped.All(x => x == Outcome.Stopped) && outcome == Outcome.Done && probe.Updates.Count == 1 &&
             probe.State.Series.March == 300 && probe.State.Series.Total == 1411, "superseded data edit");
         Ensure(await window.Run("C7=300") == Outcome.Done && probe.Updates.Count == 1, "idempotent");
         Ensure(await window.Run("圈出五月") == Outcome.Pointed && probe.Updates.Count == 1, "hint has no write");
@@ -105,6 +116,13 @@ static class ChartWorkspaceTests
             window.Read().Series.March == 330 && probe.State.Series.March == 270, "failed verification detaches");
         Ensure(await window.Run("C7=350") == Outcome.Done && probe.Updates.Count == 2 &&
             window.Read().Series.March == 350 && !window.ExcelNotice.IsVisible, "local edit still available");
-        Console.WriteLine("PASS / simulated Excel link: superseded edit, no duplicate write, simulated voice protocol, detached on readback failure");
+        var blocked = new WorkbookProbe { State = window.Read(), Hold = new(TaskCreationOptions.RunContinuationsAsynchronously) };
+        window.AttachExcel(blocked);
+        var inFlight = window.Run("C7=360");
+        await blocked.Hold.Task.WaitAsync(TimeSpan.FromSeconds(3));
+        var replacement = window.Run("C7=370");
+        Ensure(await inFlight == Outcome.Stopped && await replacement == Outcome.Done && blocked.Disposed &&
+            blocked.Updates.Count == 0 && window.Read().Series.March == 370, "do not replay an interrupted remote write");
+        Console.WriteLine("PASS / simulated Excel link: superseded edits, no duplicate write, simulated voice protocol, detached on readback failure and cancellation");
     }
 }

@@ -19,6 +19,7 @@ public partial class MainWindow : Window, IChartSurface
     Button? marked;
     MonthEdit? markedMonth;
     bool fromLoop;
+    CancellationTokenSource? chartAction;
     int clicks;
     internal int ClickCount => clicks;
 
@@ -156,10 +157,21 @@ public partial class MainWindow : Window, IChartSurface
         return true;
     }
 
+    long InterruptChart()
+    {
+        // Invalidate the old ticket before cancelling its wait. Its continuation
+        // may resume inline or after a replacement has updated the chart.
+        long ticket = loop.Interrupt();
+        var pending = chartAction;
+        chartAction = null;
+        pending?.Cancel();
+        CancelExcelWrite();
+        return ticket;
+    }
+
     void Halt()
     {
-        loop.Interrupt();
-        CancelExcelWrite();
+        InterruptChart();
         var wasActive = running || voiceRequest != null;
         CancelVoice();
         if (wasActive) Log("已停止，保留已完成的修改");
@@ -169,16 +181,27 @@ public partial class MainWindow : Window, IChartSurface
     async Task<Outcome> Apply(long ticket, Goal goal, CancellationToken ct = default)
     {
         if (!loop.Current(ticket)) return Outcome.Stopped;
+        using var action = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        chartAction = action;
         var before = chart;
         running = true;
-        var result = await loop.RunAsync(ticket, goal, ct);
-        if (excel != null && before != chart)
+        Outcome result;
+        try
         {
-            if (result != Outcome.Done || !loop.Current(ticket) || ct.IsCancellationRequested)
-                DisconnectExcel("本次仅完成部分调整，已断开联动。请对照 Excel 核对。");
-            else if (!await PublishExcel(before, chart, ct))
-                result = Outcome.Unverified;
+            result = await loop.RunAsync(ticket, goal, action.Token);
+            // Only the owner of the current generation may inspect changes
+            // or detach a link. A superseded plan has no cleanup rights here.
+            if (!loop.Current(ticket) || chartAction != action) return Outcome.Stopped;
+            if (excel != null && before != chart)
+            {
+                if (result != Outcome.Done || action.IsCancellationRequested)
+                    DisconnectExcel("本次仅完成部分调整，已断开联动。请对照 Excel 核对。");
+                else if (!await PublishExcel(before, chart, action.Token))
+                    result = Outcome.Unverified;
+            }
+            if (!loop.Current(ticket) || chartAction != action) return Outcome.Stopped;
         }
+        finally { if (chartAction == action) chartAction = null; }
         if (loop.Current(ticket))
         {
             running = false;
@@ -194,7 +217,7 @@ public partial class MainWindow : Window, IChartSurface
         return result;
     }
 
-    internal Task<Outcome> RunModelGoal(Goal goal, CancellationToken ct) => Apply(loop.Interrupt(), goal, ct);
+    internal Task<Outcome> RunModelGoal(Goal goal, CancellationToken ct) => Apply(InterruptChart(), goal, ct);
 
     internal async Task<Outcome> Run(string text)
     {

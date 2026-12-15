@@ -6,6 +6,7 @@ namespace Groundfly.Windows;
 public partial class MainWindow
 {
     IExcelSample? excel;
+    Chart? lastVerified;
     CancellationTokenSource? writing, opening;
     Rect savedLayout;
     WindowState originalState;
@@ -64,6 +65,7 @@ public partial class MainWindow
     internal void AttachExcel(IExcelSample link)
     {
         excel = link;
+        lastVerified = chart;
         informed = false;
         LinkButton.Content = "结束联动";
         savedLayout = RestoreBounds;
@@ -89,15 +91,19 @@ public partial class MainWindow
     {
         if (writing != null)
             DisconnectExcel("已中止联动。已交给 Excel 的操作可能完成，请检查工作簿。");
+        else if (excel != null && lastVerified != chart)
+            DisconnectExcel("本页已有部分更改，已断开联动。请对照 Excel 核对。");
     }
 
     void DisconnectExcel(string? reason)
     {
-        opening?.Cancel();
-        writing?.Cancel();
-        writing = null;
+        var pending = writing;
         var session = excel;
+        writing = null;
         excel = null;
+        lastVerified = null;
+        opening?.Cancel();
+        pending?.Cancel();
         session?.Dispose();
         if (session != null && IsVisible && reason != null)
         {
@@ -130,7 +136,7 @@ public partial class MainWindow
     {
         var link = excel;
         if (link == null || previous == next) return true;
-        if (writing != null || !((IChartSurface)this).IsActive)
+        if (lastVerified != previous || writing != null || !((IChartSurface)this).IsActive)
         {
             DisconnectExcel("窗口焦点或数据已变化，已停止联动。请核对 Excel。");
             return false;
@@ -142,6 +148,7 @@ public partial class MainWindow
         {
             await link.UpdateAsync(previous, next, update.Token);
             if (excel != link) return false;
+            lastVerified = next;
             ExcelNotice.Text = $"Excel 已核对    /    合计 {next.Series.Total:N0} 人    /    {next.Kind.Label()}    /    图例{next.Legend.Label()}";
             return true;
         }

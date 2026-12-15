@@ -50,8 +50,7 @@ public partial class MainWindow
             {
                 if (!Current()) return;
                 if (marked != null) observe?.Invoke("preview interrupted");
-                loop.Interrupt();
-                CancelExcelWrite();
+                InterruptChart();
                 running = false;
             },
             message => { if (Current()) Log(message); });

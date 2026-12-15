@@ -2,6 +2,10 @@
 
 用于验证实时桌面协作的 Windows 11 x64 原型。用中文调整图表，观察目标高亮、分步执行、用户中断和结果检查。**默认离线运行，免管理员权限。** 控制范围只包括自带图表窗口的六个按钮。
 
+![Windows 云端测试中的 Groundfly 图表窗口](docs/groundfly-windows.png)
+
+上图来自 [Windows 自动测试](https://github.com/Wimen/groundfly/actions/runs/49506622298)，使用示例数据。测试在旧操作提交前发出新的底部图例指令，最终保留橙色柱状图。
+
 ## 试用
 
 在 [Windows validation](https://github.com/Wimen/groundfly/actions/workflows/windows.yml) 选择最新成功的 main 构建，在 Artifacts 下载 `Groundfly-win-x64`。解压整个 ZIP，启动 `Groundfly.exe`。这是未签名的自包含开发版，不用另装 .NET。下载需要该私有仓库的访问权限，构建产物保留 7 天。

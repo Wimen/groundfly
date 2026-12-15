@@ -63,7 +63,7 @@
      <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
      <TextBlock Text="操作记录" FontSize="17" FontWeight="SemiBold"/>
      <TextBlock Grid.Row="1" Text="先标出目标，再执行并检查结果。" Style="{StaticResource Caption}" Margin="0,6,0,12"/>
-     <ListBox Grid.Row="2" x:Name="Activity" BorderThickness="0" ScrollViewer.HorizontalScrollBarVisibility="Disabled" IsHitTestVisible="False" Focusable="False">
+     <ListBox Grid.Row="2" x:Name="Activity" BorderThickness="0" ScrollViewer.HorizontalScrollBarVisibility="Disabled" Focusable="False">
       <ListBox.ItemTemplate><DataTemplate>
        <TextBlock Text="{Binding}" FontSize="13" Foreground="#284359" TextWrapping="Wrap" Margin="0,3,0,6"/>
       </DataTemplate></ListBox.ItemTemplate>

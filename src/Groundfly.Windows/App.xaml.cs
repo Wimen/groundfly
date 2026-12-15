@@ -8,8 +8,14 @@ public partial class App : Application
     {
         base.OnStartup(e);
         var smoke = e.Args.Contains("--smoke-test");
-        var window = new MainWindow(smoke);
-        if (smoke) window.Loaded += window.Smoke;
-        window.Show();
+        if (smoke)
+        {
+            var window = new MainWindow(true);
+            window.Loaded += window.Smoke;
+            window.Show();
+            return;
+        }
+        if (e.Args.Contains("--practice")) new PracticeWindow().Show();
+        else new HomeWindow().Show();
     }
 }

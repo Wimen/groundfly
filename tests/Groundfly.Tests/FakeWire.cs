@@ -11,10 +11,10 @@ sealed class FakeWire(string scenario) : IRealtimeWire
     const string OrangeBar = """{"mode":"apply","kind":"bar","color":"orange"}""";
     string Expected => scenario switch
     {
-        "desktop" => """{"action":"click","value":"Preview"}""",
+        "desktop" => """{"steps":[{"action":"click","value":"Preview"}]}""",
         "replay" => OrangeBar, _ => Ok
     };
-    string Tool => scenario == "desktop" ? "desktop_preview" : "chart_goal";
+    string Tool => scenario == "desktop" ? "propose_steps" : "chart_goal";
     public void AudioPlayed() => frame.TrySetResult();
 
     readonly TaskCompletionSource frame = new(TaskCreationOptions.RunContinuationsAsynchronously);

@@ -2,124 +2,180 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
 using Groundfly.Core;
+using static Groundfly.Windows.Native;
 
 namespace Groundfly.Windows;
+
+internal enum ShareMode { Text, Once, Live }
 
 public partial class DesktopBar
 {
     Window? consent;
-    bool voiceBusy;
-    bool updatingText;
+    bool sharing, allowSimple;
+    long sharedUntil;
+    string sharedMode = "";
 
-    internal bool Review(WindowFrame frame, string region, string model)
+    internal bool Review(WindowFrame frame, string region, string model, ShareMode mode = ShareMode.Once)
     {
-        var panel = new StackPanel { Margin = new Thickness(20) };
+        allowSimple = false;
+        var panel = new StackPanel { Margin = new Thickness(22) };
         var location = region == "cn" ? "北京" : "新加坡";
+        var details = mode switch
+        {
+            ShareMode.Text => "只发送这一张窗口截图和输入的文字。不会打开麦克风。",
+            ShareMode.Once => "发送这一张窗口截图和接下来的一句语音，最长 25 秒。",
+            _ => "持续发送此窗口画面、麦克风声音和执行状态，最长 60 秒。每秒最多一张图，窗口内随后出现的内容也会共享。"
+        };
+        panel.Children.Add(new TextBlock { Text = $"与阿里云百炼共享 · {location}", FontSize = 20, FontWeight = FontWeights.SemiBold });
         panel.Children.Add(new TextBlock
         {
-            Text = $"将下图、接下来的一句语音和预览结果发送到阿里云百炼（{location}，{model}）。请检查画面中的隐私信息。限时 25 秒，可能产生 API 费用。",
-            TextWrapping = TextWrapping.Wrap, FontSize = 15, Margin = new Thickness(0, 0, 0, 14)
+            Text = $"{details}请检查隐私信息。调用 {model} 可能产生费用。",
+            TextWrapping = TextWrapping.Wrap, FontSize = 14, LineHeight = 23, Margin = new Thickness(0, 8, 0, 14)
         });
-        panel.Children.Add(new Image { Source = frame.Preview, MaxHeight = 310, Stretch = Stretch.Uniform });
+        panel.Children.Add(new Image { Source = frame.Preview, MaxHeight = 260, Stretch = Stretch.Uniform });
+        var automatic = new CheckBox
+        {
+            Content = "本次允许预览后自动填写空白框、切换复选框和滚动",
+            Margin = new Thickness(0, 17, 0, 4), FontSize = 14
+        };
+        panel.Children.Add(automatic);
+        panel.Children.Add(new TextBlock
+        {
+            Text = "默认每一步先确认。按钮点击和快捷键始终需要确认。", Foreground = Brushes.SlateGray, FontSize = 13
+        });
         var actions = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right,
             Margin = new Thickness(0, 16, 0, 0) };
         var cancel = new Button { Content = "取消", IsCancel = true, Padding = new Thickness(16, 7, 16, 7) };
-        var allow = new Button { Content = "发送这张图并收音一次", Padding = new Thickness(16, 7, 16, 7),
-            Margin = new Thickness(10, 0, 0, 0) };
+        var allow = new Button
+        {
+            Content = mode switch { ShareMode.Text => "发送图片和文字", ShareMode.Once => "共享并说一句", _ => "开始连续共享" },
+            Padding = new Thickness(16, 7, 16, 7), Margin = new Thickness(10, 0, 0, 0)
+        };
         actions.Children.Add(cancel);
         actions.Children.Add(allow);
         panel.Children.Add(actions);
         consent = new Window { Owner = this, Title = "Groundfly · 确认本次共享", WindowStartupLocation = WindowStartupLocation.CenterScreen,
-            Width = 610, SizeToContent = SizeToContent.Height, ResizeMode = ResizeMode.NoResize,
-            ShowInTaskbar = false, Topmost = true, Background = Brushes.White, Content = panel };
+            Width = 600, SizeToContent = SizeToContent.Height, ResizeMode = ResizeMode.NoResize,
+            ShowInTaskbar = false, Topmost = true, Background = Brushes.White, Content = panel,
+            FontFamily = new FontFamily("Segoe UI, Microsoft YaHei UI") };
         allow.Click += (_, _) => consent.DialogResult = true;
-        try { return consent.ShowDialog() == true; }
+        try
+        {
+            if (consent.ShowDialog() != true) return false;
+            allowSimple = automatic.IsChecked == true;
+            return true;
+        }
         finally { consent = null; }
     }
 
-    async void VoiceClick(object sender, RoutedEventArgs e)
+    async void VoiceClick(object sender, RoutedEventArgs e) => await ShareAsync(ShareMode.Once);
+    async void ContinuousClick(object sender, RoutedEventArgs e) => await ShareAsync(ShareMode.Live);
+    async void TextClick(object sender, RoutedEventArgs e) => await ShareAsync(ShareMode.Text);
+
+    void EndSharing()
     {
-        if (submitting) return;
-        if (voiceBusy) { Cancel("语音已取消"); return; }
+        sharedUntil = 0;
+        AppName.Text = app + "    /    本地";
+        AppName.Foreground = Brushes.White;
+        LiveButton.Content = "连续语音";
+    }
+
+    async Task ShareAsync(ShareMode mode)
+    {
+        if (submitting || !IsVisible) return;
+        if (sharing) { Cancel("已停止共享和待执行的操作"); return; }
         Cancel("准备窗口预览…");
+        var text = Command.Text.Trim();
+        if (mode == ShareMode.Text && string.IsNullOrWhiteSpace(text))
+        {
+            Hint.Text = "请输入想让助手做的事，然后点击「看屏发送」。";
+            return;
+        }
         var profile = CloudProfile.Current(out var problem);
         if (profile == null) { Hint.Text = problem; return; }
         var options = profile.Options;
         using var source = new CancellationTokenSource(TimeSpan.FromSeconds(5));
         request = source;
-        voiceBusy = true;
-        var localTitle = AppName.Text;
-        VoiceButton.Content = "停止";
+        var ct = source.Token;
+        sharing = true;
+        TextButton.IsEnabled = VoiceButton.IsEnabled = LocalButton.IsEnabled = false;
+        LiveButton.Content = "取消";
         try
         {
-            var frame = await Task.Run(() => WindowFrame.Capture(target), source.Token).WaitAsync(source.Token);
+            var frame = await Task.Run(() => WindowFrame.Capture(target), ct).WaitAsync(ct);
             if (request != source || !IsActive) return;
             source.CancelAfter(Timeout.InfiniteTimeSpan);
-            if (!Review(frame, options.Region, options.Model) || request != source || !IsActive ||
-                target.Frame != frame.Bounds || source.IsCancellationRequested)
+            if (!Review(frame, options.Region, options.Model, mode) || request != source || !IsActive ||
+                target.Frame != frame.Bounds || ct.IsCancellationRequested)
             {
                 if (request == source) Cancel("已取消共享或窗口发生变化");
                 return;
             }
-            source.CancelAfter(TimeSpan.FromSeconds(25));
-            AppName.Text = "正与百炼共享已确认的窗口图像和本次语音";
+            var seconds = mode == ShareMode.Live ? 60 : 25;
+            source.CancelAfter(TimeSpan.FromSeconds(seconds));
+            sharedUntil = Environment.TickCount64 + seconds * 1000;
+            sharedMode = mode switch { ShareMode.Text => "仅图文", ShareMode.Once => "单句语音", _ => "窗口与麦克风共享中" };
+            AppName.Foreground = Brushes.LightGreen;
+            LiveButton.Content = "结束共享";
             Hint.Text = "正在连接 Qwen…";
-            using var wire = new DashScopeWire();
-            await wire.ConnectAsync(profile.Key, source.Token, options);
-            if (request != source || !IsActive || target.Frame != frame.Bounds || source.IsCancellationRequested)
+            DesktopPlan? plan;
+            using (var wire = new DashScopeWire())
             {
-                if (request == source) Cancel("窗口已变化，请重新确认");
-                return;
+                await wire.ConnectAsync(profile.Key, ct, options);
+                ct.ThrowIfCancellationRequested();
+                if (request != source || !IsActive || target.Frame != frame.Bounds) throw new InvalidOperationException();
+                if (mode == ShareMode.Live)
+                {
+                    await RunDesktopSessionAsync(wire, MainWindow.Record(), frame, allowSimple, ct);
+                    return;
+                }
+                var turn = new QwenTurn(wire);
+                plan = mode == ShareMode.Text ? await turn.PlanTextAsync(text, frame.Jpeg, ct) :
+                    await turn.ListenPlanAsync(MainWindow.Record(), frame.Jpeg, message =>
+                    {
+                        if (request == source) Hint.Text = message;
+                    }, ct);
             }
-            await VoicePreviewAsync(wire, MainWindow.Record(), frame, source);
+            // Disconnected before a human has to read or approve any single-turn step.
+            EndSharing();
+            LiveButton.Content = "取消操作";
+            source.CancelAfter(TimeSpan.FromMinutes(2));
+            ct.ThrowIfCancellationRequested();
+            if (request != source || !IsActive || target.Frame != frame.Bounds) throw new InvalidOperationException();
+            if (plan == null) { Hint.Text = "没有收到可用步骤，请换个说法。未执行操作。"; return; }
+            await ExecutePlanAsync(plan, allowSimple, ct);
         }
         catch (Exception)
         {
-            if (request == source) Cancel("语音未完成，请检查窗口画面、麦克风、网络和模型权限。");
+            if (request == source) Cancel(ct.IsCancellationRequested ? "本次会话已结束。请核对窗口中已完成的操作。" :
+                "已停止。请检查窗口是否可见、百炼设置、网络及麦克风权限。");
         }
         finally
         {
             if (request == source) request = null;
-            voiceBusy = false;
-            AppName.Text = localTitle;
-            VoiceButton.Content = "语音";
+            sharing = false;
+            TextButton.IsEnabled = VoiceButton.IsEnabled = LocalButton.IsEnabled = true;
+            EndSharing();
         }
     }
 
-    // A model response may prepare one preview. Only the separate confirmation
-    // button can commit it. Changing the command revokes the current request.
-    internal async Task VoicePreviewAsync(IRealtimeWire wire, IAsyncEnumerable<byte[]> audio,
-        WindowFrame frame, CancellationTokenSource source)
+    internal Task RunDesktopSessionAsync(IRealtimeWire wire, IAsyncEnumerable<byte[]> audio, WindowFrame frame,
+        bool automatic, CancellationToken ct, Action<DesktopMatch>? preview = null, Action<Applied>? applied = null)
     {
-        request = source;
-        var token = source.Token;
-        var outcome = await new QwenTurn(wire).ListenDesktopAsync(audio, frame.Jpeg,
-            text => { if (request == source) Hint.Text = text; }, async (command, ct) =>
-            {
-                var match = await Task.Run(() => target.Locate(command, ct), ct).WaitAsync(ct);
-                if (request != source || !IsActive || target.Frame != frame.Bounds || match.Frame != frame.Bounds)
-                    return Outcome.Stopped;
-                ct.ThrowIfCancellationRequested();
-                var prefix = command.Action switch
-                {
-                    DesktopAction.Point => "指出 ", DesktopAction.Click => "点击 ", _ => "输入 "
-                };
-                updatingText = true;
-                try { Command.Text = prefix + command.Value; }
-                finally { updatingText = false; }
-                ShowMatch(match);
-                Confirm.IsEnabled = false;
-                Hint.Text = "已定位，等待预览回执…";
-                return Outcome.Pointed;
-            }, token);
-        if (request != source) return;
-        if (outcome != Outcome.Pointed || pending == null || target.Frame != frame.Bounds)
+        var first = true;
+        bool CanShare() => !ct.IsCancellationRequested && IsVisible && frame.Bounds == target.Frame &&
+            (IsActive || (submitting && GetForegroundWindow() == target.Handle));
+        async Task<byte[]> Snapshot(CancellationToken token)
         {
-            Cancel("未获得可用目标，请重新定位");
-            return;
+            if (first) { first = false; return frame.Jpeg; }
+            var changed = await Task.Run(() => WindowFrame.Capture(target), token).WaitAsync(token);
+            if (frame.Bounds != changed.Bounds) throw new InvalidOperationException();
+            return changed.Jpeg;
         }
-        Confirm.IsEnabled = pending.Command.Action != DesktopAction.Point;
-        Hint.Text = Ready ? "请核对语音指令和蓝框，再点「确认执行」。" : "已标出位置，未执行操作。";
-        request = null;
+        var capture = new LiveCapture(audio, Snapshot, CanShare,
+            () => { if (!ct.IsCancellationRequested) InterruptPlan(); },
+            message => { if (CanShare()) Hint.Text = message; });
+        return new QwenTurn(wire).ConverseDesktopAsync(capture,
+            (plan, token) => ExecutePlanAsync(plan, automatic, token, preview, applied), ct);
     }
 }

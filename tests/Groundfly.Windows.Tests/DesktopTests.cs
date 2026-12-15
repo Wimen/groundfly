@@ -30,7 +30,7 @@ static class DesktopTests
                     var target = new DesktopTarget((nint)long.Parse(line!));
                     if (target.Pid != child.Id) throw new InvalidOperationException("Test window identity");
                     if (live) await TestPlan(child, target, true);
-                    else await Exercise(child, target).WaitAsync(TimeSpan.FromSeconds(35));
+                    else await Exercise(child, target).WaitAsync(TimeSpan.FromSeconds(60));
                 }
                 finally { if (!child.HasExited) child.Kill(); }
                 app.Shutdown(0);
@@ -63,28 +63,74 @@ static class DesktopTests
         if (plan == null || plan.Steps.Count != 2 || plan.Steps[0].Action != DesktopAction.Fill ||
             plan.Steps[0].Value != "Groundfly" || plan.Steps[1].Action != DesktopAction.Click ||
             plan.Steps[1].Value != "Gridlines") throw new InvalidDataException("Wrong plan");
-        if (!live) return;
-        foreach (var step in plan.Steps)
+        var bar = new DesktopBar(target);
+        bar.Show();
+        bar.Activate();
+        await Task.Delay(250);
+        int completed = 0;
+        using var work = new CancellationTokenSource(TimeSpan.FromSeconds(12));
+        var task = bar.ExecutePlanAsync(plan, false, work.Token, applied: r =>
         {
-            var bar = new DesktopBar(target);
-            bar.Show();
-            bar.Activate();
-            await Task.Delay(240);
-            bar.Command.Text = (step.Action == DesktopAction.Fill ? "输入 " : "点击 ") + step.Value;
-            await bar.PreviewAsync();
-            if (!bar.Ready) throw new InvalidOperationException("No preview");
+            if (r.Outcome != Outcome.Done) throw new InvalidDataException("Unverified step");
+            completed++;
+        });
+        for (var i = 0; i < plan.Steps.Count; i++)
+        {
+            while (!task.IsCompleted && !bar.Ready) await Task.Delay(25, work.Token);
+            var step = plan.Steps[i];
+            if (!bar.Ready || !bar.Highlighted || bar.CurrentCommand is not { } candidate ||
+                candidate.Action != step.Action || candidate.Value != step.Value || completed != i)
+                throw new InvalidOperationException($"No preview at step {i + 1}");
             await bar.ConfirmAsync();
-            await Task.Delay(250);
+            while (!task.IsCompleted && completed <= i) await Task.Delay(25, work.Token);
+            await Task.Delay(100);
             child.Refresh();
             if (child.MainWindowTitle != (step.Action == DesktopAction.Fill ? "Groundfly" : "Gridlines enabled"))
                 throw new InvalidOperationException("Unexpected external app state");
-            if (bar.IsVisible) bar.Close();
+            Mark($"verified edit {i + 1} in the test process");
         }
+        if (await task != Outcome.Done || completed != 2) throw new InvalidOperationException("Incomplete plan");
         Mark("PASS / model plan and two verified external edits");
+        if (!live)
+        {
+            bar.Command.Text = "click Reset";
+            await bar.PreviewAsync();
+            if (!bar.Ready) throw new Exception("Missing reset");
+            await bar.ConfirmAsync();
+            await Task.Delay(200);
+        }
+        if (bar.IsVisible) bar.Close();
+    }
+
+    static async Task SaveWindow(Window window, string name)
+    {
+        await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+        var content = (FrameworkElement)window.Content;
+        var bitmap = new RenderTargetBitmap((int)Math.Ceiling(content.ActualWidth), (int)Math.Ceiling(content.ActualHeight),
+            96, 96, PixelFormats.Pbgra32);
+        bitmap.Render(content);
+        var encoder = new PngBitmapEncoder();
+        encoder.Frames.Add(BitmapFrame.Create(bitmap));
+        Directory.CreateDirectory("artifacts/smoke");
+        using var file = File.Create("artifacts/smoke/" + name + ".png");
+        encoder.Save(file);
     }
 
     static async Task Exercise(Process child, DesktopTarget target)
     {
+        var home = new HomeWindow();
+        home.Show();
+        await Task.Delay(200);
+        home.RefreshWindows();
+        var trial = home.WindowsList.Items.OfType<HomeWindow.Choice>().Single(c => c.Handle == target.Handle);
+        home.WindowsList.SelectedItem = trial;
+        await SaveWindow(home, "home");
+        var session = home.StartSession(trial.Handle, trial.Pid);
+        await Task.Delay(300);
+        if (session?.IsActive != true) throw new InvalidOperationException("Home window session");
+        session.Close();
+        home.Close();
+        Console.WriteLine("PASS / desktop: window picker and launch");
         await TestPlan(child, target, false);
         var bar = new DesktopBar(target);
         bar.Show();
@@ -145,17 +191,30 @@ static class DesktopTests
             Check(dialogClosed && result == choice && bar.IsVisible && bar.IsActive,
                 choice ? "preview accepted locally, no model connection" : "preview rejected locally, no model connection");
         }
+        using var modelTimeout = new CancellationTokenSource(TimeSpan.FromSeconds(8));
         var model = new FakeWire("desktop");
-        using (var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(8)))
-            await bar.VoicePreviewAsync(model, model.Audio(), capture, deadline);
+        var modelPlan = await new QwenTurn(model).ListenPlanAsync(model.Audio(), capture.Jpeg, _ => { }, modelTimeout.Token);
+        var preview = bar.ExecutePlanAsync(modelPlan!, false, modelTimeout.Token);
+        while (!preview.IsCompleted && !bar.Ready) await Task.Delay(20, modelTimeout.Token);
         child.Refresh();
-        Check(bar.Ready && bar.Highlighted && bar.Command.Text == "点击 Preview" &&
+        Check(bar.Ready && bar.Highlighted && bar.CurrentCommand == new DesktopCommand(DesktopAction.Click, "Preview") &&
             model.Sent.Contains("input_image_buffer.append") && child.MainWindowTitle == "Groundfly UIA test",
             "mock voice preview uses selected window with no automatic click");
         bar.Command.Text = "point Gridlines";
+        Check(await preview == Outcome.Stopped, "editing cancels the proposed voice action");
         await bar.ConfirmAsync();
         child.Refresh();
         Check(!bar.Highlighted && !bar.Ready && child.MainWindowTitle != "Clicked", "changed command cancels preview");
+        var mismatch = bar.ExecutePlanAsync(new([new(DesktopAction.Fill, "unwanted", "missing label")]), true, modelTimeout.Token);
+        while (!mismatch.IsCompleted && !bar.Ready) await Task.Delay(20, modelTimeout.Token);
+        Check(bar.Ready && bar.Hint.Text.Contains("未找到"), "a mismatched field name forces manual approval");
+        bar.Command.Text = "point Preview";
+        Check(await mismatch == Outcome.Stopped, "fallback stopped before any text was entered");
+        var point = new DesktopCommand(DesktopAction.Point, "Chart area", Point: new ImagePoint(222, 454));
+        Check(await bar.ExecutePlanAsync(new([point]), false, modelTimeout.Token) == Outcome.Pointed &&
+            bar.Highlighted && !bar.Ready, "coordinates may annotate without clicking");
+        Check(await bar.ExecutePlanAsync(new([point with { Action = DesktopAction.Click }]), true, modelTimeout.Token)
+            == Outcome.Rejected && !bar.Ready, "coordinates never authorize a blind click");
         await Preview("click Preview");
         var frame = target.Frame;
         Native.SetWindowPos(target.Handle, 0, (int)frame.Left + 27, (int)frame.Top + 10, 0, 0, 0x15);
@@ -168,13 +227,7 @@ static class DesktopTests
         await VerifyTitle("Gridlines enabled", "checkbox state verified in target process");
         await Preview("输入 Groundfly");
         Check(bar.Ready, "unique empty editor selected");
-        await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
-        var bitmap = new RenderTargetBitmap((int)bar.ActualWidth, (int)bar.ActualHeight, 96, 96, PixelFormats.Pbgra32);
-        bitmap.Render((Visual)bar.Content);
-        var encoder = new PngBitmapEncoder();
-        encoder.Frames.Add(BitmapFrame.Create(bitmap));
-        Directory.CreateDirectory("artifacts/smoke");
-        using (var file = File.Create("artifacts/smoke/command-bar.png")) encoder.Save(file);
+        await SaveWindow(bar, "command-bar");
         await bar.ConfirmAsync();
         await VerifyTitle("Groundfly", "external editor received literal text");
         await Preview("type overwrite");

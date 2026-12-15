@@ -15,7 +15,23 @@ internal static class Native
         public readonly Rect Rect => new(Left, Top, Right - Left, Bottom - Top);
     }
 
+    [StructLayout(LayoutKind.Sequential)]
+    struct MonitorInfo
+    {
+        public int Size;
+        public Box Monitor, Work;
+        public uint Flags;
+    }
+    [DllImport("user32.dll")] static extern nint MonitorFromWindow(nint hwnd, uint flags);
+    [DllImport("user32.dll", EntryPoint = "GetMonitorInfoW")] static extern bool GetMonitorInfo(nint monitor, ref MonitorInfo info);
+    internal static Rect WorkArea(nint hwnd)
+    {
+        var info = new MonitorInfo { Size = Marshal.SizeOf<MonitorInfo>() };
+        return GetMonitorInfo(MonitorFromWindow(hwnd, 2), ref info) ? info.Work.Rect : Rect.Empty;
+    }
+
     [DllImport("user32.dll")] internal static extern nint GetForegroundWindow();
+    [DllImport("user32.dll")] internal static extern bool SetForegroundWindow(nint handle);
     [DllImport("user32.dll")] internal static extern uint GetWindowThreadProcessId(nint hwnd, out int pid);
     [DllImport("user32.dll")] internal static extern bool GetWindowRect(nint hwnd, out Box rect);
     [DllImport("user32.dll")] internal static extern bool IsWindowVisible(nint hwnd);
@@ -27,7 +43,23 @@ internal static class Native
     [DllImport("user32.dll", EntryPoint = "SetWindowLongPtrW")] internal static extern nint SetStyle(nint hwnd, int index, nint style);
 }
 
-internal sealed record DesktopMatch(DesktopCommand Command, Rect Frame, Rect Bounds, int[] Id, ToggleState? Checked);
+internal enum Mechanism { Highlight, Fill, Toggle, Invoke, Select, Expand, Scroll, Navigate }
+
+internal sealed record DesktopMatch(DesktopCommand Command, Rect Frame, Rect Bounds, int[] Id,
+    Mechanism Method, ToggleState? Checked = null, double? ScrollPercent = null)
+{
+    internal bool ReadOnly => Method == Mechanism.Highlight;
+    internal bool CanRunWithConsent => Method is Mechanism.Fill or Mechanism.Toggle or Mechanism.Scroll;
+    internal string Label => Method switch
+    {
+        Mechanism.Toggle => Checked == ToggleState.Off ? $"勾选「{Command.Value}」" : $"取消勾选「{Command.Value}」",
+        Mechanism.Highlight when Id.Length == 0 => $"大致位置 · {Command.Value}",
+        Mechanism.Navigate when Command.Action == DesktopAction.Scroll => Command.Value == "up" ? "按 Page Up 翻页" : "按 Page Down 翻页",
+        _ => Command.Label
+    };
+}
+
+internal readonly record struct Applied(Outcome Outcome, string Message);
 
 internal sealed class DesktopTarget
 {
@@ -46,20 +78,50 @@ internal sealed class DesktopTarget
 
     public Rect Frame => Visible && GetWindowRect(Handle, out var window) ? window.Rect : Rect.Empty;
 
-    // Called on a worker thread. Never enumerate the desktop root or read password fields.
-    (DesktopMatch Match, AutomationElement Element) Find(DesktopCommand command, CancellationToken ct)
+    static System.Windows.Automation.Condition Query(DesktopCommand command) => command.Action switch
+    {
+        DesktopAction.Fill => new OrCondition(
+            new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Edit),
+            new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Document)),
+        DesktopAction.Scroll => new PropertyCondition(AutomationElement.IsScrollPatternAvailableProperty, true),
+        DesktopAction.Point or DesktopAction.Click =>
+            new PropertyCondition(AutomationElement.NameProperty, command.Value, PropertyConditionFlags.IgnoreCase),
+        _ => throw new InvalidOperationException()
+    };
+
+    static bool Named(AutomationElement.AutomationElementInformation info, string name) =>
+        string.Equals(info.Name.Trim(), name.Trim(), StringComparison.OrdinalIgnoreCase);
+
+    static Mechanism? ActionFor(AutomationElement item, ControlType type)
+    {
+        if (type == ControlType.CheckBox && item.TryGetCurrentPattern(TogglePattern.Pattern, out _))
+            return Mechanism.Toggle;
+        if ((type == ControlType.Button || type == ControlType.Hyperlink || type == ControlType.MenuItem) &&
+            item.TryGetCurrentPattern(InvokePattern.Pattern, out _)) return Mechanism.Invoke;
+        if ((type == ControlType.RadioButton || type == ControlType.TabItem || type == ControlType.ListItem ||
+             type == ControlType.TreeItem) && item.TryGetCurrentPattern(SelectionItemPattern.Pattern, out _))
+            return Mechanism.Select;
+        if ((type == ControlType.ComboBox || type == ControlType.MenuItem) &&
+            item.TryGetCurrentPattern(ExpandCollapsePattern.Pattern, out _)) return Mechanism.Expand;
+        return null;
+    }
+
+    // Run UI Automation on a worker. Only inspect descendants of the selected window.
+    (DesktopMatch Match, AutomationElement? Element) Find(DesktopCommand command, CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
-        if (command.Action is not (DesktopAction.Fill or DesktopAction.Point or DesktopAction.Click)) throw new InvalidOperationException();
         var frame = Frame;
         if (frame.IsEmpty) throw new InvalidOperationException();
+        if (command.Action == DesktopAction.Key)
+        {
+            if (!DesktopCommand.AllowedKey(command.Value)) throw new InvalidOperationException();
+            return (new(command, frame, frame, [], Mechanism.Navigate), null);
+        }
         var root = AutomationElement.FromHandle(Handle);
-        var fill = command.Action == DesktopAction.Fill;
-        var filter = fill
-            ? new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Edit)
-            : new PropertyCondition(AutomationElement.NameProperty, command.Value, PropertyConditionFlags.IgnoreCase);
-        var candidates = root.FindAll(TreeScope.Descendants, filter);
-        if (candidates.Count > 60) throw new InvalidOperationException();
+        if (root.Current.ProcessId != Pid) throw new InvalidOperationException();
+        var scroll = command.Action == DesktopAction.Scroll;
+        var candidates = root.FindAll(scroll ? TreeScope.Subtree : TreeScope.Descendants, Query(command));
+        if (candidates.Count > 80) throw new InvalidOperationException();
         AutomationElement? found = null;
         DesktopMatch? match = null;
         foreach (AutomationElement item in candidates)
@@ -71,41 +133,65 @@ internal sealed class DesktopTarget
             if (bounds.IsEmpty || bounds.Width < 3 || bounds.Height < 3 || !frame.Contains(bounds)) continue;
             var type = info.ControlType;
             ToggleState? state = null;
-            if (fill)
+            double? percent = null;
+            Mechanism method;
+            if (command.Action == DesktopAction.Fill)
             {
-                if (command.Target != null && !string.Equals(info.Name, command.Target, StringComparison.OrdinalIgnoreCase)) continue;
+                if (command.Target != null && !Named(info, command.Target)) continue;
                 if (!item.TryGetCurrentPattern(ValuePattern.Pattern, out var p)) continue;
                 var value = ((ValuePattern)p).Current;
                 if (value.IsReadOnly || value.Value.Length != 0) continue;
+                method = Mechanism.Fill;
+            }
+            else if (scroll)
+            {
+                if (!item.TryGetCurrentPattern(ScrollPattern.Pattern, out var pattern)) continue;
+                var view = ((ScrollPattern)pattern).Current;
+                if (!view.VerticallyScrollable) continue;
+                method = Mechanism.Scroll;
+                percent = view.VerticalScrollPercent;
             }
             else
             {
-                if (!string.Equals(info.Name, command.Value, StringComparison.OrdinalIgnoreCase)) continue;
+                if (!Named(info, command.Value)) continue;
                 if (type == ControlType.Text || type == ControlType.TitleBar || type == ControlType.Window) continue;
-                if (command.Action == DesktopAction.Click)
+                if (command.Action == DesktopAction.Point) method = Mechanism.Highlight;
+                else if (command.Action == DesktopAction.Click && ActionFor(item, type) is { } known)
                 {
-                    if (type == ControlType.CheckBox && item.TryGetCurrentPattern(TogglePattern.Pattern, out var toggle))
-                        state = ((TogglePattern)toggle).Current.ToggleState;
-                    else if (type != ControlType.Button || !item.TryGetCurrentPattern(InvokePattern.Pattern, out _))
-                        continue;
+                    method = known;
+                    if (known == Mechanism.Toggle)
+                        state = ((TogglePattern)item.GetCurrentPattern(TogglePattern.Pattern)).Current.ToggleState;
                 }
+                else continue;
             }
             if (found != null) throw new InvalidOperationException();
             found = item;
-            match = new DesktopMatch(command, frame, bounds, item.GetRuntimeId(), state);
+            match = new DesktopMatch(command, frame, bounds, item.GetRuntimeId(), method, state, percent);
         }
-        if (match == null || found == null || Frame != frame) throw new InvalidOperationException();
-        return (match, found);
+        if (Frame != frame) throw new InvalidOperationException();
+        if (match != null && found != null) return (match, found);
+        if (scroll && command.Value is "up" or "down") return (new(command, frame, frame, [], Mechanism.Navigate), null);
+        // Coordinates can annotate a canvas but never authorize an arbitrary click.
+        if (command.Action == DesktopAction.Point && candidates.Count == 0 && command.Point is { } point)
+            return (new(command, frame, WindowNavigation.Mark(Handle, point), [], Mechanism.Highlight), null);
+        throw new InvalidOperationException();
     }
 
     public DesktopMatch Locate(DesktopCommand command, CancellationToken ct) => Find(command, ct).Match;
 
-    public string Commit(DesktopMatch expected, nint bar, CancellationToken ct)
+    public Applied Commit(DesktopMatch expected, nint bar, CancellationToken ct)
     {
-        if (expected.Command.Action == DesktopAction.Point) throw new InvalidOperationException();
+        if (expected.ReadOnly) throw new InvalidOperationException();
         var (current, element) = Find(expected.Command, ct);
         if (!current.Id.SequenceEqual(expected.Id) || current.Bounds != expected.Bounds ||
-            current.Frame != expected.Frame || current.Checked != expected.Checked) throw new InvalidOperationException();
+            current.Frame != expected.Frame || current.Checked != expected.Checked || current.Method != expected.Method ||
+            current.ScrollPercent != expected.ScrollPercent) throw new InvalidOperationException();
+        if (expected.Method == Mechanism.Navigate)
+        {
+            WindowNavigation.Navigate(this, expected, bar, ct);
+            return new(Outcome.Unverified, "按键已发送，请核对结果");
+        }
+        if (element == null) throw new InvalidOperationException();
         void Check()
         {
             ct.ThrowIfCancellationRequested();
@@ -114,27 +200,43 @@ internal sealed class DesktopTarget
                 throw new InvalidOperationException();
             ct.ThrowIfCancellationRequested();
         }
-        if (expected.Command.Action == DesktopAction.Fill)
+        Applied Result(bool ok, string message) => ok ? new(Outcome.Done, message) :
+            new(Outcome.Unverified, "已发出操作，请核对应用中的结果");
+        switch (expected.Method)
         {
-            var edit = (ValuePattern)element.GetCurrentPattern(ValuePattern.Pattern);
-            Check();
-            if (edit.Current.IsReadOnly || edit.Current.Value.Length != 0) throw new InvalidOperationException();
-            ct.ThrowIfCancellationRequested();
-            edit.SetValue(expected.Command.Value);
-            return edit.Current.Value == expected.Command.Value ? "已核对输入内容" : "已请求输入，请核对结果";
+            case Mechanism.Fill:
+                var edit = (ValuePattern)element.GetCurrentPattern(ValuePattern.Pattern);
+                if (edit.Current.IsReadOnly || edit.Current.Value.Length != 0) throw new InvalidOperationException();
+                Check();
+                edit.SetValue(expected.Command.Value);
+                return Result(edit.Current.Value == expected.Command.Value, "已核对输入内容");
+            case Mechanism.Toggle:
+                var toggle = (TogglePattern)element.GetCurrentPattern(TogglePattern.Pattern);
+                if (toggle.Current.ToggleState != expected.Checked) throw new InvalidOperationException();
+                Check();
+                toggle.Toggle();
+                return Result(toggle.Current.ToggleState != expected.Checked, "已核对勾选状态");
+            case Mechanism.Select:
+                var select = (SelectionItemPattern)element.GetCurrentPattern(SelectionItemPattern.Pattern);
+                Check();
+                select.Select();
+                return Result(select.Current.IsSelected, "已核对选中状态");
+            case Mechanism.Expand:
+                var expand = (ExpandCollapsePattern)element.GetCurrentPattern(ExpandCollapsePattern.Pattern);
+                Check();
+                expand.Expand();
+                return Result(expand.Current.ExpandCollapseState == ExpandCollapseState.Expanded, "已核对展开状态");
+            case Mechanism.Scroll:
+                var scroll = (ScrollPattern)element.GetCurrentPattern(ScrollPattern.Pattern);
+                Check();
+                scroll.Scroll(ScrollAmount.NoAmount, expected.Command.Value == "up" ? ScrollAmount.LargeDecrement : ScrollAmount.LargeIncrement);
+                return Result(scroll.Current.VerticalScrollPercent != expected.ScrollPercent, "已核对滚动位置");
+            case Mechanism.Invoke:
+                var button = (InvokePattern)element.GetCurrentPattern(InvokePattern.Pattern);
+                Check();
+                button.Invoke();
+                return new(Outcome.Unverified, "已请求点击，请核对应用中的结果");
+            default: throw new InvalidOperationException();
         }
-        if (expected.Checked is { } before)
-        {
-            var toggle = (TogglePattern)element.GetCurrentPattern(TogglePattern.Pattern);
-            Check();
-            if (toggle.Current.ToggleState != before) throw new InvalidOperationException();
-            ct.ThrowIfCancellationRequested();
-            toggle.Toggle();
-            return toggle.Current.ToggleState != before ? "已核对勾选状态" : "已请求切换，请核对结果";
-        }
-        var button = (InvokePattern)element.GetCurrentPattern(InvokePattern.Pattern);
-        Check();
-        button.Invoke();
-        return "已请求点击，请核对应用中的结果";
     }
 }

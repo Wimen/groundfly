@@ -29,6 +29,8 @@ $secret = Add-TestControl 'TextBox' 'Private' 260 165
 $secret.UseSystemPasswordChar = $true
 $dupA = Add-TestControl 'Button' 'Duplicate' 25 205
 $dupB = Add-TestControl 'Button' 'Duplicate' 260 205
+$reset = Add-TestControl 'Button' 'Reset' 25 265
+$reset.Add_Click({ $check.Checked = $false; $edit.Clear(); $form.Text = 'Groundfly UIA test' })
 $form.Add_Shown({
     [Console]::WriteLine($form.Handle.ToInt64())
     [Console]::Out.Flush()

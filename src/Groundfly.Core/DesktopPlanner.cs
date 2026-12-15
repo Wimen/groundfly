@@ -67,9 +67,13 @@ public sealed partial class QwenTurn
         CancellationToken ct) => new LiveConversation<DesktopPlan>(wire, input, PlanConfig(true),
             PlanTool, DesktopPlan.Decode, execute).RunAsync(ct);
 
-    public Task<Outcome?> ListenPlanAsync(IAsyncEnumerable<byte[]> audio, byte[] jpeg, Action<string> status,
-        Func<DesktopPlan, CancellationToken, Task<Outcome>> preview, CancellationToken ct) =>
-        RunAsync<DesktopPlan>(audio, jpeg, status, PlanTool, PlanConfig(true), DesktopPlan.Decode, preview, ct);
+    public async Task<DesktopPlan?> ListenPlanAsync(IAsyncEnumerable<byte[]> audio, byte[] jpeg,
+        Action<string> status, CancellationToken ct)
+    {
+        var proposal = await ReadProposalAsync(audio, jpeg, status, PlanTool, PlanConfig(true), ct);
+        if (proposal?.Message is { } message) return new([new(DesktopAction.Explain, message)]);
+        return proposal?.Arguments == null ? null : DesktopPlan.Decode(proposal.Arguments);
+    }
 
     // Manual mode attaches one image to a silent audio buffer, then supplies
     // the user's typed instruction. No microphone is opened for a text request.

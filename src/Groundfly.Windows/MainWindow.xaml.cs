@@ -24,7 +24,6 @@ public partial class MainWindow : Window, IChartSurface
     {
         InitializeComponent();
         this.smoke = smoke;
-        if (!smoke) SourceInitialized += (_, _) => EnableDesktop();
         loop = new ControlLoop(this, () => Task.Delay(previewMs ?? (smoke ? 120 : 850)));
         foreach (Button button in Controls.Children)
             AutomationProperties.SetAutomationId(button, $"chart-{button.Tag}");

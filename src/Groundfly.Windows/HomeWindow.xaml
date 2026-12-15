@@ -1,0 +1,73 @@
+<Window x:Class="Groundfly.Windows.HomeWindow"
+ xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+ xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+ Title="Groundfly" Width="680" Height="543" MinWidth="600" MinHeight="438"
+ WindowStartupLocation="CenterScreen" Background="#F6F8FA" Foreground="#13293D"
+ FontFamily="Segoe UI, Microsoft YaHei UI" FontSize="14" UseLayoutRounding="True">
+ <Window.Resources>
+  <Style TargetType="Button">
+   <Setter Property="Background" Value="#E7EEF6"/><Setter Property="Foreground" Value="#173A5C"/>
+   <Setter Property="Padding" Value="15,9"/><Setter Property="Cursor" Value="Hand"/>
+   <Setter Property="Template">
+    <Setter.Value>
+     <ControlTemplate TargetType="Button">
+      <Border CornerRadius="7" Background="{TemplateBinding Background}" Padding="{TemplateBinding Padding}">
+       <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+      </Border>
+      <ControlTemplate.Triggers>
+       <Trigger Property="IsMouseOver" Value="True"><Setter Property="Opacity" Value="0.83"/></Trigger>
+       <Trigger Property="IsPressed" Value="True"><Setter Property="Opacity" Value="0.65"/></Trigger>
+       <Trigger Property="IsEnabled" Value="False"><Setter Property="Opacity" Value="0.5"/></Trigger>
+      </ControlTemplate.Triggers>
+     </ControlTemplate>
+    </Setter.Value>
+   </Setter>
+  </Style>
+  <Style x:Key="Fine" TargetType="TextBlock">
+   <Setter Property="Foreground" Value="#4C647B"/><Setter Property="FontSize" Value="13"/>
+   <Setter Property="TextWrapping" Value="Wrap"/><Setter Property="LineHeight" Value="21"/>
+  </Style>
+  <Style x:Key="KeyCap" TargetType="Border">
+   <Setter Property="Background" Value="#EAF1FD"/><Setter Property="CornerRadius" Value="5"/>
+   <Setter Property="BorderThickness" Value="1,1,1,2"/><Setter Property="BorderBrush" Value="#CCDCF3"/>
+   <Setter Property="Padding" Value="9,4"/><Setter Property="Margin" Value="5,0,0,0"/>
+  </Style>
+ </Window.Resources>
+ <ScrollViewer VerticalScrollBarVisibility="Auto">
+  <StackPanel Margin="30,24">
+   <DockPanel LastChildFill="False">
+    <Path Fill="#2665D5" Width="31" Height="29" Stretch="Uniform" Data="M 1,3 L 32,3 L 17,14 L 1,10 Z M 1,14 L 17,18 L 32,7 L 32,15 L 18,26 L 1,22 Z"/>
+    <TextBlock Text="Groundfly" FontWeight="SemiBold" FontSize="24" Margin="10,0,0,0" VerticalAlignment="Center"/>
+    <Button DockPanel.Dock="Right" Click="Settings" Content="百炼设置" AutomationProperties.Name="百炼设置"/>
+    <TextBlock x:Name="Connection" DockPanel.Dock="Right" VerticalAlignment="Center" Margin="0,0,12,0" Style="{StaticResource Fine}"/>
+   </DockPanel>
+   <Border Background="White" BorderThickness="1" BorderBrush="#DDE5ED" CornerRadius="12" Padding="22,21" Margin="0,24,0,0">
+    <StackPanel>
+     <DockPanel>
+      <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" TextElement.FontWeight="SemiBold" TextElement.Foreground="#215093">
+       <Border Style="{StaticResource KeyCap}"><TextBlock Text="Ctrl"/></Border>
+       <Border Style="{StaticResource KeyCap}"><TextBlock Text="Alt"/></Border>
+       <Border Style="{StaticResource KeyCap}"><TextBlock Text="G"/></Border>
+      </StackPanel>
+      <TextBlock Text="在当前窗口唤起助手" FontSize="20" FontWeight="SemiBold" VerticalAlignment="Center"/>
+     </DockPanel>
+     <TextBlock Name="DesktopHint" Margin="0,10,0,17" Style="{StaticResource Fine}"
+       Text="切到要操作的应用后按快捷键，或在下方选择一个已打开的窗口。"/>
+     <DockPanel>
+      <Button DockPanel.Dock="Right" Margin="10,0,0,0" Content="开始协作" Background="#205FCC" Foreground="White" Click="Start" x:Name="StartButton"/>
+      <Button DockPanel.Dock="Right" Margin="8,0,0,0" Content="刷新" Click="RefreshList"/>
+      <ComboBox Name="WindowsList" DisplayMemberPath="Title" VerticalContentAlignment="Center" Padding="8,5" SelectionChanged="SelectWindow" AutomationProperties.Name="选择应用窗口"/>
+     </DockPanel>
+     <TextBlock x:Name="Notice" Style="{StaticResource Fine}" Margin="0,14,0,0" Text="本地定位可以离线使用。看屏和语音会先让你检查共享画面。"/>
+    </StackPanel>
+   </Border>
+   <TextBlock Text="第一次使用" FontSize="16" FontWeight="SemiBold" Margin="2,23,0,6"/>
+   <TextBlock Style="{StaticResource Fine}" Margin="2,0" Text="打开练习窗口，试着让助手指出一个按钮、输入文字或勾选选项。也可以在图表里练习连续改口。"/>
+   <StackPanel Orientation="Horizontal" Margin="0,13,0,0">
+    <Button Content="打开练习窗口" Click="Practice"/>
+    <Button Content="打开图表示例" Click="Chart" Margin="10,0,0,0"/>
+   </StackPanel>
+   <TextBlock Style="{StaticResource Fine}" Margin="2,23,0,0" Text="按 Esc 或再次按 Ctrl+Alt+G 可停止协作。已完成的修改会保留。"/>
+  </StackPanel>
+ </ScrollViewer>
+</Window>

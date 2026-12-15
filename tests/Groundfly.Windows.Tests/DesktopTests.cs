@@ -178,6 +178,10 @@ static class DesktopTests
         Check(bar.IsActive && target.Visible, "active command bar over a separate process");
         await Preview("point Preview");
         Check(bar.Highlighted && !bar.Ready, "point without invoking");
+        await Preview("圈出 Preview");
+        Check(bar.Highlighted && !bar.Ready && bar.CurrentCommand?.Shape == MarkerShape.Circle, "circle annotation");
+        await Preview("arrow Preview");
+        Check(bar.Highlighted && !bar.Ready && bar.CurrentCommand?.Shape == MarkerShape.Arrow, "arrow annotation");
         await Preview("click Duplicate");
         Check(!bar.Highlighted && !bar.Ready, "ambiguous name rejected");
         await Preview("point Private");
@@ -249,8 +253,9 @@ static class DesktopTests
         Check(bar.Ready, "allowed navigation key requires a preview");
         await bar.ConfirmAsync();
         await VerifyTitle("End key received", "a confirmed navigation gesture reached the selected test window");
+        await Task.Delay(300);
         await Preview("scroll down");
-        Check(bar.Ready, "scroll fallback is shown for manual confirmation");
+        Check(bar.Ready && bar.ActionLabel.Text.Contains("Page Down"), "scroll fallback is shown for manual confirmation");
         await bar.ConfirmAsync();
         await VerifyTitle("Page down received", "confirmed Page Down reached the selected test window");
         if (bar.IsVisible) bar.Close();

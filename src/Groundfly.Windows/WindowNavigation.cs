@@ -62,6 +62,13 @@ internal static class WindowNavigation
             throw new InvalidOperationException();
         try
         {
+            // Foreground transfer between queues can complete asynchronously.
+            for (var i = 0; i < 12 && GetForegroundWindow() != target.Handle; i++)
+            {
+                var current = GetForegroundWindow();
+                if (current != bar && current != 0 && current != target.Handle) throw new InvalidOperationException();
+                if (ct.WaitHandle.WaitOne(20)) ct.ThrowIfCancellationRequested();
+            }
             if (new[] { 0x10, 0x11, 0x12, 0x5b, 0x5c }.Any(k => GetAsyncKeyState(k) < 0) ||
                 target.Frame != match.Frame || GetForegroundWindow() != target.Handle) throw new InvalidOperationException();
             ct.ThrowIfCancellationRequested();

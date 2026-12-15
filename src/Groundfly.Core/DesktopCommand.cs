@@ -4,13 +4,15 @@ using System.Text.Json;
 namespace Groundfly.Core;
 
 public enum DesktopAction { Point, Click, Fill, Scroll, Key, Explain }
+public enum MarkerShape { Box, Circle, Arrow }
 public readonly record struct ImagePoint(int X, int Y);
 
-public sealed record DesktopCommand(DesktopAction Action, string Value, string? Target = null, ImagePoint? Point = null)
+public sealed record DesktopCommand(DesktopAction Action, string Value, string? Target = null, ImagePoint? Point = null,
+    MarkerShape Shape = MarkerShape.Box)
 {
     public string Label => Action switch
     {
-        DesktopAction.Point => "指出 " + Value,
+        DesktopAction.Point => (Shape switch { MarkerShape.Circle => "圈出 ", MarkerShape.Arrow => "指向 ", _ => "指出 " }) + Value,
         DesktopAction.Click => "点击 " + Value,
         DesktopAction.Fill => (Target == null ? "输入 " : $"在「{Target}」输入 ") + Value,
         DesktopAction.Scroll => Value == "up" ? "向上滚动" : "向下滚动",
@@ -33,6 +35,13 @@ public sealed record DesktopCommand(DesktopAction Action, string Value, string? 
         var text = line.Trim();
         if (text is "向上滚动" or "上翻" or "scroll up") return new(DesktopAction.Scroll, "up");
         if (text is "向下滚动" or "下翻" or "scroll down") return new(DesktopAction.Scroll, "down");
+        foreach (var (word, shape) in new[] { ("圈出", MarkerShape.Circle), ("指向", MarkerShape.Arrow),
+            ("circle ", MarkerShape.Circle), ("arrow ", MarkerShape.Arrow) })
+        {
+            if (!text.StartsWith(word, StringComparison.OrdinalIgnoreCase)) continue;
+            var label = text[word.Length..].Trim();
+            return label.Length is > 0 and <= 80 ? new(DesktopAction.Point, label, Shape: shape) : null;
+        }
         foreach (var (verb, action) in new[]
         {
             ("指出", DesktopAction.Point), ("点击", DesktopAction.Click), ("输入", DesktopAction.Fill),
@@ -81,6 +90,7 @@ public sealed record DesktopPlan(IReadOnlyList<DesktopCommand> Steps)
         if (obj.ValueKind != JsonValueKind.Object) return null;
         string? action = null, value = null, target = null;
         int? x = null, y = null;
+        MarkerShape? shape = null;
         var seen = new HashSet<string>();
         foreach (var pair in obj.EnumerateObject())
         {
@@ -100,6 +110,9 @@ public sealed record DesktopPlan(IReadOnlyList<DesktopCommand> Steps)
             {
                 case "action": action = literal; break;
                 case "value": value = literal; break;
+                case "shape" when literal is "box" or "arrow" or "circle":
+                    shape = literal switch { "circle" => MarkerShape.Circle, "arrow" => MarkerShape.Arrow, _ => MarkerShape.Box };
+                    break;
                 case "target" when DesktopCommand.Literal(literal, 80): target = literal!.Trim(); break;
                 default: return null;
             }
@@ -107,11 +120,12 @@ public sealed record DesktopPlan(IReadOnlyList<DesktopCommand> Steps)
         if ((x == null) != (y == null) || !DesktopCommand.Literal(value, 256)) return null;
         ImagePoint? point = x is int px && y is int py ? new ImagePoint(px, py) : null;
         var v = value!.Trim();
+        if (shape != null && action != "point") return null;
         if (target != null && action != "type") return null;
         if (point != null && action is not ("point" or "click")) return null;
         return action switch
         {
-            "point" when v.Length <= 80 => new(DesktopAction.Point, v, Point: point),
+            "point" when v.Length <= 80 => new(DesktopAction.Point, v, Point: point, Shape: shape ?? MarkerShape.Box),
             "click" when v.Length <= 80 => new(DesktopAction.Click, v, Point: point),
             "type" => new(DesktopAction.Fill, value, target),
             "scroll" when v is "up" or "down" => new(DesktopAction.Scroll, v),

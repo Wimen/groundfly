@@ -36,6 +36,11 @@ $form.Add_KeyDown({
     if ($_.KeyCode -eq [System.Windows.Forms.Keys]::End) { $form.Text = 'End key received' }
     if ($_.KeyCode -eq [System.Windows.Forms.Keys]::PageDown) { $form.Text = 'Page down received' }
 })
+foreach ($control in $form.Controls) {
+    $control.Add_PreviewKeyDown({
+        if ($_.KeyValue -eq 34) { $form.Text = 'Page down received' }
+    })
+}
 $form.Add_Shown({
     [Console]::WriteLine($form.Handle.ToInt64())
     [Console]::Out.Flush()

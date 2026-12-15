@@ -72,7 +72,9 @@ public partial class DesktopBar : Window
             // An automation provider may briefly take focus while being invoked.
             Dispatcher.BeginInvoke(() =>
             {
-                if (IsVisible && !IsActive && (!submitting || GetForegroundWindow() != target.Handle)) Close();
+                var foreground = GetForegroundWindow();
+                if (IsVisible && !IsActive && (!submitting ||
+                    (foreground != 0 && foreground != target.Handle && foreground != new WindowInteropHelper(this).Handle))) Close();
             });
         };
         Closed += (_, _) => { watch.Stop(); Cancel(""); };
@@ -114,7 +116,7 @@ public partial class DesktopBar : Window
         SetWindowPos(hwnd, -1, (int)x, (int)y, 0, 0, 0x0011);
     }
 
-    void DrawRing(Rect bounds)
+    void DrawRing(Rect bounds, MarkerShape shape)
     {
         ring?.Close();
         ring = new Window
@@ -122,14 +124,14 @@ public partial class DesktopBar : Window
             WindowStyle = WindowStyle.None, AllowsTransparency = true, Topmost = true, ShowActivated = false,
             ResizeMode = ResizeMode.NoResize, ShowInTaskbar = false, IsHitTestVisible = false,
             Width = 20, Height = 20, Background = Brushes.Transparent,
-            Content = new Border { BorderThickness = new Thickness(3), BorderBrush = Brushes.DodgerBlue,
-                CornerRadius = new CornerRadius(9), Background = new SolidColorBrush(Color.FromArgb(25, 30, 144, 255)) }
+            Content = new DesktopMarker(shape)
         };
         var h = new WindowInteropHelper(ring).EnsureHandle();
         SetStyle(h, -20, GetStyle(h, -20) | 0x08000020);
         ring.Show();
-        SetWindowPos(h, -1, (int)bounds.Left - 5, (int)bounds.Top - 5,
-            (int)Math.Ceiling(bounds.Width) + 10, (int)Math.Ceiling(bounds.Height) + 10, 0x0010);
+        var inset = shape == MarkerShape.Arrow ? 34 : shape == MarkerShape.Circle ? 12 : 7;
+        SetWindowPos(h, -1, (int)bounds.Left - inset, (int)bounds.Top - inset,
+            (int)Math.Ceiling(bounds.Width) + 2 * inset, (int)Math.Ceiling(bounds.Height) + 2 * inset, 0x0010);
     }
 
     void ShowMatch(DesktopMatch match, string prefix = "", bool manual = true)
@@ -138,7 +140,7 @@ public partial class DesktopBar : Window
         ActionLabel.Text = prefix + match.Label;
         ActionLabel.Visibility = Visibility.Visible;
         Position(match.Bounds);
-        DrawRing(match.Bounds);
+        DrawRing(match.Bounds, match.Command.Shape);
         Confirm.IsEnabled = manual && !match.ReadOnly;
     }
 

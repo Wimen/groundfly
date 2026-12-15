@@ -51,6 +51,11 @@ for (int i = 0; i < 100; i++)
         b.State != new Chart(Color: Target.Orange)) throw new Exception("cancel race");
 }
 Check(true, "100 superseded requests cannot affect the next command");
+Check(DesktopCommand.Parse("指出 文件") == new DesktopCommand(DesktopAction.Point, "文件"), "point at a named desktop control");
+Check(DesktopCommand.Parse("点击  预览") == new DesktopCommand(DesktopAction.Click, "预览"), "click uses a literal name");
+Check(DesktopCommand.Parse("TYPE hello  world") == new DesktopCommand(DesktopAction.Fill, "hello  world"), "fill preserves internal spaces");
+foreach (var invalid in new[] { "", "点击", "打开文件", "type a\nb", "click x\t", new string('字', 260) })
+    Check(DesktopCommand.Parse(invalid) == null, "reject unsupported desktop syntax");
 await VoiceTests.Run(Check);
 Console.WriteLine($"{count} checks passed");
 

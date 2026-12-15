@@ -8,5 +8,6 @@
     <ProjectReference Include="../../src/Groundfly.Windows/Groundfly.Windows.csproj" />
     <Compile Include="../Groundfly.Tests/FakeWire.cs" Link="FakeWire.cs" />
     <None Update="orange-bar.wav" CopyToOutputDirectory="PreserveNewest" />
+    <None Update="desktop-target.ps1" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>

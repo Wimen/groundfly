@@ -25,6 +25,7 @@ static class Program
     [STAThread]
     static int Main(string[] args)
     {
+        if (args is ["--desktop"]) return DesktopTests.Run();
         if (args is not (["--offline"] or ["--live"])) return 2;
         var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
         var window = new MainWindow(smoke: true);

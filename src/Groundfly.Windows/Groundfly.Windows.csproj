@@ -8,7 +8,7 @@
     <ApplicationManifest>app.manifest</ApplicationManifest>
   </PropertyGroup>
   <ItemGroup>
-    <InternalsVisibleTo Include="Groundfly.VoiceCheck" />
+    <InternalsVisibleTo Include="Groundfly.Windows.Tests" />
     <ProjectReference Include="../Groundfly.Core/Groundfly.Core.csproj"/>
     <PackageReference Include="NAudio.WinMM" Version="2.2.1" />
   </ItemGroup>

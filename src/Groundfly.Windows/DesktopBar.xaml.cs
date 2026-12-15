@@ -80,6 +80,17 @@ public partial class DesktopBar : Window
         Closed += (_, _) => { watch.Stop(); Cancel(""); };
     }
 
+    internal string FocusOwner()
+    {
+        var foreground = GetForegroundWindow();
+        if (foreground == 0) return "none";
+        if (foreground == new WindowInteropHelper(this).Handle) return "bar";
+        if (foreground == target.Handle) return "target";
+        if (ring != null && foreground == new WindowInteropHelper(ring).Handle) return "marker";
+        GetWindowThreadProcessId(foreground, out var pid);
+        return pid == Environment.ProcessId ? "own process" : pid == target.Pid ? "target process" : "other process";
+    }
+
     bool MouseTakenOver() => guard is { } origin && (!WindowNavigation.GetCursorPos(out var now) ||
         Math.Abs(now.X - origin.X) > 10 || Math.Abs(now.Y - origin.Y) > 10 ||
         Mouse.LeftButton == MouseButtonState.Pressed || Mouse.RightButton == MouseButtonState.Pressed);
@@ -240,7 +251,8 @@ public partial class DesktopBar : Window
         ct.ThrowIfCancellationRequested();
         if (submitting || !IsActive || pending != match || MouseTakenOver()) throw new InvalidOperationException();
         var hwnd = new WindowInteropHelper(this).Handle;
-        Clear();
+        Confirm.IsEnabled = false;
+        guard = null;
         submitting = true;
         Hint.Text = "正在复核窗口和控件…";
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
@@ -248,11 +260,12 @@ public partial class DesktopBar : Window
         var token = timeout.Token;
         try
         {
-            // Let WPF finish removing the non-activating overlay and resizing
-            // the bar before checking the target again.
+            // Keep the non-activating marker in place until dispatch. Closing
+            // an overlay can change foreground ownership on some desktops.
             await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
             token.ThrowIfCancellationRequested();
-            if (GetForegroundWindow() != hwnd || !IsActive) throw new InvalidOperationException("Review window lost focus");
+            if (GetForegroundWindow() != hwnd || !IsActive)
+                throw new InvalidOperationException($"Review window lost focus ({FocusOwner()})");
             var result = await Task.Run(() => target.Commit(match, hwnd, token), token).WaitAsync(token);
             // Wait for a provider's posted focus transfer before restoring
             // the bar. Never take focus back from a third application.
@@ -266,6 +279,7 @@ public partial class DesktopBar : Window
         }
         finally
         {
+            if (ReferenceEquals(pending, match)) Clear();
             submitting = false;
             if (IsVisible && !IsActive) Close();
         }

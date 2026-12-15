@@ -103,10 +103,12 @@ static partial class Program
                 wrong = true;
                 throw new InvalidDataException();
             }
+            if (!live) Mark($"preview foreground {bar.FocusOwner()}");
             Mark($"visible preview {++seen}");
         }
         void Verify(Applied result)
         {
+            if (!live) Mark($"after edit foreground {bar.FocusOwner()}");
             if (result.Outcome == Outcome.Done) Mark($"verified practice edit {++verified}");
         }
         var session = bar.RunDesktopSessionAsync(wire, Mic(), frame, true, stop.Token, Observe, Verify);

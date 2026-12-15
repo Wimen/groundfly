@@ -1,65 +1,68 @@
 # Groundfly
 
-**English** · [简体中文](README.zh-CN.md) · [Architecture](docs/architecture.md) · [Windows builds](https://github.com/Wimen/groundfly/actions/workflows/windows.yml)
+**English** · [简体中文](README.zh-CN.md) · [Windows builds](https://github.com/Wimen/groundfly/actions/workflows/windows.yml) · [Architecture](docs/architecture.md) · [Validation](docs/validation.md)
 
-Groundfly is a Windows desktop assistant prototype. It can point to a control in another application, preview an action, and let you change your mind before it runs.
+Groundfly is a Windows desktop assistant inspired by [OpenAI's Skydive demonstration](https://openai.com/index/meet-skydive/). Select an app, speak or type a request, and watch the next control light up. Interrupt a pending operation by speaking again, editing the command, or pressing Esc.
 
-The goal is the interaction shown in [OpenAI’s Skydive demo](https://openai.com/index/meet-skydive/). You should be able to talk while working in a real app, see exactly what the assistant is about to do, interrupt it, and continue from the current screen. The prototype has two modes. Each accepts local text and can optionally take one voice command.
+The WPF app runs on Windows x64. A small set of literal commands works offline. Optional cloud features use Qwen Omni Realtime for speech, vision and planning. The interface is in Chinese.
 
-| Mode | What works | Current boundary |
-| --- | --- | --- |
-| Desktop | A floating command bar, on-screen highlights, confirmed clicks and text entry | One selected window. Actions require Windows UI Automation support and explicit confirmation. |
-| Chart | A multi-step edit that you can interrupt, with an optional Qwen Realtime voice path | Built-in sample data and six controls. One spoken request per connection. |
+![Groundfly window picker on the Windows test machine](docs/home.png)
 
-## Try it on Windows 11 x64
+## First run
 
-Open a successful [Windows validation run](https://github.com/Wimen/groundfly/actions/workflows/windows.yml), download **Groundfly-win-x64**, extract the entire ZIP, and launch `Groundfly.exe`. The development build is unsigned and self-contained. No administrator privileges or API key are needed for the offline demo. GitHub keeps each build for seven days.
+1. Open a successful [Windows validation](https://github.com/Wimen/groundfly/actions/workflows/windows.yml) run and download **Groundfly-win-x64**. Sign in to GitHub with repository access.
+2. Extract the ZIP. The unsigned preview contains `Groundfly.exe`, `START.txt` and `SHA256SUMS.txt`. Check its source and digest before running it. Follow your device's application policies. No separate .NET install or administrator access is required.
+3. Start `Groundfly.exe`. Select **打开练习窗口** to open a disposable meeting note in a separate process. On that window, press **Ctrl+Alt+G**. You can also select a visible window on the home screen and click **开始协作**.
+4. Type `圈出 预览` and press Enter. Then try `输入 产品周会`, `点击 显示议程` and `点击 预览` separately. Check each outlined target and click **确认执行** for each change. The practice app never saves its contents.
 
-### Point at a control in another app
+![Meeting note after confirmed edits and preview in a Windows test](docs/practice.jpg)
 
-Leave Groundfly running. Switch to an ordinary desktop app and press **Ctrl+Alt+G**. The command bar attaches to that foreground window. It shows the process name. The UI is in Chinese and the bar accepts English and Chinese verbs.
+**Stop** with Esc, the stop button or Ctrl+Alt+G again. Switching away cancels the session. Some applications take the focus after a click, which can close the bar. Use the shortcut again if needed. Stopping preserves completed edits.
 
-![The floating command bar during a Windows integration test](docs/command-bar.png)
+## Command bar
 
-| Type in the bar | Press Enter to preview |
+![Command bar during a Windows automation check](docs/command-bar.png)
+
+| Control | What it does |
 | --- | --- |
-| `point File` or `指出 文件` | Highlight the control with that exact accessible name. Use the label from your app. |
-| `click Preview` or `点击 预览` | Find one enabled button or checkbox. Click **确认执行** to invoke it. |
-| `type Hello` or `输入 你好` | Find one empty, writable, non-password text box. Click **确认执行** to fill it. |
+| 本地 | Look up a literal local command. Does not capture the window or open the microphone. |
+| 看屏发送 | Send a typed request and one reviewed screenshot to Qwen. The microphone stays off. |
+| 说一句 | Share one reviewed screenshot and one spoken request, up to 25 seconds. |
+| 连续语音 | Share microphone audio and the changing selected window for up to 60 seconds. Speak again to interrupt a pending step. |
+| 标准速度 | Cycle through standard, slow and fast preview times. This only changes the local pause before an automatic action. |
+| 确认执行 | Approve the current step after checking its text and target. |
 
-Only confirm a button you recognize. It can have real effects in the selected app. Editing the command discards the preview. **Esc**, the shortcut again, or switching focus closes the bar. A committed action cannot be undone by stopping. Text commands run locally. Some apps take focus after a click. Press the shortcut again to give the next command.
+Enter recognizes local syntax first. Other requests open the cloud sharing review if configured. Ctrl+Enter always takes the review path. Editing while speaking ends the voice request. A subsequent typed request starts a new model turn with a fresh image.
 
-### Interrupt a chart edit
+| Local examples | Behavior |
+| --- | --- |
+| `point Preview`, `圈出 预览`, `arrow File` | Draw a box, ellipse or arrow. No click. |
+| `click Preview`, `点击 显示议程` | Resolve the exact accessible name of a supported control. |
+| `type Hello`, `输入 你好` | Offer a single blank writable field for review. Existing text is protected. |
+| `scroll down`, `向上滚动` | Scroll one view, or offer Page Down or Page Up when no scroll pattern is available. |
+| `key ctrl+f`, `按键 tab` | Preview a navigation or formatting shortcut from the [fixed list](src/Groundfly.Core/DesktopCommand.cs). |
 
-![Groundfly sample chart after a correction in the Windows smoke test](docs/groundfly-windows.png)
+## Connect Qwen
 
-1. Click **指出柱状图在哪里**. The bar-chart button is highlighted and the chart stays unchanged.
-2. Click **改成柱状图，图例放右边** to switch to bars and move the legend right.
-3. While the right-hand legend option is highlighted, click **等等，图例放到底部**. The chart keeps the bars and the pending legend move is cancelled.
-4. Try **Esc** during the next edit. Use **恢复初始图表** to reset the sample.
+Open **百炼设置** and paste the complete DashScope API key. For `qwen3.8-omni-flash-realtime`, also paste the **left** pay-as-you-go Base URL from the console API Key page, ending in `/compatible-mode/v1`. This supplies the dedicated endpoint. The region is detected from this URL. No workspace ID or hand-written WebSocket address is needed. Leaving the URL blank selects the regional public address, which may be unavailable for this model.
 
-The chart's offline parser accepts a small Chinese vocabulary covering chart type, legend placement and color.
+The app keeps UI settings in memory until exit. The downloaded build contains no GitHub secrets. The optional startup environment variables are `DASHSCOPE_API_KEY`, `DASHSCOPE_BASE_URL`, `GROUNDFLY_REGION` (cn or sg) and `GROUNDFLY_MODEL` (default 3.8 or `qwen3.5-omni-flash-realtime`). See [the official connection guide](https://help.aliyun.com/zh/model-studio/omni-realtime-websocket-access).
 
-## Optional voice test
+Start continuous speech in the practice window, review the image, wait for **正在听**, then say “会议主题输入项目复盘，然后勾选显示议程”. The model can propose up to five steps. By default every change waits for review. The sharing dialog offers opt-in automatic entry into blank fields, checkbox toggles and supported scrolling. Moving the mouse during an automatic preview cancels the pending work. Buttons and shortcuts always wait for confirmation.
 
-Open **百炼设置** in the main window. Paste the complete API key and the left-hand **Base URL** shown on the DashScope API Key page. The URL should start with `https://` and end in `/compatible-mode/v1`. Groundfly derives the region and builds the Realtime WebSocket URL. A masked key or an Anthropic address will be rejected. Settings entered here last until the app exits. Saving them makes no network request.
+## Try spoken corrections
 
-For [GitHub Actions](https://github.com/Wimen/groundfly/actions/workflows/voice.yml) or environment-based setup, use these names. Keep credentials out of code, chat and workflow inputs.
+Open **打开图表示例**. Select **连续协作** and approve sharing the example chart. Ask for an orange bar chart with “请把图表改成橙色的柱状图”. While the first change is highlighted, say “改成蓝色的柱状图”. Chart changes run automatically within this example. The buttons and local text field also work offline.
 
-| Setting | Value | GitHub location |
-| --- | --- | --- |
-| `DASHSCOPE_API_KEY` | Full key for the selected region | [Repository secret](https://github.com/Wimen/groundfly/settings/secrets/actions/new) |
-| `DASHSCOPE_BASE_URL` | Dedicated console Base URL, recommended for 3.8 | [Repository variable](https://github.com/Wimen/groundfly/settings/variables/actions/new) |
+![Sample chart rendered during a Windows smoke test](docs/groundfly-windows.png)
 
-With a key alone the app uses the [Qwen Live Harness public endpoint](https://github.com/QwenLM/Qwen-Live-Harness/blob/b2d17b8706b226ff7792683ecd8f050f18f9752e/packages/qwen-live-harness/src/config.ts#L149-L150). The [current WebSocket guide](https://help.aliyun.com/zh/model-studio/omni-realtime-websocket-access) specifies a dedicated endpoint for `qwen3.8-omni-flash-realtime`. The console URL supplies the workspace prefix. The app does not ask for a separate workspace ID. Optional overrides are `GROUNDFLY_REGION` (cn or sg) and `GROUNDFLY_MODEL` (3.8 by default or `qwen3.5-omni-flash-realtime`). No automatic fallback or cross-region retries.
+## Boundaries
 
-- **Desktop.** Click **语音** in the floating bar. Inspect the exact window image before approving upload. Cancel if it contains private data or looks blank. Once listening starts, ask “请指出预览按钮”. The model can propose one target or draft. Review the blue outline and text before confirming any change.
-- **Chart.** Click **语音指令** and review the consent prompt. Wait for **正在收音**, then say “请把图表改成橙色的柱状图”. A valid chart edit can run automatically inside the sample.
+- Cloud calls may incur fees. Check the preview for private data. In continuous mode, new content in the same window may also be sent. The app excludes password fields from editing. It cannot redact sensitive pixels in images.
+- Each session targets one selected window. Standard accessible controls work best. Unsupported canvases can be marked by approximate coordinates. Coordinates alone cannot trigger a click. Elevated windows, protected content, complex editors and some GPU-rendered surfaces may fail.
+- Watch each step. A confirmation can affect real application data. No automatic retry runs on failure. A dispatched key or button does not prove the app produced the desired result.
+- The client waits for completed model proposals. It does not begin executing a sentence while it is still being spoken. The model responds in text and on-screen markers.
 
-Each opt-in voice request sends microphone audio, one JPEG and the tool outcome to DashScope. The desktop JPEG covers the selected window’s client area. The chart JPEG covers only the sample board. API charges may apply. Each connection times out after 25 seconds. Neither mode supports continuous spoken interruption yet.
+## Build
 
-## Build and test
-
-With the .NET 10 SDK and PowerShell 7 on Windows, run `./scripts/test-windows.ps1`. It compiles the solution, runs the offline tests and creates a self-contained x64 build in `artifacts/app`. For the platform-independent checks, run `dotnet run --project tests/Groundfly.Tests -c Release`.
-
-Normal CI uses synthetic speech and simulated server events. The [live check](https://github.com/Wimen/groundfly/actions/workflows/voice.yml) requires a manual dispatch on main, the billing checkbox and one repository secret named `DASHSCOPE_API_KEY`. It sends a fixed synthetic phrase and the sample board once, without opening a microphone. See [test scope and design references](docs/architecture.md).
+On Windows with .NET 10 and PowerShell 7, run `./scripts/test-windows.ps1`. The script builds, validates and publishes the self-contained executable under `artifacts/app`. Platform-independent tests run with `dotnet run --project tests/Groundfly.Tests -c Release`. Normal CI has no provider keys. The [manual live check](https://github.com/Wimen/groundfly/actions/workflows/voice.yml) requires explicit billing consent. See [test scope](docs/validation.md).

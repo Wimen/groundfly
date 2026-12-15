@@ -1,0 +1,27 @@
+flowchart LR
+    subgraph PC["Windows · Groundfly"]
+      direction TB
+      W["Select one window<br/>Ctrl+Alt+G or picker"]
+      R["Review sharing<br/>text, one request or continuous audio"]
+      A["PCM microphone frames<br/>JPEG client area"]
+      P["Validate response and ordered steps"]
+      H["Highlight + explain<br/>check focus and state"]
+      X["Confirm each change<br/>or opt in to limited automation"]
+      I["Esc, new speech or takeover"]
+      W --> R --> A
+      W -->|Offline command| H
+      P --> H --> X
+      I -.->|Cancel pending steps| X
+    end
+    subgraph Cloud["Alibaba Cloud · DashScope"]
+      Q["Qwen Omni Realtime<br/>speech, vision, planning"]
+    end
+    subgraph App["Selected application"]
+      T["Accessible controls<br/>and current window content"]
+    end
+    A -->|WebSocket over TLS| Q
+    Q -->|Tool proposal or text| P
+    X -->|UI Automation or approved navigation key| T
+    T -->|Read back state| H
+    T -->|Next changed frame| A
+    X -->|Outcome in continuous sessions| Q

@@ -38,4 +38,4 @@ jobs:
             artifacts/app/SHA256SUMS.txt
             artifacts/app/START.txt
           if-no-files-found: error
-          retention-days: 30
+          retention-days: ${{ github.event_name == 'workflow_dispatch' && 30 || 2 }}

@@ -50,8 +50,28 @@ static class DesktopTests
             if (!ok) throw new InvalidOperationException($"{name} failed. Active={bar.IsActive}, visible={bar.IsVisible}, status={bar.Hint.Text}");
             Console.WriteLine($"PASS / desktop: {name}");
         }
+        async Task VerifyTitle(string expected, string check)
+        {
+            for (var attempt = 0; attempt < 30; attempt++)
+            {
+                child.Refresh();
+                if (child.MainWindowTitle == expected) { Check(true, check); return; }
+                await Task.Delay(50);
+            }
+            Check(false, check);
+        }
         async Task Preview(string text)
         {
+            // An external UIA provider can take focus on invoke. In that case
+            // the session closes and the next shortcut opens a fresh bar.
+            if (!bar.IsVisible)
+            {
+                bar = new DesktopBar(target);
+                bar.Show();
+                bar.Activate();
+                await Task.Delay(250);
+                Check(bar.IsActive, "fresh session after focus returned to target");
+            }
             bar.Command.Text = text;
             await bar.PreviewAsync();
         }
@@ -77,7 +97,7 @@ static class DesktopTests
         await Preview("click Gridlines");
         Check(bar.Ready, "checkbox resolved");
         await bar.ConfirmAsync();
-        Check(bar.Hint.Text == "已核对勾选状态", "checkbox state verified");
+        await VerifyTitle("Gridlines enabled", "checkbox state verified in target process");
         await Preview("输入 Groundfly");
         Check(bar.Ready, "unique empty editor selected");
         await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
@@ -88,17 +108,13 @@ static class DesktopTests
         Directory.CreateDirectory("artifacts/smoke");
         using (var file = File.Create("artifacts/smoke/command-bar.png")) encoder.Save(file);
         await bar.ConfirmAsync();
-        await Task.Delay(100);
-        child.Refresh();
-        Check(child.MainWindowTitle == "Groundfly", "external editor received literal text");
+        await VerifyTitle("Groundfly", "external editor received literal text");
         await Preview("type overwrite");
         Check(!bar.Ready, "nonempty editor protected");
         await Preview("click Preview");
         Check(bar.Ready, "fresh button preview");
         await bar.ConfirmAsync();
-        await Task.Delay(250);
-        child.Refresh();
-        Check(child.MainWindowTitle == "Clicked", "confirmed button invoked in external process");
+        await VerifyTitle("Clicked", "confirmed button invoked in external process");
         if (bar.IsVisible) bar.Close();
     }
 }

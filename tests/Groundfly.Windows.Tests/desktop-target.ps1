@@ -16,6 +16,7 @@ function Add-TestControl($type, $label, $left, $top) {
 $testButton = Add-TestControl 'Button' 'Preview' 25 20
 $testButton.Add_Click({ $form.Text = 'Clicked' })
 $check = Add-TestControl 'CheckBox' 'Gridlines' 25 80
+$check.Add_CheckedChanged({ if ($check.Checked) { $form.Text = 'Gridlines enabled' } else { $form.Text = 'Gridlines disabled' } })
 $edit = Add-TestControl 'TextBox' 'New note' 25 140
 $edit.Add_TextChanged({ $form.Text = $edit.Text })
 $secret = Add-TestControl 'TextBox' 'Private' 260 140

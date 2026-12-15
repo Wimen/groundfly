@@ -50,6 +50,7 @@ internal sealed class DesktopTarget
     (DesktopMatch Match, AutomationElement Element) Find(DesktopCommand command, CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
+        if (command.Action is not (DesktopAction.Fill or DesktopAction.Point or DesktopAction.Click)) throw new InvalidOperationException();
         var frame = Frame;
         if (frame.IsEmpty) throw new InvalidOperationException();
         var root = AutomationElement.FromHandle(Handle);
@@ -72,6 +73,7 @@ internal sealed class DesktopTarget
             ToggleState? state = null;
             if (fill)
             {
+                if (command.Target != null && !string.Equals(info.Name, command.Target, StringComparison.OrdinalIgnoreCase)) continue;
                 if (!item.TryGetCurrentPattern(ValuePattern.Pattern, out var p)) continue;
                 var value = ((ValuePattern)p).Current;
                 if (value.IsReadOnly || value.Value.Length != 0) continue;

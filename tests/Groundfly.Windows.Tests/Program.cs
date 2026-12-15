@@ -25,7 +25,7 @@ static partial class Program
     [STAThread]
     static int Main(string[] args)
     {
-        if (args is ["--desktop"]) return DesktopTests.Run();
+        if (args is ["--desktop"] or ["--desktop-text-live"]) return DesktopTests.Run(args[0] == "--desktop-text-live");
         if (args is not (["--offline"] or ["--live"] or ["--correction"] or ["--correction-live"])) return 2;
         var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
         var window = new MainWindow(smoke: true, previewMs: args[0].StartsWith("--correction") ? 850 : 120);

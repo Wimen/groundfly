@@ -6,6 +6,7 @@ using Groundfly.Core;
 sealed class SessionWire(IRealtimeWire inner, Action<string> log) : IRealtimeWire
 {
     internal int Images { get; private set; }
+    internal bool LastWasTool { get; private set; }
     internal int Responses { get; private set; }
     internal int Receipts { get; private set; }
     internal int Tokens { get; private set; }
@@ -44,7 +45,11 @@ sealed class SessionWire(IRealtimeWire inner, Action<string> log) : IRealtimeWir
                 if (response.TryGetProperty("usage", out var usage) && usage.ValueKind == JsonValueKind.Object &&
                     usage.TryGetProperty("total_tokens", out var total) && total.TryGetInt32(out var count))
                     Tokens += count;
-                log($"response {Responses} ended, reported tokens so far {Tokens}");
+                var tool = response.TryGetProperty("output", out var list) && list.ValueKind == JsonValueKind.Array &&
+                    list.EnumerateArray().Any(x => x.GetProperty("type").GetString() == "function_call");
+                LastWasTool = tool;
+                var kind = tool ? "tool" : "no tool";
+                log($"response {Responses} ended ({kind}), reported tokens so far {Tokens}");
                 break;
             case "error":
                 var code = packet.TryGetProperty("error", out var error) && error.ValueKind == JsonValueKind.Object &&

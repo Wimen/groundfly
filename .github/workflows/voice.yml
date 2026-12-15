@@ -5,7 +5,7 @@ on:
       scenario:
         type: choice
         description: Test case (one synthetic session, 14 second ceiling)
-        options: [chart, correction]
+        options: [chart, correction, desktop-text]
       region:
         type: choice
         description: Region of the DashScope key
@@ -40,6 +40,9 @@ jobs:
       - name: Verify the correction locally
         if: inputs.scenario == 'correction'
         run: dotnet tests/Groundfly.Windows.Tests/bin/Release/net10.0-windows/Groundfly.Windows.Tests.dll --correction
+      - name: Verify the desktop fixture locally
+        if: inputs.scenario == 'desktop-text'
+        run: dotnet tests/Groundfly.Windows.Tests/bin/Release/net10.0-windows/Groundfly.Windows.Tests.dll --desktop
       - name: Run one bounded session against DashScope
         env:
           DASHSCOPE_API_KEY: ${{ secrets.DASHSCOPE_API_KEY }}
@@ -51,6 +54,7 @@ jobs:
         run: |
           $case = switch ($env:CASE) {
             "chart" { "--live" }
+            "desktop-text" { "--desktop-text-live" }
             "correction" { "--correction-live" }
             default { throw "Unknown scenario" }
           }

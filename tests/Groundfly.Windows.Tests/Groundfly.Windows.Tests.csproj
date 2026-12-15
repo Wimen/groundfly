@@ -7,6 +7,7 @@
   <ItemGroup>
     <ProjectReference Include="../../src/Groundfly.Windows/Groundfly.Windows.csproj" />
     <Compile Include="../Groundfly.Tests/FakeWire.cs" Link="FakeWire.cs" />
+    <Compile Include="../Groundfly.Tests/PlanTests.cs" Link="PlanTests.cs" />
     <None Update="orange-bar.wav;blue-bar.wav" CopyToOutputDirectory="PreserveNewest" />
     <None Update="desktop-target.ps1" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>

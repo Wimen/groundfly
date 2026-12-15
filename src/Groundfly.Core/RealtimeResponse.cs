@@ -19,7 +19,7 @@ internal sealed class RealtimeResponse(string id, string tool)
     {
         if (invalid || CallId != null || Str(packet, "response_id") != Id || Str(packet, "name") != tool ||
             Str(packet, "call_id") is not { Length: > 0 and <= 256 } call || string.IsNullOrWhiteSpace(call) ||
-            Str(packet, "arguments") is not { Length: > 0 and <= 2048 } args)
+            Str(packet, "arguments") is not { Length: > 0 and <= 4096 } args)
         {
             invalid = true;
             return false;

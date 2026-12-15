@@ -3,6 +3,8 @@ $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.Windows.Forms
 $form = New-Object System.Windows.Forms.Form
 $form.Text = 'Groundfly UIA test'
+$form.Font = New-Object System.Drawing.Font('Segoe UI',12)
+$form.BackColor = [System.Drawing.Color]::White
 $form.StartPosition = 'Manual'
 $form.SetBounds(50, 50, 790, 520)
 function Add-TestControl($type, $label, $left, $top) {
@@ -17,9 +19,13 @@ $testButton = Add-TestControl 'Button' 'Preview' 25 20
 $testButton.Add_Click({ $form.Text = 'Clicked' })
 $check = Add-TestControl 'CheckBox' 'Gridlines' 25 80
 $check.Add_CheckedChanged({ if ($check.Checked) { $form.Text = 'Gridlines enabled' } else { $form.Text = 'Gridlines disabled' } })
-$edit = Add-TestControl 'TextBox' 'New note' 25 140
+$label = Add-TestControl 'Label' 'New note' 25 135
+$label.Height = 28
+$edit = Add-TestControl 'TextBox' 'New note' 25 165
 $edit.Add_TextChanged({ $form.Text = $edit.Text })
-$secret = Add-TestControl 'TextBox' 'Private' 260 140
+$privateLabel = Add-TestControl 'Label' 'Private' 260 135
+$privateLabel.Height = 28
+$secret = Add-TestControl 'TextBox' 'Private' 260 165
 $secret.UseSystemPasswordChar = $true
 $dupA = Add-TestControl 'Button' 'Duplicate' 25 205
 $dupB = Add-TestControl 'Button' 'Duplicate' 260 205

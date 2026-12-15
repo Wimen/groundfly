@@ -69,7 +69,8 @@ static partial class Program
         try
         {
             while (!session.IsCompleted && !deadline.IsCancellationRequested &&
-                !(done == 1 && wire.Receipts == 2 && wire.Responses >= 3))
+                !(done == 1 && wire.Receipts == 2 && wire.Responses >= 3) &&
+                !(wire.Responses == 2 && !wire.LastWasTool && stopped > 0))
                 await Task.Delay(20);
             if (session.IsCompleted) await session;
             deadline.Token.ThrowIfCancellationRequested();
@@ -86,7 +87,7 @@ static partial class Program
         Mark($"PASS / interrupted in {interruptionAt - correctionAt} ms from second PCM start, only blue bars committed");
     }
 
-    static async Task ConnectForTest(DashScopeWire client, CancellationToken ct)
+    internal static async Task ConnectForTest(DashScopeWire client, CancellationToken ct)
     {
         var key = Environment.GetEnvironmentVariable("DASHSCOPE_API_KEY");
         if (!DashScopeOptions.UsableKey(key)) throw new InvalidOperationException();

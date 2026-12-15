@@ -1,25 +1,123 @@
+using System.Globalization;
+using System.Text.Json;
+
 namespace Groundfly.Core;
 
-public enum DesktopAction { Point, Click, Fill }
+public enum DesktopAction { Point, Click, Fill, Scroll, Key, Explain }
+public readonly record struct ImagePoint(int X, int Y);
 
-public sealed record DesktopCommand(DesktopAction Action, string Value)
+public sealed record DesktopCommand(DesktopAction Action, string Value, string? Target = null, ImagePoint? Point = null)
 {
-    // A single literal target per command. No shell, hotkey or coordinate syntax.
+    public string Label => Action switch
+    {
+        DesktopAction.Point => "指出 " + Value,
+        DesktopAction.Click => "点击 " + Value,
+        DesktopAction.Fill => (Target == null ? "输入 " : $"在「{Target}」输入 ") + Value,
+        DesktopAction.Scroll => Value == "up" ? "向上滚动" : "向下滚动",
+        DesktopAction.Key => "按键 " + Value,
+        _ => Value
+    };
+
+    // Local syntax is literal. A key name must match this closed list exactly.
+    public static bool AllowedKey(string value) =>
+        value is "tab" or "shift+tab" or "pageup" or "pagedown" or "home" or "end"
+            or "left" or "right" or "up" or "down" or "ctrl+f" or "ctrl+z" or "ctrl+b" or "ctrl+i";
+
+    internal static bool Literal(string? text, int limit) => !string.IsNullOrWhiteSpace(text) &&
+        text.Length <= limit && !text.Any(c => char.IsControl(c) ||
+            char.GetUnicodeCategory(c) is UnicodeCategory.Format or UnicodeCategory.LineSeparator or UnicodeCategory.ParagraphSeparator);
+
     public static DesktopCommand? Parse(string line)
     {
-        if (line.Length > 256 || line.Any(char.IsControl)) return null;
+        if (!Literal(line, 256)) return null;
         var text = line.Trim();
+        if (text is "向上滚动" or "上翻" or "scroll up") return new(DesktopAction.Scroll, "up");
+        if (text is "向下滚动" or "下翻" or "scroll down") return new(DesktopAction.Scroll, "down");
         foreach (var (verb, action) in new[]
         {
             ("指出", DesktopAction.Point), ("点击", DesktopAction.Click), ("输入", DesktopAction.Fill),
-            ("point ", DesktopAction.Point), ("click ", DesktopAction.Click), ("type ", DesktopAction.Fill)
+            ("point ", DesktopAction.Point), ("click ", DesktopAction.Click), ("type ", DesktopAction.Fill),
+            ("按键 ", DesktopAction.Key), ("key ", DesktopAction.Key)
         })
         {
             if (!text.StartsWith(verb, StringComparison.OrdinalIgnoreCase)) continue;
             var literal = text[verb.Length..].Trim();
+            if (action == DesktopAction.Key)
+                return AllowedKey(literal.ToLowerInvariant()) ? new(action, literal.ToLowerInvariant()) : null;
             if (literal.Length == 0 || (action != DesktopAction.Fill && literal.Length > 80)) return null;
             return new(action, literal);
         }
         return null;
+    }
+}
+
+public sealed record DesktopPlan(IReadOnlyList<DesktopCommand> Steps)
+{
+    public const int Limit = 5;
+
+    public static DesktopPlan? Decode(string json)
+    {
+        if (json.Length > 4096) return null;
+        try
+        {
+            using var doc = JsonDocument.Parse(json);
+            var root = doc.RootElement;
+            if (root.ValueKind != JsonValueKind.Object || root.EnumerateObject().Count() != 1 ||
+                !root.TryGetProperty("steps", out var steps) || steps.ValueKind != JsonValueKind.Array ||
+                steps.GetArrayLength() is < 1 or > Limit) return null;
+            var parsed = new List<DesktopCommand>();
+            foreach (var step in steps.EnumerateArray())
+            {
+                if (DecodeStep(step) is not { } command) return null;
+                parsed.Add(command);
+            }
+            return new DesktopPlan(parsed.ToArray());
+        }
+        catch (JsonException) { return null; }
+    }
+
+    static DesktopCommand? DecodeStep(JsonElement obj)
+    {
+        if (obj.ValueKind != JsonValueKind.Object) return null;
+        string? action = null, value = null, target = null;
+        int? x = null, y = null;
+        var seen = new HashSet<string>();
+        foreach (var pair in obj.EnumerateObject())
+        {
+            if (!seen.Add(pair.Name)) return null;
+            var element = pair.Value;
+            if (pair.Name is "x" or "y")
+            {
+                if (element.ValueKind != JsonValueKind.Number || !element.TryGetInt32(out int coordinate) ||
+                    coordinate is < 0 or > 1000) return null;
+                if (pair.Name == "x") x = coordinate;
+                else y = coordinate;
+                continue;
+            }
+            if (element.ValueKind != JsonValueKind.String) return null;
+            var literal = element.GetString();
+            switch (pair.Name)
+            {
+                case "action": action = literal; break;
+                case "value": value = literal; break;
+                case "target" when DesktopCommand.Literal(literal, 80): target = literal!.Trim(); break;
+                default: return null;
+            }
+        }
+        if ((x == null) != (y == null) || !DesktopCommand.Literal(value, 256)) return null;
+        ImagePoint? point = x is int px && y is int py ? new ImagePoint(px, py) : null;
+        var v = value!.Trim();
+        if (target != null && action != "type") return null;
+        if (point != null && action is not ("point" or "click")) return null;
+        return action switch
+        {
+            "point" when v.Length <= 80 => new(DesktopAction.Point, v, Point: point),
+            "click" when v.Length <= 80 => new(DesktopAction.Click, v, Point: point),
+            "type" => new(DesktopAction.Fill, value, target),
+            "scroll" when v is "up" or "down" => new(DesktopAction.Scroll, v),
+            "key" when DesktopCommand.AllowedKey(v.ToLowerInvariant()) => new(DesktopAction.Key, v.ToLowerInvariant()),
+            "explain" => new(DesktopAction.Explain, v),
+            _ => null
+        };
     }
 }

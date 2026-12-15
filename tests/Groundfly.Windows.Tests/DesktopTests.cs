@@ -5,42 +5,87 @@ using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using System.Windows.Threading;
 using Groundfly.Windows;
+using Groundfly.Core;
 
 static class DesktopTests
 {
-    public static int Run()
+    public static int Run(bool live)
     {
         var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
         app.Startup += async (_, _) =>
         {
             try
             {
-                using var child = Process.Start(new ProcessStartInfo("powershell.exe")
+                var start = new ProcessStartInfo("powershell.exe")
                 {
                     UseShellExecute = false, RedirectStandardOutput = true, CreateNoWindow = true,
                     ArgumentList = { "-NoProfile", "-STA", "-File", Path.Combine(AppContext.BaseDirectory, "desktop-target.ps1") }
-                })!;
+                };
+                start.Environment.Remove("DASHSCOPE_API_KEY");
+                start.Environment.Remove("DASHSCOPE_BASE_URL");
+                using var child = Process.Start(start)!;
                 try
                 {
                     var line = await child.StandardOutput.ReadLineAsync().WaitAsync(TimeSpan.FromSeconds(15));
                     var target = new DesktopTarget((nint)long.Parse(line!));
                     if (target.Pid != child.Id) throw new InvalidOperationException("Test window identity");
-                    await Exercise(child, target).WaitAsync(TimeSpan.FromSeconds(35));
+                    if (live) await TestPlan(child, target, true);
+                    else await Exercise(child, target).WaitAsync(TimeSpan.FromSeconds(35));
                 }
                 finally { if (!child.HasExited) child.Kill(); }
                 app.Shutdown(0);
             }
             catch (Exception ex)
             {
-                Console.Error.WriteLine(ex);
+                if (live) Console.Error.WriteLine($"FAIL at desktop test ({ex.GetType().Name})");
+                else Console.Error.WriteLine(ex);
                 app.Shutdown(1);
             }
         };
         return app.Run();
     }
 
+    static async Task TestPlan(Process child, DesktopTarget target, bool live)
+    {
+        // Only the test-owned WinForms client area can be submitted.
+        if (target.Pid != child.Id || child.HasExited) throw new InvalidOperationException();
+        var frame = await Task.Run(() => WindowFrame.Capture(target));
+        using var client = live ? new DashScopeWire() : null;
+        var clock = Stopwatch.StartNew();
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(14));
+        void Mark(string stage) => Console.WriteLine($"{clock.ElapsedMilliseconds} ms  {stage}");
+        if (client != null) await Program.ConnectForTest(client, deadline.Token);
+        var wire = new SessionWire(client == null ? new PlanWire() : client, Mark);
+        var plan = await new QwenTurn(wire).PlanTextAsync(
+            "在 New note 空白输入框里输入 Groundfly，然后勾选 Gridlines。只做这两件事。", frame.Jpeg, deadline.Token);
+        client?.Dispose();
+        Mark($"connection ended, steps {plan?.Steps.Count ?? 0}");
+        if (plan == null || plan.Steps.Count != 2 || plan.Steps[0].Action != DesktopAction.Fill ||
+            plan.Steps[0].Value != "Groundfly" || plan.Steps[1].Action != DesktopAction.Click ||
+            plan.Steps[1].Value != "Gridlines") throw new InvalidDataException("Wrong plan");
+        if (!live) return;
+        foreach (var step in plan.Steps)
+        {
+            var bar = new DesktopBar(target);
+            bar.Show();
+            bar.Activate();
+            await Task.Delay(240);
+            bar.Command.Text = (step.Action == DesktopAction.Fill ? "输入 " : "点击 ") + step.Value;
+            await bar.PreviewAsync();
+            if (!bar.Ready) throw new InvalidOperationException("No preview");
+            await bar.ConfirmAsync();
+            await Task.Delay(250);
+            child.Refresh();
+            if (child.MainWindowTitle != (step.Action == DesktopAction.Fill ? "Groundfly" : "Gridlines enabled"))
+                throw new InvalidOperationException("Unexpected external app state");
+            if (bar.IsVisible) bar.Close();
+        }
+        Mark("PASS / model plan and two verified external edits");
+    }
+
     static async Task Exercise(Process child, DesktopTarget target)
     {
+        await TestPlan(child, target, false);
         var bar = new DesktopBar(target);
         bar.Show();
         bar.Activate();

@@ -2,6 +2,30 @@
 
 [README](../README.md) · [Architecture](architecture.md) · [Windows workflow](../.github/workflows/windows.yml)
 
+## Preview 0.2.0 · December 15, 2026
+
+The [private preview](https://github.com/Wimen/groundfly/releases/tag/untagged-9ff3793879160ef79755) contains the [verified archive](https://github.com/Wimen/groundfly/actions/runs/49546141104). Its SHA-256 is `3d0cd01bd76aabd912ee18e670f175ed0fbe3ac0a74ae39c10b6bac03c7708f4`.
+
+The [Windows x64 run](https://github.com/Wimen/groundfly/actions/runs/49545014577) at [`71d4568`](https://github.com/Wimen/groundfly/commit/71d4568ae52b371d45235e05f45b38c4e7aa83bc) tested a normal launch of the single-file package. The test activated the launcher's demo button through Windows accessibility. The child used the same executable. The tests for this build used no provider credentials or microphone hardware. All 168 core checks passed.
+
+`Groundfly.exe` SHA-256 is `0e6cd1c2bb3149cb616d6296f35a5f517242629c4d3f2089ed7b98ad337bb444`.
+
+| Scenario | What was checked |
+| --- | --- |
+| Calendar | A read-only marker identified the review card. The appointment changed from today to tomorrow and the actual card moved horizontally. Requesting the same change twice left the appointment in tomorrow’s column. An explicitly reviewed local correction returned it to today. |
+| Recipe | A pending note was cancelled. The list in a second process contained the four ingredients and the quantities shown in that instance of the example. Three quantities vary. A separate interactive exercise also tested cancellation before any change. |
+| Live controls | A simulated transcription event placed a read-only marker during synthetic audio playback. A second request or the cancel-plan control revoked the pending write. The revised title was verified in the other app. A blocked network sender still allowed local interruption in the core test. |
+| Chart | Point at both chart types without clicking, convert to columns with the legend below, then change just the legend to the right. Eight format, color and legend combinations passed the Open XML SDK validator. The Windows chart test exported [this native workbook](editable-chart.xlsx). |
+| External applications | UI Automation interacted with WinForms controls and an unsaved Windows Notepad document. Unsupported, duplicate, password, changed and nonempty targets were rejected. |
+
+[Watch the actual Windows test](demo.gif) or [download the MP4](demo.mp4). The recording is restricted to the example window with the launcher overlays. The input is scripted. No private calendar, camera, shopping service, real microphone or installed Excel application was involved. The offline rehearsal reads the recipe through Windows accessibility. The optional Qwen test is designed to send only the sample image and a generic request with no ingredient quantities.
+
+### Relation to the published examples
+
+The [official film](https://player.vimeo.com/video/1255049710?h=7dc4f241f3) presents the design review at 00:07–00:17 and the brownie list at 00:21–00:30. The [Mac help article](https://help.openai.com/en/articles/20001745-using-skydive-on-your-mac) describes moving a chart legend after asking for a chart type change. These are independent Windows exercises. This release uses one selected window, an optional transcript for early hints and a completed tool proposal for edits.
+
+The live measurements below apply to the earlier preview. They do not validate the new transcription, rescheduling or recipe paths against a live model.
+
 ## Preview 0.1.0 · December 15, 2026
 
 The [Windows build](https://github.com/Wimen/groundfly/actions/runs/49523320962) at [06e287e](https://github.com/Wimen/groundfly/commit/06e287ea8c891b461816039f07dd73b4eed96556) passed the core checks, launcher, standalone meeting-note window, chart, WinForms and Notepad tests. An [independent build of the same source](https://github.com/Wimen/groundfly/actions/runs/49522745749) produced the same executable digest.
@@ -26,7 +50,7 @@ The image below comes from the corresponding **offline** packaged-app replay. Th
 
 ## What runs without cloud access
 
-The normal build has no DashScope credentials and never opens a microphone. Run `./scripts/test-windows.ps1` on a Windows x64 desktop using PowerShell 7 and the .NET 10 SDK. Keep the desktop available to the isolated test windows while they run.
+The offline Windows workflow uses no provider credentials or microphone hardware. Run `./scripts/test-windows.ps1` on a Windows x64 desktop using PowerShell 7 and the .NET 10 SDK. Keep the desktop available to the isolated test windows while they run.
 
 | Suite | Evidence |
 | --- | --- |
@@ -34,6 +58,9 @@ The normal build has no DashScope credentials and never opens a microphone. Run 
 | --offline | Synthetic Mandarin audio and a rendered WPF chart with scripted model replies. Checks chart state and rendered orange pixels. |
 | --correction | Two utterances on a simulated connection. Checks the first preview is revoked before it clicks, then verifies only blue bars are committed. |
 | --desktop | Starts a separate test-owned WinForms process. Exercises the window picker, screenshot review, named controls, invalid targets, multiple confirmations, navigation keys and a randomized button. |
+| --day | Checks the recipe, day change, repeated request, manual correction and transient speech hint against a separate sample process. |
+| --tour | Hosted CI only. Launches the packaged app normally and selects the offline walkthrough. The Windows validation runner records the visible test area for a visual check. |
+| --cancel-plan | Activates the same cancel control as F8. Checks the mic session stays open for the next simulated utterance. |
 | --practice | Starts the distributed app's practice window as a separate process. Replays a synthetic meeting request, checks the edit and checkbox state, and invokes Preview locally to verify rendered text and agenda visibility. |
 | --redirect | Revoke a pending text entry on a second utterance and verify the external app only displayed the corrected title. |
 | --notepad | GitHub-hosted Windows runner only. Opens a fresh unsaved Notepad document and checks literal Unicode input independently through accessibility APIs. |
@@ -48,7 +75,8 @@ The [manual live workflow](../.github/workflows/voice.yml) only runs from main w
 | chart | Synthetic request for orange bars, one chart image, two edits and a checked tool receipt. |
 | correction | A second spoken request arrives during the orange preview. Only the corrected blue bar chart may be committed. |
 | desktop-text | A typed request plus the isolated WinForms image. Confirm the exact proposed text and checkbox and check the target application's state after each edit. |
-| practice | One continuous desktop connection with synthetic audio and changing meeting-note images. Verify the two real control changes and the tool receipt. The independent Preview check happens after disconnecting. |
+| day | A reviewed fictional day window with random ingredient quantities plus a generic text request. Check that the model requested the right control and read the four amounts from the screenshot before dispatch. |
+| practice | Optional ASR enabled. Logs the partial caption count and whether a hint appeared before speech ended. One continuous desktop connection with synthetic audio and changing meeting-note images. Verify the two real control changes and the tool receipt. The independent Preview check happens after disconnecting. |
 | redirect | Start a second spoken title during the first preview. Require a cancellation receipt, exactly one change and independent verification of the revised title in the other process. |
 | vision | A generic request identifies the only blue button. Its randomly assigned four digits exist only in the image sent to Qwen. Require the exact visible label, then confirm the test button and verify its effect. |
 

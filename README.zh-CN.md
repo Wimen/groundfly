@@ -4,13 +4,15 @@
 
 Groundfly 是一个独立开发的 Windows 桌面助手，交互参考 [OpenAI Skydive 公开演示](https://openai.com/index/meet-skydive/)。选中一个窗口后，可以说话或打字，让助手标出目标并逐步操作。执行中可以改口、接管或停止。客户端支持离线练习和固定指令，云端模式由百炼 Qwen Omni Realtime 理解语音、图像和文字。
 
+![Windows 打包程序实测录屏，输入为模拟指令](docs/demo.gif)
+
 ## 第一次演示
 
-1. 登录有仓库权限的 GitHub 账号，进入[通过验证的 Windows 构建](https://github.com/Wimen/groundfly/actions/workflows/windows.yml)，下载 **Groundfly-win-x64**。
+1. 登录有仓库写入权限的 GitHub 账号，在[私有预览版](https://github.com/Wimen/groundfly/releases/tag/untagged-9ff3793879160ef79755)的 Assets 中下载 **Groundfly-0.2.0-preview.1-win-x64.zip**。也可以在[最近通过的 Windows 构建](https://github.com/Wimen/groundfly/actions/workflows/windows.yml)里下载 **Groundfly-win-x64**。
 2. 解压后核对来源和包内 `SHA256SUMS.txt`，按设备安全策略打开 **Groundfly.exe**。Windows x64 预览版尚未签名，自带 .NET，无需管理员权限。
 3. 点击**一键离线演示**，暂时松开鼠标。约 12 秒内，助手会圈出创意评审，把日程移到明天，撤销“买一盒布朗尼”的待写入内容，再按随机配方填好清单。指令由本地脚本提供，操作发生在独立的 Windows 练习窗口。全程不开麦、不联网，也不会改动真实日历或下单。
 
-![Windows 测试机上的启动窗口](docs/home.png)
+[查看 Windows 录屏（MP4）](docs/demo.mp4) · [查看程序首页](docs/home.png) · [下载演示生成的工作簿](docs/editable-chart.xlsx)
 
 ## 自己动手试
 

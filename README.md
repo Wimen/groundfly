@@ -4,13 +4,15 @@
 
 Groundfly is an independent Windows desktop assistant inspired by [OpenAI's Skydive demo](https://openai.com/index/meet-skydive/). Pick one window, ask by voice or text, then watch the target light up. Speak again to interrupt. The Chinese interface supports local commands and optional Qwen Omni Realtime sessions.
 
+![Recorded Windows walkthrough with scripted instructions](docs/demo.gif)
+
 ## Run the Windows preview
 
-1. Sign in to GitHub and download **Groundfly-win-x64** from a successful [Windows validation](https://github.com/Wimen/groundfly/actions/workflows/windows.yml) run. Extract the ZIP.
+1. Sign in to GitHub. If you have write access, download **Groundfly-0.2.0-preview.1-win-x64.zip** from the [private preview](https://github.com/Wimen/groundfly/releases/tag/untagged-9ff3793879160ef79755). You can also download **Groundfly-win-x64** from a recent successful [Windows validation](https://github.com/Wimen/groundfly/actions/workflows/windows.yml) run. Extract the ZIP.
 2. The preview is unsigned. Verify the source and the digest in `SHA256SUMS.txt`, then start **Groundfly.exe** as a standard Windows x64 user. The .NET runtime is included.
 3. Select **一键离线演示**. Leave the pointer still for about 12 seconds. Groundfly circles a design review, moves it to tomorrow, cancels a pending purchase note and fills a new ingredient list. The example uses scripted instructions, local accessibility data and real changes in another process. It never opens a microphone, calls a model, changes a real calendar or places an order.
 
-![Launcher captured during Windows validation](docs/home.png)
+[Watch the Windows recording (MP4)](docs/demo.mp4) · [See the window picker](docs/home.png) · [Download the sample workbook](docs/editable-chart.xlsx)
 
 ## Try the tasks yourself
 

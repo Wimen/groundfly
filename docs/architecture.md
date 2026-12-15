@@ -42,7 +42,7 @@ This is an independent C# implementation. It uses public Windows and DashScope i
 | 看屏发送 | After review, send 200 ms of generated silence to initialize image input, the screenshot, an explicit commit and a typed user item. Request one response. The microphone stays closed. | Disconnect before the user reviews the plan. |
 | 说一句 | After review, subscribe to audio and send one JPEG. Qwen semantic VAD commits the utterance and starts the response. | Stop capture at speech end and disconnect after the plan. |
 | 连续语音 | Up to 60 seconds on one connection. A bounded sender transmits PCM. Up to four local observations per second, with one changed JPEG upload per second at most. Re-arm the next turn with a current frame. | Stop, interruption of the session, disconnect, target loss or timeout. A fresh utterance cancels pending work within the session. |
-| Chart practice | The same one-shot or continuous voice protocol, with a separate `chart_goal` tool for six controls. | WPF verifies chart state before returning an outcome. |
+| Chart practice | The same one-shot or continuous voice protocol, with a separate `chart_goal` tool for chart format or one monthly count. | WPF verifies chart state before returning an outcome. |
 
 ## Media and turn ownership
 
@@ -60,7 +60,15 @@ When opted in, Qwen ASR transcription events provide a stable prefix plus a revi
 
 ## Isolated examples
 
-The offline day walkthrough starts an independent child and keeps the launcher in the foreground until the bar is ready. Only this child receives the example-specific local commands. UI Automation reads the randomized recipe label and sets the requested checkbox state. A superseded write stays behind a blocked approval until cancelled. The normal cloud path receives the window image and user input, with no ingredient key. The chart workspace exports a new macro-free Excel workbook from the same series as the preview. It does not connect to an existing Office process.
+The offline day walkthrough starts an independent child and keeps the launcher in the foreground until the bar is ready. Only this child receives the example-specific local commands. UI Automation reads the randomized recipe label and sets the requested checkbox state. A superseded write stays behind a blocked approval until cancelled. The normal cloud path receives the window image and user input, with no ingredient key. The chart workspace exports a new macro-free Excel workbook from the same series as the preview.
+
+### Monthly data and optional desktop Excel
+
+A [month edit](../src/Groundfly.Core/MonthlySeries.cs) has an index from 1 to 6 and a count from 0 to 9,999. The local parser maps C5:C10 to these six indices. The provider tool can only propose the numeric month and count. A read-only hint has no count. The client refuses combined numeric and format changes in one request. A correction invalidates the old preview before the next change. Both the [native chart package](../src/Groundfly.Core/ChartWorkbook.cs) and the WPF plot read the same immutable series.
+
+On explicit request, [ExcelSample](../src/Groundfly.Windows/ExcelSample.cs) starts desktop Excel on a dedicated single-threaded apartment. It refuses a visible or nonempty instance. [Workbooks.Add](https://learn.microsoft.com/en-us/office/vba/api/excel.workbooks.add) creates a new unsaved workbook from a generated, local .xlsx. The temporary template contains only the sample. No path comes from a model or user command. The controller displays the same data in a smaller window. The optional cloud chart path captures this WPF chart area only.
+
+[ExcelChartTarget](../src/Groundfly.Windows/ExcelChartTarget.cs) holds the original workbook, sheet and embedded chart. Before each update it checks identity, unsaved state, sample values, sum formula, plotted series, chart type, legend and color. Updates target fixed numeric cells or known chart properties. Readback validates the outcome. No active-window lookup, keystroke fallback, save, automatic retry or undo is used. A partial remote edit cannot be rolled back. A cancelled or unverified write disconnects the link. Standard offline CI uses a test double and never starts desktop Excel.
 
 ## Windows execution
 

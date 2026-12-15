@@ -2,7 +2,31 @@
 
 [README](../README.md) · [Architecture](architecture.md) · [Windows workflow](../.github/workflows/windows.yml)
 
-## Preview 0.2.0 · December 15, 2026
+## 0.2.0-preview.2 · December 15, 2026
+
+The [Windows x64 run](https://github.com/Wimen/groundfly/actions/runs/49549711014) at [56f35b2](https://github.com/Wimen/groundfly/commit/56f35b229fb01f4de86a2ed59236b7a6327876d9) passed 236 core checks, the packaged launcher and the desktop scenarios. The [private draft](https://github.com/Wimen/groundfly/releases/tag/untagged-259691d8f150493c37d6) has the [verified archive](https://github.com/Wimen/groundfly/actions/runs/49550702933).
+
+| File | SHA-256 |
+| --- | --- |
+| Groundfly-0.2.0-preview.2-win-x64.zip | `8542e24b6c957268743d413dabe187e4fae30328b8830f56a181b673c4af97f1` |
+| Groundfly.exe | `995dbb51bcb396ef9b989ac802f40b7bab51661937ba404d3e5a8ce90e1d4672` |
+
+[Watch the captioned Windows recording](Groundfly-Windows.mp4) · [Chart only](chart.gif) · [Download the native workbook](editable-chart.xlsx)
+
+- A real WPF window highlighted March without editing it, changed C7 from 151 to 280 and then 260, switched to columns and placed the legend on the right. The packaged EXE also cancelled a proposed value of 360 and saved C7 as 260 with a cached total of 1,371.
+- The Open XML SDK validated all eight combinations of chart type, legend and color. Apache POI opened the sample separately, checked the series reference and data cache, changed C7 to 321, recalculated C12 to 1,432 and reopened the saved copy.
+- An [earlier Windows run](https://github.com/Wimen/groundfly/actions/runs/49548659428) found that the cleanup of an interrupted command could detach the next request's Excel link. The fix limits cleanup to the current request. The simulated workbook received exactly one update after 12 superseded edits. A repeated request was skipped and a blocked write was cancelled without replay.
+- A simulated voice proposal updated the controller. A failed readback detached it. A separate Excel object model test covered stale values and protection checks.
+- The silent combined clip shows the local Groundfly workspace. It preserves the timing of the calendar test and shows chart edits at half speed. The captions describe the actions.
+- The hosted Windows runner did not have Microsoft Excel. The COM link remains experimental. No live Qwen request or physical microphone was used for this build. The picture and audio measurements below apply to the earlier 0.1 preview.
+
+### Optional check on a PC with desktop Microsoft Excel
+
+To try the release manually, open **图表与 Excel**, click **联动 Excel**, then confirm creation of the unsaved sample. Return to Groundfly. Try `C7=280`, `C7=260`, `改成柱状图，图例放到底部` and `保留柱状图，图例移到右边`. Check C7, C12, the chart and legend in Excel. Select **结束联动** before saving. The example cannot be attached to an existing workbook.
+
+For a development check on a licensed Windows desktop, run `dotnet run --project tests/Groundfly.Windows.Tests -c Release -- --excel-installed`. This explicit test creates a new workbook in a fresh Excel process, verifies each update through COM and leaves the unsaved workbook visible. It also changes the series to orange. No API key is used.
+
+## 0.2.0-preview.1 · December 15, 2026
 
 The [private preview](https://github.com/Wimen/groundfly/releases/tag/untagged-9ff3793879160ef79755) contains the [verified archive](https://github.com/Wimen/groundfly/actions/runs/49546141104). Its SHA-256 is `3d0cd01bd76aabd912ee18e670f175ed0fbe3ac0a74ae39c10b6bac03c7708f4`.
 
@@ -15,10 +39,10 @@ The [Windows x64 run](https://github.com/Wimen/groundfly/actions/runs/4954501457
 | Calendar | A read-only marker identified the review card. The appointment changed from today to tomorrow and the actual card moved horizontally. Requesting the same change twice left the appointment in tomorrow’s column. An explicitly reviewed local correction returned it to today. |
 | Recipe | A pending note was cancelled. The list in a second process contained the four ingredients and the quantities shown in that instance of the example. Three quantities vary. A separate interactive exercise also tested cancellation before any change. |
 | Live controls | A simulated transcription event placed a read-only marker during synthetic audio playback. A second request or the cancel-plan control revoked the pending write. The revised title was verified in the other app. A blocked network sender still allowed local interruption in the core test. |
-| Chart | Point at both chart types without clicking, convert to columns with the legend below, then change just the legend to the right. Eight format, color and legend combinations passed the Open XML SDK validator. The Windows chart test exported [this native workbook](editable-chart.xlsx). |
+| Chart | Point at both chart types without clicking, convert to columns with the legend below, then change just the legend to the right. Eight format, color and legend combinations passed the Open XML SDK validator. The Windows chart test exported [this native workbook](https://github.com/Wimen/groundfly/blob/a76872b22b0d418b171f7b4ce7e2b273ac86394b/docs/editable-chart.xlsx). |
 | External applications | UI Automation interacted with WinForms controls and an unsaved Windows Notepad document. Unsupported, duplicate, password, changed and nonempty targets were rejected. |
 
-[Watch the actual Windows test](demo.gif) or [download the MP4](demo.mp4). The recording is restricted to the example window with the launcher overlays. The input is scripted. No private calendar, camera, shopping service, real microphone or installed Excel application was involved. The offline rehearsal reads the recipe through Windows accessibility. The optional Qwen test is designed to send only the sample image and a generic request with no ingredient quantities.
+[Watch the earlier Windows test](https://github.com/Wimen/groundfly/blob/a76872b22b0d418b171f7b4ce7e2b273ac86394b/docs/demo.gif) or [download its MP4](https://github.com/Wimen/groundfly/blob/a76872b22b0d418b171f7b4ce7e2b273ac86394b/docs/demo.mp4). The recording is restricted to the example window with the launcher overlays. The input is scripted. No private calendar, camera, shopping service, real microphone or installed Excel application was involved. The offline rehearsal reads the recipe through Windows accessibility. The optional Qwen test is designed to send only the sample image and a generic request with no ingredient quantities.
 
 ### Relation to the published examples
 
@@ -55,6 +79,7 @@ The offline Windows workflow uses no provider credentials or microphone hardware
 | Suite | Evidence |
 | --- | --- |
 | Groundfly.Tests | Grammar, constrained plans, endpoint validation, turn and call IDs, tool receipts, interruption, protocol failures and capture cancellation. Runs on Linux as well. |
+| --chart-workspace | Check monthly edits, compact layout, local cancellation, a simulated numerical proposal and detachment on failed verification. Uses a test double. |
 | --offline | Synthetic Mandarin audio and a rendered WPF chart with scripted model replies. Checks chart state and rendered orange pixels. |
 | --correction | Two utterances on a simulated connection. Checks the first preview is revoked before it clicks, then verifies only blue bars are committed. |
 | --desktop | Starts a separate test-owned WinForms process. Exercises the window picker, screenshot review, named controls, invalid targets, multiple confirmations, navigation keys and a randomized button. |

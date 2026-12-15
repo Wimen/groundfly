@@ -57,6 +57,7 @@ Check(DesktopCommand.Parse("TYPE hello  world") == new DesktopCommand(DesktopAct
 foreach (var invalid in new[] { "", "点击", "打开文件", "type a\nb", "click x\t", new string('字', 260) })
     Check(DesktopCommand.Parse(invalid) == null, "reject unsupported desktop syntax");
 await VoiceTests.Run(Check);
+await ConversationTests.Run(Check);
 Console.WriteLine($"{count} checks passed");
 
 sealed class Board : IChartSurface

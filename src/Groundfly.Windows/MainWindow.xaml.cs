@@ -20,21 +20,25 @@ public partial class MainWindow : Window, IChartSurface
     int clicks;
     internal int ClickCount => clicks;
 
-    public MainWindow(bool smoke)
+    public MainWindow(bool smoke, int? previewMs = null)
     {
         InitializeComponent();
         this.smoke = smoke;
         if (!smoke) SourceInitialized += (_, _) => EnableDesktop();
-        loop = new ControlLoop(this, () => Task.Delay(smoke ? 120 : 850));
+        loop = new ControlLoop(this, () => Task.Delay(previewMs ?? (smoke ? 120 : 850)));
         foreach (Button button in Controls.Children)
             AutomationProperties.SetAutomationId(button, $"chart-{button.Tag}");
         Plot.SizeChanged += (_, _) => Draw(Plot, chart);
         PreviewKeyDown += (_, e) =>
         {
             if (e.Key == Key.Escape) { Halt(); e.Handled = true; }
-            else if (running && e.Key != Key.Enter) Halt();
+            else if ((running || voiceRequest != null) && e.Key != Key.Enter) Halt();
         };
-        PreviewMouseDown += (_, _) => { if (running && !(voiceRequest != null && Voice.IsMouseOver)) Halt(); };
+        PreviewMouseDown += (_, _) =>
+        {
+            if (voiceRequest != null && (Voice.IsMouseOver || Continuous.IsMouseOver)) return;
+            if (running || voiceRequest != null) Halt();
+        };
         Deactivated += (_, _) => { if (!smoke) Halt(); };
         Closing += (_, _) => Halt();
         Refresh();
@@ -100,8 +104,9 @@ public partial class MainWindow : Window, IChartSurface
     void Halt()
     {
         loop.Interrupt();
+        var wasActive = running || voiceRequest != null;
         CancelVoice();
-        if (running) Log("已停止，保留已完成的修改");
+        if (wasActive) Log("已停止，保留已完成的修改");
         running = false;
     }
 

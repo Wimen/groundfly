@@ -1,0 +1,224 @@
+using System.Text.Json;
+using static Groundfly.Core.RealtimeResponse;
+
+namespace Groundfly.Core;
+
+public sealed partial class QwenTurn
+{
+    public Task ConverseAsync(LiveCapture input, Func<Goal, CancellationToken, Task<Outcome>> execute, CancellationToken ct) =>
+        new LiveConversation<Goal>(wire, input, Config, ChartTool, Decode, execute).RunAsync(ct);
+}
+
+// One reader owns the protocol state. A local tool can be waiting for a
+// preview or confirmation while the reader continues accepting interruptions.
+internal sealed class LiveConversation<T>(
+    IRealtimeWire wire, LiveCapture input, object config, string tool, Func<string, T?> decode,
+    Func<T, CancellationToken, Task<Outcome>> execute) where T : class
+{
+    enum Awaiting { Nothing, Proposal, Summary, Obsolete }
+
+    readonly HashSet<string> inputs = [], responses = [], calls = [];
+    string? speaking;
+    Awaiting awaiting;
+    RealtimeResponse? response;
+    bool summary;
+    CancellationTokenSource? action;
+    Task<Outcome>? running;
+    string? callId;
+    bool hasPreview;
+
+    internal async Task RunAsync(CancellationToken stop)
+    {
+        using var session = CancellationTokenSource.CreateLinkedTokenSource(stop);
+        session.CancelAfter(TimeSpan.FromSeconds(60));
+        var ct = session.Token;
+        using var media = new LiveMedia(wire, input);
+        await ConfigureAsync(media, ct);
+        input.Status("正在听 · 可随时改口，Esc 停止");
+        var audio = media.AudioAsync(ct);
+        var screens = media.ScreensAsync(ct);
+        var onset = media.NextOnset(ct);
+        Task<string>? packet = null;
+        try
+        {
+            while (true)
+            {
+                ct.ThrowIfCancellationRequested();
+                packet ??= wire.ReceiveAsync(ct);
+                if (running == null) await Task.WhenAny(audio, screens, onset, packet);
+                else await Task.WhenAny(audio, screens, onset, packet, running);
+                ct.ThrowIfCancellationRequested();
+                if (audio.IsCompleted) await audio;
+                if (screens.IsCompleted) await screens;
+                if (!input.CanShare()) throw new InvalidOperationException("Capture ended");
+                // A new utterance takes priority over a tool finishing in the same tick.
+                if (onset.IsCompleted)
+                {
+                    await onset;
+                    onset = media.NextOnset(ct);
+                    if (speaking == null && (running != null || hasPreview || response != null || awaiting == Awaiting.Proposal))
+                    {
+                        await InterruptAsync(media, ct);
+                        input.Status("听到新声音，已暂停旧操作");
+                    }
+                }
+                if (packet.IsCompleted)
+                {
+                    using var message = JsonDocument.Parse(await packet);
+                    packet = null;
+                    await HandleAsync(message.RootElement, media, ct);
+                }
+                if (running?.IsCompleted == true) await FinishActionAsync(media, false, ct);
+            }
+        }
+        finally
+        {
+            session.Cancel();
+            action?.Cancel();
+            input.Interrupt();
+            // Join every producer before disposing the socket and mic. Preserve
+            // the error from the event loop rather than a secondary cancellation.
+            foreach (var task in new Task?[] { running, audio, screens, onset, packet })
+            {
+                if (task == null) continue;
+                try { await task; } catch (Exception) when (ct.IsCancellationRequested) { }
+            }
+            action?.Dispose();
+        }
+    }
+
+    async Task ConfigureAsync(LiveMedia media, CancellationToken ct)
+    {
+        bool configured = false;
+        while (true)
+        {
+            ct.ThrowIfCancellationRequested();
+            using var message = JsonDocument.Parse(await wire.ReceiveAsync(ct));
+            switch (Str(message.RootElement, "type"))
+            {
+                case "session.created" when !configured:
+                    await media.SendAsync(QwenTurn.Packet("session.update", "session", config), ct);
+                    configured = true;
+                    break;
+                case "session.updated" when configured:
+                    return;
+                case "error":
+                    throw new InvalidDataException("Session setup rejected");
+            }
+        }
+    }
+
+    async Task InterruptAsync(LiveMedia media, CancellationToken ct)
+    {
+        action?.Cancel();
+        input.Interrupt();
+        hasPreview = false;
+        response = null;
+        // Only a response.created supplies the server's response ID. If it is
+        // still in flight we must consume it before binding a later response.
+        if (awaiting != Awaiting.Nothing) awaiting = Awaiting.Obsolete;
+        if (running != null) await FinishActionAsync(media, true, ct);
+    }
+
+    async Task FinishActionAsync(LiveMedia media, bool interrupted, CancellationToken ct)
+    {
+        Outcome result;
+        try { result = await running!; }
+        catch (OperationCanceledException) when (interrupted && !ct.IsCancellationRequested) { result = Outcome.Stopped; }
+        running = null;
+        action!.Dispose();
+        action = null;
+        ct.ThrowIfCancellationRequested();
+        hasPreview = !interrupted && result == Outcome.Pointed;
+        await media.SendAsync(QwenTurn.Receipt(callId!, result), ct);
+        callId = null;
+        // Never ask for a summary of an interrupted turn while speech is in progress.
+        if (interrupted) return;
+        awaiting = Awaiting.Summary;
+        await media.SendAsync(QwenTurn.Packet("response.create"), ct);
+    }
+
+    static string Id(JsonElement element, string field) =>
+        Str(element, field) is { Length: > 0 and <= 256 } value && !string.IsNullOrWhiteSpace(value)
+            ? value : throw new InvalidDataException("Missing event identifier");
+
+    async Task HandleAsync(JsonElement e, LiveMedia media, CancellationToken ct)
+    {
+        switch (Str(e, "type"))
+        {
+            case "error":
+            case "input_image_buffer.rejected":
+                throw new InvalidDataException("Realtime event rejected");
+            case "input_audio_buffer.speech_started":
+                var speech = Id(e, "item_id");
+                if (!inputs.Add(speech)) break;
+                await InterruptAsync(media, ct);
+                speaking = speech;
+                input.Status("听到了 · 正在收音");
+                break;
+            case "input_audio_buffer.speech_stopped":
+                if (Str(e, "item_id") == speaking) input.Status("正在理解这句话…");
+                break;
+            case "input_audio_buffer.committed":
+                if (Id(e, "item_id") != speaking) break;
+                if (awaiting != Awaiting.Nothing)
+                    throw new InvalidDataException("Unresolved response at turn boundary");
+                speaking = null;
+                media.NewAudioBuffer();
+                awaiting = Awaiting.Proposal;
+                break;
+            case "response.created":
+                var id = Id(e.GetProperty("response"), "id");
+                if (!responses.Add(id)) break;
+                if (awaiting is Awaiting.Proposal or Awaiting.Summary)
+                {
+                    response = new RealtimeResponse(id, tool);
+                    summary = awaiting == Awaiting.Summary;
+                }
+                awaiting = Awaiting.Nothing;
+                break;
+            case "response.function_call_arguments.done":
+                if (response != null && !summary && Str(e, "response_id") == response.Id) response.Record(e);
+                break;
+            case "response.done":
+                var end = e.GetProperty("response");
+                if (response == null || Str(end, "id") != response.Id) break;
+                var completed = response;
+                response = null;
+                if (summary || IsTextOnly(end))
+                {
+                    if (!IsTextOnly(end)) throw new InvalidDataException("Unexpected continuation");
+                    var text = Reply(end);
+                    if (text != null) input.Status(text);
+                    else if (!summary) input.Status("没有明确操作，请继续说");
+                    break;
+                }
+                var args = completed.Finish(end);
+                if (args == null || completed.CallId == null || !calls.Add(completed.CallId) ||
+                    decode(args) is not { } command || running != null)
+                {
+                    input.Status("指令无效或已过期，未执行");
+                    break;
+                }
+                ct.ThrowIfCancellationRequested();
+                action = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                callId = completed.CallId;
+                running = execute(command, action.Token);
+                break;
+        }
+    }
+
+    internal static string? Reply(JsonElement end)
+    {
+        foreach (var message in end.GetProperty("output").EnumerateArray())
+        {
+            if (!message.TryGetProperty("content", out var content) || content.ValueKind != JsonValueKind.Array) continue;
+            foreach (var part in content.EnumerateArray())
+            {
+                if (Str(part, "type") != "text" || Str(part, "text") is not { Length: > 0 } text) continue;
+                return "Qwen · " + string.Concat(text.Where(c => !char.IsControl(c)).Take(180));
+            }
+        }
+        return null;
+    }
+}

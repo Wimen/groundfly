@@ -9,7 +9,7 @@ using Groundfly.Windows;
 using NAudio.Wave;
 
 // Windows test executable only. No microphone, desktop capture, external input or automatic retries.
-static class Program
+static partial class Program
 {
     const string FixtureHash = "EC9BEA4FBBFD877D06D1C4ADC826410C4CECA245169779CC631A46E9D011EC1D";
     const int FrameSize = 1280; // 40 ms at 16 kHz, mono, 16-bit
@@ -26,16 +26,17 @@ static class Program
     static int Main(string[] args)
     {
         if (args is ["--desktop"]) return DesktopTests.Run();
-        if (args is not (["--offline"] or ["--live"])) return 2;
+        if (args is not (["--offline"] or ["--live"] or ["--correction"] or ["--correction-live"])) return 2;
         var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
-        var window = new MainWindow(smoke: true);
+        var window = new MainWindow(smoke: true, previewMs: args[0].StartsWith("--correction") ? 850 : 120);
         window.Loaded += async (_, _) =>
         {
             try
             {
                 await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
                 if (args[0] == "--offline") await SettingsTests.Run(window);
-                await Check(window, args[0] == "--live");
+                if (args[0].StartsWith("--correction")) await CheckCorrection(window, args[0] == "--correction-live");
+                else await Check(window, args[0] == "--live");
                 app.Shutdown(0);
             }
             catch (Exception ex)
@@ -48,10 +49,10 @@ static class Program
         return app.Run(window);
     }
 
-    static byte[] LoadFixture()
+    static byte[] LoadFixture(string name = "orange-bar.wav", string hash = FixtureHash)
     {
-        var file = File.ReadAllBytes(Path.Combine(AppContext.BaseDirectory, "orange-bar.wav"));
-        if (Convert.ToHexString(SHA256.HashData(file)) != FixtureHash) throw new InvalidDataException();
+        var file = File.ReadAllBytes(Path.Combine(AppContext.BaseDirectory, name));
+        if (Convert.ToHexString(SHA256.HashData(file)) != hash) throw new InvalidDataException();
         using var reader = new WaveFileReader(new MemoryStream(file));
         if (reader.WaveFormat is not { Encoding: WaveFormatEncoding.Pcm, SampleRate: 16000,
                 Channels: 1, BitsPerSample: 16 } || reader.Length is < 32000 or > 160000)
@@ -95,7 +96,7 @@ static class Program
         var image = window.CaptureBoard();
         if (window.Read() != new Chart() || window.ClickCount != 0) throw new InvalidOperationException();
 
-        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(25));
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(live ? 14 : 25));
         using var client = live ? new DashScopeWire() : null;
         var fake = live ? null : new FakeWire("replay");
         if (client != null)

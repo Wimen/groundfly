@@ -1,0 +1,229 @@
+using Groundfly.Core;
+using System.Collections.Concurrent;
+using System.Runtime.CompilerServices;
+using System.Text.Json;
+using System.Threading.Channels;
+
+static class ConversationTests
+{
+    static readonly byte[] Quiet = new byte[1280];
+    static readonly byte[] Sound = Enumerable.Range(0, 640).SelectMany(i => BitConverter.GetBytes((short)(i % 2 == 0 ? -1500 : 1500))).ToArray();
+
+    public static async Task Run(Action<bool, string> check)
+    {
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(16));
+        await ManyTurns(check, timeout.Token);
+        await SharingEnds(check, timeout.Token);
+        await StaleResponse(check, timeout.Token);
+        await CloseDuringAction(check, timeout.Token);
+    }
+
+    static async Task ManyTurns(Action<bool, string> check, CancellationToken timeout)
+    {
+        var wire = new Script();
+        using var stop = CancellationTokenSource.CreateLinkedTokenSource(timeout);
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var observed = new ConcurrentQueue<string>();
+        var status = new ConcurrentQueue<string>();
+        int images = 0;
+        var source = new LiveCapture(wire.Audio(), _ =>
+        {
+            Interlocked.Increment(ref images);
+            return Task.FromResult<byte[]>([255,216,1,255,217]);
+        }, () => true, () => { }, status.Enqueue);
+        var run = new QwenTurn(wire).ConverseAsync(source, async (goal, token) =>
+        {
+            if (goal.Targets.Contains(Target.Right))
+            {
+                started.TrySetResult();
+                await Task.Delay(Timeout.Infinite, token);
+            }
+            token.ThrowIfCancellationRequested();
+            observed.Enqueue(goal.Targets[0].ToString());
+            return Outcome.Done;
+        }, stop.Token);
+        wire.Open();
+        wire.Pcm.Writer.TryWrite(Quiet);
+        await wire.WaitFor("input_image_buffer.append", 1, timeout);
+        check(wire.Sent.ToArray().Take(3).SequenceEqual(["session.update", "input_audio_buffer.append", "input_image_buffer.append"]),
+            "live handshake, PCM before JPEG");
+        wire.Begin("u1");
+        wire.End("u1");
+        wire.Tool("r1", "c1", FakeWire.Ok);
+        await started.Task.WaitAsync(timeout);
+        wire.Pcm.Writer.TryWrite(Sound);
+        wire.Pcm.Writer.TryWrite(Sound);
+        await wire.WaitFor("conversation.item.create", 1, timeout);
+        check(wire.Receipts.SequenceEqual(["Stopped"]) && !wire.Sent.Contains("response.create") && observed.IsEmpty,
+            "80 ms onset interrupts a pending action before server VAD");
+        wire.Begin("u2");
+        wire.End("u2");
+        wire.Tool("r2", "c2", """{"mode":"apply","color":"orange"}""");
+        await wire.WaitFor("response.create", 1, timeout);
+        // A new frame is eligible only after the next buffer has audio.
+        wire.Pcm.Writer.TryWrite(Quiet);
+        wire.Text("r3", "完成");
+        wire.Tool("r1", "c1", FakeWire.Ok);
+        wire.Begin("u2");
+        wire.End("u2");
+        wire.Reply("""{"type":"response.done","response":{"id":"r1","status":"completed","output":[]}}""");
+        await wire.WaitUntil(() => status.Contains("Qwen · 完成"), timeout);
+        check(observed.SequenceEqual(["Orange"]) && wire.Receipts.SequenceEqual(["Stopped", "Done"]),
+            "second utterance survives stale response and duplicate commit");
+        await wire.WaitFor("input_image_buffer.append", 2, timeout);
+        await wire.WaitUntil(() => Volatile.Read(ref images) >= 3, timeout);
+        check(wire.Sent.Count(x => x == "input_image_buffer.append") == 2,
+            "re-arm image after a commit, skip duplicate unchanged frames");
+        check(!wire.Sent.Contains("input_audio_buffer.commit") && wire.Sent.Count(s => s == "response.create") == 1,
+            "VAD auto-commit and a single summary request");
+        stop.Cancel();
+        try { await run; throw new Exception("Loop failed to cancel"); }
+        catch (OperationCanceledException) when (stop.IsCancellationRequested && !timeout.IsCancellationRequested) { }
+        check(wire.MicClosed && wire.MaxWrites == 1, "stop releases microphone, no overlapping writes");
+    }
+
+    static async Task SharingEnds(Action<bool, string> check, CancellationToken timeout)
+    {
+        var wire = new Script();
+        bool share = true;
+        var source = new LiveCapture(wire.Audio(), _ =>
+        {
+            share = false;
+            return Task.FromResult<byte[]>([255,216,2,255,217]);
+        }, () => share, () => { }, _ => { });
+        var run = new QwenTurn(wire).ConverseAsync(source, (_, _) => throw new Exception("unexpected tool"), timeout);
+        wire.Open();
+        wire.Pcm.Writer.TryWrite(Quiet);
+        try { await run; throw new Exception("Share continued"); }
+        catch (InvalidOperationException ex) when (ex.Message == "Capture permission ended") { }
+        check(!wire.Sent.Contains("input_image_buffer.append") && wire.MicClosed,
+            "losing the target during capture prevents image upload and closes audio");
+    }
+
+    static LiveCapture Source(Script wire, Action<string> update) =>
+        new(wire.Audio(), _ => Task.FromResult<byte[]>([255,216,255,217]), () => true, () => { }, update);
+
+    static async Task StaleResponse(Action<bool,string> check, CancellationToken timeout)
+    {
+        var wire = new Script();
+        var messages = new ConcurrentQueue<string>();
+        var applied = new ConcurrentQueue<string>();
+        using var stop = CancellationTokenSource.CreateLinkedTokenSource(timeout);
+        var run = new QwenTurn(wire).ConverseAsync(Source(wire, messages.Enqueue), (goal, _) =>
+        {
+            applied.Enqueue(goal.Targets[0].ToString());
+            return Task.FromResult(Outcome.Done);
+        }, stop.Token);
+        wire.Open();
+        wire.Pcm.Writer.TryWrite(Quiet);
+        await wire.WaitFor("input_image_buffer.append", 1, timeout);
+        wire.Begin("first");
+        wire.End("first");
+        wire.Created("old");
+        wire.Begin("next");
+        wire.End("next");
+        wire.Created("fresh");
+        wire.Tool("old", "old-call", FakeWire.Ok, created: true);
+        wire.Tool("fresh", "new-call", """{"mode":"apply","kind":"line"}""", created: true);
+        await wire.WaitFor("response.create", 1, timeout);
+        wire.Text("summary", "ok");
+        wire.Begin("third");
+        wire.End("third");
+        wire.Tool("third-response", "new-call", FakeWire.Ok);
+        await wire.WaitUntil(() => messages.Any(t => t.Contains("已过期")), timeout);
+        stop.Cancel();
+        try { await run; } catch (OperationCanceledException) when (stop.IsCancellationRequested) { }
+        check(applied.SequenceEqual(["Line"]) && wire.Receipts.Count == 1,
+            "late arguments cannot cross response IDs, reused call IDs do not act");
+    }
+
+    static async Task CloseDuringAction(Action<bool,string> check, CancellationToken timeout)
+    {
+        var wire = new Script();
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        bool revoked = false;
+        var run = new QwenTurn(wire).ConverseAsync(Source(wire, _ => { }), async (_, token) =>
+        {
+            started.TrySetResult();
+            try { await Task.Delay(Timeout.Infinite, token); }
+            finally { revoked = token.IsCancellationRequested; }
+            return Outcome.Done;
+        }, timeout);
+        wire.Open();
+        wire.Pcm.Writer.TryWrite(Quiet);
+        await wire.WaitFor("input_image_buffer.append", 1, timeout);
+        wire.Begin("u1");
+        wire.End("u1");
+        wire.Tool("r1", "c1", FakeWire.Ok);
+        await started.Task.WaitAsync(timeout);
+        wire.Reply("""{"type":"error"}""");
+        try { await run; throw new Exception("Expected terminal error"); }
+        catch (InvalidDataException) { }
+        check(revoked && wire.MicClosed && wire.Receipts.IsEmpty, "disconnect cancels in-flight action and microphone without replay");
+    }
+
+    sealed class Script : IRealtimeWire
+    {
+        readonly Channel<string> packets = Channel.CreateUnbounded<string>();
+        internal readonly Channel<byte[]> Pcm = Channel.CreateUnbounded<byte[]>();
+        internal readonly ConcurrentQueue<string> Sent = new();
+        internal readonly ConcurrentQueue<string> Receipts = new();
+        int writes;
+        public int MaxWrites { get; private set; }
+        public bool MicClosed { get; private set; }
+
+        public async IAsyncEnumerable<byte[]> Audio([EnumeratorCancellation] CancellationToken token = default)
+        {
+            try { await foreach (var bytes in Pcm.Reader.ReadAllAsync(token)) yield return bytes; }
+            finally { MicClosed = true; }
+        }
+
+        public async Task SendAsync(string json, CancellationToken token)
+        {
+            int concurrency = Interlocked.Increment(ref writes);
+            MaxWrites = Math.Max(MaxWrites, concurrency);
+            try
+            {
+                await Task.Yield();
+                using var doc = JsonDocument.Parse(json);
+                var type = doc.RootElement.GetProperty("type").GetString()!;
+                if (type == "conversation.item.create")
+                {
+                    using var output = JsonDocument.Parse(doc.RootElement.GetProperty("item").GetProperty("output").GetString()!);
+                    Receipts.Enqueue(output.RootElement.GetProperty("outcome").GetString()!);
+                }
+                Sent.Enqueue(type);
+            }
+            finally { Interlocked.Decrement(ref writes); }
+        }
+        public Task<string> ReceiveAsync(CancellationToken ct) => packets.Reader.ReadAsync(ct).AsTask();
+        internal Task WaitFor(string type, int n, CancellationToken ct) => WaitUntil(() => Sent.Count(x => x == type) >= n, ct);
+        internal async Task WaitUntil(Func<bool> result, CancellationToken ct)
+        {
+            while (!result()) await Task.Delay(5, ct);
+        }
+        internal void Reply(string packet) => packets.Writer.TryWrite(packet);
+        void Emit(object packet) => Reply(JsonSerializer.Serialize(packet));
+        internal void Open() { Emit(new { type = "session.created" }); Emit(new { type = "session.updated" }); }
+        internal void Begin(string item) => Emit(new { type = "input_audio_buffer.speech_started", item_id = item });
+        internal void End(string item)
+        {
+            Emit(new { type = "input_audio_buffer.speech_stopped", item_id = item });
+            Emit(new { type = "input_audio_buffer.committed", item_id = item });
+        }
+        internal void Created(string id) => Emit(new { type = "response.created", response = new { id } });
+        internal void Tool(string id, string call, string args, bool created = false)
+        {
+            if (!created) Created(id);
+            Emit(new { type = "response.function_call_arguments.done", response_id = id, call_id = call, name = "chart_goal", arguments = args });
+            var item = new { type = "function_call", status = "completed", name = "chart_goal", arguments = args, call_id = call };
+            Emit(new { type = "response.done", response = new { id, status = "completed", output = new[] { item } } });
+        }
+        internal void Text(string id, string text)
+        {
+            Created(id);
+            var item = new { type = "message", content = new[] { new { type = "text", text } } };
+            Emit(new { type = "response.done", response = new { id, status = "completed", output = new[] { item } } });
+        }
+    }
+}

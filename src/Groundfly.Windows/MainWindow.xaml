@@ -78,6 +78,7 @@
    <StackPanel>
     <DockPanel>
      <Button DockPanel.Dock="Right" Content="执行" Foreground="White" Background="#2456CF" Click="Submit" Padding="22,10" Margin="8,0,0,0" AutomationProperties.AutomationId="Run"/>
+     <Button DockPanel.Dock="Right" x:Name="Continuous" Click="ToggleConversation" Content="连续协作" Margin="8,0,0,0"/>
      <Button DockPanel.Dock="Right" x:Name="Voice" Click="ToggleVoice" Content="语音指令" Margin="8,0,0,0"/>
      <TextBox x:Name="Input" Text="把折线图改成柱状图，图例放右边，颜色改成橙色" FontSize="16" VerticalContentAlignment="Center" Padding="10,8" BorderBrush="#C8D6E3" KeyDown="OnEnter" AutomationProperties.Name="中文指令"/>
     </DockPanel>

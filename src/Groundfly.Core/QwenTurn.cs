@@ -1,6 +1,7 @@
 using System.Net.WebSockets;
 using System.Text;
 using System.Text.Json;
+using static Groundfly.Core.RealtimeResponse;
 
 namespace Groundfly.Core;
 
@@ -49,7 +50,7 @@ public sealed class DashScopeWire : IRealtimeWire, IDisposable
     public void Dispose() => socket.Dispose();
 }
 
-public sealed class QwenTurn(IRealtimeWire wire)
+public sealed partial class QwenTurn(IRealtimeWire wire)
 {
     const string ChartTool = "chart_goal";
     const string DesktopTool = "desktop_preview";
@@ -152,16 +153,34 @@ public sealed class QwenTurn(IRealtimeWire wire)
         catch (JsonException) { return null; }
     }
 
-    static string? Str(JsonElement obj, string key) =>
-        obj.ValueKind == JsonValueKind.Object && obj.TryGetProperty(key, out var p) && p.ValueKind == JsonValueKind.String
-            ? p.GetString() : null;
-
-    Task Send(string type, CancellationToken ct, string? field = null, object? value = null)
+    internal static string Packet(string type, string? field = null, object? value = null)
     {
         var data = new Dictionary<string, object?> { ["event_id"] = Guid.NewGuid().ToString("N"), ["type"] = type };
         if (field != null) data.Add(field, value);
-        return wire.SendAsync(JsonSerializer.Serialize(data), ct);
+        return JsonSerializer.Serialize(data);
     }
+
+    internal static string Receipt(string callId, Outcome outcome) =>
+        Packet("conversation.item.create", "item", new
+        {
+            type = "function_call_output",
+            call_id = callId,
+            output = JsonSerializer.Serialize(new { outcome = outcome.ToString() })
+        });
+
+    internal static void CheckImage(byte[] jpeg)
+    {
+        if (jpeg.Length is < 4 or > 194560 || jpeg[0] != 255 || jpeg[1] != 216 || jpeg[^2] != 255 || jpeg[^1] != 217)
+            throw new InvalidDataException("JPEG");
+    }
+
+    internal static void CheckAudio(byte[] pcm)
+    {
+        if (pcm.Length is < 2 or > 64000 || pcm.Length % 2 != 0) throw new InvalidDataException("PCM");
+    }
+
+    Task Send(string type, CancellationToken ct, string? field = null, object? value = null) =>
+        wire.SendAsync(Packet(type, field, value), ct);
 
     async Task Stream(IAsyncEnumerable<byte[]> audio, byte[] jpeg, CancellationToken recording, CancellationToken ct)
     {
@@ -169,7 +188,7 @@ public sealed class QwenTurn(IRealtimeWire wire)
         await foreach (var pcm in audio.WithCancellation(recording))
         {
             recording.ThrowIfCancellationRequested();
-            if (pcm.Length is < 2 or > 64000 || pcm.Length % 2 != 0) throw new InvalidDataException("PCM");
+            CheckAudio(pcm);
             await Send("input_audio_buffer.append", ct, "audio", Convert.ToBase64String(pcm));
             if (!sentFrame)
             {
@@ -183,9 +202,7 @@ public sealed class QwenTurn(IRealtimeWire wire)
     // is permitted after returning the locally verified result.
     async Task CompleteAsync(string callId, Outcome outcome, CancellationToken ct)
     {
-        var result = new { type = "function_call_output", call_id = callId,
-            output = JsonSerializer.Serialize(new { outcome = outcome.ToString() }) };
-        await Send("conversation.item.create", ct, "item", result);
+        await wire.SendAsync(Receipt(callId, outcome), ct);
         await Send("response.create", ct);
         string? continuation = null;
         while (true)
@@ -200,8 +217,7 @@ public sealed class QwenTurn(IRealtimeWire wire)
                     break;
                 case "response.done":
                     var end = e.GetProperty("response");
-                    if (continuation == null || Str(end, "id") != continuation || Str(end, "status") != "completed" ||
-                        end.GetProperty("output").EnumerateArray().Any(x => Str(x, "type") != "message"))
+                    if (continuation == null || Str(end, "id") != continuation || !IsTextOnly(end))
                         throw new InvalidDataException("Invalid follow-up response");
                     return;
             }
@@ -220,12 +236,11 @@ public sealed class QwenTurn(IRealtimeWire wire)
         string tool, object config, Func<string, T?> decode, Func<T, CancellationToken, Task<Outcome>> execute,
         CancellationToken ct) where T : class
     {
-        if (jpeg.Length is < 4 or > 194560 || jpeg[0] != 255 || jpeg[1] != 216 || jpeg[^2] != 255 || jpeg[^1] != 217)
-            throw new InvalidDataException("JPEG");
+        CheckImage(jpeg);
         using var capture = CancellationTokenSource.CreateLinkedTokenSource(ct);
         Task? pump = null;
         bool configured = false, started = false, committed = false;
-        string? responseId = null, earlierArgs = null, earlierCall = null;
+        RealtimeResponse? response = null;
         async Task StopCapture()
         {
             if (pump == null) return;
@@ -271,35 +286,23 @@ public sealed class QwenTurn(IRealtimeWire wire)
                         await StopCapture();
                         break;
                     case "response.created" when committed:
-                        if (responseId != null) return null;
-                        responseId = Str(e.GetProperty("response"), "id");
-                        if (string.IsNullOrWhiteSpace(responseId)) return null;
+                        var id = Str(e.GetProperty("response"), "id");
+                        if (response != null || string.IsNullOrWhiteSpace(id)) return null;
+                        response = new RealtimeResponse(id, tool);
                         break;
                     case "response.function_call_arguments.done":
-                        if (responseId == null || responseId != Str(e, "response_id") || earlierArgs != null ||
-                            Str(e, "name") != tool) return null;
-                        earlierCall = Str(e, "call_id");
-                        earlierArgs = Str(e, "arguments");
-                        if (earlierArgs == null || string.IsNullOrEmpty(earlierCall)) return null;
+                        if (response == null || !response.Record(e)) return null;
                         break;
                     case "response.done":
                         ct.ThrowIfCancellationRequested();
-                        var response = e.GetProperty("response");
-                        if (responseId == null || Str(response, "id") != responseId || Str(response, "status") != "completed")
-                            return null;
-                        var calls = response.GetProperty("output").EnumerateArray()
-                            .Where(x => Str(x, "type") == "function_call").ToArray();
-                        if (calls.Length != 1 || Str(calls[0], "name") != tool || Str(calls[0], "status") != "completed" ||
-                            string.IsNullOrWhiteSpace(Str(calls[0], "call_id"))) return null;
-                        var args = Str(calls[0], "arguments");
-                        if (args == null || string.IsNullOrWhiteSpace(earlierCall) ||
-                            earlierCall != Str(calls[0], "call_id") || earlierArgs != args) return null;
+                        var args = response?.Finish(e.GetProperty("response"));
+                        if (args == null || response?.CallId == null) return null;
                         var goal = decode(args);
                         if (goal == null) return null;
                         ct.ThrowIfCancellationRequested();
                         var result = await execute(goal, ct);
                         ct.ThrowIfCancellationRequested();
-                        await CompleteAsync(earlierCall, result, ct);
+                        await CompleteAsync(response.CallId, result, ct);
                         return result;
                 }
             }

@@ -8,6 +8,8 @@ try {
     if ($LASTEXITCODE -ne 0) { throw "Core checks failed" }
     dotnet run --project tests/Groundfly.Windows.Tests -c Release --no-build -- --offline
     if ($LASTEXITCODE -ne 0) { throw "Offline voice replay failed" }
+    dotnet run --project tests/Groundfly.Windows.Tests -c Release --no-build -- --correction
+    if ($LASTEXITCODE -ne 0) { throw "Multi-turn correction failed" }
     dotnet run --project tests/Groundfly.Windows.Tests -c Release --no-build -- --desktop
     if ($LASTEXITCODE -ne 0) { throw "Desktop integration failed" }
     $out = Join-Path $repo "artifacts/smoke"

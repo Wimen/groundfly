@@ -16,6 +16,8 @@ public partial class MainWindow
         voiceRequest?.Cancel();
         voiceRequest = null;
         Voice.Content = "语音指令";
+        Voice.IsEnabled = true;
+        Continuous.Content = "连续协作";
     }
 
     async void ToggleVoice(object sender, RoutedEventArgs e)

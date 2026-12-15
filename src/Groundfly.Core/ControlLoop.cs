@@ -48,7 +48,8 @@ public sealed class ControlLoop(IChartSurface surface, Func<Task> previewDelay)
                 var expected = before.With(target);
                 if (goal.Mode == Mode.Apply && before == expected) continue;
                 surface.Preview(target);
-                await previewDelay();
+                try { await previewDelay().WaitAsync(ct); }
+                catch (OperationCanceledException) when (ct.IsCancellationRequested) { return Outcome.Stopped; }
                 if (!Current(ticket) || ct.IsCancellationRequested) return Outcome.Stopped;
                 if (!surface.IsActive) return Outcome.LostFocus;
                 if (surface.Read() != before) return Outcome.Stale;

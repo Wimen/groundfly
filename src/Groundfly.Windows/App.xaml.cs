@@ -7,7 +7,9 @@ public partial class App : Application
     protected override void OnStartup(StartupEventArgs e)
     {
         base.OnStartup(e);
-        var window = new MainWindow(e.Args.Contains("--smoke-test"));
+        var smoke = e.Args.Contains("--smoke-test");
+        var window = new MainWindow(smoke);
+        if (smoke) window.Loaded += window.Smoke;
         window.Show();
     }
 }

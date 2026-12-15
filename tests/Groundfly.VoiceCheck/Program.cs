@@ -1,0 +1,137 @@
+using System.Diagnostics;
+using System.IO;
+using System.Runtime.CompilerServices;
+using System.Security.Cryptography;
+using System.Windows;
+using System.Windows.Threading;
+using Groundfly.Core;
+using Groundfly.Windows;
+using NAudio.Wave;
+
+// Windows test executable only. No microphone, desktop capture, external input or automatic retries.
+static class Program
+{
+    const string FixtureHash = "EC9BEA4FBBFD877D06D1C4ADC826410C4CECA245169779CC631A46E9D011EC1D";
+    const int FrameSize = 1280; // 40 ms at 16 kHz, mono, 16-bit
+    static readonly Stopwatch Clock = new();
+    static string phase = "initialization";
+
+    static void Mark(string stage)
+    {
+        phase = stage;
+        Console.WriteLine($"{Clock.ElapsedMilliseconds,6} ms  {stage}");
+    }
+
+    [STAThread]
+    static int Main(string[] args)
+    {
+        if (args is not (["--offline"] or ["--live"])) return 2;
+        var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
+        var window = new MainWindow(smoke: true);
+        window.Loaded += async (_, _) =>
+        {
+            try
+            {
+                await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+                await Check(window, args[0] == "--live");
+                app.Shutdown(0);
+            }
+            catch (Exception ex)
+            {
+                // Never print raw WebSocket messages, host names, headers or exception bodies.
+                Console.Error.WriteLine($"FAIL at {phase} ({ex.GetType().Name})");
+                app.Shutdown(1);
+            }
+        };
+        return app.Run(window);
+    }
+
+    static byte[] LoadFixture()
+    {
+        var file = File.ReadAllBytes(Path.Combine(AppContext.BaseDirectory, "orange-bar.wav"));
+        if (Convert.ToHexString(SHA256.HashData(file)) != FixtureHash) throw new InvalidDataException();
+        using var reader = new WaveFileReader(new MemoryStream(file));
+        if (reader.WaveFormat is not { Encoding: WaveFormatEncoding.Pcm, SampleRate: 16000,
+                Channels: 1, BitsPerSample: 16 } || reader.Length is < 32000 or > 160000)
+            throw new InvalidDataException();
+        byte[] pcm = new byte[reader.Length];
+        reader.ReadExactly(pcm);
+        return pcm;
+    }
+
+    static async IAsyncEnumerable<byte[]> Replay(byte[] pcm, FakeWire? fake,
+        [EnumeratorCancellation] CancellationToken ct = default)
+    {
+        var silence = new byte[FrameSize];
+        // Start with 200 ms of quiet so the chart reaches the model before speech.
+        for (int i = 0; i < 5; i++) yield return await Frame(silence);
+        Mark("sending synthetic speech");
+        for (int offset = 0; offset < pcm.Length; offset += FrameSize)
+        {
+            var part = new byte[FrameSize];
+            Array.Copy(pcm, offset, part, 0, Math.Min(FrameSize, pcm.Length - offset));
+            yield return await Frame(part);
+        }
+        Mark("speech sent, waiting for VAD");
+        fake?.AudioPlayed();
+        // Bound the audio budget independently of the whole-session timeout.
+        for (int i = 0; i < 100; i++) yield return await Frame(silence);
+        await Task.Delay(Timeout.Infinite, ct);
+
+        async Task<byte[]> Frame(byte[] data)
+        {
+            await Task.Delay(40, ct);
+            return data;
+        }
+    }
+
+    static async Task Check(MainWindow window, bool live)
+    {
+        Clock.Start();
+        Mark(live ? "LIVE / one WebSocket session" : "OFFLINE / simulated server events");
+        var pcm = LoadFixture();
+        var image = window.CaptureBoard();
+        if (window.Read() != new Chart() || window.ClickCount != 0) throw new InvalidOperationException();
+
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(25));
+        using var client = live ? new DashScopeWire() : null;
+        var fake = live ? null : new FakeWire("replay");
+        if (client != null)
+        {
+            Mark("checking DASHSCOPE_API_KEY");
+            var key = Environment.GetEnvironmentVariable("DASHSCOPE_API_KEY");
+            var model = Environment.GetEnvironmentVariable("GROUNDFLY_MODEL") ?? DashScopeWire.DefaultModel;
+            var region = Environment.GetEnvironmentVariable("GROUNDFLY_REGION") ?? "cn";
+            if (string.IsNullOrWhiteSpace(key))
+                throw new InvalidOperationException();
+            Mark("connecting to DashScope");
+            await client.ConnectAsync(key, timeout.Token, region, model);
+        }
+
+        Mark("configuring semantic VAD");
+        IRealtimeWire wire = client is null ? fake! : client;
+        var loop = new ControlLoop(window, () => Task.Delay(120));
+        var ticket = loop.Interrupt();
+        var result = await new QwenTurn(wire).ListenAsync(Replay(pcm, fake), image, Mark, async (goal, ct) =>
+        {
+            Mark("validating chart_goal");
+            if (goal.Mode != Mode.Apply || goal.Targets.Count != 2 ||
+                !goal.Targets.Contains(Target.Bar) || !goal.Targets.Contains(Target.Orange))
+                throw new InvalidDataException();
+            var outcome = await loop.RunAsync(ticket, goal, ct);
+            await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+            Mark("checking WPF state and orange pixels");
+            if (outcome != Outcome.Done || window.ClickCount != 2 ||
+                window.Read() != new Chart(Target.Bar, Target.Bottom, Target.Orange)) throw new InvalidDataException();
+            window.CaptureBoard(verifyBars: true);
+            Mark("sending tool result and waiting for completion");
+            return outcome;
+        }, timeout.Token);
+        if (result != Outcome.Done) throw new InvalidDataException();
+        if (fake != null && (fake.Sent.Count(t => t == "input_audio_buffer.append") < 5 + (pcm.Length + FrameSize - 1) / FrameSize ||
+            !fake.Sent.Where(t => t != "input_audio_buffer.append").SequenceEqual(
+                ["session.update", "input_image_buffer.append", "conversation.item.create", "response.create"])))
+            throw new InvalidDataException();
+        Mark(live ? "PASS / live model, two WPF actions and receipt" : "PASS / offline replay and two WPF actions");
+    }
+}

@@ -18,6 +18,7 @@ public partial class MainWindow : Window, IChartSurface
     Chart chart = new();
     Button? marked;
     int clicks;
+    internal int ClickCount => clicks;
 
     public MainWindow(bool smoke)
     {
@@ -36,7 +37,6 @@ public partial class MainWindow : Window, IChartSurface
         Deactivated += (_, _) => { if (!smoke) Halt(); };
         Closing += (_, _) => Halt();
         Refresh();
-        if (smoke) Loaded += Smoke;
     }
 
     void Log(string message)
@@ -157,7 +157,7 @@ public partial class MainWindow : Window, IChartSurface
         await Run(Input.Text);
     }
 
-    byte[] CaptureBoard(bool verifyBars = false)
+    internal byte[] CaptureBoard(bool verifyBars = false)
     {
         // A click updates the model synchronously, but WPF may not have measured
         // the new bars yet. Never send a pre-layout frame to the vision model.
@@ -198,7 +198,7 @@ public partial class MainWindow : Window, IChartSurface
         encoder.Save(file);
     }
 
-    async void Smoke(object sender, RoutedEventArgs e)
+    internal async void Smoke(object sender, RoutedEventArgs e)
     {
         try
         {

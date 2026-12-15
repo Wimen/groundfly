@@ -6,6 +6,8 @@ try {
     if ($LASTEXITCODE -ne 0) { throw "Compilation failed" }
     dotnet run --project tests/Groundfly.Tests -c Release --no-build
     if ($LASTEXITCODE -ne 0) { throw "Core checks failed" }
+    dotnet run --project tests/Groundfly.VoiceCheck -c Release --no-build -- --offline
+    if ($LASTEXITCODE -ne 0) { throw "Offline voice replay failed" }
     $out = Join-Path $repo "artifacts/smoke"
     New-Item -Path $out -ItemType Directory -Force | Out-Null
     $app = Join-Path $repo "src/Groundfly.Windows/bin/Release/net10.0-windows/Groundfly.exe"

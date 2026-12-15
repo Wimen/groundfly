@@ -1,0 +1,41 @@
+name: Live voice check
+on:
+  workflow_dispatch:
+    inputs:
+      region:
+        type: choice
+        description: Region of the DashScope key
+        options: [cn, sg]
+      model:
+        type: choice
+        description: Realtime model
+        options: [qwen3.8-omni-flash-realtime, qwen3.5-omni-flash-realtime]
+      allow_billing:
+        description: Send one synthetic utterance and a sample chart to DashScope (billable)
+        required: true
+        type: boolean
+        default: false
+permissions:
+  contents: read
+jobs:
+  voice:
+    if: github.ref == 'refs/heads/main' && inputs.allow_billing
+    runs-on: windows-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          dotnet-version: '10.0.x'
+      - name: Compile voice test
+        run: dotnet build tests/Groundfly.VoiceCheck -c Release
+      - name: Verify the offline path first
+        run: dotnet tests/Groundfly.VoiceCheck/bin/Release/net10.0-windows/Groundfly.VoiceCheck.dll --offline
+      - name: Send one utterance to DashScope
+        env:
+          DASHSCOPE_API_KEY: ${{ secrets.DASHSCOPE_API_KEY }}
+          GROUNDFLY_REGION: ${{ inputs.region }}
+          GROUNDFLY_MODEL: ${{ inputs.model }}
+        run: dotnet tests/Groundfly.VoiceCheck/bin/Release/net10.0-windows/Groundfly.VoiceCheck.dll --live

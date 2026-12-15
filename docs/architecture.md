@@ -10,11 +10,12 @@ flowchart TB
     Window -->|Speak or type| Review["Review the window image<br/>and approve sharing"]
     Window -->|Literal command| Local["Parse offline"]
     Review -->|Voice or text + image| Cloud["Alibaba Cloud<br/>Qwen Omni Realtime"]
-    Cloud -->|Proposed steps| Plan["Validate the response<br/>and up to 5 steps"]
+    Cloud -.->|Optional speech captions| Hint["Find one named control<br/>Read-only hint until commit"]
+    Cloud -->|Completed proposal| Plan["Validate the response<br/>and up to 5 steps"]
     Plan --> Target["Locate one control<br/>Highlight and explain"]
     Local --> Target
     Target --> Gate["Wait for confirmation<br/>or approved automation"]
-    Stop["Esc, new speech<br/>or mouse takeover"] -.->|Cancel| Gate
+    Stop["Esc, F8, new speech<br/>or mouse takeover"] -.->|Cancel| Gate
     Gate --> Execute["Recheck identity and state<br/>Apply one step"]
     Execute --> App["Read the result<br/>from the selected app"]
     App -.->|Next step| Target
@@ -37,10 +38,10 @@ This is an independent C# implementation. It uses public Windows and DashScope i
 
 | Entry | Network and input | End condition |
 | --- | --- | --- |
-| Local command | Parse a literal command on the client. No microphone or image required. | A visual hint, a rejected command or one confirmed change. |
+| Local command | Parse a literal command on the client. No microphone or image required. | A visual hint, a rejected command or a confirmed change. The dedicated day exercise also has a local two-step command. |
 | 看屏发送 | After review, send 200 ms of generated silence to initialize image input, the screenshot, an explicit commit and a typed user item. Request one response. The microphone stays closed. | Disconnect before the user reviews the plan. |
 | 说一句 | After review, subscribe to audio and send one JPEG. Qwen semantic VAD commits the utterance and starts the response. | Stop capture at speech end and disconnect after the plan. |
-| 连续语音 | Up to 60 seconds on one connection. Microphone audio continues, and a changed window is sampled up to once per second. Re-send a current frame for the next turn. | Stop, interruption of the session, disconnect, target loss or timeout. A fresh utterance cancels pending work within the session. |
+| 连续语音 | Up to 60 seconds on one connection. A bounded sender transmits PCM. Up to four local observations per second, with one changed JPEG upload per second at most. Re-arm the next turn with a current frame. | Stop, interruption of the session, disconnect, target loss or timeout. A fresh utterance cancels pending work within the session. |
 | Chart practice | The same one-shot or continuous voice protocol, with a separate `chart_goal` tool for six controls. | WPF verifies chart state before returning an outcome. |
 
 ## Media and turn ownership
@@ -52,6 +53,14 @@ This is an independent C# implementation. It uses public Windows and DashScope i
 [LiveMedia](../src/Groundfly.Core/LiveCapture.cs) uses a single serialized sender. Audio is 16 kHz, mono, signed little-endian PCM in 40 ms blocks. The first audio block precedes the image. A buffer version prevents an old capture from crossing a commit. The client defers the next image during generation and rechecks permission after capture. A local energy detector can revoke pending work when it hears about 80 ms of sound. It neither transcribes nor decides the requested action. Noise can also trigger it.
 
 [LiveConversation](../src/Groundfly.Core/LiveConversation.cs) owns protocol state. Each new VAD item invalidates stale work. A tool proposal is usable only if the completed response matches the response ID, call ID, tool name and full set of arguments. Repeated call IDs and stale responses cannot run a second action. A completed tool can request a text summary. A summary cannot start more work. The client stops on provider errors and never reconnects or replays automatically.
+
+The desktop reader and network sender have independent lifetimes within one session. A bounded queue holds 25 microphone blocks. A full queue stops the session to avoid losing a word. Local observations continue during model generation. The client drops unsent images, keeping no history of private frames. Each subsequent send checks foreground, selected window, audio version and image interval again. Chart practice retains the one-second sampler.
+
+When opted in, Qwen ASR transcription events provide a stable prefix plus a revisable suffix. The client replaces the caption for the active VAD item and clears it at commit. [SpeechCue](../src/Groundfly.Core/SpeechCue.cs) can only produce a named Point. The marker has no approval button, expires on revision and cannot be used for a subsequent click. The full model response is still required for changes. F8 cancels the current plan and keeps the connection open. Esc stops the session. Reported response token counts do not measure account balance.
+
+## Isolated examples
+
+The offline day walkthrough starts an independent child and keeps the launcher in the foreground until the bar is ready. Only this child receives the example-specific local commands. UI Automation reads the randomized recipe label and sets the requested checkbox state. A superseded write stays behind a blocked approval until cancelled. The normal cloud path receives the window image and user input, with no ingredient key. The chart workspace exports a new macro-free Excel workbook from the same series as the preview. It does not connect to an existing Office process.
 
 ## Windows execution
 

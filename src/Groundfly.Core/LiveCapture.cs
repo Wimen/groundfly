@@ -16,6 +16,7 @@ public sealed record LiveCapture(
     // Opt-in live captions are presentation only. A null value retires the hint.
     public Action<string?>? Caption { get; init; }
     public Action<double>? Level { get; init; }
+    public Action<int>? Usage { get; init; }
     public Action<bool>? Observed { get; init; }
 }
 

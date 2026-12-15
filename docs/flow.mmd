@@ -3,11 +3,12 @@ flowchart TB
     Window -->|Speak or type| Review["Review the window image<br/>and approve sharing"]
     Window -->|Literal command| Local["Parse offline"]
     Review -->|Voice or text + image| Cloud["Alibaba Cloud<br/>Qwen Omni Realtime"]
-    Cloud -->|Proposed steps| Plan["Validate the response<br/>and up to 5 steps"]
+    Cloud -.->|Optional speech captions| Hint["Find one named control<br/>Read-only hint until commit"]
+    Cloud -->|Completed proposal| Plan["Validate the response<br/>and up to 5 steps"]
     Plan --> Target["Locate one control<br/>Highlight and explain"]
     Local --> Target
     Target --> Gate["Wait for confirmation<br/>or approved automation"]
-    Stop["Esc, new speech<br/>or mouse takeover"] -.->|Cancel| Gate
+    Stop["Esc, F8, new speech<br/>or mouse takeover"] -.->|Cancel| Gate
     Gate --> Execute["Recheck identity and state<br/>Apply one step"]
     Execute --> App["Read the result<br/>from the selected app"]
     App -.->|Next step| Target

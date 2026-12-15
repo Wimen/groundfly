@@ -153,6 +153,7 @@ static class DayTests
                 using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(15));
                 if (!live)
                 {
+                    bar.AttachDayExample(child);
                     bar.UpdateCue("请把创意评审移到明天", limit.Token);
                     for (int i = 0; i < 60 && !bar.ShowingCue; i++) await Task.Delay(30);
                     if (!bar.ShowingCue || bar.Ready) throw new InvalidOperationException("No safe early point");
@@ -164,6 +165,17 @@ static class DayTests
                     if (bar.Highlighted || await Task.Run(() => Field(h, "DayLabel").Current.Name.StartsWith("明天")))
                         throw new InvalidOperationException("Early cue committed a change");
                     Console.WriteLine("PASS / partial speech pointed without writing and was revoked");
+                    bar.Command.Text = DesktopBar.DayRequest;
+                    var draft = bar.PreviewAsync();
+                    while (!draft.IsCompleted && !bar.Ready) await Task.Delay(20, limit.Token);
+                    if (!bar.Ready || bar.CurrentCommand?.Action != DesktopAction.Check)
+                        throw new InvalidOperationException("Day practice requires review");
+                    bar.Command.Text = "";
+                    await draft;
+                    if (bar.Ready || await Task.Run(() => Edit(h).Length != 0 ||
+                        !Field(h, "DayLabel").Current.Name.StartsWith("今天")))
+                        throw new InvalidOperationException("Cancelled day plan caused an edit");
+                    Console.WriteLine("PASS / offline day instructions can be cancelled before any change");
                 }
                 var task = bar.ExecutePlanAsync(plan, true, limit.Token);
                 while (!task.IsCompleted)
@@ -179,6 +191,19 @@ static class DayTests
                 if (bar.Ready || !bar.Hint.Text.Contains("无需切换")) throw new InvalidOperationException("Repeated toggle");
                 await Task.Run(() => Verify(h, start, expected));
                 Console.WriteLine("PASS / meeting moved once and four changing quantities verified from the target process");
+                if (!live)
+                {
+                    bar.Command.Text = "把创意评审移回今天";
+                    var change = bar.PreviewAsync();
+                    while (!change.IsCompleted && !bar.Ready) await Task.Delay(20, limit.Token);
+                    if (!bar.Ready || bar.CurrentCommand?.Action != DesktopAction.Uncheck)
+                        throw new InvalidOperationException("Local correction preview");
+                    await bar.ConfirmAsync();
+                    await change;
+                    if (!await Task.Run(() => Field(h, "DayLabel").Current.Name.StartsWith("今天")))
+                        throw new InvalidOperationException("Local calendar correction");
+                    Console.WriteLine("PASS / reviewed local follow-up returned meeting to today");
+                }
                 if (bar.IsVisible) bar.Close();
                 app.Shutdown(0);
             }

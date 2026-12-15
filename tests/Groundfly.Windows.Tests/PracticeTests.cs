@@ -13,7 +13,7 @@ static partial class Program
 {
     const string MeetingHash = "6035F43F838F0A6830538CED9878B15133734A8E634C5E34A504A2DDF3D72923";
 
-    static int Practice(bool live, bool redirect = false)
+    static int Practice(bool live, bool redirect = false, bool stopStep = false)
     {
         var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
         app.Startup += async (_, _) =>
@@ -39,7 +39,7 @@ static partial class Program
                     if (target.Pid != child.Id || child.HasExited || !child.MainWindowTitle.Contains("会议便笺"))
                         throw new InvalidOperationException("Practice window");
                     await Task.Delay(350);
-                    await Meeting(child, target, live, redirect);
+                    await Meeting(child, target, live, redirect, stopStep);
                 }
                 finally { if (!child.HasExited) child.Kill(); }
                 app.Shutdown(0);
@@ -54,7 +54,7 @@ static partial class Program
         return app.Run();
     }
 
-    static async Task Meeting(Process child, DesktopTarget target, bool live, bool redirect)
+    static async Task Meeting(Process child, DesktopTarget target, bool live, bool redirect, bool stopStep)
     {
         byte[][] phrases = redirect ?
             [LoadFixture("initial-title.wav", "0AE9A1ED5CFF21E1E748C540765C775BDDD8C27DA978F6BBF76349C2176E39C3"),
@@ -89,8 +89,8 @@ static partial class Program
                 bool correction = pcm != phrases[0];
                 if (correction)
                 {
-                    while (seen == 0) { yield return blank; await Task.Delay(interval, token); }
-                    revisedAt = Clock.ElapsedMilliseconds;
+                    while (seen == 0 || (stopStep && wire.Receipts == 0)) { yield return blank; await Task.Delay(interval, token); }
+                    if (!stopStep) revisedAt = Clock.ElapsedMilliseconds;
                 }
                 Mark(correction ? "begin revised spoken title" : "begin synthetic meeting request");
                 for (int offset = 0; offset < pcm.Length; offset += FrameSize)
@@ -133,11 +133,19 @@ static partial class Program
             if (!live) Mark($"after edit foreground {bar.FocusOwner()}");
             if (result.Outcome == Outcome.Done) Mark($"verified practice edit {++verified}");
         }
-        var session = bar.RunDesktopSessionAsync(wire, Mic(), frame, true, stop.Token, Observe, Verify, subtitles: !redirect);
+        var session = bar.RunDesktopSessionAsync(wire, Mic(), frame, !stopStep, stop.Token, Observe, Verify, subtitles: !redirect);
         try
         {
             while (!session.IsCompleted && !deadline.IsCancellationRequested && !wrong)
             {
+                if (stopStep && seen == 1 && revisedAt == 0 && bar.Ready && bar.SkipPlan.IsVisible)
+                {
+                    revisedAt = Clock.ElapsedMilliseconds;
+                    bar.SkipPlan.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Button.ClickEvent, bar.SkipPlan));
+                    if (bar.Ready || bar.Highlighted || !bar.LivePanel.IsVisible || !bar.IsActive)
+                        throw new InvalidOperationException("Cancel step failed to preserve the session");
+                    Mark("user cancelled the pending plan with the microphone still on");
+                }
                 if (redirect && stoppedAt == 0 && revisedAt > 0 && !bar.Highlighted)
                 {
                     stoppedAt = Clock.ElapsedMilliseconds;
@@ -167,7 +175,7 @@ static partial class Program
         if (!redirect) Mark($"caption updates {wire.Captions}, early read-only hint {early}");
         string[] required = redirect ? ["Stopped", "Done"] : ["Done"];
         if (seen != 2 || wrong || verified != (redirect ? 1 : 2) || wire.Images < 2 || !wire.Outcomes.SequenceEqual(required) ||
-            (redirect && (revisedAt == 0 || stoppedAt <= revisedAt)))
+            (redirect && (revisedAt == 0 || stoppedAt < revisedAt || (!stopStep && stoppedAt == revisedAt))))
             throw new InvalidDataException("Unexpected session outcome");
         // Prove the actual application consumed both values via its normal preview command.
         bar.Command.Text = "点击 预览";

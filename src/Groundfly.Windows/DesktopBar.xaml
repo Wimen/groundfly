@@ -29,7 +29,8 @@
     <TextBlock x:Name="AppName" Foreground="White" Margin="14,0,4,0" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
    </DockPanel>
    <DockPanel x:Name="LivePanel" Visibility="Collapsed" Margin="2,8,2,0" Height="23">
-    <TextBlock x:Name="ScreenCount" DockPanel.Dock="Right" Foreground="#AED1EB" VerticalAlignment="Center" FontSize="12"/>
+    <Button x:Name="SkipPlan" DockPanel.Dock="Right" Content="取消本轮  F8" Padding="8,1" FontSize="12" Visibility="Collapsed" Click="DismissCurrent" ToolTip="取消尚未执行的步骤，保持收音。Esc 结束共享。"/>
+    <TextBlock x:Name="ScreenCount" DockPanel.Dock="Right" ToolTip="当前会话的本地采集次数、已上传图片数、百炼已返回的各次响应 token 合计。实际计费以控制台为准。" Foreground="#AED1EB" VerticalAlignment="Center" FontSize="12"/>
     <ProgressBar Name="MicLevel" Maximum="1" Width="46" Height="6" BorderThickness="0" Background="#455F79" Foreground="#57D2BD" VerticalAlignment="Center" AutomationProperties.Name="麦克风音量"/>
     <TextBlock Name="Heard" Margin="10,0" Foreground="#D4F9ED" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
    </DockPanel>

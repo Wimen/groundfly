@@ -138,7 +138,7 @@ internal sealed class LiveConversation<T>(
         await media.SendAsync(QwenTurn.Receipt(callId!, result), ct);
         callId = null;
         // Never ask for a summary of an interrupted turn while speech is in progress.
-        if (interrupted) return;
+        if (interrupted || result == Outcome.Stopped) return;
         awaiting = Awaiting.Summary;
         await media.SendAsync(QwenTurn.Packet("response.create"), ct);
     }
@@ -208,6 +208,9 @@ internal sealed class LiveConversation<T>(
             case "response.done":
                 var end = e.GetProperty("response");
                 if (response == null || Str(end, "id") != response.Id) break;
+                if (end.TryGetProperty("usage", out var usage) && usage.ValueKind == JsonValueKind.Object &&
+                    usage.TryGetProperty("total_tokens", out var count) && count.ValueKind == JsonValueKind.Number &&
+                    count.TryGetInt32(out var tokens) && tokens > 0) input.Usage?.Invoke(tokens);
                 var completed = response;
                 if (!summary) media.AcceptScreens();
                 response = null;

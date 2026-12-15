@@ -29,7 +29,7 @@ public partial class DesktopBar
             {
                 Check();
                 var step = plan.Steps[i];
-                var prefix = $"{i + 1}/{plan.Steps.Count}    ";
+                var prefix = plan.Steps.Count > 1 ? $"{i + 1}/{plan.Steps.Count}    " : "";
                 if (step.Action == DesktopAction.Explain)
                 {
                     explanation = step.Value;
@@ -75,7 +75,8 @@ public partial class DesktopBar
                 }
                 else
                 {
-                    Hint.Text = mismatch ? $"未找到「{step.Target}」。蓝框标出唯一的空白输入框，请核对后确认。" :
+                    Hint.Text = EntryPanel.Visibility == Visibility.Collapsed ? "正在预览，尚未写入。" :
+                        mismatch ? $"未找到「{step.Target}」。蓝框标出唯一的空白输入框，请核对后确认。" :
                         "请核对本步操作与蓝框。修改指令或按 Esc 可以取消。";
                     var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
                     approval = gate;

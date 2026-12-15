@@ -93,7 +93,11 @@ public partial class DesktopBar
             if (request == stop) request = null;
             EntryPanel.Visibility = Confirm.Visibility = Pace.Visibility = Visibility.Visible;
             EndSharing();
-            if (success) AppName.Text = "离线演示完成    /    本地";
+            if (success)
+            {
+                AppName.Text = "离线演示完成    /    本地";
+                Command.Focus();
+            }
         }
     }
 

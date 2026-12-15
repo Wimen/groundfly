@@ -189,6 +189,7 @@ public partial class HomeWindow : Window
                 if (session.IsVisible) session.Close();
                 return;
             }
+            session.AttachDayExample(child);
             Notice.Text = "日程与食谱已打开。重新开始时会使用新的配方用量。";
             if (guided)
             {
@@ -198,9 +199,9 @@ public partial class HomeWindow : Window
             }
             else
             {
-                session.Command.Text = "把创意评审移到明天，再把配方里的食材和用量填入采购清单，用顿号分隔。";
+                session.Command.Text = DesktopBar.DayRequest;
                 session.Command.SelectAll();
-                session.Hint.Text = "选择「看屏发送」提交示例，或选「连续语音」自己说。离线可用「勾选 移到明天」。";
+                session.Hint.Text = "按 Enter 离线练习，逐步确认。用百炼时选「看屏发送」或「连续语音」。";
             }
         }
         catch (Exception) { Notice.Text = "无法启动演示，请在日程窗口按 Ctrl+Alt+G 后试试「圈出 创意评审」。"; }

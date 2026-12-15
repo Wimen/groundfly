@@ -12,6 +12,17 @@ public partial class DesktopBar
 {
     Window? consent;
     bool sharing, allowSimple, captions;
+    CancellationTokenSource? livePlan;
+
+    void DismissCurrent(object sender, RoutedEventArgs e) => CancelLivePlan();
+
+    internal void CancelLivePlan()
+    {
+        if (livePlan == null) return;
+        livePlan.Cancel();
+        InterruptPlan();
+        Hint.Text = "已取消后续步骤，仍在听。已完成的修改会保留。";
+    }
     long sharedUntil;
     string sharedMode = "";
 
@@ -183,7 +194,20 @@ public partial class DesktopBar
             if (frame.Bounds != changed.Bounds) throw new InvalidOperationException();
             return changed.Jpeg;
         }
+        async Task<Outcome> RunPlan(DesktopPlan plan, CancellationToken token)
+        {
+            using var current = CancellationTokenSource.CreateLinkedTokenSource(token);
+            livePlan = current;
+            SkipPlan.Visibility = Visibility.Visible;
+            try { return await ExecutePlanAsync(plan, automatic, current.Token, preview, applied); }
+            finally
+            {
+                SkipPlan.Visibility = Visibility.Collapsed;
+                livePlan = null;
+            }
+        }
         int observed = 0, sent = 0;
+        long usage = 0;
         LivePanel.Visibility = Visibility.Visible;
         Heard.Text = subtitles ? "等待实时字幕" : "麦克风已启用";
         var capture = new LiveCapture(audio, Snapshot, CanShare,
@@ -192,16 +216,17 @@ public partial class DesktopBar
         {
             Caption = subtitles ? text => UpdateCue(text, ct) : null,
             Level = value => MicLevel.Value = value,
+            Usage = tokens => usage += tokens,
             Observed = uploaded =>
             {
                 if (uploaded) sent++;
-                ScreenCount.Text = $"看屏 {++observed}   ·   已发 {sent} 张";
+                var count = usage == 0 ? "" : $"   ·   {usage:N0} tokens";
+                ScreenCount.Text = $"看屏 {++observed}   ·   已发 {sent} 张" + count;
             }
         };
         try
         {
-            await new QwenTurn(wire).ConverseDesktopAsync(capture,
-                (plan, token) => ExecutePlanAsync(plan, automatic, token, preview, applied), ct);
+            await new QwenTurn(wire).ConverseDesktopAsync(capture, RunPlan, ct);
         }
         finally { HideMedia(); }
     }

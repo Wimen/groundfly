@@ -42,7 +42,13 @@ public partial class DesktopBar : Window
             Command.Focus();
             watch.Start();
         };
-        SizeChanged += (_, _) => { if (IsLoaded) Position(pending?.Bounds); };
+        SizeChanged += (_, _) =>
+        {
+            // SizeToContent changes the HWND after WPF has raised SizeChanged.
+            // Anchor using the final physical size on the selected display.
+            if (IsLoaded) Dispatcher.BeginInvoke(DispatcherPriority.Loaded,
+                () => { if (IsVisible) Position(pending?.Bounds); });
+        };
         watch.Tick += (_, _) =>
         {
             if (!target.Visible) { Close(); return; }
@@ -61,12 +67,18 @@ public partial class DesktopBar : Window
         };
         PreviewKeyDown += async (_, e) =>
         {
-            if (e.Key == Key.Escape) { e.Handled = true; Close(); }
+            if (e.Key == Key.Escape) { e.Handled = true; Close(); return; }
+            if (e.Key == Key.F8 && livePlan != null)
+            {
+                e.Handled = true;
+                if (!e.IsRepeat) CancelLivePlan();
+                return;
+            }
             if (e.Key == Key.Enter && Command.IsKeyboardFocusWithin)
             {
                 e.Handled = true;
                 if (e.IsRepeat || submitting) return;
-                if (!Keyboard.Modifiers.HasFlag(ModifierKeys.Control) && DesktopCommand.Parse(Command.Text) != null)
+                if (!Keyboard.Modifiers.HasFlag(ModifierKeys.Control) && (DayCommand(Command.Text) || DesktopCommand.Parse(Command.Text) != null))
                     await PreviewAsync();
                 else await ShareAsync(ShareMode.Text);
             }
@@ -133,7 +145,7 @@ public partial class DesktopBar : Window
         var width = b.Right - b.Left;
         var height = b.Bottom - b.Top;
         var x = frame.Left + (frame.Width - width) / 2;
-        var y = frame.Bottom - height - 18;
+        var y = frame.Bottom - height - 34;
         if (avoid != null && avoid.Value.IntersectsWith(new Rect(x, y, width, height))) y = frame.Top + 18;
         var work = Native.WorkArea(target.Handle);
         if (!work.IsEmpty)
@@ -214,13 +226,20 @@ public partial class DesktopBar : Window
     {
         if (submitting || !IsVisible) return;
         Cancel("正在查找当前窗口中的控件…");
+        var literal = Command.Text.Trim();
+        var day = DayCommand(literal);
         var command = DesktopCommand.Parse(Command.Text);
-        if (command == null) { Hint.Text = "请用「指出 名称」「点击 名称」「输入 内容」「向下滚动」或「按键 tab」"; return; }
+        if (command == null && !day) { Hint.Text = "请用「指出 名称」「点击 名称」「输入 内容」「向下滚动」或「按键 tab」"; return; }
         using var source = new CancellationTokenSource(TimeSpan.FromSeconds(5));
         request = source;
         try
         {
-            var match = await LocateAsync(command, source.Token);
+            if (day)
+            {
+                await ReviewDaySteps(literal, source);
+                return;
+            }
+            var match = await LocateAsync(command!, source.Token);
             if (request != source || source.IsCancellationRequested || !IsActive || target.Frame != match.Frame) return;
             if (match.AlreadySet) { Hint.Text = "已是所需状态，无需切换。"; return; }
             ShowMatch(match);

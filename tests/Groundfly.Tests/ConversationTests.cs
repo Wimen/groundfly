@@ -223,7 +223,9 @@ static class ConversationTests
         var messages = new ConcurrentQueue<string>();
         var applied = new ConcurrentQueue<string>();
         using var stop = CancellationTokenSource.CreateLinkedTokenSource(timeout);
-        var run = new QwenTurn(wire).ConverseAsync(Source(wire, messages.Enqueue), (goal, _) =>
+        var counts = new ConcurrentQueue<int>();
+        var source = Source(wire, messages.Enqueue) with { Usage = counts.Enqueue };
+        var run = new QwenTurn(wire).ConverseAsync(source, (goal, _) =>
         {
             applied.Enqueue(goal.Targets[0].ToString());
             return Task.FromResult(Outcome.Done);
@@ -247,6 +249,7 @@ static class ConversationTests
         await wire.WaitUntil(() => messages.Any(t => t.Contains("已过期")), timeout);
         stop.Cancel();
         try { await run; } catch (OperationCanceledException) when (stop.IsCancellationRequested) { }
+        check(counts.SequenceEqual([100, 100]), "count response usage only for matched replies");
         check(applied.SequenceEqual(["Line"]) && wire.Receipts.Count == 1,
             "late arguments cannot cross response IDs, reused call IDs do not act");
     }
@@ -344,7 +347,7 @@ static class ConversationTests
             if (!created) Created(id);
             Emit(new { type = "response.function_call_arguments.done", response_id = id, call_id = call, name = "chart_goal", arguments = args });
             var item = new { type = "function_call", status = "completed", name = "chart_goal", arguments = args, call_id = call };
-            Emit(new { type = "response.done", response = new { id, status = "completed", output = new[] { item } } });
+            Emit(new { type = "response.done", response = new { id, status = "completed", usage = new { total_tokens = 100 }, output = new[] { item } } });
         }
         internal void Text(string id, string text)
         {

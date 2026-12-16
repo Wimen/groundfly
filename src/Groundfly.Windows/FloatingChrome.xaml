@@ -1,9 +1,22 @@
 <ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
  xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
  xmlns:local="clr-namespace:Groundfly.Windows">
- <SolidColorBrush x:Key="Ink" Color="#172B41"/>
- <SolidColorBrush x:Key="Muted" Color="#4F6277"/>
- <SolidColorBrush x:Key="Glass" Color="#ECFFFFFF"/>
+ <SolidColorBrush x:Key="Ink" Color="#192541"/>
+ <SolidColorBrush x:Key="Muted" Color="#556883"/>
+ <SolidColorBrush x:Key="Signal" Color="#286AFB"/>
+ <LinearGradientBrush x:Key="Glass" StartPoint="0,.15" EndPoint="1,.85">
+  <GradientStop Color="#F3FCFF" Offset="0"/>
+  <GradientStop Color="#FAFFFFFF" Offset=".48"/>
+  <GradientStop Color="#EFF4FF" Offset="1"/>
+ </LinearGradientBrush>
+ <LinearGradientBrush x:Key="Primary" StartPoint="0,.1" EndPoint="1,.9">
+  <GradientStop Color="#3276FF" Offset="0"/>
+  <GradientStop Color="#245BEC" Offset="1"/>
+ </LinearGradientBrush>
+ <LinearGradientBrush x:Key="Rim" StartPoint="0,0" EndPoint="0,1">
+  <GradientStop Color="#9EFFFFFF" Offset="0"/>
+  <GradientStop Color="#00FFFFFF" Offset=".45"/>
+ </LinearGradientBrush>
  <Style TargetType="{x:Type ToolTip}">
   <Setter Property="FontFamily" Value="Segoe UI, Microsoft YaHei UI"/>
   <Setter Property="FontSize" Value="12"/>
@@ -11,71 +24,103 @@
   <Setter Property="MaxWidth" Value="350"/>
   <Setter Property="Template"><Setter.Value>
    <ControlTemplate TargetType="ToolTip">
-    <Border CornerRadius="6" Padding="9,5" Margin="3" Background="#F2203041"><ContentPresenter/></Border>
+    <Border CornerRadius="8" Padding="10,6" Margin="3" Background="#F2192541"><ContentPresenter/></Border>
    </ControlTemplate>
   </Setter.Value></Setter>
  </Style>
- <Style x:Key="Shell" TargetType="Border">
-  <Setter Property="HorizontalAlignment" Value="Center"/>
-  <Setter Property="CornerRadius" Value="26"/>
-  <Setter Property="Background" Value="#FBFFFFFF"/>
-  <Setter Property="ToolTipService.InitialShowDelay" Value="1400"/>
-  <Setter Property="ToolTipService.ShowDuration" Value="3000"/>
+ <!-- A separate silhouette keeps the shadow off the text and audio meter. -->
+ <Style x:Key="Shadow" TargetType="Border">
+  <Setter Property="IsHitTestVisible" Value="False"/>
+  <Setter Property="CornerRadius" Value="33"/>
+  <Setter Property="Margin" Value="-1"/>
+  <Setter Property="Background" Value="#EEFFFFFF"/>
   <Setter Property="Effect">
-   <Setter.Value><DropShadowEffect Color="#092342" BlurRadius="13" ShadowDepth="3" Direction="270" Opacity=".24"/></Setter.Value>
+   <Setter.Value><DropShadowEffect Color="#154277" BlurRadius="16" ShadowDepth="4" Direction="270" Opacity=".22"/></Setter.Value>
   </Setter>
   <Style.Triggers>
    <DataTrigger Binding="{Binding Source={x:Static SystemParameters.HighContrast}}" Value="True">
+    <Setter Property="Visibility" Value="Collapsed"/>
+   </DataTrigger>
+  </Style.Triggers>
+ </Style>
+ <Style x:Key="Shell" TargetType="Border">
+  <Setter Property="CornerRadius" Value="32"/>
+  <Setter Property="BorderBrush" Value="#55A6BDE4"/>
+  <Setter Property="BorderThickness" Value="1"/>
+  <Setter Property="Background" Value="{StaticResource Glass}"/>
+  <Setter Property="ToolTipService.InitialShowDelay" Value="1400"/>
+  <Setter Property="ToolTipService.ShowDuration" Value="3000"/>
+  <Style.Triggers>
+   <DataTrigger Binding="{Binding Source={x:Static SystemParameters.HighContrast}}" Value="True">
     <Setter Property="BorderBrush" Value="Black"/><Setter Property="Background" Value="White"/>
-    <Setter Property="BorderThickness" Value="2"/><Setter Property="Effect" Value="{x:Null}"/>
    </DataTrigger>
   </Style.Triggers>
  </Style>
  <Style TargetType="{x:Type local:PresenceOrb}">
+  <Setter Property="Height" Value="42"/>
+  <Setter Property="Width" Value="42"/>
+  <Setter Property="VerticalAlignment" Value="Center"/>
   <Setter Property="ToolTipService.InitialShowDelay" Value="1400"/>
   <Setter Property="ToolTipService.ShowDuration" Value="2500"/>
   <Setter Property="Effect">
-   <Setter.Value><DropShadowEffect Color="#103F75" ShadowDepth="2" Direction="270" BlurRadius="5" Opacity=".18"/></Setter.Value>
+   <Setter.Value><DropShadowEffect Color="#377BFF" ShadowDepth="2" Direction="270" BlurRadius="12" Opacity=".19"/></Setter.Value>
   </Setter>
+  <Style.Triggers>
+   <DataTrigger Binding="{Binding Source={x:Static SystemParameters.HighContrast}}" Value="True">
+    <Setter Property="Effect" Value="{x:Null}"/>
+   </DataTrigger>
+  </Style.Triggers>
  </Style>
  <Style x:Key="RoundFocus" TargetType="Control">
   <Setter Property="Template"><Setter.Value>
    <ControlTemplate>
-    <Border CornerRadius="18" BorderThickness="2" BorderBrush="#185BC5"/>
+    <Border CornerRadius="22" Margin="-3" BorderThickness="2" BorderBrush="#154FE4"/>
    </ControlTemplate>
   </Setter.Value></Setter>
  </Style>
  <Style TargetType="{x:Type local:VoiceSwitch}">
-  <Setter Property="Width" Value="32"/><Setter Property="Height" Value="32"/>
+  <Setter Property="Width" Value="38"/><Setter Property="Height" Value="38"/>
   <Setter Property="Focusable" Value="True"/>
   <Setter Property="FocusVisualStyle" Value="{StaticResource RoundFocus}"/>
   <Setter Property="Cursor" Value="Hand"/>
   <Setter Property="AutomationProperties.AutomationId" Value="Voice"/>
   <Setter Property="AutomationProperties.Name" Value="开启语音"/>
-  <Setter Property="ToolTip" Value="开启语音前先预览共享窗口"/>
+  <Setter Property="ToolTip" Value="开启语音前先确认共享范围"/>
   <Setter Property="ToolTipService.InitialShowDelay" Value="1200"/>
   <Setter Property="ToolTipService.ShowDuration" Value="3000"/>
   <Setter Property="Template"><Setter.Value>
    <ControlTemplate TargetType="{x:Type local:VoiceSwitch}">
     <Grid Background="Transparent">
-     <Ellipse Name="Disc" Width="27" Height="27" Fill="#E3EBF4"/>
-     <Path Name="Microphone" Stroke="{StaticResource Ink}" StrokeThickness="1.65" StrokeLineJoin="Round"
+     <Ellipse Name="Disc" Fill="{StaticResource Primary}" Stroke="{StaticResource Rim}">
+      <Ellipse.Effect><DropShadowEffect Color="#377BFF" ShadowDepth="2" Direction="270" BlurRadius="12" Opacity=".2"/></Ellipse.Effect>
+     </Ellipse>
+     <Path Name="Microphone" Stroke="White" StrokeThickness="1.7" StrokeLineJoin="Round"
        StrokeStartLineCap="Round" StrokeEndLineCap="Round" HorizontalAlignment="Center" VerticalAlignment="Center"
-       Stretch="Uniform" Width="14" Height="17"
-       Data="M6 3 A3 3 0 0 1 12 3 V8 A3 3 0 0 1 6 8 Z M2.8 7.5 A6.2 6.2 0 0 0 15.2 7.5 M9 13.7 V17"/>
-     <Rectangle Name="End" Width="10" Height="10" RadiusX="2" RadiusY="2" Fill="White" Visibility="Collapsed"/>
+       Stretch="Uniform" Width="15" Height="19"
+       Data="M6 3 A3 3 0 0 1 12 3 V8 A3 3 0 0 1 6 8 Z M2.8 7.5 A6.2 6.2 0 0 0 15.2 7.5 M9 13.7 V17 M6.8 17 H11.2"/>
+     <Rectangle Name="End" Width="12" Height="12" RadiusX="1" RadiusY="1" Fill="#B32132" Visibility="Collapsed"/>
+     <Path Name="Close" Data="M1 1 L11 11 M1 11 L11 1" Stroke="{StaticResource Ink}" StrokeThickness="1.5"
+       HorizontalAlignment="Center" VerticalAlignment="Center" Visibility="Collapsed"/>
     </Grid>
     <ControlTemplate.Triggers>
-     <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Disc" Property="Fill" Value="#CBDEF5"/></Trigger>
+     <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Disc" Property="Fill" Value="#174EDA"/></Trigger>
      <Trigger Property="IsChecked" Value="True">
-      <Setter TargetName="Disc" Property="Fill" Value="{StaticResource Ink}"/>
+      <Setter TargetName="Disc" Property="Fill" Value="#22EB4942"/>
+      <Setter TargetName="Disc" Property="Margin" Value="1.5"/>
+      <Setter TargetName="Disc" Property="Effect" Value="{x:Null}"/>
+      <Setter TargetName="Disc" Property="Stroke" Value="{x:Null}"/>
       <Setter TargetName="Microphone" Property="Visibility" Value="Collapsed"/>
       <Setter TargetName="End" Property="Visibility" Value="Visible"/>
      </Trigger>
+     <Trigger Property="Reviewing" Value="True">
+      <Setter TargetName="Disc" Property="Fill" Value="Transparent"/>
+      <Setter TargetName="End" Property="Visibility" Value="Collapsed"/>
+      <Setter TargetName="Close" Property="Visibility" Value="Visible"/>
+     </Trigger>
      <MultiTrigger><MultiTrigger.Conditions>
       <Condition Property="IsChecked" Value="True"/><Condition Property="IsMouseOver" Value="True"/>
-     </MultiTrigger.Conditions><Setter TargetName="Disc" Property="Fill" Value="#A02B36"/></MultiTrigger>
-     <Trigger Property="IsPressed" Value="True"><Setter TargetName="Disc" Property="Opacity" Value=".76"/></Trigger>
+     </MultiTrigger.Conditions><Setter TargetName="Disc" Property="Fill" Value="#40EB4942"/></MultiTrigger>
+     <Trigger Property="IsPressed" Value="True"><Setter TargetName="Disc" Property="Opacity" Value=".75"/></Trigger>
      <Trigger Property="IsEnabled" Value="False"><Setter Property="Opacity" Value=".55"/></Trigger>
     </ControlTemplate.Triggers>
    </ControlTemplate>

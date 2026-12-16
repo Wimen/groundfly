@@ -2,29 +2,34 @@
  xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
  xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
  xmlns:local="clr-namespace:Groundfly.Windows"
- Title="Groundfly · 悬浮模式" Width="126" Height="102" ShowActivated="False" Topmost="True"
+ Title="Groundfly · 悬浮模式" Width="182" Height="86" ShowActivated="False" Topmost="True"
  ShowInTaskbar="False" AllowsTransparency="True" WindowStyle="None" ResizeMode="NoResize"
  Background="{x:Null}" FontFamily="Segoe UI, Microsoft YaHei UI" UseLayoutRounding="True">
  <Window.Resources><ResourceDictionary Source="FloatingChrome.xaml"/></Window.Resources>
- <Grid Margin="12,8,12,14">
+ <Grid Margin="16,10,16,18">
   <Grid.ContextMenu>
    <ContextMenu>
-    <MenuItem Header="返回 Groundfly" Click="Restore"/>
+    <MenuItem Header="模型与偏好" Click="Restore"/>
+    <Separator/>
+    <MenuItem Header="退出 Groundfly" Click="ExitApp"/>
    </ContextMenu>
   </Grid.ContextMenu>
-  <Border Style="{StaticResource Shell}" Padding="7,2,2,2" Margin="0,40,0,0" VerticalAlignment="Top" Background="{StaticResource Glass}">
-   <StackPanel Orientation="Horizontal">
-    <TextBlock x:Name="State" Text="待机" AutomationProperties.AutomationId="OpenBar" AutomationProperties.LiveSetting="Polite"
-      AutomationProperties.HelpText="点击输入指令，或在应用中按 Ctrl+Alt+G"
-      Foreground="{StaticResource Ink}" FontSize="13" Width="44" VerticalAlignment="Center" TextAlignment="Center"
-      Cursor="Hand" Background="Transparent" Padding="0,7"
+  <Border Style="{StaticResource Shadow}"/>
+  <Border Style="{StaticResource Shell}" Padding="7">
+   <Grid>
+    <Grid.ColumnDefinitions>
+     <ColumnDefinition Width="42"/><ColumnDefinition Width="*"/><ColumnDefinition Width="38"/>
+    </Grid.ColumnDefinitions>
+    <local:PresenceOrb x:Name="Orb" Cursor="Hand" ToolTip="点击打字，拖动移位，右键打开偏好"
+      MouseLeftButtonDown="Grab" MouseMove="Move" MouseLeftButtonUp="Release" LostMouseCapture="CancelDrag"/>
+    <TextBlock Grid.Column="1" x:Name="State" Text="待机" AutomationProperties.AutomationId="OpenBar"
+      AutomationProperties.LiveSetting="Polite" AutomationProperties.HelpText="点击输入指令，或在应用中按 Ctrl+Alt+G"
+      Foreground="{StaticResource Ink}" FontSize="14" VerticalAlignment="Center" TextAlignment="Center"
+      Cursor="Hand" Background="Transparent" Padding="0,9"
       MouseLeftButtonDown="Grab" MouseMove="Move" MouseLeftButtonUp="Release" LostMouseCapture="CancelDrag"
       MouseEnter="ShowKeyboard" MouseLeave="ShowStatus"/>
-    <local:VoiceSwitch x:Name="Voice" Requested="OpenVoice" Focusable="False"/>
-   </StackPanel>
+    <local:VoiceSwitch Grid.Column="2" x:Name="Voice" Requested="OpenVoice" Focusable="False"/>
+   </Grid>
   </Border>
-  <local:PresenceOrb Width="48" Height="48" x:Name="Orb" Cursor="Hand" VerticalAlignment="Top"
-    ToolTip="点击打字，拖动移位，右键返回主页" MouseLeftButtonDown="Grab" MouseMove="Move"
-    MouseLeftButtonUp="Release" LostMouseCapture="CancelDrag"/>
  </Grid>
 </Window>

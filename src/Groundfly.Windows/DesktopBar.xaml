@@ -4,149 +4,277 @@
  xmlns:local="clr-namespace:Groundfly.Windows"
  Title="Groundfly · 协作" SizeToContent="WidthAndHeight" WindowStyle="None" AllowsTransparency="True"
  Background="{x:Null}" ResizeMode="NoResize" ShowInTaskbar="False" Topmost="True"
- FontFamily="Segoe UI, Microsoft YaHei UI" FontSize="14" Foreground="#172B41" UseLayoutRounding="True">
+ FontFamily="Segoe UI, Microsoft YaHei UI" FontSize="14" Foreground="#192541" UseLayoutRounding="True">
  <Window.Resources>
   <ResourceDictionary>
    <ResourceDictionary.MergedDictionaries>
     <ResourceDictionary Source="FloatingChrome.xaml"/>
    </ResourceDictionary.MergedDictionaries>
+   <local:CompactChrome x:Key="Compact"/>
    <Style x:Key="Manual" TargetType="Button">
     <Setter Property="Foreground" Value="White"/>
-    <Setter Property="Background" Value="{StaticResource Ink}"/>
+    <Setter Property="Background" Value="{StaticResource Primary}"/>
+    <Setter Property="FontWeight" Value="SemiBold"/>
     <Setter Property="FocusVisualStyle" Value="{StaticResource RoundFocus}"/>
     <Setter Property="Cursor" Value="Hand"/>
     <Setter Property="VerticalAlignment" Value="Center"/>
+    <Setter Property="HorizontalAlignment" Value="Right"/>
+    <Setter Property="Width" Value="87"/>
+    <Setter Property="Height" Value="39"/>
     <Setter Property="IsEnabled" Value="False"/>
     <Setter Property="Template">
      <Setter.Value>
       <ControlTemplate TargetType="Button">
-       <Border CornerRadius="18" Padding="16,7" Background="{TemplateBinding Background}">
-        <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
-       </Border>
+       <Grid>
+        <Border CornerRadius="20" Background="{TemplateBinding Background}" BorderThickness="1" BorderBrush="{StaticResource Rim}">
+         <Border.Effect><DropShadowEffect Color="#154FFF" BlurRadius="12" ShadowDepth="3" Direction="270" Opacity=".17"/></Border.Effect>
+        </Border>
+        <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" VerticalAlignment="Center">
+         <Path Name="Check" Data="M1 6 L5 10 13 2" Stroke="White" StrokeThickness="1.7"
+           StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round" Margin="0,0,10,0" VerticalAlignment="Center"/>
+         <ContentPresenter VerticalAlignment="Center"/>
+        </StackPanel>
+       </Grid>
        <ControlTemplate.Triggers>
-        <Trigger Property="IsMouseOver" Value="True"><Setter Property="Background" Value="#234D79"/></Trigger>
-        <Trigger Property="IsPressed" Value="True"><Setter Property="Background" Value="#0D2138"/></Trigger>
+        <Trigger Property="Width" Value="60"><Setter TargetName="Check" Property="Visibility" Value="Collapsed"/></Trigger>
+        <Trigger Property="IsMouseOver" Value="True"><Setter Property="Background" Value="#174EDA"/></Trigger>
+        <Trigger Property="IsPressed" Value="True"><Setter Property="Background" Value="#103FAA"/></Trigger>
        </ControlTemplate.Triggers>
       </ControlTemplate>
      </Setter.Value>
     </Setter>
     <Style.Triggers>
      <Trigger Property="IsEnabled" Value="False"><Setter Property="Visibility" Value="Collapsed"/></Trigger>
+     <DataTrigger Binding="{Binding Width,ElementName=Backing,Converter={StaticResource Compact}}" Value="True">
+      <Setter Property="Width" Value="60"/>
+     </DataTrigger>
     </Style.Triggers>
    </Style>
-   <Style x:Key="Caption" TargetType="Border" BasedOn="{StaticResource Shell}">
-    <Setter Property="CornerRadius" Value="13"/>
-    <Setter Property="Background" Value="#F8FFFFFF"/>
-    <Setter Property="Effect">
-     <Setter.Value><DropShadowEffect Color="#092342" BlurRadius="10" ShadowDepth="2" Direction="270" Opacity=".16"/></Setter.Value>
-    </Setter>
-   </Style>
-   <Style x:Key="EmptyHides" TargetType="TextBlock">
+   <Style x:Key="Lead" TargetType="TextBlock">
+    <Setter Property="FontWeight" Value="SemiBold"/>
+    <Setter Property="FontSize" Value="16"/>
     <Setter Property="TextWrapping" Value="Wrap"/>
-    <Setter Property="MaxWidth" Value="340"/>
     <Setter Property="LineHeight" Value="21"/>
+    <Setter Property="LineStackingStrategy" Value="BlockLineHeight"/>
     <Style.Triggers>
      <Trigger Property="Text" Value=""><Setter Property="Visibility" Value="Collapsed"/></Trigger>
+     <DataTrigger Binding="{Binding Width,ElementName=Backing,Converter={StaticResource Compact}}" Value="True">
+      <Setter Property="FontSize" Value="14"/>
+     </DataTrigger>
     </Style.Triggers>
    </Style>
   </ResourceDictionary>
  </Window.Resources>
- <!-- A transparent backing keeps the layered HWND still as captions and
-      review buttons change. Only the actual cards draw or hit-test. -->
- <Border x:Name="Backing" Padding="16,8,16,16" Width="482" MinHeight="166">
- <StackPanel x:Name="Cards" HorizontalAlignment="Center" VerticalAlignment="Top">
-  <Grid HorizontalAlignment="Center">
-   <Border x:Name="Capsule" Padding="6,6,7,6">
-    <Border.Style>
-     <Style TargetType="Border" BasedOn="{StaticResource Shell}">
-      <Style.Triggers>
-       <DataTrigger Binding="{Binding IsChecked, ElementName=Voice}" Value="True">
-        <Setter Property="Background" Value="{StaticResource Glass}"/>
-       </DataTrigger>
-      </Style.Triggers>
-     </Style>
-    </Border.Style>
-    <StackPanel x:Name="InputRow" Orientation="Horizontal">
-     <Grid x:Name="EntryPanel" Width="330" MinHeight="36">
-      <Grid Margin="46,0,10,0">
-       <TextBox Name="Command" AutomationProperties.Name="桌面指令" TextChanged="Changed" VerticalContentAlignment="Center"
-         MaxLength="800" TextWrapping="Wrap" MaxLines="3" Padding="0,2" BorderThickness="0" FontSize="15" Background="Transparent"
-         CaretBrush="{StaticResource Ink}" Foreground="{StaticResource Ink}" SelectionBrush="#80ABDA" VerticalScrollBarVisibility="Hidden"
-         AutomationProperties.HelpText="Enter 提交，Ctrl+Enter 看屏发送，Ctrl+Shift+Space 说一句，Esc 收起。"/>
-       <TextBlock x:Name="Placeholder" Text="想做什么？" Foreground="{StaticResource Muted}" FontSize="15"
-        TextTrimming="CharacterEllipsis" AutomationProperties.LiveSetting="Polite"
-        Margin="3,0,0,0" IsHitTestVisible="False" VerticalAlignment="Center"/>
-      </Grid>
-     </Grid>
-     <StackPanel x:Name="LivePanel" Visibility="Collapsed" Orientation="Horizontal" VerticalAlignment="Center" Margin="4,0,2,0">
-      <TextBlock x:Name="LiveState" Text="连接中" FontSize="13" MinWidth="52" TextAlignment="Center" VerticalAlignment="Center"
-        ToolTipService.InitialShowDelay="1400" ToolTipService.ShowDuration="2500" AutomationProperties.LiveSetting="Polite"/>
-      <TextBlock x:Name="Seconds" FontSize="12" Foreground="{StaticResource Muted}" VerticalAlignment="Center" Margin="2,0,0,0"
-        Typography.NumeralAlignment="Tabular" MinWidth="22" TextAlignment="Center">
-       <TextBlock.Style>
-        <Style TargetType="TextBlock">
-         <Style.Triggers><Trigger Property="Text" Value=""><Setter Property="Visibility" Value="Collapsed"/></Trigger></Style.Triggers>
+ <!-- The backing reserves space for the largest ordinary state. Only the
+      capsule and its visible disclosure have pixels on the layered HWND. -->
+ <Border x:Name="Backing" Padding="16,10,16,18" Width="522" MinHeight="166">
+  <StackPanel x:Name="Cards" VerticalAlignment="Top">
+   <Grid>
+    <Border Style="{StaticResource Shadow}"/>
+    <Border x:Name="Capsule" MinHeight="64">
+     <Border.Style>
+      <Style TargetType="Border" BasedOn="{StaticResource Shell}">
+       <Setter Property="Padding" Value="10,9,12,9"/>
+       <Style.Triggers>
+        <DataTrigger Binding="{Binding Width,ElementName=Backing,Converter={StaticResource Compact}}" Value="True">
+         <Setter Property="Padding" Value="8,9"/>
+        </DataTrigger>
+       </Style.Triggers>
+      </Style>
+     </Border.Style>
+     <Grid x:Name="InputRow">
+      <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+      <Grid.ColumnDefinitions>
+       <ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/>
+      </Grid.ColumnDefinitions>
+      <local:PresenceOrb x:Name="Orb" Cursor="SizeAll" MouseLeftButtonDown="MoveBar" ToolTip="拖动调整位置">
+       <local:PresenceOrb.Style>
+        <Style TargetType="{x:Type local:PresenceOrb}" BasedOn="{StaticResource {x:Type local:PresenceOrb}}">
+         <Setter Property="Margin" Value="0,0,11,0"/>
+         <Style.Triggers>
+          <DataTrigger Binding="{Binding Width,ElementName=Backing,Converter={StaticResource Compact}}" Value="True">
+           <Setter Property="Width" Value="34"/><Setter Property="Height" Value="34"/><Setter Property="Margin" Value="0,0,7,0"/>
+          </DataTrigger>
+         </Style.Triggers>
         </Style>
-       </TextBlock.Style>
-      </TextBlock>
-     </StackPanel>
-     <TextBlock x:Name="DemoState" FontSize="14" FontWeight="SemiBold" Margin="44,7,10,7" Visibility="Collapsed" VerticalAlignment="Center"/>
-     <Grid x:Name="EntryAction" VerticalAlignment="Center">
-      <Grid.Style>
-       <Style TargetType="Grid">
+       </local:PresenceOrb.Style>
+      </local:PresenceOrb>
+      <Grid Grid.Column="1" x:Name="EntryPanel" MinHeight="42" Margin="0,0,8,0">
+       <TextBox Name="Command" AutomationProperties.Name="桌面指令" TextChanged="Changed" VerticalContentAlignment="Center"
+         MaxLength="800" TextWrapping="Wrap" MaxLines="3" Padding="0,2" BorderThickness="0" FontSize="16" Background="Transparent"
+         CaretBrush="{StaticResource Signal}" Foreground="{StaticResource Ink}" SelectionBrush="#80ABDA" VerticalScrollBarVisibility="Hidden"
+         AutomationProperties.HelpText="Enter 提交，Ctrl+Enter 看屏发送，Ctrl+Shift+Space 说一句，Esc 收起。"/>
+       <TextBlock x:Name="Placeholder" Text="想做什么？" Foreground="{StaticResource Muted}" FontSize="16"
+         TextTrimming="CharacterEllipsis" AutomationProperties.LiveSetting="Polite"
+         Margin="3,0,0,0" IsHitTestVisible="False" VerticalAlignment="Center"/>
+      </Grid>
+      <TextBlock Grid.Column="1" x:Name="DemoState" FontWeight="SemiBold" Visibility="Collapsed" VerticalAlignment="Center"/>
+      <!-- Manual inline review moves the same Confirm button into this
+           reserved slot. Its width cannot change the editor or move the orb. -->
+      <Grid Grid.Column="2" x:Name="EntryAction" VerticalAlignment="Center">
+       <Grid.Style>
+        <Style TargetType="Grid">
+         <Style.Triggers>
+          <DataTrigger Binding="{Binding Visibility,ElementName=EntryPanel}" Value="Visible">
+           <Setter Property="Width" Value="90"/>
+          </DataTrigger>
+          <MultiDataTrigger>
+           <MultiDataTrigger.Conditions>
+            <Condition Binding="{Binding Visibility,ElementName=EntryPanel}" Value="Visible"/>
+            <Condition Binding="{Binding Width,ElementName=Backing,Converter={StaticResource Compact}}" Value="True"/>
+           </MultiDataTrigger.Conditions>
+           <Setter Property="Width" Value="64"/>
+          </MultiDataTrigger>
+         </Style.Triggers>
+        </Style>
+       </Grid.Style>
+       <local:VoiceSwitch x:Name="Voice" Requested="ToggleVoice" VerticalAlignment="Center" HorizontalAlignment="Right">
+        <local:VoiceSwitch.Style>
+         <Style TargetType="{x:Type local:VoiceSwitch}" BasedOn="{StaticResource {x:Type local:VoiceSwitch}}">
+          <Style.Triggers>
+           <MultiDataTrigger>
+            <MultiDataTrigger.Conditions>
+             <Condition Binding="{Binding IsChecked,RelativeSource={RelativeSource Self}}" Value="True"/>
+             <Condition Binding="{Binding IsEnabled,ElementName=Confirm}" Value="True"/>
+            </MultiDataTrigger.Conditions>
+            <Setter Property="Reviewing" Value="True"/>
+           </MultiDataTrigger>
+          </Style.Triggers>
+         </Style>
+        </local:VoiceSwitch.Style>
+       </local:VoiceSwitch>
+       <TextBlock x:Name="Verifying" Visibility="Collapsed" VerticalAlignment="Center" HorizontalAlignment="Center"
+         Text="核对中" FontSize="13" Foreground="{StaticResource Muted}" AutomationProperties.LiveSetting="Polite"/>
+      </Grid>
+      <!-- Keep the microphone and the wing in place. The live transcript
+           and the complete action proposal share the same reading column. -->
+      <Border x:Name="Detail" VerticalAlignment="Center">
+       <Border.Style>
+        <Style TargetType="Border">
+         <Setter Property="Grid.Row" Value="1"/><Setter Property="Grid.ColumnSpan" Value="3"/>
+         <Setter Property="Margin" Value="10,5,10,4"/>
+         <Style.Triggers>
+          <DataTrigger Binding="{Binding Visibility,ElementName=LivePanel}" Value="Visible">
+           <Setter Property="Grid.Row" Value="0"/><Setter Property="Grid.Column" Value="1"/>
+           <Setter Property="Grid.ColumnSpan" Value="1"/><Setter Property="Margin" Value="0,0,14,0"/>
+          </DataTrigger>
+          <MultiDataTrigger>
+           <MultiDataTrigger.Conditions>
+            <Condition Binding="{Binding Visibility,ElementName=LivePanel}" Value="Collapsed"/>
+            <Condition Binding="{Binding Text,ElementName=Heard}" Value=""/>
+            <Condition Binding="{Binding Text,ElementName=ActionLabel}" Value=""/>
+            <Condition Binding="{Binding Text,ElementName=Hint}" Value=""/>
+           </MultiDataTrigger.Conditions>
+           <Setter Property="Visibility" Value="Collapsed"/>
+          </MultiDataTrigger>
+         </Style.Triggers>
+        </Style>
+       </Border.Style>
+       <DockPanel x:Name="ReviewRow" LastChildFill="True">
+        <Button DockPanel.Dock="Right" Name="Confirm" Style="{StaticResource Manual}" Click="Apply" Content="确认" Margin="12,0,-6,0"
+          AutomationProperties.Name="确认执行" AutomationProperties.HelpText="仅确认当前这一步，Esc 退出协作"/>
+        <local:InputWaveform x:Name="Waveform" DockPanel.Dock="Right" Width="70" Height="28" Margin="12,0,0,0"
+          VerticalAlignment="Center" IsHitTestVisible="False">
+         <local:InputWaveform.Style>
+          <Style TargetType="{x:Type local:InputWaveform}">
+           <Style.Triggers>
+            <DataTrigger Binding="{Binding Visibility,ElementName=LivePanel}" Value="Collapsed">
+             <Setter Property="Visibility" Value="Collapsed"/>
+            </DataTrigger>
+            <DataTrigger Binding="{Binding IsEnabled,ElementName=Confirm}" Value="True">
+             <Setter Property="Visibility" Value="Collapsed"/>
+            </DataTrigger>
+            <DataTrigger Binding="{Binding Width,ElementName=Backing,Converter={StaticResource Compact}}" Value="True">
+             <Setter Property="Visibility" Value="Collapsed"/>
+            </DataTrigger>
+           </Style.Triggers>
+          </Style>
+         </local:InputWaveform.Style>
+        </local:InputWaveform>
+        <StackPanel VerticalAlignment="Center">
+         <DockPanel x:Name="LivePanel" Visibility="Collapsed" Margin="0,0,0,3" TextElement.FontSize="12" TextElement.Foreground="{StaticResource Muted}">
+          <Ellipse Width="7" Height="7" Margin="0,0,6,0" Fill="{StaticResource Signal}" VerticalAlignment="Center">
+           <Ellipse.Style>
+            <Style TargetType="Ellipse">
+             <Setter Property="Visibility" Value="Collapsed"/>
+             <Style.Triggers>
+              <DataTrigger Binding="{Binding Text,ElementName=LiveState}" Value="正在听"><Setter Property="Visibility" Value="Visible"/></DataTrigger>
+             </Style.Triggers>
+            </Style>
+           </Ellipse.Style>
+          </Ellipse>
+          <TextBlock x:Name="LiveState" Text="连接中" ToolTipService.InitialShowDelay="1400" ToolTipService.ShowDuration="2500"
+            AutomationProperties.LiveSetting="Polite"/>
+          <TextBlock Margin="6,0" Text="·"/>
+          <TextBlock x:Name="ShareScope" Text="窗口" TextTrimming="CharacterEllipsis"/>
+         </DockPanel>
+         <!-- When captions are off or have not arrived, this invitation is
+              clearly separate from the real, opt-in speech transcript. -->
+         <TextBlock Text="请说出指令">
+          <TextBlock.Style>
+           <Style TargetType="TextBlock" BasedOn="{StaticResource Lead}">
+            <Setter Property="Visibility" Value="Collapsed"/>
+            <Style.Triggers>
+             <MultiDataTrigger>
+              <MultiDataTrigger.Conditions>
+               <Condition Binding="{Binding Visibility,ElementName=LivePanel}" Value="Visible"/>
+               <Condition Binding="{Binding Text,ElementName=LiveState}" Value="正在听"/>
+               <Condition Binding="{Binding Text,ElementName=Heard}" Value=""/>
+               <Condition Binding="{Binding Text,ElementName=ActionLabel}" Value=""/>
+               <Condition Binding="{Binding Text,ElementName=Hint}" Value=""/>
+              </MultiDataTrigger.Conditions>
+              <Setter Property="Visibility" Value="Visible"/>
+             </MultiDataTrigger>
+            </Style.Triggers>
+           </Style>
+          </TextBlock.Style>
+         </TextBlock>
+         <TextBlock x:Name="Heard" Style="{StaticResource Lead}" MaxWidth="286" HorizontalAlignment="Left"
+           MaxHeight="42" TextTrimming="CharacterEllipsis" AutomationProperties.Name="临时字幕" AutomationProperties.LiveSetting="Polite"/>
+         <TextBlock x:Name="ActionLabel" Style="{StaticResource Lead}" AutomationProperties.LiveSetting="Assertive"/>
+         <TextBlock x:Name="Hint" TextWrapping="Wrap" FontSize="13" Foreground="{StaticResource Muted}" AutomationProperties.LiveSetting="Polite">
+          <TextBlock.Style>
+           <Style TargetType="TextBlock">
+            <Style.Triggers>
+             <Trigger Property="Text" Value=""><Setter Property="Visibility" Value="Collapsed"/></Trigger>
+             <MultiDataTrigger>
+              <MultiDataTrigger.Conditions>
+               <Condition Binding="{Binding Visibility,ElementName=LivePanel}" Value="Visible"/>
+               <Condition Binding="{Binding Text,RelativeSource={RelativeSource Self}}" Value="F8 跳过本轮"/>
+              </MultiDataTrigger.Conditions>
+              <Setter Property="Visibility" Value="Collapsed"/>
+             </MultiDataTrigger>
+            </Style.Triggers>
+           </Style>
+          </TextBlock.Style>
+         </TextBlock>
+        </StackPanel>
+       </DockPanel>
+      </Border>
+     </Grid>
+    </Border>
+    <local:SubmissionTrace x:Name="Trace" Height="3" Margin="32,0,32,1" VerticalAlignment="Bottom" IsHitTestVisible="False"/>
+   </Grid>
+   <Border Visibility="{Binding Visibility,ElementName=LivePanel}" HorizontalAlignment="Center" Margin="0,8,0,0"
+     Style="{StaticResource Shell}" Padding="11,4" TextElement.FontSize="12" TextElement.Foreground="{StaticResource Muted}">
+    <WrapPanel Orientation="Horizontal">
+     <Path Data="M7 1 L13 3 V6 C13 10 10 12 7 14 C4 12 1 10 1 6 V3 Z M4 7 L6 9 10 5"
+       Stroke="{StaticResource Muted}" StrokeThickness="1.1" StrokeLineJoin="Round" VerticalAlignment="Center" Margin="0,0,6,0"/>
+     <TextBlock Text="共享中"/>
+     <TextBlock x:Name="Seconds" Margin="6,0,0,0" MinWidth="20" Typography.NumeralAlignment="Tabular"/>
+     <TextBlock Text="  ·  F8 跳过本轮">
+      <TextBlock.Style>
+       <Style TargetType="TextBlock">
+        <Setter Property="Visibility" Value="Collapsed"/>
         <Style.Triggers>
-         <DataTrigger Binding="{Binding Visibility,ElementName=EntryPanel}" Value="Visible">
-          <Setter Property="Width" Value="64"/>
-         </DataTrigger>
+         <DataTrigger Binding="{Binding Text,ElementName=Hint}" Value="F8 跳过本轮"><Setter Property="Visibility" Value="Visible"/></DataTrigger>
         </Style.Triggers>
        </Style>
-      </Grid.Style>
-      <local:VoiceSwitch x:Name="Voice" Requested="ToggleVoice" VerticalAlignment="Center" HorizontalAlignment="Right"/>
-      <TextBlock x:Name="Verifying" Visibility="Collapsed" VerticalAlignment="Center" HorizontalAlignment="Center"
-        Text="核对中" FontSize="13" Foreground="{StaticResource Muted}" AutomationProperties.LiveSetting="Polite"/>
-     </Grid>
-    </StackPanel>
+      </TextBlock.Style>
+     </TextBlock>
+     <TextBlock Text="  ·  Esc 结束"/>
+    </WrapPanel>
    </Border>
-   <local:PresenceOrb x:Name="Orb" Height="40" Width="40" Cursor="SizeAll" MouseLeftButtonDown="MoveBar"
-     HorizontalAlignment="Left" VerticalAlignment="Center" Margin="5,0,0,0" ToolTip="拖动调整位置"/>
-   <local:SubmissionTrace x:Name="Trace" Height="3" Margin="26,0,26,1" VerticalAlignment="Bottom" IsHitTestVisible="False"/>
-  </Grid>
-  <Border Padding="12,5" Margin="0,6,0,0">
-   <Border.Style>
-    <Style TargetType="Border" BasedOn="{StaticResource Caption}">
-     <Style.Triggers>
-      <DataTrigger Binding="{Binding Text,ElementName=Heard}" Value=""><Setter Property="Visibility" Value="Collapsed"/></DataTrigger>
-     </Style.Triggers>
-    </Style>
-   </Border.Style>
-   <TextBlock x:Name="Heard" MaxWidth="390" MaxHeight="42" LineHeight="21" TextWrapping="Wrap" TextTrimming="CharacterEllipsis"
-    AutomationProperties.Name="临时字幕" AutomationProperties.LiveSetting="Polite"/>
-  </Border>
-  <Border x:Name="Detail" Margin="0,6,0,0" Padding="14,7">
-   <Border.Style>
-    <Style TargetType="Border" BasedOn="{StaticResource Caption}">
-     <Style.Triggers>
-      <MultiDataTrigger>
-       <MultiDataTrigger.Conditions>
-        <Condition Binding="{Binding Text,ElementName=ActionLabel}" Value=""/>
-        <Condition Binding="{Binding Text,ElementName=Hint}" Value=""/>
-       </MultiDataTrigger.Conditions>
-       <Setter Property="Visibility" Value="Collapsed"/>
-      </MultiDataTrigger>
-     </Style.Triggers>
-    </Style>
-   </Border.Style>
-   <DockPanel x:Name="ReviewRow" LastChildFill="True">
-    <Button DockPanel.Dock="Right" Name="Confirm" Style="{StaticResource Manual}" Click="Apply" Content="确认" Margin="12,0,-6,0"
-      AutomationProperties.Name="确认执行" AutomationProperties.HelpText="仅确认当前这一步，Esc 退出协作"/>
-    <StackPanel VerticalAlignment="Center">
-     <TextBlock x:Name="ActionLabel" Style="{StaticResource EmptyHides}" FontWeight="SemiBold"
-      AutomationProperties.LiveSetting="Assertive"/>
-     <TextBlock x:Name="Hint" Style="{StaticResource EmptyHides}" FontSize="13" Foreground="{StaticResource Muted}"
-       AutomationProperties.LiveSetting="Polite"/>
-    </StackPanel>
-   </DockPanel>
-  </Border>
- </StackPanel>
+  </StackPanel>
  </Border>
 </Window>

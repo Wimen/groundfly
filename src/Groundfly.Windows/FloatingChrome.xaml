@@ -1,53 +1,72 @@
 <ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
  xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
  xmlns:local="clr-namespace:Groundfly.Windows">
- <SolidColorBrush x:Key="Ink" Color="#162538"/>
- <SolidColorBrush x:Key="Muted" Color="#516175"/>
+ <SolidColorBrush x:Key="Ink" Color="#172B41"/>
+ <SolidColorBrush x:Key="Muted" Color="#4F6277"/>
+ <SolidColorBrush x:Key="Glass" Color="#ECFFFFFF"/>
  <Style TargetType="{x:Type ToolTip}">
-  <Setter Property="FontFamily" Value="Segoe UI, Microsoft YaHei UI"/><Setter Property="FontSize" Value="12"/>
-  <Setter Property="Foreground" Value="White"/><Setter Property="MaxWidth" Value="400"/>
+  <Setter Property="FontFamily" Value="Segoe UI, Microsoft YaHei UI"/>
+  <Setter Property="FontSize" Value="12"/>
+  <Setter Property="Foreground" Value="White"/>
+  <Setter Property="MaxWidth" Value="350"/>
   <Setter Property="Template"><Setter.Value>
    <ControlTemplate TargetType="ToolTip">
-    <Border CornerRadius="8" Padding="11,7" Margin="3" Background="#F2203041">
-     <ContentPresenter/>
-    </Border>
+    <Border CornerRadius="6" Padding="9,5" Margin="3" Background="#F2203041"><ContentPresenter/></Border>
    </ControlTemplate>
   </Setter.Value></Setter>
  </Style>
  <Style x:Key="Shell" TargetType="Border">
   <Setter Property="HorizontalAlignment" Value="Center"/>
-  <Setter Property="CornerRadius" Value="28"/>
-  <Setter Property="Background" Value="#F9FFFFFF"/>
-  <Setter Property="BorderBrush" Value="#30072342"/>
-  <Setter Property="BorderThickness" Value="1"/>
+  <Setter Property="CornerRadius" Value="26"/>
+  <Setter Property="Background" Value="#FBFFFFFF"/>
+  <Setter Property="ToolTipService.InitialShowDelay" Value="1400"/>
+  <Setter Property="ToolTipService.ShowDuration" Value="3000"/>
   <Setter Property="Effect">
-   <Setter.Value><DropShadowEffect Color="#081C3C" BlurRadius="14" ShadowDepth="3" Direction="270" Opacity=".19"/></Setter.Value>
+   <Setter.Value><DropShadowEffect Color="#092342" BlurRadius="13" ShadowDepth="3" Direction="270" Opacity=".24"/></Setter.Value>
   </Setter>
   <Style.Triggers>
    <DataTrigger Binding="{Binding Source={x:Static SystemParameters.HighContrast}}" Value="True">
     <Setter Property="BorderBrush" Value="Black"/><Setter Property="Background" Value="White"/>
+    <Setter Property="BorderThickness" Value="2"/><Setter Property="Effect" Value="{x:Null}"/>
    </DataTrigger>
   </Style.Triggers>
  </Style>
+ <Style TargetType="{x:Type local:PresenceOrb}">
+  <Setter Property="ToolTipService.InitialShowDelay" Value="1400"/>
+  <Setter Property="ToolTipService.ShowDuration" Value="2500"/>
+  <Setter Property="Effect">
+   <Setter.Value><DropShadowEffect Color="#103F75" ShadowDepth="2" Direction="270" BlurRadius="5" Opacity=".18"/></Setter.Value>
+  </Setter>
+ </Style>
+ <Style x:Key="RoundFocus" TargetType="Control">
+  <Setter Property="Template"><Setter.Value>
+   <ControlTemplate>
+    <Border CornerRadius="18" BorderThickness="2" BorderBrush="#185BC5"/>
+   </ControlTemplate>
+  </Setter.Value></Setter>
+ </Style>
  <Style TargetType="{x:Type local:VoiceSwitch}">
-  <Setter Property="Width" Value="34"/><Setter Property="Height" Value="34"/>
+  <Setter Property="Width" Value="32"/><Setter Property="Height" Value="32"/>
   <Setter Property="Focusable" Value="True"/>
+  <Setter Property="FocusVisualStyle" Value="{StaticResource RoundFocus}"/>
   <Setter Property="Cursor" Value="Hand"/>
   <Setter Property="AutomationProperties.AutomationId" Value="Voice"/>
-  <Setter Property="AutomationProperties.Name" Value="启用 Voice 语音"/>
-  <Setter Property="ToolTip" Value="打开语音 · 先预览共享窗口"/>
-  <Setter Property="ToolTipService.InitialShowDelay" Value="500"/>
+  <Setter Property="AutomationProperties.Name" Value="开启语音"/>
+  <Setter Property="ToolTip" Value="开启语音前先预览共享窗口"/>
+  <Setter Property="ToolTipService.InitialShowDelay" Value="1200"/>
+  <Setter Property="ToolTipService.ShowDuration" Value="3000"/>
   <Setter Property="Template"><Setter.Value>
    <ControlTemplate TargetType="{x:Type local:VoiceSwitch}">
     <Grid Background="Transparent">
-     <Ellipse Name="Disc" Width="30" Height="30" Fill="#EBF0F6"/>
+     <Ellipse Name="Disc" Width="27" Height="27" Fill="#E3EBF4"/>
      <Path Name="Microphone" Stroke="{StaticResource Ink}" StrokeThickness="1.65" StrokeLineJoin="Round"
        StrokeStartLineCap="Round" StrokeEndLineCap="Round" HorizontalAlignment="Center" VerticalAlignment="Center"
-       Data="M 6 3 A 3 3 0 0 1 12 3 L 12 8 A 3 3 0 0 1 6 8 Z M 2.8 7.5 A 6.2 6.2 0 0 0 15.2 7.5 M 9 13.7 L 9 17"/>
+       Stretch="Uniform" Width="14" Height="17"
+       Data="M6 3 A3 3 0 0 1 12 3 V8 A3 3 0 0 1 6 8 Z M2.8 7.5 A6.2 6.2 0 0 0 15.2 7.5 M9 13.7 V17"/>
      <Rectangle Name="End" Width="10" Height="10" RadiusX="2" RadiusY="2" Fill="White" Visibility="Collapsed"/>
     </Grid>
     <ControlTemplate.Triggers>
-     <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Disc" Property="Fill" Value="#D9E5F3"/></Trigger>
+     <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Disc" Property="Fill" Value="#CBDEF5"/></Trigger>
      <Trigger Property="IsChecked" Value="True">
       <Setter TargetName="Disc" Property="Fill" Value="{StaticResource Ink}"/>
       <Setter TargetName="Microphone" Property="Visibility" Value="Collapsed"/>
@@ -57,13 +76,14 @@
       <Condition Property="IsChecked" Value="True"/><Condition Property="IsMouseOver" Value="True"/>
      </MultiTrigger.Conditions><Setter TargetName="Disc" Property="Fill" Value="#A02B36"/></MultiTrigger>
      <Trigger Property="IsPressed" Value="True"><Setter TargetName="Disc" Property="Opacity" Value=".76"/></Trigger>
+     <Trigger Property="IsEnabled" Value="False"><Setter Property="Opacity" Value=".55"/></Trigger>
     </ControlTemplate.Triggers>
    </ControlTemplate>
   </Setter.Value></Setter>
   <Style.Triggers>
    <Trigger Property="IsChecked" Value="True">
-    <Setter Property="AutomationProperties.Name" Value="停止 Voice 语音和窗口共享"/>
-    <Setter Property="ToolTip" Value="关闭麦克风并结束共享 · Esc 退出协作"/>
+    <Setter Property="AutomationProperties.Name" Value="关闭麦克风并停止共享"/>
+    <Setter Property="ToolTip" Value="关闭麦克风并停止共享，Esc 退出协作"/>
    </Trigger>
   </Style.Triggers>
  </Style>

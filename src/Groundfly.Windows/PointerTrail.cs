@@ -12,9 +12,14 @@ internal sealed class PointerTrail : FrameworkElement
     static readonly DependencyProperty TravelProperty = DependencyProperty.Register("Travel",
         typeof(double), typeof(PointerTrail), new FrameworkPropertyMetadata(1d, FrameworkPropertyMetadataOptions.AffectsRender));
     static readonly Geometry CursorShape = Geometry.Parse(
-        "M 0 0 Q -1 -2 2 -1 L 21 9 Q 23 11 20 12 L 13 14 L 10 22 Q 9 24 7 21 Z");
-    static readonly Brush Turquoise = new SolidColorBrush(Color.FromRgb(0, 125, 143));
-    static readonly Brush Teal = new SolidColorBrush(Color.FromRgb(67, 220, 207));
+        "M0 1 Q-.6 -1 1.6 -.1 L20 8.2 Q22 9.3 19.8 10.2 L12.3 12.2 9.9 19.8 Q9 22 8.1 20 Z");
+    static readonly Geometry Fold = Geometry.Parse("M4 4 L12 12 9 18 Z");
+    static readonly Brush Turquoise = new SolidColorBrush(Color.FromRgb(0, 108, 137));
+    static readonly Brush Teal = new SolidColorBrush(Color.FromRgb(85, 215, 206));
+    static readonly Pen Ripple = new(Turquoise, 1.6);
+    static readonly Pen[] Tail = Enumerable.Range(1,12).Select(i =>
+        new Pen(new SolidColorBrush(Color.FromArgb((byte)(140 - i*11), 0, 129, 150)), 4.3 - .3 * i)
+            { StartLineCap = PenLineCap.Round, EndLineCap = PenLineCap.Round }).ToArray();
     static readonly Pen Outline = new(Brushes.White,2.2) { LineJoin = PenLineJoin.Round };
     static readonly Pen Shade = new(new SolidColorBrush(Color.FromArgb(88,0,28,54)),3.4)
         { LineJoin = PenLineJoin.Round };
@@ -77,29 +82,32 @@ internal sealed class PointerTrail : FrameworkElement
         var p = Curve(from,to,progress);
         if (phase is > 0 and < .81)
         {
-            for (int i = 8; i >= 1; i--)
+            // Sample the same curve as the tip, tapering continuously behind it.
+            var tip = p;
+            for (int i = 0; i < Tail.Length; i++)
             {
-                double r = 3.5 - i * .32;
-                dc.PushOpacity((9 - i) * .085);
-                dc.DrawEllipse(Turquoise, null, Curve(from,to,progress - i * .026),r,r);
-                dc.Pop();
+                var previous = Curve(from, to, progress - (i + 1) * .016);
+                if (previous != tip) dc.DrawLine(Tail[i], tip, previous);
+                tip = previous;
             }
         }
         if (phase is > .62 and < 1)
         {
             var tick = (phase - .62) / .38;
             dc.PushOpacity(1-tick);
-            dc.DrawEllipse(null, new Pen(Turquoise,2), to, 5+15*tick,5+15*tick);
+            dc.DrawEllipse(null, Ripple, to, 5+12*tick,5+12*tick);
             dc.Pop();
         }
         if (stops[index].Command.Shape == MarkerShape.Arrow && phase >= .74) return;
         dc.PushTransform(new TranslateTransform(p.X,p.Y));
-        dc.PushTransform(new ScaleTransform(p.X > RenderSize.Width-28 ? -1 : 1, p.Y > RenderSize.Height-28 ? -1 : 1));
+        // Point back at a checkbox from its empty side, clear of the label.
+        bool left = p.X > RenderSize.Width-25 || (stops[index].IsCheckbox && p.X >= 25);
+        dc.PushTransform(new ScaleTransform(left ? -1 : 1, p.Y > RenderSize.Height-25 ? -1 : 1));
         dc.PushTransform(new TranslateTransform(0,1.5));
         dc.DrawGeometry(null, Shade, CursorShape);
         dc.Pop();
         dc.DrawGeometry(SystemParameters.HighContrast ? Brushes.Black : Turquoise, Outline, CursorShape);
-        dc.DrawEllipse(Teal,null,new Point(9,9),2,2);
+        if (!SystemParameters.HighContrast) dc.DrawGeometry(Teal, null, Fold);
         dc.Pop();
         dc.Pop();
     }

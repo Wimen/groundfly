@@ -4,7 +4,7 @@
  xmlns:local="clr-namespace:Groundfly.Windows"
  Title="Groundfly · 协作" SizeToContent="WidthAndHeight" WindowStyle="None" AllowsTransparency="True"
  Background="{x:Null}" ResizeMode="NoResize" ShowInTaskbar="False" Topmost="True"
- FontFamily="Segoe UI, Microsoft YaHei UI" FontSize="14" Foreground="#162538" UseLayoutRounding="True">
+ FontFamily="Segoe UI, Microsoft YaHei UI" FontSize="14" Foreground="#172B41" UseLayoutRounding="True">
  <Window.Resources>
   <ResourceDictionary>
    <ResourceDictionary.MergedDictionaries>
@@ -12,14 +12,15 @@
    </ResourceDictionary.MergedDictionaries>
    <Style x:Key="Manual" TargetType="Button">
     <Setter Property="Foreground" Value="White"/>
-    <Setter Property="Background" Value="#192939"/>
+    <Setter Property="Background" Value="{StaticResource Ink}"/>
+    <Setter Property="FocusVisualStyle" Value="{StaticResource RoundFocus}"/>
     <Setter Property="Cursor" Value="Hand"/>
     <Setter Property="VerticalAlignment" Value="Center"/>
     <Setter Property="IsEnabled" Value="False"/>
     <Setter Property="Template">
      <Setter.Value>
       <ControlTemplate TargetType="Button">
-       <Border CornerRadius="18" Padding="16,8" Background="{TemplateBinding Background}">
+       <Border CornerRadius="18" Padding="16,7" Background="{TemplateBinding Background}">
         <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
        </Border>
        <ControlTemplate.Triggers>
@@ -43,31 +44,49 @@
    </Style>
   </ResourceDictionary>
  </Window.Resources>
- <StackPanel Margin="16,8,16,18">
+ <Border Padding="16,8,16,16">
+ <StackPanel>
   <Grid HorizontalAlignment="Center">
-   <Border x:Name="Capsule" Style="{StaticResource Shell}" Padding="6,6,7,6">
+   <Border x:Name="Capsule" Padding="6,6,7,6">
+    <Border.Style>
+     <Style TargetType="Border" BasedOn="{StaticResource Shell}">
+      <Style.Triggers>
+       <DataTrigger Binding="{Binding IsChecked, ElementName=Voice}" Value="True">
+        <Setter Property="Background" Value="{StaticResource Glass}"/>
+       </DataTrigger>
+      </Style.Triggers>
+     </Style>
+    </Border.Style>
     <StackPanel x:Name="InputRow" Orientation="Horizontal">
-     <Grid x:Name="EntryPanel" Width="330" MinHeight="38">
+     <Grid x:Name="EntryPanel" Width="330" MinHeight="36">
       <Grid Margin="46,0,10,0">
        <TextBox Name="Command" AutomationProperties.Name="桌面指令" TextChanged="Changed" VerticalContentAlignment="Center"
          MaxLength="800" TextWrapping="Wrap" MaxLines="3" Padding="0,2" BorderThickness="0" FontSize="15" Background="Transparent"
-         CaretBrush="#162538" Foreground="{StaticResource Ink}" SelectionBrush="#80ABDA" VerticalScrollBarVisibility="Hidden"
+         CaretBrush="{StaticResource Ink}" Foreground="{StaticResource Ink}" SelectionBrush="#80ABDA" VerticalScrollBarVisibility="Hidden"
          AutomationProperties.HelpText="Enter 提交，Ctrl+Enter 看屏发送，Ctrl+Shift+Space 说一句，Esc 收起。"/>
-       <TextBlock x:Name="Placeholder" Text="想做什么？" Foreground="#657387" FontSize="15"
+       <TextBlock x:Name="Placeholder" Text="想做什么？" Foreground="{StaticResource Muted}" FontSize="15"
+        TextTrimming="CharacterEllipsis" AutomationProperties.LiveSetting="Polite"
         Margin="3,0,0,0" IsHitTestVisible="False" VerticalAlignment="Center"/>
       </Grid>
      </Grid>
-     <StackPanel x:Name="LivePanel" Visibility="Collapsed" Orientation="Horizontal" VerticalAlignment="Center" Margin="9,0,4,0">
-      <TextBlock x:Name="LiveState" Text="连接中" FontWeight="SemiBold" VerticalAlignment="Center"/>
-      <TextBlock x:Name="Seconds" FontSize="12" Foreground="{StaticResource Muted}" VerticalAlignment="Center" Margin="7,0,2,0"
-        Typography.NumeralAlignment="Tabular" FontFamily="Consolas"/>
+     <StackPanel x:Name="LivePanel" Visibility="Collapsed" Orientation="Horizontal" VerticalAlignment="Center" Margin="7,0,4,0">
+      <TextBlock x:Name="LiveState" Text="连接中" FontSize="13" MinWidth="52" TextAlignment="Center" VerticalAlignment="Center"
+        ToolTipService.InitialShowDelay="1400" ToolTipService.ShowDuration="2500" AutomationProperties.LiveSetting="Polite"/>
+      <TextBlock x:Name="Seconds" FontSize="12" Foreground="{StaticResource Muted}" VerticalAlignment="Center" Margin="0,0,2,0"
+        Typography.NumeralAlignment="Tabular" MinWidth="22" TextAlignment="Center">
+       <TextBlock.Style>
+        <Style TargetType="TextBlock">
+         <Style.Triggers><Trigger Property="Text" Value=""><Setter Property="Visibility" Value="Collapsed"/></Trigger></Style.Triggers>
+        </Style>
+       </TextBlock.Style>
+      </TextBlock>
      </StackPanel>
-     <TextBlock x:Name="DemoState" FontSize="14" FontWeight="SemiBold" Margin="45,5,10,5" Visibility="Collapsed" VerticalAlignment="Center"/>
+     <TextBlock x:Name="DemoState" FontSize="14" FontWeight="SemiBold" Margin="44,7,10,7" Visibility="Collapsed" VerticalAlignment="Center"/>
      <local:VoiceSwitch x:Name="Voice" Requested="ToggleVoice" VerticalAlignment="Center"/>
     </StackPanel>
    </Border>
    <local:PresenceOrb x:Name="Orb" Height="40" Width="40" Cursor="SizeAll" MouseLeftButtonDown="MoveBar"
-     HorizontalAlignment="Left" VerticalAlignment="Center" Margin="6,0,0,0" ToolTip="拖动调整位置"/>
+     HorizontalAlignment="Left" VerticalAlignment="Center" Margin="5,0,0,0" ToolTip="拖动调整位置"/>
    <local:SubmissionTrace x:Name="Trace" Height="3" Margin="26,0,26,1" VerticalAlignment="Bottom" IsHitTestVisible="False"/>
   </Grid>
   <Border Padding="14,7" Margin="0,6,0,0">
@@ -105,8 +124,9 @@
        AutomationProperties.LiveSetting="Polite"/>
     </StackPanel>
     <Button Name="Confirm" Style="{StaticResource Manual}" Click="Apply" Content="确认" Margin="16,0,-6,0"
-      AutomationProperties.Name="确认执行" ToolTip="确认当前这一步 · Esc 取消"/>
+      AutomationProperties.Name="确认执行" AutomationProperties.HelpText="仅确认当前这一步，Esc 退出协作"/>
    </StackPanel>
   </Border>
  </StackPanel>
+ </Border>
 </Window>

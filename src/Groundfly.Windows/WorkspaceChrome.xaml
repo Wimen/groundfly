@@ -1,0 +1,77 @@
+<ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+ xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+ <SolidColorBrush x:Key="Ink" Color="#192C41"/>
+ <SolidColorBrush x:Key="Secondary" Color="#526579"/>
+ <SolidColorBrush x:Key="Rule" Color="#E1E7ED"/>
+ <SolidColorBrush x:Key="Accent" Color="#185BC5"/>
+ <SolidColorBrush x:Key="Paper" Color="#F5F8FB"/>
+
+ <Style x:Key="Heading" TargetType="TextBlock">
+  <Setter Property="FontSize" Value="18"/>
+  <Setter Property="FontWeight" Value="SemiBold"/>
+  <Setter Property="VerticalAlignment" Value="Center"/>
+ </Style>
+ <Style x:Key="Note" TargetType="TextBlock">
+  <Setter Property="Foreground" Value="{StaticResource Secondary}"/>
+  <Setter Property="FontSize" Value="14"/>
+  <Setter Property="TextWrapping" Value="Wrap"/>
+  <Setter Property="LineHeight" Value="22"/>
+ </Style>
+
+ <!-- Keep the system templates for editable controls, lists and check boxes. -->
+ <Style TargetType="Button">
+  <Setter Property="Foreground" Value="{StaticResource Ink}"/>
+  <Setter Property="Background" Value="White"/>
+  <Setter Property="BorderBrush" Value="#C3CEDA"/>
+  <Setter Property="BorderThickness" Value="1"/>
+  <Setter Property="Padding" Value="16,7"/>
+  <Setter Property="MinHeight" Value="36"/>
+  <Setter Property="Cursor" Value="Hand"/>
+  <Setter Property="Template"><Setter.Value>
+   <ControlTemplate TargetType="Button">
+    <Grid>
+     <Border Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}"
+       CornerRadius="7" BorderThickness="{TemplateBinding BorderThickness}"/>
+     <Border x:Name="Feedback" Background="Transparent" CornerRadius="7"/>
+     <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"
+       Margin="{TemplateBinding Padding}" RecognizesAccessKey="True"/>
+     <Border x:Name="Focus" CornerRadius="10" IsHitTestVisible="False" Margin="-3"
+       BorderBrush="{StaticResource Accent}" BorderThickness="2" Visibility="Hidden"/>
+    </Grid>
+    <ControlTemplate.Triggers>
+     <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Feedback" Property="Background" Value="#100C417F"/></Trigger>
+     <Trigger Property="IsPressed" Value="True"><Setter TargetName="Feedback" Property="Background" Value="#2308264C"/></Trigger>
+     <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="Focus" Property="Visibility" Value="Visible"/></Trigger>
+     <Trigger Property="IsEnabled" Value="False"><Setter Property="Opacity" Value=".52"/></Trigger>
+    </ControlTemplate.Triggers>
+   </ControlTemplate>
+  </Setter.Value></Setter>
+  <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
+ </Style>
+ <Style x:Key="Primary" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
+  <Setter Property="Background" Value="{StaticResource Accent}"/>
+  <Setter Property="BorderThickness" Value="0"/>
+  <Setter Property="Foreground" Value="White"/>
+  <Setter Property="FontWeight" Value="SemiBold"/>
+  <Setter Property="Padding" Value="20,9"/>
+ </Style>
+ <Style x:Key="Quiet" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
+  <Setter Property="Foreground" Value="#234C7D"/>
+  <Setter Property="Background" Value="Transparent"/>
+  <Setter Property="BorderThickness" Value="0"/>
+  <Setter Property="Padding" Value="9,5"/>
+ </Style>
+ <Style x:Key="LineIcon" TargetType="Path">
+  <Setter Property="VerticalAlignment" Value="Center"/>
+  <Setter Property="HorizontalAlignment" Value="Center"/>
+  <Setter Property="Stroke" Value="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"/>
+  <Setter Property="StrokeThickness" Value="1.5"/>
+  <Setter Property="StrokeStartLineCap" Value="Round"/>
+  <Setter Property="StrokeEndLineCap" Value="Round"/>
+  <Setter Property="StrokeLineJoin" Value="Round"/>
+  <Setter Property="Stretch" Value="Uniform"/>
+  <Setter Property="Width" Value="16"/>
+  <Setter Property="Height" Value="16"/>
+  <Setter Property="Margin" Value="0,0,8,0"/>
+ </Style>
+</ResourceDictionary>

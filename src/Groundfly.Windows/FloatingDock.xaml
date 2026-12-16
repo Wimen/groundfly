@@ -2,30 +2,29 @@
  xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
  xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
  xmlns:local="clr-namespace:Groundfly.Windows"
- Title="Groundfly · 悬浮模式" Width="134" Height="112" ShowActivated="False" Topmost="True"
+ Title="Groundfly · 悬浮模式" Width="126" Height="102" ShowActivated="False" Topmost="True"
  ShowInTaskbar="False" AllowsTransparency="True" WindowStyle="None" ResizeMode="NoResize"
  Background="{x:Null}" FontFamily="Segoe UI, Microsoft YaHei UI" UseLayoutRounding="True">
  <Window.Resources><ResourceDictionary Source="FloatingChrome.xaml"/></Window.Resources>
- <Grid Margin="12,8,12,16">
+ <Grid Margin="12,8,12,14">
   <Grid.ContextMenu>
    <ContextMenu>
     <MenuItem Header="返回 Groundfly" Click="Restore"/>
    </ContextMenu>
   </Grid.ContextMenu>
-  <Border Style="{StaticResource Shell}" Padding="12,2,2,2" Margin="0,40,0,0" VerticalAlignment="Top">
+  <Border Style="{StaticResource Shell}" Padding="7,2,2,2" Margin="0,40,0,0" VerticalAlignment="Top" Background="{StaticResource Glass}">
    <StackPanel Orientation="Horizontal">
-    <TextBlock x:Name="State" Text="待机" AutomationProperties.AutomationId="OpenBar"
-      Foreground="{StaticResource Ink}" FontSize="14" FontWeight="SemiBold" MinWidth="34"
-      VerticalAlignment="Center" TextAlignment="Center" Margin="0,0,5,0" Cursor="Hand"
-      Background="Transparent" Padding="0,5" MouseLeftButtonUp="OpenText"
-      MouseEnter="ShowKeyboard" MouseLeave="ShowStatus"
-      ToolTip="点这里打字 · Ctrl+Alt+G"/>
+    <TextBlock x:Name="State" Text="待机" AutomationProperties.AutomationId="OpenBar" AutomationProperties.LiveSetting="Polite"
+      AutomationProperties.HelpText="点击输入指令，或在应用中按 Ctrl+Alt+G"
+      Foreground="{StaticResource Ink}" FontSize="13" Width="44" VerticalAlignment="Center" TextAlignment="Center"
+      Cursor="Hand" Background="Transparent" Padding="0,7"
+      MouseLeftButtonDown="Grab" MouseMove="Move" MouseLeftButtonUp="Release" LostMouseCapture="CancelDrag"
+      MouseEnter="ShowKeyboard" MouseLeave="ShowStatus"/>
     <local:VoiceSwitch x:Name="Voice" Requested="OpenVoice" Focusable="False"/>
    </StackPanel>
   </Border>
   <local:PresenceOrb Width="48" Height="48" x:Name="Orb" Cursor="Hand" VerticalAlignment="Top"
-    ToolTip="点一下打字，按住移动。右键返回主页。" MouseLeftButtonDown="Grab" MouseMove="Move" MouseLeftButtonUp="Release">
-   <local:PresenceOrb.Effect><DropShadowEffect Color="#123369" ShadowDepth="2" BlurRadius="6" Opacity=".22"/></local:PresenceOrb.Effect>
-  </local:PresenceOrb>
+    ToolTip="点击打字，拖动移位，右键返回主页" MouseLeftButtonDown="Grab" MouseMove="Move"
+    MouseLeftButtonUp="Release" LostMouseCapture="CancelDrag"/>
  </Grid>
 </Window>

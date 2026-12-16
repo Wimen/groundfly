@@ -1,6 +1,7 @@
 using System.Windows;
 using System.Windows.Input;
 using System.Windows.Interop;
+using System.Windows.Media;
 using static Groundfly.Windows.Native;
 
 namespace Groundfly.Windows;
@@ -40,9 +41,11 @@ public partial class FloatingDock : Window
         return 3;
     }
 
-    void ShowKeyboard(object sender, MouseEventArgs e) => State.Text = "打字";
+    void ShowKeyboard(object sender, MouseEventArgs e)
+    {
+        if (origin == null) State.Text = "打字";
+    }
     void ShowStatus(object sender, MouseEventArgs e) => State.Text = status;
-    void OpenText(object sender, MouseButtonEventArgs e) => Open(false);
     void OpenVoice(object? sender, EventArgs e) => Open(true);
 
     void Open(bool voice)
@@ -55,10 +58,12 @@ public partial class FloatingDock : Window
     void Grab(object sender, MouseButtonEventArgs e)
     {
         if (!WindowNavigation.GetCursorPos(out var mouse) || !GetWindowRect(Handle, out var box)) return;
+        // A non-activating HWND may be denied capture. An in-place tap must
+        // still work if the pointer remains inside the control.
+        ((UIElement)sender).CaptureMouse();
         moved = false;
         origin = mouse;
         startRect = box.Rect;
-        ((UIElement)sender).CaptureMouse();
         e.Handled = true;
     }
 
@@ -66,15 +71,30 @@ public partial class FloatingDock : Window
     {
         if (origin is not { } from || e.LeftButton != MouseButtonState.Pressed ||
             !((UIElement)sender).IsMouseCaptured || !WindowNavigation.GetCursorPos(out var mouse)) return;
-        if (!moved && Math.Abs(mouse.X - from.X) + Math.Abs(mouse.Y - from.Y) < 6) return;
-        moved = true;
+        if (!moved)
+        {
+            // Cursor coordinates are physical pixels, WPF drag thresholds are DIPs.
+            var dpi = VisualTreeHelper.GetDpi(this);
+            if (Math.Abs(mouse.X - from.X) < SystemParameters.MinimumHorizontalDragDistance * dpi.DpiScaleX &&
+                Math.Abs(mouse.Y - from.Y) < SystemParameters.MinimumVerticalDragDistance * dpi.DpiScaleY) return;
+            moved = true;
+            ((FrameworkElement)sender).Cursor = Cursors.SizeAll;
+            State.Text = status;
+        }
         SetWindowPos(Handle, -1, (int)startRect.Left + mouse.X - from.X, (int)startRect.Top + mouse.Y - from.Y, 0,0,0x11);
+    }
+
+    void CancelDrag(object sender, MouseEventArgs e)
+    {
+        origin = null;
+        ((FrameworkElement)sender).Cursor = Cursors.Hand;
     }
 
     void Release(object sender, MouseButtonEventArgs e)
     {
         if (origin == null) return;
         origin = null;
+        e.Handled = true;
         ((UIElement)sender).ReleaseMouseCapture();
         if (!moved) { Open(false); return; }
         var work = WorkArea(Handle);

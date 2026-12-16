@@ -1,87 +1,115 @@
 <Window x:Class="Groundfly.Windows.HomeWindow"
  xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
  xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
- Title="Groundfly" Width="680" Height="632" MinWidth="630" MinHeight="438"
- WindowStartupLocation="CenterScreen" Background="#F6F8FA" Foreground="#13293D"
+ xmlns:local="clr-namespace:Groundfly.Windows"
+ Title="Groundfly" Width="680" Height="590" MinWidth="564" MinHeight="438"
+ WindowStartupLocation="CenterScreen" ThemeMode="Light" Background="White" Foreground="#192C41"
  FontFamily="Segoe UI, Microsoft YaHei UI" FontSize="14" UseLayoutRounding="True">
  <Window.Resources>
-  <Style TargetType="Button">
-   <Setter Property="Background" Value="#E7EEF6"/><Setter Property="Foreground" Value="#173A5C"/>
-   <Setter Property="Padding" Value="15,9"/><Setter Property="Cursor" Value="Hand"/>
-   <Setter Property="Template">
-    <Setter.Value>
-     <ControlTemplate TargetType="Button">
-      <Border CornerRadius="7" Background="{TemplateBinding Background}" Padding="{TemplateBinding Padding}">
-       <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
-      </Border>
-      <ControlTemplate.Triggers>
-       <Trigger Property="IsMouseOver" Value="True"><Setter Property="Opacity" Value="0.83"/></Trigger>
-       <Trigger Property="IsPressed" Value="True"><Setter Property="Opacity" Value="0.65"/></Trigger>
-       <Trigger Property="IsEnabled" Value="False"><Setter Property="Opacity" Value="0.5"/></Trigger>
-      </ControlTemplate.Triggers>
-     </ControlTemplate>
-    </Setter.Value>
-   </Setter>
-  </Style>
-  <Style x:Key="Fine" TargetType="TextBlock">
-   <Setter Property="Foreground" Value="#4C647B"/><Setter Property="FontSize" Value="13"/>
-   <Setter Property="TextWrapping" Value="Wrap"/><Setter Property="LineHeight" Value="21"/>
-  </Style>
-  <Style x:Key="KeyCap" TargetType="Border">
-   <Setter Property="Background" Value="#EAF1FD"/><Setter Property="CornerRadius" Value="5"/>
-   <Setter Property="BorderThickness" Value="1,1,1,2"/><Setter Property="BorderBrush" Value="#CCDCF3"/>
-   <Setter Property="Padding" Value="9,4"/><Setter Property="Margin" Value="5,0,0,0"/>
-  </Style>
+  <ResourceDictionary>
+   <ResourceDictionary.MergedDictionaries>
+    <ResourceDictionary Source="WorkspaceChrome.xaml"/>
+   </ResourceDictionary.MergedDictionaries>
+   <Style x:Key="KeyCap" TargetType="Border">
+    <Setter Property="Background" Value="#F9FAFC"/>
+    <Setter Property="CornerRadius" Value="5"/>
+    <Setter Property="BorderThickness" Value="1,1,1,2"/>
+    <Setter Property="BorderBrush" Value="#D4DDE7"/>
+    <Setter Property="Padding" Value="8,3"/>
+    <Setter Property="Margin" Value="5,0,0,0"/>
+   </Style>
+  </ResourceDictionary>
  </Window.Resources>
- <ScrollViewer Background="#F6F8FA" VerticalScrollBarVisibility="Auto">
-  <StackPanel Margin="30,24">
-   <DockPanel LastChildFill="False">
-    <Path Fill="#2665D5" Width="31" Height="29" Stretch="Uniform" Data="M 1,3 L 32,3 L 17,14 L 1,10 Z M 1,14 L 17,18 L 32,7 L 32,15 L 18,26 L 1,22 Z"/>
-    <TextBlock Text="Groundfly" FontWeight="SemiBold" FontSize="24" Margin="10,0,0,0" VerticalAlignment="Center"/>
-    <Button DockPanel.Dock="Right" Click="Settings" Content="百炼设置" AutomationProperties.Name="百炼设置"/>
-    <Button DockPanel.Dock="Right" Margin="0,0,8,0" Background="#142F4F" Foreground="White" Click="Float" Content="悬浮模式" AutomationProperties.AutomationId="FloatingMode" ToolTip="收起主窗口，保留可拖动的悬浮入口。待机时不录音、不截屏。"/>
-    <TextBlock x:Name="Connection" DockPanel.Dock="Right" VerticalAlignment="Center" Margin="0,0,12,0" Style="{StaticResource Fine}"/>
-   </DockPanel>
-   <Border Background="White" BorderThickness="1" BorderBrush="#DDE5ED" CornerRadius="12" Padding="22,21" Margin="0,24,0,0">
-    <StackPanel>
-     <DockPanel>
-      <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" TextElement.FontWeight="SemiBold" TextElement.Foreground="#215093">
-       <Border Style="{StaticResource KeyCap}"><TextBlock Text="Ctrl"/></Border>
-       <Border Style="{StaticResource KeyCap}"><TextBlock Text="Alt"/></Border>
-       <Border Style="{StaticResource KeyCap}"><TextBlock Text="G"/></Border>
+ <ScrollViewer VerticalScrollBarVisibility="Auto">
+  <Grid>
+   <Grid.RowDefinitions><RowDefinition/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+   <StackPanel Margin="32,26,32,22">
+    <DockPanel>
+     <Button DockPanel.Dock="Right" Style="{StaticResource Primary}" Click="Float"
+       VerticalAlignment="Center" AutomationProperties.AutomationId="FloatingMode" Content="进入悬浮模式"
+       AutomationProperties.HelpText="收起主页。按住浮标拖动，右键可返回主页。"/>
+     <local:PresenceOrb Width="58" Height="58" Margin="-5,0,10,0" IsHitTestVisible="False"/>
+     <StackPanel VerticalAlignment="Center" Margin="0,0,12,0">
+      <TextBlock Text="Groundfly" FontSize="25" FontWeight="SemiBold"/>
+      <TextBlock Style="{StaticResource Note}" FontSize="13" Margin="0,2,0,0" Text="点浮标打字，点麦克风说话。待机时不录音、不截屏。"/>
+     </StackPanel>
+    </DockPanel>
+    <DockPanel Margin="0,34,0,12">
+     <StackPanel x:Name="Keys" DockPanel.Dock="Right" Orientation="Horizontal" TextElement.FontWeight="SemiBold" TextElement.FontSize="13">
+      <Border Style="{StaticResource KeyCap}"><TextBlock Text="Ctrl"/></Border>
+      <Border Style="{StaticResource KeyCap}"><TextBlock Text="Alt"/></Border>
+      <Border Style="{StaticResource KeyCap}"><TextBlock Text="G"/></Border>
+     </StackPanel>
+     <TextBlock Text="选择窗口" Style="{StaticResource Heading}"/>
+     <TextBlock x:Name="DesktopHint" Style="{StaticResource Note}" FontSize="13" VerticalAlignment="Center"
+       Margin="12,0,4,0" HorizontalAlignment="Right" Text="或切换到应用后按"/>
+    </DockPanel>
+    <DockPanel>
+     <Button DockPanel.Dock="Right" Margin="10,0,0,0" Content="开始协作" Click="Start" x:Name="StartButton" MinHeight="40"/>
+     <Button DockPanel.Dock="Right" Margin="6,0,0,0" Click="RefreshList" Style="{StaticResource Quiet}" Width="40"
+       ToolTip="刷新窗口列表" AutomationProperties.Name="刷新窗口列表">
+      <Path Style="{StaticResource LineIcon}" Margin="0" Data="M16 7 A7 7 0 1 0 16 12 M16 2 V7 H11"/>
+     </Button>
+     <ComboBox Name="WindowsList" DisplayMemberPath="Title" VerticalContentAlignment="Center"
+       HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch" Padding="11,6"
+       SelectionChanged="SelectWindow" AutomationProperties.Name="选择应用窗口"/>
+    </DockPanel>
+    <TextBlock x:Name="Notice" AutomationProperties.AutomationId="Notice" AutomationProperties.LiveSetting="Polite"
+       Style="{StaticResource Note}" FontSize="13" Margin="0,9,0,0"/>
+    <DockPanel Margin="-9,8,0,0">
+     <Button Click="Settings" Style="{StaticResource Quiet}" AutomationProperties.Name="模型设置">
+      <StackPanel Orientation="Horizontal">
+       <Path Style="{StaticResource LineIcon}" Data="M1 5 H5 M11 5 H19 M5 5 A3 3 0 1 1 11 5 A3 3 0 1 1 5 5 M1 15 H10 M16 15 H19 M10 15 A3 3 0 1 1 16 15 A3 3 0 1 1 10 15"/>
+       <TextBlock Text="模型设置"/>
       </StackPanel>
-      <TextBlock Text="在当前窗口唤起助手" FontSize="20" FontWeight="SemiBold" VerticalAlignment="Center"/>
-     </DockPanel>
-     <TextBlock Name="DesktopHint" Margin="0,10,0,17" Style="{StaticResource Fine}"
-       Text="切到要操作的应用后按快捷键，或在下方选择一个已打开的窗口。"/>
-     <DockPanel>
-      <Button DockPanel.Dock="Right" Margin="10,0,0,0" Content="开始协作" Background="#205FCC" Foreground="White" Click="Start" x:Name="StartButton"/>
-      <Button DockPanel.Dock="Right" Margin="8,0,0,0" Content="刷新" Click="RefreshList"/>
-      <ComboBox Name="WindowsList" DisplayMemberPath="Title" VerticalContentAlignment="Center" Padding="8,5" SelectionChanged="SelectWindow" AutomationProperties.Name="选择应用窗口"/>
-     </DockPanel>
-     <TextBlock x:Name="Notice" AutomationProperties.AutomationId="Notice" Style="{StaticResource Fine}" Margin="0,14,0,0" Text="本地定位可以离线使用。看屏和语音会先让你检查共享画面。"/>
-    </StackPanel>
-   </Border>
-   <DockPanel Margin="2,22,0,8">
-    <TextBlock Text="体验一次协作" FontSize="17" FontWeight="SemiBold"/>
-    <TextBlock Text="日程改期   /   中途改口   /   配方整理" Margin="14,0,0,0" VerticalAlignment="Center" Style="{StaticResource Fine}"/>
-   </DockPanel>
-   <TextBlock Style="{StaticResource Fine}" Margin="2,0" Text="在独立窗口中演示。模拟输入，不开麦、不联网。演示时请暂时松开鼠标。"/>
-   <WrapPanel Margin="0,14,0,0">
-    <Button Name="DemoButton" Content="一键离线演示" Click="Demo" Background="#205FCC" Foreground="White" AutomationProperties.AutomationId="DayDemo"/>
-    <Button Name="DayButton" Content="日程与食谱" Margin="9,0,0,0" Click="Day" AutomationProperties.AutomationId="DayPractice"/>
-    <Button Content="会议便笺" Click="Practice" Margin="9,0,0,0"/>
-    <Button Content="图表与 Excel" Click="Chart" Margin="9,0,0,0"/>
-   </WrapPanel>
-   <Border Height="1" Background="#DFE5EA" Margin="2,20,2,14"/>
-   <StackPanel Orientation="Horizontal" Margin="2,0">
-    <TextBlock Text="操作前预览" Style="{StaticResource Fine}" VerticalAlignment="Center"/>
-    <ComboBox x:Name="Pace" Width="108" SelectedIndex="0" Margin="10,0,24,0" Padding="7,4" AutomationProperties.Name="自动操作前的预览时长">
-     <ComboBoxItem Content="标准 0.85 秒"/><ComboBoxItem Content="慢速 1.5 秒"/><ComboBoxItem Content="快速 0.43 秒"/>
-    </ComboBox>
-    <CheckBox x:Name="PointerMotion" Content="指针和浮标动效" AutomationProperties.AutomationId="PointerMotion" VerticalAlignment="Center"/>
+     </Button>
+     <TextBlock x:Name="Connection" VerticalAlignment="Center" Margin="6,0,0,0" Foreground="{StaticResource Secondary}"
+       FontSize="13" TextTrimming="CharacterEllipsis" ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}"/>
+    </DockPanel>
+
+    <Border Background="{StaticResource Rule}" Height="1" Margin="0,23,0,20"/>
+    <DockPanel>
+     <Button DockPanel.Dock="Right" Name="DemoButton" Click="Demo" AutomationProperties.AutomationId="DayDemo" AutomationProperties.Name="一键离线演示">
+      <StackPanel Orientation="Horizontal">
+       <Path Style="{StaticResource LineIcon}" Width="12" Height="14" Data="M2 1 L15 9 L2 17 Z"/>
+       <TextBlock Text="一键离线演示"/>
+      </StackPanel>
+     </Button>
+     <TextBlock Text="离线练习" Style="{StaticResource Heading}"/>
+    </DockPanel>
+    <TextBlock Style="{StaticResource Note}" Margin="0,5,0,0" Text="在独立窗口里改期会议、整理食材。演示时请暂时松开鼠标。"/>
+    <WrapPanel Margin="-9,10,0,0">
+     <Button x:Name="DayButton" Style="{StaticResource Quiet}" Click="Day" AutomationProperties.AutomationId="DayPractice" AutomationProperties.Name="日程与食谱">
+      <StackPanel Orientation="Horizontal">
+       <Path Style="{StaticResource LineIcon}" Data="M4 4 H16 Q18 4 18 6 V16 Q18 18 16 18 H4 Q2 18 2 16 V6 Q2 4 4 4 Z M6 1 V6 M14 1 V6 M2 9 H18 M6 13 H9"/>
+       <TextBlock Text="日程与食谱"/>
+      </StackPanel>
+     </Button>
+     <Button Click="Practice" Margin="14,0,0,0" Style="{StaticResource Quiet}" AutomationProperties.Name="会议便笺">
+      <StackPanel Orientation="Horizontal">
+       <Path Style="{StaticResource LineIcon}" Data="M4 2 H16 Q18 2 18 4 V12 L12 18 H4 Q2 18 2 16 V4 Q2 2 4 2 Z M12 18 V12 H18 M6 7 H14 M6 11 H9"/>
+       <TextBlock Text="会议便笺"/>
+      </StackPanel>
+     </Button>
+     <Button Click="Chart" Margin="14,0,0,0" Style="{StaticResource Quiet}" AutomationProperties.Name="图表与 Excel">
+      <StackPanel Orientation="Horizontal">
+       <Path Style="{StaticResource LineIcon}" Data="M2 17 H18 M4 13 V7 M10 13 V2 M16 13 V5"/>
+       <TextBlock Text="图表与 Excel"/>
+      </StackPanel>
+     </Button>
+    </WrapPanel>
    </StackPanel>
-   <TextBlock Style="{StaticResource Fine}" Margin="2,12,0,0" Text="点浮标打字，点麦克风开启 Voice。F8 停止本轮，Esc 退出。右键浮标可返回主页。"/>
-  </StackPanel>
+   <Border Grid.Row="1" Background="{StaticResource Paper}" Padding="32,17">
+    <DockPanel LastChildFill="False">
+     <CheckBox x:Name="PointerMotion" DockPanel.Dock="Right" Content="指针和浮标动效"
+       AutomationProperties.AutomationId="PointerMotion" VerticalAlignment="Center"/>
+     <TextBlock Text="操作前预览" Foreground="{StaticResource Secondary}" VerticalAlignment="Center"/>
+     <ComboBox x:Name="Pace" Width="136" SelectedIndex="0" Margin="12,0,0,0" VerticalContentAlignment="Center"
+       AutomationProperties.Name="自动操作前的预览时长">
+      <ComboBoxItem Content="标准 0.85 秒"/><ComboBoxItem Content="慢速 1.5 秒"/><ComboBoxItem Content="快速 0.43 秒"/>
+     </ComboBox>
+    </DockPanel>
+   </Border>
+  </Grid>
  </ScrollViewer>
 </Window>

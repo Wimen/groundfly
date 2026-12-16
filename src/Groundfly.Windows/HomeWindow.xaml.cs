@@ -12,6 +12,8 @@ namespace Groundfly.Windows;
 public partial class HomeWindow : Window
 {
     const int DesktopKey = 0x4746;
+    const string IdleNotice = "本地指令可离线使用。共享前可先检查窗口画面。";
+    const string NoWindows = "没有可选窗口。打开其他应用后刷新，或试试下方的离线练习。";
     DesktopBar? bar;
     FloatingDock? dock;
     bool floating;
@@ -27,6 +29,7 @@ public partial class HomeWindow : Window
     public HomeWindow()
     {
         InitializeComponent();
+        Notice.Text = IdleNotice;
         PointerMotion.IsChecked = PointerTrail.Animated;
         PointerMotion.IsEnabled = !SystemParameters.HighContrast;
         PointerMotion.Checked += (_,_) => PointerTrail.MotionPreference = true;
@@ -77,7 +80,7 @@ public partial class HomeWindow : Window
         if (new ConnectionDialog { Owner = this }.ShowDialog() == true)
         {
             UpdateConnection();
-            Notice.Text = "设置仅在本次运行中生效。开始共享后才会连接百炼。";
+            Notice.Text = "模型设置仅在本次运行中生效。";
         }
     }
 
@@ -98,10 +101,13 @@ public partial class HomeWindow : Window
             windows.Add(new(hwnd, pid, title.ToString()));
             return true;
         }, 0);
+        var selected = WindowsList.SelectedItem as Choice;
         WindowsList.ItemsSource = windows;
-        WindowsList.SelectedIndex = windows.Count > 0 ? 0 : -1;
+        WindowsList.SelectedItem = windows.Find(w => w.Handle == selected?.Handle && w.Pid == selected.Pid)
+            ?? windows.FirstOrDefault();
         StartButton.IsEnabled = windows.Count > 0;
-        if (windows.Count == 0) Notice.Text = "还没有可选窗口。先打开练习窗口或其他应用，再按快捷键。";
+        if (windows.Count == 0) Notice.Text = NoWindows;
+        else if (Notice.Text == NoWindows) Notice.Text = IdleNotice;
     }
 
     void SelectWindow(object sender, SelectionChangedEventArgs e)
@@ -154,7 +160,8 @@ public partial class HomeWindow : Window
         var hwnd = new WindowInteropHelper(this).Handle;
         if (!RegisterHotKey(hwnd, DesktopKey, 0x4003, 0x47))
         {
-            DesktopHint.Text = "Ctrl+Alt+G 已被占用，请在下方选择一个已打开的窗口。";
+            Keys.Visibility = Visibility.Collapsed;
+            DesktopHint.Text = "Ctrl+Alt+G 已被占用，请从下方选择窗口。";
             return;
         }
         HwndSource.FromHwnd(hwnd).AddHook(OnHotKey);

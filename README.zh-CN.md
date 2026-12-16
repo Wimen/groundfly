@@ -3,23 +3,32 @@
 <p align="center"><strong>在 Windows 上，边说边看，随时切换应用。</strong></p>
 <p align="center">
   <a href="README.md">English</a> ·
-  <a href="https://github.com/Wimen/groundfly/actions/workflows/windows.yml?query=branch%3Amain+is%3Asuccess">下载 Windows x64 版</a> ·
-  <a href="docs/Groundfly-Qwen-Windows.mp4">看 30 秒语音实录</a> ·
-  <a href="docs/Groundfly-Windows.mp4">跨应用与五子棋</a> ·
+  <a href="#第一次使用">下载 Windows x64 版</a> ·
+  <a href="docs/Groundfly-Handoff-Native.mp4">26 秒语音实录</a> ·
+  <a href="docs/Groundfly-Handoff.mp4">1080p 中文指令版</a> ·
   <a href="docs/windows-flow.zh-CN.png">技术架构图</a>
 </p>
 
-在空白记事本里写一句话，切到浏览器，让 Groundfly 用箭头标出你要找的位置。想回去时，说一句“切回记事本”。悬浮条一直在桌面上，启动时不用选窗口。
+“先别下，指一下棋盘正中心。”看清位置，再让它落子。接着说“切到记事本”，等窗口切过来，再说“请输入开局记录”。同一条悬浮条跟着你切换应用，启动时不用选窗口。
 
-<p align="center"><a href="docs/Groundfly-Qwen-Windows.mp4"><img src="docs/qwen-meeting.gif" width="780" alt="Qwen 实测。说话时标出会议主题，写入项目复盘，再勾选显示议程。"></a></p>
+<p align="center"><a href="docs/Groundfly-Handoff-Native.mp4"><img src="docs/Groundfly-Handoff-Native.gif" width="780" alt="Edge 上的蓝色箭头指出 H8，接着落一颗黑子。浮条留在桌面上，切到记事本后输入开局记录。"></a></p>
 
-[**看 30 秒实录**](docs/Groundfly-Qwen-Windows.mp4)　云端 Windows 连接真实 Qwen，合成中文语音驱动记事本和测试表单。第三段改口由测试脚本确认新标题。看[成功和失败的完整记录](docs/qwen-desktop.md)。
+[**看 26 秒带声音的实录**](docs/Groundfly-Handoff-Native.mp4) · [1080p 中文指令版](docs/Groundfly-Handoff.mp4) · [实测耗时与复现步骤](docs/qwen-handoff.md)
 
-[跨应用与五子棋演示](docs/Groundfly-Windows.mp4)按原速播放。会议便笺使用预设模型事件，[记事本](docs/notepad.mp4)和 [Edge 网页](docs/gomoku.mp4)使用本机指令。
+云端 Windows 上的一次真实 Qwen 3.8 会话。四句合成中文语音，保留全部等待时间。开始后没有手动确认。测试只给模型发送核对过的棋盘画面和空白编辑区。日常使用时，开启桌面共享会发送整个桌面。
+
+<details>
+<summary>更多演示</summary>
+
+[记事本、连续操作与改口](docs/Groundfly-Qwen-Windows.mp4)使用真实 Qwen。改口一段由测试脚本确认新标题。[查看八次测试记录](docs/qwen-desktop.md)。
+
+[跨应用与五子棋](docs/Groundfly-Windows.mp4)按原速播放。会议便笺使用预设模型事件，[记事本](docs/notepad.mp4)和 [Edge 网页](docs/gomoku.mp4)使用本机指令。
+
+</details>
 
 ## 第一次使用
 
-1. 登录 GitHub。在[通过测试的 Windows 构建](https://github.com/Wimen/groundfly/actions/workflows/windows.yml?query=branch%3Amain+event%3Apush+is%3Asuccess)里打开最近一次提交，在 **Artifacts** 下下载 **Groundfly-win-x64**。有写入权限的账号也可以从[私有发布草稿](https://github.com/Wimen/groundfly/releases)下载 **0.4.0-preview.3**。
+1. 登录 GitHub。有仓库写入权限可[直接下载 0.4.0-preview.3 的 Windows x64 压缩包](https://github.com/Wimen/groundfly/releases/download/untagged-475b7f5f928d505feced/Groundfly-0.4.0-preview.3-win-x64.zip)，或查看[发布草稿与校验值](https://github.com/Wimen/groundfly/releases/tag/untagged-475b7f5f928d505feced)。其他仓库成员可在[近期构建](https://github.com/Wimen/groundfly/actions/workflows/windows.yml?query=branch%3Amain+event%3Apush+is%3Asuccess)的 **Artifacts** 下下载 **Groundfly-win-x64**。
 2. 解压 ZIP，核对 `SHA256SUMS.txt`，用普通账户运行 **Groundfly.exe**。Windows x64 版本已包含 .NET，预览版尚未签名，请遵循设备管理要求。
 3. 打开一个空白记事本，点桌面上的翼标，或按 **Ctrl+Alt+G**。在浮条里输入 `输入 项目复盘`，按 **Enter**。蓝框会标出编辑区，随后写入“项目复盘”并核对结果。这条指令不需要密钥。
 

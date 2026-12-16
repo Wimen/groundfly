@@ -3,23 +3,32 @@
 <p align="center"><strong>A voice and text assistant that stays with you across Windows apps.</strong></p>
 <p align="center">
   <a href="README.zh-CN.md">简体中文</a> ·
-  <a href="https://github.com/Wimen/groundfly/actions/workflows/windows.yml?query=branch%3Amain+is%3Asuccess">Windows x64 builds</a> ·
-  <a href="docs/Groundfly-Qwen-Windows.mp4">30 seconds with Qwen</a> ·
-  <a href="docs/Groundfly-Windows.mp4">App switching and Gomoku</a> ·
+  <a href="#get-started">Download for Windows x64</a> ·
+  <a href="docs/Groundfly-Handoff-Native.mp4">26-second recording</a> ·
+  <a href="docs/Groundfly-Handoff.mp4">Captioned version</a> ·
   <a href="docs/architecture.md">Architecture</a>
 </p>
 
-Open a blank note, ask Groundfly to type a sentence, then move to your browser. The same small control can point to a button, draw an arrow with a note or take you back to Notepad. You choose the app by using it. There is no window picker at startup.
+Ask Groundfly to point to the center of a Gomoku board in Edge. Check the arrow before asking it to play. Then ask it to switch to Notepad and dictate a title. The same floating control follows the active app. There is no window picker at startup.
 
-<p align="center"><a href="docs/Groundfly-Qwen-Windows.mp4"><img src="docs/qwen-meeting.gif" width="780" alt="Live Qwen outlines the meeting title during speech, fills in the title and checks Show agenda."></a></p>
+<p align="center"><a href="docs/Groundfly-Handoff-Native.mp4"><img src="docs/Groundfly-Handoff-Native.gif" width="780" alt="An arrow points to H8 in Edge. A black stone appears. The bar stays on screen as Notepad opens in front and receives the dictated title."></a></p>
 
-[**Watch 30 seconds with Qwen**](docs/Groundfly-Qwen-Windows.mp4) · Synthetic Mandarin drives system Notepad and a test form on hosted Windows. The correction clip includes one scripted approval. [See all eight runs, including failures.](docs/qwen-desktop.md)
+[**Watch with sound**](docs/Groundfly-Handoff-Native.mp4) · [1080p with Mandarin captions](docs/Groundfly-Handoff.mp4) · [Timing and reproduction steps](docs/qwen-handoff.md)
 
-[App switching and Gomoku](docs/Groundfly-Windows.mp4) runs at the original speed. It uses scripted events for the meeting and local commands for [Notepad](docs/notepad.mp4) and [Edge](docs/gomoku.mp4).
+One live Qwen 3.8 session on hosted Windows. Four synthetic Mandarin requests, all pauses intact and no manual approvals after setup. The test sends only verified board images and the blank editor to the model. Desktop sharing in the app covers the entire desktop.
+
+<details>
+<summary>More recordings</summary>
+
+[Notepad, two form edits and a correction](docs/Groundfly-Qwen-Windows.mp4) use live Qwen responses. The correction includes one scripted approval. [See all eight runs.](docs/qwen-desktop.md)
+
+[App switching and Gomoku](docs/Groundfly-Windows.mp4) uses scripted events for the meeting and local commands for [Notepad](docs/notepad.mp4) and [Edge](docs/gomoku.mp4).
+
+</details>
 
 ## Get started
 
-1. Sign in to GitHub. Open the latest successful **push** in [Windows validation](https://github.com/Wimen/groundfly/actions/workflows/windows.yml?query=branch%3Amain+event%3Apush+is%3Asuccess) and download **Groundfly-win-x64** from **Artifacts**. Writers can also use the private **0.4.0-preview.3** [release draft](https://github.com/Wimen/groundfly/releases).
+1. Sign in to GitHub. With write access, [download the Windows x64 ZIP for 0.4.0-preview.3](https://github.com/Wimen/groundfly/releases/download/untagged-475b7f5f928d505feced/Groundfly-0.4.0-preview.3-win-x64.zip) and check the [release draft and hashes](https://github.com/Wimen/groundfly/releases/tag/untagged-475b7f5f928d505feced). Other members can find **Groundfly-win-x64** under **Artifacts** in a [recent build](https://github.com/Wimen/groundfly/actions/workflows/windows.yml?query=branch%3Amain+event%3Apush+is%3Asuccess).
 2. Extract the ZIP. Check `SHA256SUMS.txt` and run **Groundfly.exe** as a standard user. The unsigned x64 build includes .NET. Follow your device policy.
 3. Click the wing or press **Ctrl+Alt+G**. The interface is in Chinese. Type `输入 项目复盘` over a blank Notepad document and press **Enter**. The assistant outlines the editor, writes the four characters and reads back the result. This command needs no key.
 

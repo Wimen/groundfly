@@ -6,6 +6,8 @@ A quick stop and a successful correction are two separate outcomes. In three att
 
 **Preview 3 uses `semantic_vad_ec` for continuous Qwen 3.8 desktop sessions.** It completed every correction in this small sample and avoided the slowest response seen with `server_vad`. [Bailian documents](https://help.aliyun.com/zh/model-studio/client-events) more sensitive speech and interruption detection for this setting. The [client](../src/Groundfly.Core/DesktopPlanner.cs) checks the actual connected model. Qwen 3.5, single requests, the chart example and MOSS keep their prior behavior.
 
+The [six follow-up sessions on preview 3](qwen-handoff.md) exercised this default, including an automatic correction and two corrections with one final approval. They are separate from the study below.
+
 ## How we compared the options
 
 Twenty hosted Windows sessions at [preview 2, commit 79da1ed](https://github.com/Wimen/groundfly/commit/79da1ed20442eff1fa4a8f84cdb89edbb33ed5f8) used Qwen3.8-Omni-Flash-Realtime, synthetic Mandarin and isolated app images. Seventeen met all the task checks. The first seventeen runs appear in the [private release notes](https://github.com/Wimen/groundfly/releases/tag/untagged-29d2c570027bc817673d). The last three repeated the title-and-checkbox task with two detector settings. The earlier default was `semantic_vad`.

@@ -16,6 +16,8 @@ if ((Get-FileHash -LiteralPath .\Groundfly.exe -Algorithm SHA256).Hash -ne $expe
 
 ### What the recordings establish
 
+[The 26-second handoff](Groundfly-Handoff-Native.mp4) follows one Qwen connection from a real website into classic Notepad. The [captioned version](Groundfly-Handoff.mp4) uses the same timeline. The [six-session report](qwen-handoff.md) gives per-turn measurements, the scope of the synthetic media and a second run without recording.
+
 [The 29.7-second Qwen recording](Groundfly-Qwen-Windows.mp4) shows actual model responses to synthetic speech. The [run log and timestamps](qwen-desktop.md) include all eight attempts behind those examples. The [animated meeting preview](qwen-meeting.gif) shows the original timing from 1.40 s until the state readback and stops before the scripted Preview button check.
 
 [Watch the 47.5-second walkthrough](Groundfly-Windows.mp4) or inspect each capture separately. The chapters start at 0:00, 0:13.25 and 0:29.97. The [recording run](https://github.com/Wimen/groundfly/actions/runs/49772447909) produced 357 meeting frames, 486 desktop frames and 398 browser frames, with zero dropped samples reported by the recorder. The longest gaps were 92, 82 and 103 ms. Those three fixtures passed. The same run missed an unrelated popup marker at its 1,550 ms traversal limit. The export preserves the source timestamps. Repeated video frames fill the intervals between samples. The meeting track uses the original WAV aligned to its capture offset.

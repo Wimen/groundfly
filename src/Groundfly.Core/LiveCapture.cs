@@ -39,9 +39,13 @@ public sealed record LiveCapture(
     public Action? UtteranceStarted { get; init; }
     // Opt in only if the approved surface can be checked without UI
     // objects. This check runs after the socket gate on every mic write.
-    // Images, receipts, onset detection and level callbacks stay on the
-    // original context. Other audio sources keep their existing scheduler.
+    // By default capture, metering and focus still run on the UI thread.
     public Func<bool>? CanSendAudioOffThread { get; init; }
+    // Explicitly allow live microphone reads, Level and the first half of
+    // CaptureUtteranceStart to run off the UI thread as well. A matching
+    // utterance still applies focus on the original context. Requires the
+    // worker-safe permission check above and an actual MicrophoneInput.
+    public bool ReadMicrophoneOffThread { get; init; }
     // Optionally snapshot the foreground on a local onset. This must have no
     // visible effect. A matching server start consumes the returned callback
     // instead of UtteranceStarted. Unconfirmed snapshots may be discarded.
@@ -92,11 +96,14 @@ internal sealed class FrameWrite(long started, long captured, int waitMs, Func<l
     long encoded, sending;
     internal long Sent { get; private set; }
     bool Current => readRevision == null || readRevision() == revision;
-    internal Task<bool> WaitAsync(SemaphoreSlim gate, CancellationToken ct)
+    internal Task<bool> WaitAsync(SemaphoreSlim gate, CancellationToken ct, bool avoidQueue = false)
     {
         encoded = Stopwatch.GetTimestamp();
-        // Encoding can outlive the surface. Avoid queuing behind PCM in that case.
-        return Current ? gate.WaitAsync(waitMs, ct) : Task.FromResult(false);
+        // A desktop frame queued behind PCM could acquire the gate and
+        // then hold it waiting for WPF. Resample after the normal interval.
+        // A single approved picture has no replacement and must wait.
+        int wait = avoidQueue && waitMs != Timeout.Infinite ? 0 : waitMs;
+        return Current ? gate.WaitAsync(wait, ct) : Task.FromResult(false);
     }
     // The continuation can run late even when WaitAsync won the semaphore.
     internal bool Begin()
@@ -191,49 +198,59 @@ internal sealed class PcmStream(LiveCapture input, Func<Action?>? captureStart =
     readonly Channel<bool> onsets = Channel.CreateBounded<bool>(1);
     readonly Channel<(byte[] Pcm,long Tick)> samples = Channel.CreateBounded<(byte[],long)>(25);
     readonly MicrophoneInput? microphone = input.Audio as MicrophoneInput;
+    readonly object focusGate = new();
     bool Worker => microphone != null && input.CanSendAudioOffThread != null;
+    internal bool ReadsOnWorker => Worker && input.ReadMicrophoneOffThread;
     internal Task StartSender(Func<CancellationToken,Task> send, CancellationToken ct) =>
         Worker ? Task.Run(() => send(ct),ct) : send(ct);
     internal bool CanSend() => Worker ? input.CanSendAudioOffThread!() : input.CanShare();
     internal void BeginWrite() => microphone?.BeginWrite();
     long total;
     public long Captured => Interlocked.Read(ref total);
+    // F8, the server and a new local onset can race on different threads.
+    // Own all three parts of the focus latch together. Never call into
+    // the UI, the device or the transport under this lock.
     internal void ForgetStart()
     {
-        // A late server notification for a skipped turn can follow the
-        // next local voice onset. Keep that newer focus exactly once.
-        Interlocked.Exchange(ref pendingStart,Interlocked.Exchange(ref nextAfterSkip,null));
-        Interlocked.Exchange(ref cancelledThrough,-1);
+        lock (focusGate)
+        {
+            // A late server notification for a skipped turn can follow the
+            // next local voice onset. Keep that newer focus exactly once.
+            pendingStart = nextAfterSkip;
+            nextAfterSkip = null;
+            cancelledThrough = -1;
+        }
     }
     internal void SkipStart()
     {
-        // Withdraw only the sound already detected at the time of F8.
-        // Never arm a veto for a future utterance if the room is quiet.
-        if (Volatile.Read(ref pendingStart) is { } local)
+        lock (focusGate)
         {
-            Interlocked.Exchange(ref cancelledThrough,Captured);
-            Interlocked.CompareExchange(ref pendingStart,local with { Apply=null, Skipped=true },local);
+            if (pendingStart is not { } local) return;
+            cancelledThrough = Captured;
+            pendingStart = local with { Apply=null, Skipped=true };
         }
     }
     internal (Action? Apply,bool Skipped) TakeStart(long? serverMs)
     {
-        // Allow the measured sub-second VAD delay plus dispatcher jitter.
+        Onset? local;
+        lock (focusGate)
+        {
+            local = pendingStart;
+            pendingStart = null;
+            var cancelled = cancelledThrough;
+            cancelledThrough = -1;
+            // Expiration retires speculative focus, never an explicit F8.
+            if (local?.Skipped == true) return (null,true);
+            if (cancelled >= 0 && serverMs is { } at && at*16 <= cancelled)
+            {
+                if (local != null && local.Sample >= cancelled) nextAfterSkip = local;
+                return (null,true);
+            }
+        }
         // Check both clocks so fast replay and a stalled microphone cannot
         // give an old noise event ownership of a later utterance.
-        var local = Interlocked.Exchange(ref pendingStart, null);
-        var cancelled = Interlocked.Exchange(ref cancelledThrough,-1);
-        // Time limits retire speculative focus hints, never a deliberate F8.
-        // Even if a new sound has arrived, an explicit offset in the
-        // cancelled audio belongs to the old utterance.
-        if (local?.Skipped == true) return (null,true);
-        if (cancelled >= 0 && serverMs is { } at && at*16 <= cancelled)
-        {
-            if (local != null && local.Sample >= cancelled) nextAfterSkip = local;
-            return (null,true);
-        }
         if (local == null || Captured - local.Sample > 16000 * 3 / 2 ||
             Stopwatch.GetElapsedTime(local.Tick).TotalMilliseconds > 1500) return default;
-        // VAD timestamps can include the provider's speech prefix.
         if (serverMs is { } ms && Math.Abs(ms - local.Sample / 16) > 500) return default;
         return (local.Apply,false);
     }
@@ -251,7 +268,10 @@ internal sealed class PcmStream(LiveCapture input, Func<Action?>? captureStart =
     }
     // Keep local interruption independent of a slow WebSocket or JPEG upload.
     // A backlog of one second of normal 40 ms blocks ends the session.
-    public async Task ListenAsync(CancellationToken ct)
+    public Task ListenAsync(CancellationToken ct) =>
+        ReadsOnWorker ? Task.Run(() => Pump(ct),ct) : Pump(ct);
+
+    async Task Pump(CancellationToken ct)
     {
         var detector = new SpeechOnset();
         var source = microphone?.Read(direct:false,ct) ?? input.Audio;
@@ -264,9 +284,17 @@ internal sealed class PcmStream(LiveCapture input, Func<Action?>? captureStart =
             {
                 if (captureStart != null)
                 {
-                    var tick = Stopwatch.GetTimestamp();
+                    var tick = microphone?.CaptureTick ?? Stopwatch.GetTimestamp();
                     var sample = Captured - detector.VoicedSamples;
-                    Interlocked.Exchange(ref pendingStart,new Onset(tick, sample, captureStart()));
+                    // Reserve this onset before announcing it. F8 can land
+                    // while the worker is reading the foreground. A late
+                    // callback must not republish focus for a retired sound.
+                    var pending = new Onset(tick,sample,null,Skipped:true);
+                    lock (focusGate) pendingStart = pending;
+                    var apply = captureStart();
+                    lock (focusGate)
+                        if (ReferenceEquals(pendingStart,pending))
+                            pendingStart = new Onset(tick,sample,apply);
                 }
                 onsets.Writer.TryWrite(true);
             }
@@ -324,7 +352,7 @@ internal sealed class LiveMedia(IRealtimeWire wire, LiveCapture input) : IDispos
         FrameWrite? frame = null, bool audio = false)
     {
         if (frame == null) await sender.WaitAsync(ct);
-        else if (!await frame.WaitAsync(sender, ct)) return false;
+        else if (!await frame.WaitAsync(sender, ct, mic.ReadsOnWorker)) return false;
         try
         {
             ct.ThrowIfCancellationRequested();

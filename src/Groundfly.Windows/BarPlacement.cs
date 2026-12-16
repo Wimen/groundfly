@@ -7,6 +7,33 @@ namespace Groundfly.Windows;
 // shadow are the footprint. The rest of the layered HWND is transparent.
 internal static class BarPlacement
 {
+    // A short draft in a large native editor need not displace the stop
+    // button on every turn. Protect the text, the pointer and room for the
+    // proposed edit. This estimate affects placement only, never dispatch.
+    internal static Rect DraftBounds(DesktopMatch target, Rect? caret)
+    {
+        var b = target.Bounds;
+        var scale = (target.Scope?.Dpi ?? 96) / 96d;
+        if (target.Method != Mechanism.StandardEdit || target.Edit is not { } edit ||
+            b.Width < 200 * scale || b.Height < 96 * scale || caret is not { IsEmpty: false } c ||
+            !b.Contains(c) || !target.Frame.Contains(c) || c.Height <= 0 || c.Width > 24 * scale ||
+            c.Bottom > b.Top + 48 * scale) return b;
+
+        // Reserve a line height per character for simple, left-to-right
+        // text. Appends extend the measured line end. Keep the full document
+        // fallback for complex shaping, wrapping or a scrolled caret.
+        static bool Simple(char ch) => ch is '\r' or '\n' or >= ' ' and <= '~' or >= '\u4E00' and <= '\u9FFF';
+        var lines = edit.Before.Split("\r\n");
+        if (!edit.Before.All(Simple) || !target.Command.Value.All(Simple) || lines.Length > 2 ||
+            Math.Abs(c.Top - b.Top - c.Height * (lines.Length - 1)) > 8 * scale) return b;
+        var unit = Math.Max(c.Height, 16 * scale);
+        var width = Math.Max(64 * scale, c.Right - b.Left + 36 * scale);
+        width = Math.Max(width, 16 * scale + unit * Math.Max(lines.Max(s => s.Length), target.Command.Value.Length));
+        if (target.Command.Action == Groundfly.Core.DesktopAction.Append)
+            width = Math.Max(width, c.Right - b.Left + 8 * scale + unit * target.Command.Value.Length);
+        return new Rect(b.Left, b.Top, Math.Min(width, b.Width), b.Height);
+    }
+
     internal static Point Place(Rect work, Rect preferred, IReadOnlyList<Rect> targets,
         double scale, Point? parked = null)
     {

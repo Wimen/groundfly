@@ -19,6 +19,31 @@ static partial class Program
     static bool ExpectedEdit(int i, DesktopCommand command) =>
         command == new DesktopCommand(NoteSteps[i].Action, NoteSteps[i].Literal);
 
+    // Keep failures actionable without logging arguments or provider text.
+    static string DraftIssue(int i,string? json,DesktopPlan? plan)
+    {
+        if (plan?.Steps is [var edit])
+            return edit.Action != NoteSteps[i].Action ? "different action" :
+                edit.Target != null ? "unexpected target" : "different literal";
+        if (json == null || json.Length > 4096) return "missing or oversized arguments";
+        try
+        {
+            using var doc = JsonDocument.Parse(json);
+            var root = doc.RootElement;
+            if (root.ValueKind != JsonValueKind.Object || root.EnumerateObject().Count() != 1 ||
+                !root.TryGetProperty("steps",out var steps) || steps.ValueKind != JsonValueKind.Array) return "invalid envelope";
+            if (steps.GetArrayLength() != 1) return "wrong step count";
+            var one = steps[0];
+            if (one.ValueKind != JsonValueKind.Object) return "invalid step";
+            if (RealtimeResponse.Str(one,"action") != NoteSteps[i].Tool) return "different or invalid action";
+            if (one.TryGetProperty("target",out _)) return "unexpected target";
+            if (one.TryGetProperty("x",out _) || one.TryGetProperty("y",out _)) return "unexpected coordinates";
+            return one.EnumerateObject().Any(p => p.Name is not ("action" or "value")) ?
+                "unexpected fields" : "missing, duplicate or invalid fields";
+        }
+        catch (JsonException) { return "invalid JSON"; }
+    }
+
     // Used only by offline replay. Live suggestions must pass ExpectedEdit
     // on their own before either preview or dispatch.
     static string EditProposal(int i) => JsonSerializer.Serialize(new
@@ -48,10 +73,37 @@ static partial class Program
         int paints = 0;
         var paint = new DispatcherTimer(DispatcherPriority.SystemIdle) { Interval=TimeSpan.FromMilliseconds(8) };
         paint.Tick += (_,_) => Thread.Sleep(++paints % 10 == 0 ? 43 : 29);
-        var exchange = new VerifiedExchange(client,empty.Jpeg,Trial.Draft,() => film?.Speech());
+        int clip=0, duringPause=0;
+        var dispatcher = bar.Dispatcher;
+        var exchange = new VerifiedExchange(client,empty.Jpeg,Trial.Draft,ClipStarted);
+        void ClipStarted(VerifiedExchange microphone)
+        {
+            if (online) { film?.Speech(); return; }
+            // Deliberately freeze WPF at the start of the second spoken
+            // request. Count actual PCM packets accepted during the pause.
+            if (++clip != 2) return;
+            dispatcher.InvokeAsync(() =>
+            {
+                var before = microphone.SentBlocks;
+                Thread.Sleep(360);
+                duringPause = microphone.SentBlocks - before;
+            },DispatcherPriority.Send,ct);
+        }
         var wire = new SessionWire(exchange,Mark);
         int previews=0, approvals=0, edits=0, dispatches=0, completed=0;
         string? failure=null;
+        System.Windows.Point? initialStop=null;
+        int stopSamples=0;
+        double maxShift=0;
+        void ObserveStop()
+        {
+            if (exchange.SentBlocks < 8 || !bar.LivePanel.IsVisible || !bar.Voice.IsVisible ||
+                !bar.Voice.IsArrangeValid || bar.Voice.ActualWidth<=0) return;
+            var center = bar.Voice.PointToScreen(new(bar.Voice.ActualWidth/2,bar.Voice.ActualHeight/2));
+            initialStop ??= center;
+            maxShift = Math.Max(maxShift,(center-initialStop.Value).Length);
+            stopSamples++;
+        }
         bool InNote() => bar.IsVisible && bar.Following && note.Visible && !child.HasExited &&
             bar.CurrentTarget.Handle == note.Handle && bar.CurrentTarget.Pid == child.Id &&
             GetForegroundWindow() == note.Handle && empty.IsClientCurrent(note);
@@ -66,13 +118,16 @@ static partial class Program
         void Preview(DesktopMatch match)
         {
             int i = previews++;
+            if (bar.Invitation.Text != "" || bar.ShareScope.Text != "整个桌面")
+                throw new PracticeFailure($"turn {i+1} stale invitation or sharing scope");
             if (exchange.Calls != i+1 || approvals != 0 || bar.Ready || !InNote() || dispatches != i ||
                 !ExpectedEdit(i,match.Command) || match != bar.CurrentMatch || match.Method != editor.Method ||
                 !match.Id.SequenceEqual(editor.Id) || match.Bounds != editor.Bounds || match.Scope != editor.Scope ||
                 match.Edit?.After != NoteSteps[i].Document)
                 throw new PracticeFailure($"turn {i+1} editor preview");
             Mark($"turn {i+1}, speech end to preview {Clock.ElapsedMilliseconds-exchange.End[i]} ms");
-            if (i>0) Mark($"turn {i+1}, native caret visible {ClassicEdit.Caret(match)!=null}");
+            ObserveStop();
+            Mark($"turn {i+1}, native caret visible {ClassicEdit.Caret(match,placement:true)!=null}, stop shift {Math.Ceiling(maxShift)} px");
         }
         void Verified(Applied result)
         {
@@ -100,6 +155,7 @@ static partial class Program
             {
                 while (!session.IsCompleted && completed < turn)
                 {
+                    ObserveStop();
                     if (approvals != 0 || bar.Ready || !bar.IsVisible)
                         throw new PracticeFailure($"turn {turn} unexpected prompt or hidden bar");
                     if (wire.Receipts == turn && wire.Outcomes[^1] != "Done")
@@ -125,6 +181,8 @@ static partial class Program
                     exchange.Advance(fresh.Jpeg);
                 }
             }
+            Mark($"stop center, {stopSamples} samples, maximum displacement {Math.Ceiling(maxShift)} px");
+            if (stopSamples<40 || maxShift>1) throw new PracticeFailure("stop control moved while drafting");
             if (wire.Images < 4 || wire.Captions != 0) throw new PracticeFailure("unexpected media");
             Mark($"verified native text, {wire.Images} checked images, {wire.Receipts} receipts");
         }
@@ -139,8 +197,8 @@ static partial class Program
         ct.ThrowIfCancellationRequested();
         if (!online)
         {
-            if (paints < 20) throw new PracticeFailure("missing dispatcher contention");
-            Mark($"replayed with {paints} simulated WPF draws");
+            if (paints < 20 || duringPause < 4) throw new PracticeFailure($"dispatcher stress, {paints} draws, {duringPause} sends");
+            Mark($"replayed with {paints} simulated WPF draws, {duringPause} PCM sends during a 360 ms UI pause");
         }
         if (film != null) await film.Complete();
         Console.WriteLine("PASS / four editing turns, title retained, new line corrected and extended, zero approvals");

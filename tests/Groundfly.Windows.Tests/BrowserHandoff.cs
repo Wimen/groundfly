@@ -73,7 +73,7 @@ static partial class Program
         using var stop = CancellationTokenSource.CreateLinkedTokenSource(limit);
         using var client = online ? new DashScopeWire() : null;
         using var hardStop = limit.Register(() => client?.Dispose());
-        var exchange = new VerifiedExchange(client,empty,Trial.Handoff,clipStarted:() => film?.Speech());
+        var exchange = new VerifiedExchange(client,empty,Trial.Handoff,clipStarted:_ => film?.Speech());
         var wire = new SessionWire(exchange,Mark);
         int previews=0, prompts=0, dispatches=0, edits=0, completed=0;
         DesktopMatch? editor = null;
@@ -93,6 +93,9 @@ static partial class Program
         {
             var turn=++previews;
             inputAtPreview=LastInputTick();
+            if (bar.Invitation.Text!="" || bar.ShareScope.Text!="整个桌面" ||
+                turn==3 && bar.ActionLabel.Text!="切换到 记事本")
+                throw new BoardException("stale invitation, sharing scope or application name");
             if (exchange.Calls!=turn || prompts!=0 || bar.Ready || !InFront(turn==4 ? note : browser) ||
                 dispatches!=Math.Max(0,turn-2) || match!=bar.CurrentMatch)
                 throw new BoardException("preview state mismatch");

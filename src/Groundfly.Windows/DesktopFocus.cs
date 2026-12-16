@@ -33,13 +33,13 @@ public partial class DesktopBar
             try
             {
                 using var process = Process.GetProcessById(target.Pid);
-                app = process.ProcessName;
+                app = WindowCatalog.DisplayName(target.Handle,process.ProcessName);
             }
             catch (Exception) { app = "前台应用"; }
         }
         Orb.ToolTip = $"当前应用 {app}，按住拖动";
         Voice.ToolTip = target.Desktop ? "打开 Voice · 先预览整个桌面" : $"打开 Voice · 先预览 {app} 的共享范围";
-        ShareScope.Text = target.Desktop ? (target.Background ? "桌面" : $"桌面 · {app}") : "窗口";
+        ShareScope.Text = target.Desktop ? "整个桌面" : "窗口";
     }
 
     bool FrameCurrent(WindowFrame frame) => target.Desktop
@@ -149,7 +149,7 @@ public partial class DesktopBar
         learning = null;
         vocabulary = [];
         lastWrite = null;
-        target = next;
+        Volatile.Write(ref target,next);
         dispatch.InvalidateScreen();
         DescribeTarget();
         Voice.ToolTip = "停止桌面和麦克风共享";

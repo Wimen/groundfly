@@ -34,6 +34,29 @@ internal static partial class DesktopFollowTests
         return new Application().Run(window);
     }
 
+    // Route this case through the real continuous microphone queue. The
+    // provider and PCM are synthetic and the waveform remains on WPF.
+    sealed class FixtureMic(Replay source) : MicrophoneInput
+    {
+        readonly CancellationTokenSource stop = new();
+        Task? pump;
+        protected override void Start() => pump=Task.Run(async () =>
+        {
+            try
+            {
+                await foreach (var block in source.Audio(stop.Token)) Capture(block);
+            }
+            catch (OperationCanceledException) when (stop.IsCancellationRequested) { }
+            catch (Exception error) { Stopped(error); }
+        });
+        protected override void Stop()
+        {
+            stop.Cancel();
+            pump?.GetAwaiter().GetResult();
+            stop.Dispose();
+        }
+    }
+
     // Hosted offline only. Occupy both shortcuts before opening the session,
     // so the real bar has to offer a clickable alternative in another app.
     static async Task SameWindowIntervention()
@@ -65,7 +88,7 @@ internal static partial class DesktopFollowTests
             int prompts = 0, claims = 0;
             bar.ConfirmationAvailable += _ => prompts++;
             bar.DispatchStarted += _ => Interlocked.Increment(ref claims);
-            var session = bar.RunDesktopSessionAsync(wire,replay.Audio(),frame,true,ct);
+            var session = bar.RunDesktopSessionAsync(wire,new FixtureMic(replay),frame,true,ct);
             async Task Wait(Func<bool> done, string stage)
             {
                 var clock = Stopwatch.StartNew();
@@ -112,7 +135,7 @@ internal static partial class DesktopFollowTests
                 if (claims != 1 || prompts != 1 || GetForegroundWindow() != app.Handle ||
                     !await Task.Run(()=>Read(app) == "测试会议",ct))
                     throw new InvalidOperationException("Fresh input after intervention did not reach the active document");
-                Console.WriteLine("PASS / same-window document change, no focus theft, occupied Esc/F8, clickable skip, fresh turn verified");
+                Console.WriteLine("PASS / same-window document change, no focus theft, occupied Esc/F8, clickable skip, fresh turn verified with worker microphone");
                 // Hold the VAD notification back. The click must take effect
                 // before the remote event can acquire any turn or foreground.
                 await Wait(() => !bar.CanSkip, "idle after the edit");

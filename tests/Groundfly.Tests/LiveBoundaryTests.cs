@@ -309,9 +309,12 @@ static partial class ConversationTests
         var wire = new Script();
         var messages = new ConcurrentQueue<string>();
         var replies = new ConcurrentQueue<QwenReply>();
+        int cleared=0;
+        var phases = new ConcurrentQueue<VoicePhase>();
         var source = Source(wire,messages.Enqueue) with
         {
-            CompleteEditsLocally=true, ReplyCompleted=replies.Enqueue, Phase=_=>{}
+            CompleteEditsLocally=true, ReplyCompleted=replies.Enqueue, Phase=phases.Enqueue,
+            Interrupt=()=>Interlocked.Increment(ref cleared)
         };
         int action = 0;
         using var stop = CancellationTokenSource.CreateLinkedTokenSource(ct);
@@ -340,6 +343,16 @@ static partial class ConversationTests
             check(wire.Receipts.SequenceEqual(["Done","Pointed"]) && replies.Count(r=>r==QwenReply.Summary)==1 &&
                 messages.SequenceEqual(["Qwen · independent","Qwen · pointed"]),
                 "a local receipt leaves subsequent answers and guidance intact");
+            var before = Volatile.Read(ref cleared);
+            wire.Pcm.Writer.TryWrite(Sound);
+            wire.Pcm.Writer.TryWrite(Sound);
+            await wire.WaitUntil(()=>Volatile.Read(ref cleared)>before,ct);
+            wire.Begin("continue");
+            wire.End("continue");
+            wire.Text("next","next");
+            await wire.WaitUntil(()=>replies.Count==6,ct);
+            check(!phases.Contains(VoicePhase.Interrupted) && messages.Last()=="Qwen · next",
+                "speech after a finished guide clears its arrow without reporting a cancelled action");
         }
         finally
         {

@@ -78,8 +78,12 @@ internal sealed class LiveConversation<T>(
                     onset = media.NextOnset(ct);
                     if (speaking == null && (running != null || hasPreview || response != null || awaiting == Awaiting.Proposal))
                     {
+                        // Continuing after a completed guide removes its marker.
+                        // It does not cancel any pending desktop operation.
+                        var clearingGuide = hasPreview && running == null && awaiting != Awaiting.Proposal &&
+                            (response == null || summary);
                         await InterruptAsync(media, ct, newSpeech:true);
-                        input.Update(VoicePhase.Interrupted, "听到新声音，已暂停旧操作");
+                        if (!clearingGuide) input.Update(VoicePhase.Interrupted, "听到新声音，已暂停旧操作");
                     }
                 }
                 if (packet.IsCompleted)

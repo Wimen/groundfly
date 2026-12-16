@@ -400,6 +400,8 @@ public partial class DesktopBar : Window
         bool keepMarker = false)
     {
         pending = match;
+        guideBounds = match.Method == Mechanism.StandardEdit
+            ? [BarPlacement.DraftBounds(match, ClassicEdit.Caret(match, placement: true))] : null;
         ActionLabel.Text = showLabel ? prefix + match.Label : "";
         Position();
         if (!keepMarker)

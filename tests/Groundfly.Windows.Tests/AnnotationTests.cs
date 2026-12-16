@@ -82,6 +82,39 @@ static class AnnotationTests
         }
         if (PointerTrail.Anchor(mark, caret) != at)
             throw new InvalidOperationException("A stale caret overrode an initial fill");
+
+        // A centered stop switch must stay put throughout a short native
+        // draft. Realistic edit and caret offsets from a 900 px Notepad.
+        var bar = Area(272, 152, 480, 120);
+        EditorDraft? prior = null;
+        foreach (var (action, value, x, y, right) in new[] {
+            (DesktopAction.Fill, "会议记录", 72, 154, 132),
+            (DesktopAction.NewLine, "周五下午开会", 132, 154, 162),
+            (DesktopAction.ReplaceLast, "周四下午开会", 162, 172, 162),
+            (DesktopAction.Append, "请准时参加", 162, 172, 237)
+        })
+        {
+            var command = new DesktopCommand(action, value);
+            var start = 0;
+            var nextText = prior == null ? TextDraft.Start(value) : prior.Draft.Continue(command, true, out start)!;
+            var change = new EditorChange(prior, nextText, start, 1);
+            var match = mark with { Command = command, Edit = change };
+            var insertion = Area(x, y, 1, 18);
+            var bounds = BarPlacement.DraftBounds(match, insertion);
+            if (!bounds.Contains(insertion) || !bounds.Contains(Area(72,154,right-72,36)) ||
+                !bounds.Contains(PointerTrail.Anchor(match, insertion)) ||
+                BarPlacement.Place(work, bar, [bounds], scale) != bar.TopLeft)
+                throw new InvalidOperationException($"The stop switch moved or obscured a draft on {action}");
+            var overText = Area(80, 152, 480, 120);
+            var away = BarPlacement.Place(work, overText, [bounds], scale);
+            if (new Rect(away, overText.Size).IntersectsWith(Area(72,154,right-72,36)))
+                throw new InvalidOperationException("A bar dragged over the draft hid the current edit");
+            var fallback = BarPlacement.DraftBounds(match, null);
+            if (fallback != doc || BarPlacement.DraftBounds(match, field) != doc ||
+                new Rect(BarPlacement.Place(work,bar,[fallback],scale),bar.Size).IntersectsWith(Area(68,152,888,80)))
+                throw new InvalidOperationException("An unknown caret left the draft under the floating bar");
+            prior = change.Verified(match);
+        }
     }
 
     static void CheckEdges()

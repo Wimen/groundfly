@@ -32,11 +32,11 @@ public partial class DesktopBar
     string screenCount = "";
     bool firstSamples;
     Channel<bool>? skipRequests;
-    VoicePhase phase;
+    volatile VoicePhase phase;
     long localSkipUntil;
     internal bool CanSkip => livePlan != null || skipRequests != null &&
         (phase is VoicePhase.Hearing or VoicePhase.Thinking or VoicePhase.Reviewing || Highlighted ||
-            localSkipUntil > Environment.TickCount64);
+            Volatile.Read(ref localSkipUntil) > Environment.TickCount64);
 
     internal async void BeginVoice()
     {
@@ -75,6 +75,7 @@ public partial class DesktopBar
     void ShowSession(string text, ShareMode? mode)
     {
         EntryPanel.Visibility = Visibility.Collapsed;
+        Invitation.Text = "请说出指令";
         LivePanel.Visibility = Visibility.Visible;
         ShowPhase(text, working: true);
         LiveState.ToolTip = guideOnly ? "只做指引" : allowSimple ? "简单操作预览后执行" : "每一步都问我";
@@ -117,8 +118,10 @@ public partial class DesktopBar
 
     void SetPhase(VoicePhase phase)
     {
-        if (phase is VoicePhase.Hearing or VoicePhase.Thinking or VoicePhase.Starting) localSkipUntil = 0;
         this.phase = phase;
+        if (phase is VoicePhase.Hearing or VoicePhase.Thinking or VoicePhase.Starting)
+            Volatile.Write(ref localSkipUntil,0);
+        if (phase == VoicePhase.Hearing) Invitation.Text = "";
         ShowSkipControl();
         if (phase == VoicePhase.Starting) ShowPhase("准备中", working: true);
         if (phase is VoicePhase.Hearing or VoicePhase.Interrupted or VoicePhase.Listening)
@@ -136,9 +139,11 @@ public partial class DesktopBar
             firstSamples = true;
             ShowPhase("正在听");
         }
-        if (localSkipUntil != 0 && Environment.TickCount64 >= localSkipUntil)
+        long until = Volatile.Read(ref localSkipUntil);
+        if (until != 0)
         {
-            localSkipUntil = 0;
+            if (Environment.TickCount64 >= until) Interlocked.CompareExchange(ref localSkipUntil,0,until);
+            else Invitation.Text = "";
             ShowSkipControl();
         }
         Waveform.Level(value);
@@ -151,7 +156,7 @@ public partial class DesktopBar
     internal void CancelLivePlan()
     {
         if (!CanSkip) return;
-        localSkipUntil = 0;
+        Volatile.Write(ref localSkipUntil,0);
         if (livePlan != null) livePlan.Cancel();
         else skipRequests?.Writer.TryWrite(true);
         InterruptPlan();
@@ -407,33 +412,68 @@ public partial class DesktopBar
         if (subtitles) _ = LearnControlsAsync(ct);
         var skips = skipRequests = Channel.CreateBounded<bool>(1);
         phase = VoicePhase.Starting;
-        var capture = new LiveCapture(audio, Snapshot, CanShare,
-            () => { if (!ct.IsCancellationRequested) InterruptPlan(); },
-            message => { if (CanShare()) Hint.Text = message; })
+        bool desktopMic = audio is MicrophoneInput && target.Desktop && frame.Scope == null &&
+            frame.Screen?.Bounds == frame.Bounds;
+        var ui = Dispatcher;
+        double level = 0;
+        int queued = 0;
+        void Meter(double value)
         {
-            ScreenRevision = () => dispatch.ScreenRevision,
-            CompleteEditsLocally = true,
-            CanSendAudioOffThread = target.Desktop && frame.Scope == null && frame.Screen?.Bounds == frame.Bounds
-                ? CanSendDesktopAudio : null,
-            FrameSent = frameSent,
-            ReplyCompleted = replyCompleted,
-            CaptureUtteranceStart = () =>
+            // A blocked dispatcher may miss animation samples. It must not
+            // delay or drop real microphone samples, or draw a stale session.
+            Volatile.Write(ref level,value);
+            if (Interlocked.Exchange(ref queued,1) != 0) return;
+            ui.InvokeAsync(() =>
             {
-                if (phase != VoicePhase.Hearing)
-                {
-                    localSkipUntil = Environment.TickCount64 + 1500;
-                    ShowSkipControl();
-                }
+                Interlocked.Exchange(ref queued,0);
+                if (skipRequests == skips && !ct.IsCancellationRequested && Following)
+                    RenderLevel(Volatile.Read(ref level));
+            });
+        }
+        Action? CaptureStart()
+        {
+            if (phase != VoicePhase.Hearing)
+            {
+                Volatile.Write(ref localSkipUntil,Environment.TickCount64 + 1500);
+                if (!desktopMic) ShowSkipControl();
+            }
+            if (!desktopMic)
+            {
                 if (!Following) return null;
-                // Local onset is only a candidate. Do not disturb an active
-                // preview until the service confirms the utterance.
                 var origin = SpeechOrigin(GetForegroundWindow());
                 return () =>
                 {
                     if (Following) FollowForeground();
                     spokenOver = BindSpeech(origin);
                 };
-            },
+            }
+
+            // Sample native evidence while speech is arriving, even when
+            // WPF cannot paint. Read WPF state only when applying on the UI.
+            var original = Volatile.Read(ref target);
+            var tick = LastInputTick();
+            var hwnd = GetForegroundWindow();
+            bool valid = hwnd != 0 && ReferenceEquals(desktopFrame,frame) && original.Visible &&
+                (hwnd == original.Handle || hwnd == owner || original.Background && hwnd == GetShellWindow());
+            return () =>
+            {
+                if (Following) FollowForeground();
+                spokenOver = BindSpeech(valid && Following && ReferenceEquals(desktopFrame,frame) &&
+                    original == target && GetForegroundWindow() == hwnd && OwnsFocus(hwnd) && original.Visible
+                    ? (original, hwnd, tick) : default);
+            };
+        }
+        var capture = new LiveCapture(audio, Snapshot, CanShare,
+            () => { if (!ct.IsCancellationRequested) InterruptPlan(); },
+            message => { if (CanShare()) Hint.Text = message; })
+        {
+            ScreenRevision = () => dispatch.ScreenRevision,
+            CompleteEditsLocally = true,
+            CanSendAudioOffThread = desktopMic ? CanSendDesktopAudio : null,
+            ReadMicrophoneOffThread = desktopMic,
+            FrameSent = frameSent,
+            ReplyCompleted = replyCompleted,
+            CaptureUtteranceStart = CaptureStart,
             UtteranceStarted = () =>
             {
                 if (Following) FollowForeground();
@@ -449,7 +489,7 @@ public partial class DesktopBar
             Caption = subtitles ? text => UpdateCue(!Following || spokenOver == target ? text : null, ct) : null,
             CaptionCorrected = subtitles ? text => CorrectCaption(!Following || spokenOver == target ? text : null, ct) : null,
             CaptionCommitted = subtitles ? () => HoldCue(ct,recheck:true) : null,
-            Level = RenderLevel,
+            Level = desktopMic ? Meter : RenderLevel,
             Phase = SetPhase,
             Usage = tokens => usage += tokens,
             Observed = uploaded =>
@@ -472,7 +512,7 @@ public partial class DesktopBar
         {
             skips.Writer.TryComplete();
             skipRequests = null;
-            localSkipUntil = 0;
+            Volatile.Write(ref localSkipUntil,0);
             EndSharing();
         }
     }

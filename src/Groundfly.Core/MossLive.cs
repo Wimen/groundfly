@@ -239,7 +239,9 @@ public sealed partial class MossTurn
         async Task Begin(bool local)
         {
             if (hearing) return;
-            bool interrupted = active != null || displayed || completed || calls.Pending != null;
+            // completed tracks the transcript, including after an acknowledged
+            // edit or an arrow. Only unfinished work is a cancellation.
+            bool interrupted = active != null || completed && awaitingTicket || calls.Pending != null;
             await StopAction(false);
             if (turn != null) retiredTurns.Add(turn);
             turn = final = null;

@@ -52,6 +52,21 @@ internal static class WindowCatalog
         };
     }
 
+    // Display aliases use the same process and native class checks as
+    // matching. Identity, title comparisons and diagnostics retain raw names.
+    internal static string DisplayName(nint handle,string app)
+    {
+        var label = app.ToLowerInvariant() switch
+        {
+            "notepad" => "记事本", "msedge" => "Edge", "chrome" => "Chrome",
+            "excel" => "Excel", "winword" => "Word", "explorer" => "文件资源管理器",
+            _ => null
+        };
+        if (label == null) return app;
+        var cls = new StringBuilder(256);
+        return GetClassName(handle,cls,cls.Capacity) > 0 && Matches(label,app,cls.ToString(),"") ? label : app;
+    }
+
     static bool Plain(string value) => value.Length is > 0 and <= MaxTitle &&
         !string.IsNullOrWhiteSpace(value) && !value.Any(c => char.IsControl(c) || c is
             >= '\u2028' and <= '\u202e' or >= '\u2066' and <= '\u2069');

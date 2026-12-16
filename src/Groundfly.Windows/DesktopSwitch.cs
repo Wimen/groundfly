@@ -61,7 +61,7 @@ public partial class DesktopBar
             Hint.Text = "";
             Chooser.Visibility = Visibility.Visible;
             Choices.ItemsSource = choices.Select((w,i) => new Destination(w,w.Title,
-                $"{i+1}   ·   {w.App}" + (w.Minimized ? "   ·   已最小化" : ""))).ToArray();
+                $"{i+1}   ·   {WindowCatalog.DisplayName(w.Handle,w.App)}" + (w.Minimized ? "   ·   已最小化" : ""))).ToArray();
             Position();
         }
         return true;
@@ -85,7 +85,7 @@ public partial class DesktopBar
             Destination = choice,
             Scope = automatic && foregroundInput != null ? ControlScope.Read(target) : null
         };
-        ActionLabel.Text = $"切换到 {choice.App}";
+        ActionLabel.Text = $"切换到 {WindowCatalog.DisplayName(choice.Handle,choice.App)}";
         Hint.Text = choice.Title;
         Position();
         Confirm.IsEnabled = !automatic;

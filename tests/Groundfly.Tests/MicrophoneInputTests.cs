@@ -23,6 +23,7 @@ static partial class ConversationTests
     {
         await MissingMicrophone(check,ct);
         await IndependentAudio(check,ct);
+        await PausedDesktop(check,ct);
         await AudioPermissionAfterWait(check,ct);
         var device = new Device();
         await using (var reader = device.GetAsyncEnumerator(ct))
@@ -160,6 +161,87 @@ static partial class ConversationTests
             catch (OperationCanceledException) when (stop.IsCancellationRequested) { }
         }
         check(device.Closed==1,"off-thread audio cancellation releases the device exactly once");
+    }
+
+    sealed class PausedContext : SynchronizationContext
+    {
+        internal readonly ConcurrentQueue<Action> Work = [];
+        public override void Post(SendOrPostCallback callback,object? state) => Work.Enqueue(()=>callback(state));
+    }
+
+    static async Task PausedDesktop(Action<bool,string> check,CancellationToken ct)
+    {
+        var wire = new Script();
+        var device = new Device();
+        using var stop = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        int owner=7, bound=0, levels=0, checks=0;
+        Action? whileReading=null;
+        var source = Source(wire,_=>{}) with
+        {
+            Audio=device, ReadMicrophoneOffThread=true,
+            CanSendAudioOffThread=()=>{ Interlocked.Increment(ref checks); return true; },
+            Level=_=>Interlocked.Increment(ref levels),
+            CaptureUtteranceStart=() =>
+            {
+                int snapshot=Volatile.Read(ref owner);
+                whileReading?.Invoke();
+                return () => bound=snapshot;
+            }
+        };
+        using var media = new LiveMedia(wire,source);
+        var ui = new PausedContext();
+        var prior = SynchronizationContext.Current;
+        Task sending, listening;
+        try
+        {
+            SynchronizationContext.SetSynchronizationContext(ui);
+            sending = media.AudioAsync(stop.Token);
+            listening = media.ListenAsync(stop.Token);
+        }
+        finally { SynchronizationContext.SetSynchronizationContext(prior); }
+        try
+        {
+            for (int i=0;i<8;i++) device.Push(i<2 ? Sound : Quiet);
+            await wire.WaitFor("input_audio_buffer.append",8,stop.Token).WaitAsync(TimeSpan.FromSeconds(2));
+            await media.NextOnset(stop.Token);
+            check(ui.Work.IsEmpty && levels==8 && checks==8 && bound==0,
+                "desktop microphone reads, onset and eight sends progress without a dispatcher turn");
+            Volatile.Write(ref owner,9);
+            media.TakeStart(0).Apply?.Invoke();
+            check(bound==7,"a stalled desktop cannot retarget the first native onset to a later window");
+            for (int i=0;i<5;i++) device.Push(Quiet);
+            device.Push(Sound);
+            device.Push(Sound);
+            await media.NextOnset(stop.Token);
+            media.SkipStart();
+            check(media.TakeStart(null) is (null,true) && media.TakeStart(null) is (null,false),
+                "a desktop worker onset honours a single F8 before delayed VAD");
+            whileReading=media.SkipStart;
+            for (int i=0;i<6;i++) device.Push(Quiet);
+            device.Push(Sound);
+            device.Push(Sound);
+            await media.NextOnset(stop.Token);
+            check(media.TakeStart(null) is (null,true),
+                "a focus observation completing after F8 never re-arms the cancelled utterance");
+        }
+        finally
+        {
+            stop.Cancel();
+            while (ui.Work.TryDequeue(out var step)) step();
+            try { await Task.WhenAll(sending,listening).WaitAsync(TimeSpan.FromSeconds(2)); }
+            catch (OperationCanceledException) when (stop.IsCancellationRequested) { }
+        }
+        check(device.Closed==1,"worker microphone shutdown joins before returning");
+
+        using var gate = new SemaphoreSlim(0,1);
+        var busy = new FrameWrite(0,0,500,null,0);
+        var next = busy.WaitAsync(gate,ct,avoidQueue:true);
+        var single = new FrameWrite(0,0,Timeout.Infinite,null,0);
+        var required = single.WaitAsync(gate,ct,avoidQueue:true);
+        check(next.IsCompletedSuccessfully && !await next && !required.IsCompleted,
+            "a replaceable desktop frame cannot queue behind audio while a one-shot frame still waits");
+        gate.Release();
+        check(await required && single.Begin(),"the approved single frame retains the sender");
     }
 
     static async Task AudioPermissionAfterWait(Action<bool,string> check,CancellationToken ct)

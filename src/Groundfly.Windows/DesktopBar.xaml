@@ -215,7 +215,7 @@
          </DockPanel>
          <!-- When captions are off or have not arrived, this invitation is
               clearly separate from the real, opt-in speech transcript. -->
-         <TextBlock Text="请说出指令">
+         <TextBlock x:Name="Invitation" Text="请说出指令">
           <TextBlock.Style>
            <Style TargetType="TextBlock" BasedOn="{StaticResource Lead}">
             <Setter Property="Visibility" Value="Collapsed"/>
@@ -230,6 +230,7 @@
               </MultiDataTrigger.Conditions>
               <Setter Property="Visibility" Value="Visible"/>
              </MultiDataTrigger>
+             <Trigger Property="Text" Value=""><Setter Property="Visibility" Value="Collapsed"/></Trigger>
             </Style.Triggers>
            </Style>
           </TextBlock.Style>

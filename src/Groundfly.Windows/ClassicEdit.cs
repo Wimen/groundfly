@@ -43,16 +43,21 @@ internal static class ClassicEdit
     static bool Read(nint hwnd, uint msg, out nuint result, nuint arg = 0) =>
         Send(hwnd,msg,arg,0,Flags,500,out result) != 0;
 
-    // Visual hint only. FindEditor already checked the previous draft and
-    // end selection. Ask Windows for the current caret, never send a position
-    // message to an EDIT or Rich Edit, and do not move focus or the selection.
-    internal static System.Windows.Rect? Caret(DesktopMatch match)
+    // Visual hint only. FindEditor already checked for an empty editor
+    // or the previous draft and end selection. Query Windows without
+    // sending position messages or moving focus or the selection.
+    internal static System.Windows.Rect? Caret(DesktopMatch match, bool placement = false)
     {
-        if (!match.Command.ContinuesText || match.Method != Mechanism.StandardEdit ||
-            match.Edit is not { Prior: not null, Handle: var hwnd } || hwnd == 0 ||
+        if (!match.Command.WritesText || !placement && !match.Command.ContinuesText ||
+            match.Method != Mechanism.StandardEdit ||
+            match.Edit is not { Handle: var hwnd } edit || hwnd == 0 ||
+            match.Command.ContinuesText != (edit.Prior != null) ||
             match.Scope is not { } scope || scope.Frame != match.Frame ||
             GetForegroundWindow() != scope.Handle || GetAncestor(hwnd, 2) != scope.Handle ||
             !IsWindowVisible(hwnd) || (GetStyle(hwnd, -16) & 4) == 0) return null;
+        // Only left-aligned, non-mirrored controls can leave the right
+        // portion of a draft free for the bar. A pointer needs no such guess.
+        if (placement && ((GetStyle(hwnd, -16) & 3) != 0 || (GetStyle(hwnd, -20) & 0x403000) != 0)) return null;
 
         var thread = GetWindowThreadProcessId(hwnd, out var pid);
         var gui = new ThreadInfo { Size = (uint)Marshal.SizeOf<ThreadInfo>() };

@@ -10,7 +10,7 @@ static partial class Program
     // The same media source and guards wrap both transports. Offline VAD and
     // tool events are triggered by the actual PCM packets, never a timer.
     sealed class VerifiedExchange(IRealtimeWire? live, byte[] initial, Trial trial = Trial.Board,
-        Action? clipStarted = null) : IRealtimeWire
+        Action<VerifiedExchange>? clipStarted = null) : IRealtimeWire
     {
         public string? QwenModel => live?.QwenModel;
         readonly byte[][] clips = trial == Trial.Draft ?
@@ -27,6 +27,7 @@ static partial class Program
         volatile int current;
         readonly Channel<string> events = Channel.CreateUnbounded<string>();
         volatile int blocks;
+        internal int SentBlocks => blocks;
         int utterances, images;
         bool created;
         string? pending;
@@ -107,7 +108,7 @@ static partial class Program
                         // spend the next sentence catching up on old silence.
                         clipOrigin[i] = due = clipStart = Clock.ElapsedMilliseconds;
                         maxSlip = 0;
-                        clipStarted?.Invoke();
+                        clipStarted?.Invoke(this);
                     }
                     maxSlip = Math.Max(maxSlip, Math.Abs(Clock.ElapsedMilliseconds - due));
                     var frame = new byte[FrameSize];
@@ -165,7 +166,7 @@ static partial class Program
                         if (trial == Trial.Draft)
                         {
                             if (plan?.Steps is not [var edit] || !ExpectedEdit(Calls,edit))
-                                throw new BoardException($"turn {Calls+1} unexpected edit ({plan?.Steps.FirstOrDefault()?.Action}, {plan?.Steps.Count} steps)");
+                                throw new BoardException($"turn {Calls+1} unexpected edit, {DraftIssue(Calls,json,plan)}");
                         }
                         else if (Calls < 2) CheckBoardPlan(plan,Calls==0,strict:true);
                         else if (Calls == 2 ? plan?.Steps is not [{ Action:DesktopAction.Switch, Value:"记事本" or "Notepad" or "notepad" }]

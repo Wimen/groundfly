@@ -174,7 +174,7 @@ static partial class MossLiveTests
         int consultations = 0;
         var input = wire.Input with
         {
-            Audio = mic,
+            Audio = mic, ReadMicrophoneOffThread = true,
             CanSendAudioOffThread = () => Interlocked.Increment(ref consultations) <= 2
         };
         var worker = new MossTurn(wire,wire.Trace.Enqueue).ConverseDesktopAsync(input,
@@ -234,7 +234,7 @@ static partial class MossLiveTests
         using (var session=new CancellationTokenSource(6000))
         {
             var wire=new Script();
-            var worker=wire.Run(session.Token, guide:true);
+            var worker=wire.Run(session.Token,(_,_)=>Task.FromResult(Outcome.Pointed),guide:true);
             await wire.Ready();
             wire.User(1);
             wire.Tool(1,Edit,true);
@@ -242,9 +242,13 @@ static partial class MossLiveTests
             check(wire.Turns==0 && wire.Receipt.Single().Contains("Rejected"),"MOSS guide mode rejects all writes locally");
             wire.User(2);
             wire.Tool(2,Point,true);
-            await Until(()=>wire.Receipt.Count==2);
+            await Until(()=>wire.Trace.Count(t=>t=="receipt confirmed")==2);
+            wire.User(3);
+            await Until(()=>wire.Trace.Count(t=>t=="transcript ready")==3);
             await End(session,worker);
             check(wire.Turns==1,"MOSS read-only proposal can run on the next genuine utterance");
+            check(!wire.Phases.Contains(VoicePhase.Interrupted),
+                "MOSS accepts a follow-up after a completed guide without a false cancellation");
         }
         using (var session=new CancellationTokenSource(6000))
         {

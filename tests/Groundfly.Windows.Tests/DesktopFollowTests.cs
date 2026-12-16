@@ -360,7 +360,7 @@ internal static partial class DesktopFollowTests
     sealed class Replay : IRealtimeWire
     {
         readonly Channel<string> events = Channel.CreateUnbounded<string>();
-        int next = -1;
+        volatile int next = -1;
         internal Task? BeforeFirstProposal { get; init; }
         internal Task? DelayThirdStart { get; init; }
         internal int Configurations { get; private set; }

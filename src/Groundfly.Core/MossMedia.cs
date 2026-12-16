@@ -53,10 +53,11 @@ public sealed partial class MossTurn
         return profile;
     }
 
-    async Task<bool> SendBinary(byte[] data, CancellationToken ct, FrameWrite? frame = null, PcmStream? mic = null)
+    async Task<bool> SendBinary(byte[] data, CancellationToken ct, FrameWrite? frame = null, PcmStream? mic = null,
+        bool avoidQueue = false)
     {
         if (frame == null) await gate.WaitAsync(ct);
-        else if (!await frame.WaitAsync(gate, ct)) return false;
+        else if (!await frame.WaitAsync(gate, ct, avoidQueue)) return false;
         try
         {
             ct.ThrowIfCancellationRequested();
@@ -126,7 +127,7 @@ public sealed partial class MossTurn
                 // one-shot request has exactly one explicitly approved image.
                 var frame = new FrameWrite(started, captured, single ? Timeout.Infinite : profile.Interval(0),
                     readRevision, revision);
-                if (!await SendBinary(packet,ct,frame))
+                if (!await SendBinary(packet,ct,frame,avoidQueue:mic.ReadsOnWorker))
                 {
                     input.Observed?.Invoke(false);
                     await frame.PaceAfterDrop(ct);

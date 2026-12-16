@@ -1,16 +1,23 @@
 flowchart TB
-    Window["Choose one Windows app<br/>Ctrl+Alt+G or window picker"]
-    Window -->|Speak or type| Review["Review the window image<br/>and approve sharing"]
-    Window -->|Literal command| Local["Parse offline"]
-    Review -->|Voice or text + image| Cloud["Alibaba Cloud<br/>Qwen Omni Realtime"]
-    Cloud -.->|Optional speech captions| Hint["Find one named control<br/>Read-only hint until commit"]
-    Cloud -->|Completed proposal| Plan["Validate the response<br/>and up to 5 steps"]
-    Plan --> Target["Locate one control<br/>Highlight and explain"]
-    Local --> Target
-    Target --> Gate["Wait for confirmation<br/>or approved automation"]
-    Stop["Esc, F8, new speech<br/>or mouse takeover"] -.->|Cancel| Gate
-    Gate --> Execute["Recheck identity and state<br/>Apply one step"]
-    Execute --> App["Read the result<br/>from the selected app"]
-    App -.->|Next step| Target
-    classDef remote fill:#DCEBFF,stroke:#2969DB,color:#102D56,stroke-width:2px
-    class Cloud remote
+    W["Selected Windows app<br/>Floating bar or Ctrl+Alt+G"]
+    W -->|"Local command"| P
+    W -->|"Review sharing"| S["Connect one provider"]
+    S --> Q["Qwen 3.8 Omni<br/>PCM + JPEG"]
+    S --> M["MOSS-Live 1.1<br/>PCM + VP8"]
+    Q --> R["Check turn and call IDs<br/>Reject stale replies"]
+    M --> R
+    R -.->|"Caption only"| C["Read-only hint"]
+    R -->|"Complete proposal"| P["Check plan and access<br/>Find the target control"]
+    P -->|"Guide"| G["WPF overlay<br/>Labels, arrows and circles"]
+    P -->|"Change"| A["Preview the change<br/>Check approval"]
+    P -.->|"Opt in per share"| D["Bailian decision-model<br/>Review a specific step"]
+    D -.->|"Review or stop"| A
+    A --> E["Recheck focus and target<br/>Act once and verify"]
+    E -->|"Next step"| P
+    I["New speech, F8 or Esc"] -.->|"Revoke pending work"| A
+    classDef cloud fill:#e4efff,stroke:#2765bc,color:#142e56
+    classDef local fill:#f2f6f8,stroke:#8291a0,color:#122b43
+    classDef interrupt fill:#fff3de,stroke:#bd7f22,color:#614113
+    class Q,M,D cloud
+    class W,S,R,P,A,E,G,C local
+    class I interrupt

@@ -1,101 +1,129 @@
-# Groundfly
+<p align="center"><img src="docs/icon.png" width="72" alt=""></p>
+<h1 align="center">Groundfly</h1>
+<p align="center"><strong>Talk to a Windows app. See the next step. Change your mind mid-sentence.</strong></p>
+<p align="center">
+  <a href="README.zh-CN.md">简体中文</a> ·
+  <a href="https://github.com/Wimen/groundfly/releases/download/untagged-df9a65dce33e62bb3600/Groundfly-0.3.0-preview.1-win-x64.zip">Download for Windows x64</a> ·
+  <a href="docs/Groundfly-Windows.mp4">Watch the 66-second demo</a> ·
+  <a href="docs/model-comparison.mp4">Qwen vs MOSS</a>
+</p>
 
-**English** · [简体中文](README.zh-CN.md) · [Windows builds](https://github.com/Wimen/groundfly/actions/workflows/windows.yml) · [Architecture](docs/architecture.md) · [Validation](docs/validation.md)
+Groundfly puts a small voice and text control above the app you're using. Ask it to point out a button, explain a form or fill in a blank field. You can see where it intends to act, interrupt a pending change, and check the result in the app.
 
-Groundfly is an independent Windows desktop assistant inspired by [OpenAI's Skydive demo](https://openai.com/index/meet-skydive/). Pick one window, ask by voice or text, then watch the target light up. Speak again to interrupt. The Chinese interface supports local commands and optional Qwen Omni Realtime sessions.
+This independent Windows preview draws on [Skydive](https://openai.com/index/meet-skydive/), [Freefall](https://github.com/walidboulanouar/freefall), [OpenSky](https://github.com/saadkamal/opensky) and [Qwen Live Harness](https://github.com/QwenLM/Qwen-Live-Harness). The interface is in Chinese. Local commands work offline. Live speech uses **Qwen 3.8 Omni** or **MOSS-Live 1.1**.
 
-[Watch the Windows walkthrough (30 s, silent MP4)](docs/Groundfly-Windows.mp4) · [Chart edits](docs/chart.gif) · [Example workbook](docs/editable-chart.xlsx)
+<p align="center"><a href="docs/demo.mp4"><img src="docs/demo.gif" width="790" alt="The floating Windows control highlights the title while speech is still arriving, fills it, checks the agenda and previews the note."></a></p>
 
-![Recorded Windows walkthrough with scripted instructions](docs/demo.gif)
+*Windows desktop recording with synthetic speech and scripted model events. [Play with sound](docs/demo.mp4) · [Watch the two live services at original speed](docs/model-comparison.mp4)*
 
-## Run the Windows preview
+## Get started
 
-1. Sign in to GitHub. If you have write access, download **Groundfly-0.2.0-preview.2-win-x64.zip** from the [private preview](https://github.com/Wimen/groundfly/releases/tag/untagged-259691d8f150493c37d6). You can also download **Groundfly-win-x64** from a recent successful [Windows validation](https://github.com/Wimen/groundfly/actions/workflows/windows.yml) run. Extract the ZIP.
-2. The preview is unsigned. Verify the source and the digest in `SHA256SUMS.txt`, then start **Groundfly.exe** as a standard Windows x64 user. The .NET runtime is included.
-3. Select **一键离线演示**. Leave the pointer still for about 12 seconds. Groundfly circles a design review, moves it to tomorrow, cancels a pending purchase note and fills a new ingredient list. The example uses scripted instructions, local accessibility data and real changes in another process. It never opens a microphone, calls a model, changes a real calendar or places an order.
+1. Sign in to GitHub. Download [Groundfly 0.3.0-preview.1](https://github.com/Wimen/groundfly/releases/tag/untagged-df9a65dce33e62bb3600) from the private draft if you have write access. Readers can download **Groundfly-win-x64** from a recent successful [Windows build](https://github.com/Wimen/groundfly/actions/workflows/windows.yml).
+2. Extract the ZIP. Check the [archive hash](docs/validation.md) for the draft and the bundled `SHA256SUMS.txt`. Run **Groundfly.exe** as a standard user on Windows x64. The unsigned preview includes .NET. Follow your device policy.
+3. On [the home screen](docs/home.png), choose **一键离线演示** and leave the pointer still. Groundfly moves a design review to tomorrow, withdraws a pending purchase note, then copies four randomized ingredients into a list. This local script operates a separate practice window. It uses no key, network or microphone. [Watch the walkthrough](docs/day.mp4).
 
-[Calendar recording at original speed](docs/demo.mp4) · [See the window picker](docs/home.png)
+### Try a real edit
 
-## Try the tasks yourself
+Open **会议便笺** (meeting note). Press <kbd>Ctrl</kbd> + <kbd>Alt</kbd> + <kbd>G</kbd> over the sample, or choose the window on Home and click **开始协作**. Type one line at a time and press Enter.
 
-| Entry | What to do | Expected result |
+| Try | Look for |
+| --- | --- |
+| `圈出 预览` | An outline around Preview. The button stays untouched. |
+| `输入 项目复盘` | A proposed title. Before confirming, replace the command with `输入 测试会议`. Confirm the new title only. |
+| `勾选 显示议程` | Check the target and approve. Repeating the command leaves the box checked. |
+| `点击 预览` | Confirm the button. Check that the note shows only the revised title and the agenda. |
+
+To guide someone through a form without editing it, try this local command in a fresh sample. The three marks below are drawn simultaneously.
+
+```text
+指引 会议主题：先填写会议名称；显示议程：按需勾选；指向 预览：最后查看效果
+```
+
+[![Three numbered annotations on a Windows sample, with Notepad still visible behind it](docs/groundfly-windows.png)](docs/notepad.mp4)
+
+[Watch a correction in real Notepad and guidance in a second window](docs/notepad.mp4) · [Try the English command syntax](src/Groundfly.Core/DesktopCommand.cs)
+
+## Keep the control on screen
+
+Click **进入悬浮模式**. Drag the orb to move it. Tap it to type, tap the microphone to review voice sharing, or right-click to return home. Standby leaves capture and the microphone off. During approval, the command replaces the input and one **确认** button appears.
+
+<p align="center"><img src="docs/command-bar.png" width="430" alt="Groundfly awaiting approval for a text entry"></p>
+
+| Control | Behavior |
+| --- | --- |
+| **Ctrl+Alt+G** | Attach to the foreground app. Reopen over a different app to select it. |
+| **Enter** | Run a recognized local command. Other requests open the cloud review. |
+| **Ctrl+Enter** | Review a typed request and one window image. The microphone stays off. |
+| **Ctrl+Shift+Space** | Share one reviewed image and one spoken request, up to 25 seconds. |
+| **Microphone** | Review a continuous share of the selected window, voice and results, up to 60 seconds. |
+| **New speech / F8** | Withdraw pending work in a continuous turn and keep listening. |
+| **Esc** | Close the bar and end the share. An action already handed to Windows may have taken effect. |
+
+Local commands also include `arrow File`, `type Hello`, `check Show agenda`, `scroll down` and `key ctrl+f`. Use the control's accessible name in the target app's language. Text entry needs a blank field. Switching away ends the current share.
+
+## Connect a voice model
+
+Choose **模型设置** on Home. Pick one provider per share. Settings entered in the app last until exit. The ZIP contains no keys, and no provider takes over automatically.
+
+| | Qwen 3.8 Omni Flash Realtime | MOSS-Live 1.1 |
 | --- | --- | --- |
-| 日程与食谱 | Press Enter with the prefilled example and review each change. Try `把创意评审移回今天` to undo the date change. | The blue appointment moves across columns. Check the list against the four ingredients. Quantities vary with every new example. |
-| 日程与食谱 with Qwen | Choose 看屏发送 for the prefilled request, or choose 连续语音 and speak after consent. | The model gets the practice window image. It must read the values, which the prompt does not supply. |
-| 图表与 Excel | Select the first three prompts, then enter `C7=280` and `C7=260`. Click **导出 Excel**. | Groundfly shows the chart controls, switches to columns with a bottom legend and moves the legend right. The saved .xlsx contains an editable chart linked to C5:C10. March reads 260 and the total is 1,371. |
-| 会议便笺 | Press Ctrl+Alt+G over the sample. Enter `圈出 预览`, `输入 产品周会`, `勾选 显示议程` and `点击 预览` one at a time. | Review the outline and confirm changes. Preview displays the title and agenda. Closing the sample discards its data. |
+| Setup | [Enter a DashScope key](docs/settings-qwen.png). The tested Beijing setup also uses the **left** Base URL on the API Key page, ending in `/compatible-mode/v1`. Region is detected. No workspace ID is needed. | Enter a [MOSS key](https://platform.moss.cn/app/api-keys/). The app selects the service address. [Optional review settings](docs/settings-moss-review.png) |
+| Live window | Up to 1 JPEG/s. The client refreshes the image after speech starts. | Negotiated VP8 video, up to 5 frames/s. Static scenes use fewer frames. |
+| Early pointing | Optional Qwen ASR can incur extra charges. | Uses built-in transcripts. |
+| Desktop changes | Ask for each step by default. Optional timed previews for blank fields, checkbox changes and supported scrolling. | Experimental. Each desktop change needs approval. Use continuous speech first. Typed requests can return prose without actions. |
 
-The calendar and recipe examples adapt the [product film](https://player.vimeo.com/video/1255049710?h=7dc4f241f3) at 00:07–00:30. Groundfly reads a typed recipe shown in the sample window. The film shows a handwritten recipe through the camera. The [published help example](https://help.openai.com/en/articles/20001745-using-skydive-on-your-mac) inspired the chart sequence.
+1. Open a fresh meeting note, press **Ctrl+Alt+G** and click the microphone. Check the [window and recipient](docs/share.png). Keep **每一步都问我** to review changes or pick [只做指引](docs/guide-options.png) for guidance only.
+2. Expand **字幕与决策复核** and enable **实时字幕和提前定位** for early pointing. Click **开始语音**, wait for **正在听**, then say “会议主题输入项目复盘，然后勾选显示议程”. A blue outline can appear as you speak. Approve each proposed edit after checking it.
+3. In a new note, say “请输入项目复盘”. At the preview, withhold approval and say “等等，输入测试会议”. Only approve the new title. Watch the [Qwen](docs/interrupt-qwen.mp4) and [MOSS](docs/interrupt-moss.mp4) correction runs.
 
-To use another app, press **Ctrl+Alt+G** over it, or select it in the launcher and click **开始协作**. Stop with **Esc**, **停止**, or the same shortcut. Switching away ends sharing. Completed edits remain. A target that takes focus after an invocation can close the command bar. Use the shortcut to open a new session.
+**Optional second opinion.** Both providers can use the same Bailian `decision-model`. It is off by default. Enabling it for a share also sends images, request details and proposed steps to Bailian, including when MOSS handles speech. It requires a DashScope key and dedicated Base URL. [The dialog names both recipients](docs/share-moss-review.png). Review may add time and charges. It cannot grant permission or click a control.
 
-## Command bar
+<details>
+<summary>Startup environment and service endpoints</summary>
 
-![Command bar during a Windows automation check](docs/command-bar.png)
-
-| Control | What it does |
+| Variable | Value |
 | --- | --- |
-| 本地 | Look up a literal local command. Does not capture the window or open the microphone. |
-| 看屏发送 | Send a typed request and one reviewed screenshot to Qwen. The microphone stays off. |
-| 说一句 | Share one reviewed screenshot and one spoken request, up to 25 seconds. |
-| 连续语音 | Share microphone audio and the changing selected window for up to 60 seconds. Speak again or press F8 to cancel pending work and keep listening. |
-| 标准速度 | Cycle through standard, slow and fast preview times. This only changes the local pause before an automatic action. |
-| 确认执行 | Approve the current step after checking its text and target. |
+| `GROUNDFLY_PROVIDER` | `qwen` or `moss`. Defaults to Qwen unless only a MOSS key is available. |
+| `DASHSCOPE_API_KEY` | Full DashScope key for Qwen or optional review. |
+| `DASHSCOPE_BASE_URL` | Dedicated HTTPS Base URL from the matching console. A blank value uses the regional public endpoint, which may lack model access. |
+| `GROUNDFLY_REGION` | Optional `cn` (Beijing) or `sg` (Singapore). Match the Base URL. |
+| `GROUNDFLY_MODEL` | Defaults to `qwen3.8-omni-flash-realtime`. The Qwen adapter also accepts `qwen3.5-omni-flash-realtime`. |
+| `MOSS_API_KEY` | Full MOSS key for the MOSS adapter. |
 
-Enter recognizes local syntax first. Other requests open the cloud sharing review if configured. Ctrl+Enter always takes the review path. Editing while speaking ends the voice request. A subsequent typed request starts a new model turn with a fresh image.
+[Qwen connection guide](https://help.aliyun.com/zh/model-studio/omni-realtime-websocket-access) · [MOSS Live API](https://platform.moss.cn/docs/reference/moss-live/)
 
-| Local examples | Behavior |
-| --- | --- |
-| `point Preview`, `圈出 预览`, `arrow File` | Draw a box, ellipse or arrow. No click. |
-| `check 显示议程`, `取消勾选 显示议程` | Request a specific checkbox state. Repeating a fulfilled request leaves the control unchanged. |
-| `click Preview`, `点击 显示议程` | Resolve the exact accessible name of a supported control. |
-| `type Hello`, `输入 你好` | Offer a single blank writable field for review. Existing text is protected. |
-| `scroll down`, `向上滚动` | Scroll one view, or offer Page Down or Page Up when no scroll pattern is available. |
-| `key ctrl+f`, `按键 tab` | Preview a navigation or formatting shortcut from the [fixed list](src/Groundfly.Core/DesktopCommand.cs). |
+</details>
 
-## Connect Qwen
+## What we tested
 
-Open **百炼设置** and paste the complete DashScope API key. For `qwen3.8-omni-flash-realtime`, also paste the **left** pay-as-you-go Base URL from the console API Key page, ending in `/compatible-mode/v1`. This supplies the dedicated endpoint. The region is detected from this URL. No workspace ID or hand-written WebSocket address is needed. Leaving the URL blank selects the regional public address, which may be unavailable for this model.
+On one hosted Windows machine, both live services received the same synthetic meeting instruction in separate runs. Each used Bailian review and scripted confirmations. Time includes the preview, review, confirmation and Windows readback.
 
-The app keeps UI settings in memory until exit. The downloaded build contains no GitHub secrets. The optional startup environment variables are `DASHSCOPE_API_KEY`, `DASHSCOPE_BASE_URL`, `GROUNDFLY_REGION` (cn or sg) and `GROUNDFLY_MODEL` (default 3.8 or `qwen3.5-omni-flash-realtime`). See [the official connection guide](https://help.aliyun.com/zh/model-studio/omni-realtime-websocket-access).
+| One paired run | Correct outline before speech ended | First preview after speech | Both edits verified after speech |
+| --- | ---: | ---: | ---: |
+| Qwen | 2.10 s | 1.35 s | 5.04 s |
+| MOSS | 0.68 s | 6.04 s | 9.73 s |
 
-Start continuous speech in 会议便笺, review the image, wait for **正在听**, then say “会议主题输入项目复盘，然后勾选显示议程”. The model can propose up to five steps. By default every change waits for review. The sharing dialog offers opt-in automatic entry into blank fields, checkbox toggles and supported scrolling. Moving the mouse during an automatic preview cancels the pending work. Buttons and shortcuts always wait for confirmation.
+Start with Qwen for the demo. These individual observations do not predict performance on another network. [See the recording](docs/model-comparison.mp4) and [read the test conditions, earlier failures and timing breakdown](docs/realtime-comparison.md).
 
-For partial captions and early pointing, opt in to **实时字幕和提前定位**. This enables Qwen ASR inside the same realtime connection and may cost extra. The app still sends speech directly to Omni. A changing caption can only highlight a unique matching control, never write or click. In continuous mode the bar shows microphone level, local captures, uploaded frames and the sum of reported response token counts when available. The billing console is authoritative.
+### Edit a monthly chart
 
-## Edit a monthly report
+Open **图表与 Excel**. Try `改成柱状图，图例放到底部`, `图例移到右边`, `C7=280` and `C7=260`. Click **导出 Excel**. The [editable workbook](docs/editable-chart.xlsx) contains March at 260, a total of 1,371 and a chart linked to C5:C10. Export works without Office.
 
-The chart workspace works without an Office installation. Click a month and replace the selected number, or type `把三月改成280`. The orange outline shows the target before an edit. Try `把三月改成260` or `C7=260`, then `图例移到右边`. The plot and total change immediately. Exporting uses the latest values. The six monthly cells accept integer counts from 0 to 9,999. Each request can change one count or the chart format. Use **导出 Excel** to save a new .xlsx with a SUM formula and a native chart.
+[![The Windows sample changes chart type, legend placement and March data](docs/chart.gif)](docs/editable-chart.xlsx)
 
-![Windows chart workspace with local instructions](docs/chart.gif)
+To test a spoken correction, select **连续协作**, review the chart share, and ask for “请把图表改成橙色的柱状图”. While it is highlighted, say “改成蓝色的柱状图”. This practice workspace applies changes automatically, including to a linked sample.
 
-**Experimental desktop Excel link.** On a Windows PC with desktop Microsoft Excel, choose **联动 Excel** before making changes. Confirm to create a separate, unsaved workbook from the sample. Return to Groundfly and use the same commands. The smaller controller checks the sample, sends the edit and reads back the values, total and chart. Choose **结束联动** before saving or editing the workbook in Excel. A mismatch disconnects the link. Check the workbook for partial changes. The program has no command to open, save or close an existing workbook.
+The separate **联动 Excel** experiment creates one new, unsaved sample in desktop Excel. It cannot attach to an existing workbook. Choose **结束联动** before saving or editing directly in Excel. The hosted machine had no Office installation. The export and a simulated workbook passed the tests. [Checks for a PC with Excel](docs/validation.md#optional-check-on-a-pc-with-desktop-microsoft-excel)
 
-The desktop Excel link has been tested with a simulated workbook. The hosted Windows machine did not have Excel. The unlinked chart workflow, the sample .xlsx and the simulated link passed the offline tests. See [validation](docs/validation.md) for the optional check on an Office-equipped PC.
+## Scope and privacy
 
-## Try spoken corrections
+- **One window.** Continuous sharing can expose later content in that window. Review it for private data. Blocking password controls cannot redact sensitive pixels. Cloud services can charge for usage.
+- **Concurrent feedback.** The app streams 16 kHz speech directly and can highlight a control while listening. It waits for a complete proposal before changing anything. Voice replies appear as text. There is no spoken playback.
+- **Local control.** Windows UI Automation checks focus and control identity. Coordinates can guide a marker. A click needs a named control. Protected surfaces, elevated apps, complex editors and custom canvases may fail.
+- **Intervention.** Moving the mouse during automatic preview can cancel a pending step. Button presses and shortcuts require approval. Check interrupted work in the target app. Groundfly never automatically retries an uncertain write.
 
-Open **图表与 Excel**. Select **连续协作** and approve sharing the example chart. Ask for an orange bar chart with “请把图表改成橙色的柱状图”. While the first change is highlighted, say “改成蓝色的柱状图”. Chart changes run automatically within this example. If linked, they also affect the new sample workbook. The client sends the Groundfly chart area to Qwen, excluding the Excel window. The buttons and local text field also work offline.
+## Build and inspect
 
-![Sample chart rendered during a Windows smoke test](docs/groundfly-windows.png)
+Use .NET 10 and PowerShell 7 on Windows x64. `./scripts/test-windows.ps1` builds and tests the app, then publishes under `artifacts/app`. Run the cross-platform checks with `dotnet run --project tests/Groundfly.Tests -c Release`. Normal CI uses no model credentials.
 
-## What the Windows preview supports
-
-| Capability | Current behavior |
-| --- | --- |
-| Live view | One selected window. The desktop client samples locally at up to 4 Hz and sends at most one JPEG a second. Uploads pause while a proposal is being generated. |
-| Audio input | The microphone sends 16 kHz mono PCM directly to Qwen Omni. Cloud transcription is optional. |
-| Concurrent perception and action | Local sampling and audio continue during a pending edit. Optional live captions can highlight a control before speech ends. Changes wait for a completed proposal. |
-| On-screen overlays | A click-through rectangle, ellipse or arrow marks the target. The bar shows the proposed action. |
-| Intervention | Speak again to interrupt. With a plan pending in the continuous desktop bar, press F8 to cancel it and keep listening. Esc ends the session. Completed edits remain. |
-
-## Boundaries
-
-- Cloud calls may incur fees. Check the preview for private data. In continuous mode, new content in the same window may also be sent. The app excludes password fields from editing. It cannot redact sensitive pixels in images.
-- Standard accessible controls work best. Unsupported canvases can be marked by approximate coordinates. Coordinates alone cannot trigger a click. Elevated windows, protected content, complex editors and some GPU-rendered surfaces may fail.
-- Watch each step. A confirmation can affect real application data. No automatic retry runs on failure. A dispatched key or button does not prove the app produced the desired result.
-- Cloud responses appear as text and on-screen markers. The preview does not synthesize spoken replies.
-
-## Build
-
-On Windows with .NET 10 and PowerShell 7, run `./scripts/test-windows.ps1`. The script builds, validates and publishes the self-contained executable under `artifacts/app`. Platform-independent tests run with `dotnet run --project tests/Groundfly.Tests -c Release`. Normal CI has no provider keys. The [manual live check](https://github.com/Wimen/groundfly/actions/workflows/voice.yml) requires explicit billing consent. See [test scope](docs/validation.md).
+[Architecture and design references](docs/architecture.md) · [Mermaid source](docs/flow.mmd) · [Reproduce the tests](docs/validation.md) · [Third-party notices](docs/THIRD-PARTY-NOTICES.txt)

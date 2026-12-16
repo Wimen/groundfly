@@ -9,6 +9,7 @@ sealed class SessionWire(IRealtimeWire inner, Action<string> log) : IRealtimeWir
     bool identified;
     internal int Images { get; private set; }
     internal bool LastWasTool { get; private set; }
+    internal bool RejectedProposal { get; private set; }
     internal int Responses { get; private set; }
     internal int Receipts { get; private set; }
     internal int Tokens { get; private set; }
@@ -90,6 +91,7 @@ sealed class SessionWire(IRealtimeWire inner, Action<string> log) : IRealtimeWir
                 log($"missing steps, root type {root.ValueKind}");
                 return;
             }
+            RejectedProposal = DesktopPlan.Decode(args) == null;
             log($"plan fields {root.EnumerateObject().Count()}, steps type {steps.ValueKind}, validated {DesktopPlan.Decode(args) != null}");
             if (steps.ValueKind != JsonValueKind.Array) return;
             foreach (var step in steps.EnumerateArray().Take(6))
@@ -101,7 +103,7 @@ sealed class SessionWire(IRealtimeWire inner, Action<string> log) : IRealtimeWir
                     if (p.Value.ValueKind == JsonValueKind.String)
                     {
                         var s = p.Value.GetString()!;
-                        if (name == "action" && s is "type" or "click" or "point" or "key" or "scroll" or "explain")
+                        if (name == "action" && s is "type" or "click" or "check" or "uncheck" or "point" or "key" or "scroll" or "explain")
                             return $"action={s}";
                         return $"{name}=string({s.Length})";
                     }

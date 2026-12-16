@@ -9,6 +9,10 @@ static class PlanTests
         var p = DesktopPlan.Decode(Good);
         check(p is { Steps.Count: 2 } && p.Steps[0].Target == "New note" && p.Steps[1].Point == new ImagePoint(120,215),
             "ordered desktop plan with label and normalized point");
+        var grounded = DesktopPlan.Decode("""{"steps":[{"action":"type","target":"Title","value":"Review","x":0,"y":999},{"action":"check","value":"Agenda","x":120,"y":340},{"action":"uncheck","value":"Extra","x":37,"y":41}]}""");
+        check(grounded?.Steps.SequenceEqual([new(DesktopAction.Fill,"Review","Title"),
+            new(DesktopAction.Check,"Agenda"),new(DesktopAction.Uncheck,"Extra")]) == true,
+            "named form edits discard optional coordinate metadata before dispatch");
         check(DesktopCommand.Parse("向下滚动") == new DesktopCommand(DesktopAction.Scroll, "down"), "local scroll");
         check(DesktopCommand.Parse("key CTRL+F") == new DesktopCommand(DesktopAction.Key,"ctrl+f"), "local find");
         foreach (var bad in new[] { "{}", "[]", """{"steps":[]}""", """{"steps":[{"action":"key","value":"win+r"}]}""",
@@ -16,6 +20,11 @@ static class PlanTests
             """{"steps":[{"action":"type","value":"x","value":"y"}]}""", """{"steps":[{"action":"type","value":"a\nb"}]}""",
             """{"steps":[{"action":"scroll","value":"right"}]}""", """{"steps":[{"action":"key","value":"enter"}]}""",
             """{"steps":[{"action":"type","value":"x","x":123,"y":456}]}""", """{"steps":[{"action":"click","value":"x","extra":true}]}""",
+            """{"steps":[{"action":"type","target":"Title","value":"x","x":123}]}""",
+            """{"steps":[{"action":"type","target":"  ","value":"x","x":123,"y":0}]}""",
+            """{"steps":[{"action":"check","value":"Test","x":0,"y":1001}]}""",
+            """{"steps":[{"action":"scroll","value":"up","x":1,"y":5}]}""",
+            """{"steps":[{"action":"key","value":"tab","x":1,"y":5}]}""",
             JsonSerializer.Serialize(new {steps = Enumerable.Repeat(new { action="click", value="x" }, 6)}) })
             check(DesktopPlan.Decode(bad) == null, "reject invalid desktop plan");
         check(DesktopCommand.Parse("圈出 预览") == new DesktopCommand(DesktopAction.Point, "预览", Shape: MarkerShape.Circle),

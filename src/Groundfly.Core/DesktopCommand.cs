@@ -155,7 +155,11 @@ public sealed record DesktopPlan(IReadOnlyList<DesktopCommand> Steps)
         var v = value!.Trim();
         if ((shape != null || note != null) && action != "point") return null;
         if (target != null && action != "type") return null;
-        if (point != null && action is not ("point" or "click")) return null;
+        // Some Omni replies attach a valid coordinate pair to every step.
+        // Discard that metadata on named editors and checkboxes. It must never
+        // select a write target, or substitute for a missing UI Automation label.
+        if (point != null && action is not ("point" or "click" or "check" or "uncheck") &&
+            !(action == "type" && target != null)) return null;
         return action switch
         {
             "point" when v.Length <= 80 => new(DesktopAction.Point, v, Point: point, Shape: shape ?? MarkerShape.Box, Note: note),

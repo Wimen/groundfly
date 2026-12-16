@@ -161,6 +161,7 @@ static partial class Program
                     stoppedAt = Clock.ElapsedMilliseconds;
                     Mark($"old field preview revoked after {stoppedAt - revisedAt} ms");
                 }
+                if (wire.RejectedProposal) throw new InvalidDataException("Invalid model proposal");
                 if (wire.Responses > 0 && !wire.LastWasTool ||
                     wire.Receipts == phrases.Length && wire.Responses > phrases.Length) break;
                 if (bar.Ready && seen > 0 && verified < seen && (!redirect || seen == 2))
@@ -246,7 +247,7 @@ sealed class MeetingWire : IRealtimeWire
         if (!redirect) Emit(new { type = "conversation.item.input_audio_transcription.completed",
             item_id = turn, transcript = "在会议主题里输入项目复盘，然后勾选显示议程。" });
         Emit(new { type = "response.created", response = new { id } });
-        string args = !redirect ? """{"steps":[{"action":"type","value":"项目复盘","target":"会议主题"},{"action":"click","value":"显示议程","x":110,"y":320}]}"""
+        string args = !redirect ? """{"steps":[{"action":"type","value":"项目复盘","target":"会议主题","x":900,"y":960},{"action":"check","value":"显示议程","x":110,"y":320}]}"""
             : JsonSerializer.Serialize(new { steps = new[] { new { action = "type", value = correction ? "测试会议" : "项目复盘", target = "会议主题" } } });
         Emit(new { type = "response.function_call_arguments.done", response_id = id, call_id = call, name = "propose_steps", arguments = args });
         var output = new { type = "function_call", status = "completed", name = "propose_steps", arguments = args, call_id = call };

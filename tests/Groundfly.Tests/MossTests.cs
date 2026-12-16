@@ -72,6 +72,14 @@ static class MossTests
         var contract = JsonSerializer.Serialize(MossTurn.Setup(false,true,true));
         check(contract.Contains("async_query") && !contract.Contains("\"click\"") && !contract.Contains("async_effect"),
             "MOSS guidance tools are declared read-only");
+        var desktop = JsonSerializer.SerializeToElement(MossTurn.Setup(false,false,true)).GetProperty("session");
+        var form = desktop.GetProperty("tools")[0];
+        check(desktop.GetProperty("scenario").GetProperty("preset").GetString() == "eager" &&
+            form.GetProperty("execution_mode").GetString() == "async_effect" && !form.GetProperty("read_only").GetBoolean(),
+            "MOSS desktop takes a completed request promptly without changing the effect contract");
+        check(new[] { MossTurn.Setup(false,false,false), MossTurn.Setup(true,false,true) }.All(s =>
+            JsonSerializer.SerializeToElement(s).GetProperty("session").GetProperty("scenario").ValueKind == JsonValueKind.Null),
+            "MOSS desktop turn timing does not change chart or one-shot semantics");
         bool refused = false;
         try { MossEvent.Parse("""{"action":"error","data":{"error":{"code":"insufficient_balance","message":"private"}}}"""); }
         catch (Exception e)

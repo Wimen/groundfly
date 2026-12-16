@@ -325,6 +325,9 @@ public sealed partial class MossTurn
                     startedRun = rid;
                     Bind();
                     break;
+                case "response.audio.started":
+                    if (rid != null && (rid == run || rid == startedRun)) Trace("reply audio announced");
+                    break;
                 case "response.function_call_arguments.done":
                     Trace("tool proposal received");
                     if (current != null && calls.Pending != null)

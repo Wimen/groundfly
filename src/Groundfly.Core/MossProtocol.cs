@@ -39,14 +39,22 @@ public sealed partial class MossTurn(IMossWire wire, Action<string>? trace = nul
         // validation rules so both models face exactly the same constraints.
         var spec = JsonSerializer.SerializeToElement(chart ? QwenTurn.Config : QwenTurn.PlanConfig(realtime,false,guidance));
         var tool = spec.GetProperty("tools")[0].GetProperty("function");
-        var instructions = Str(spec,"instructions") +
-            " 请直接调用唯一提供的工具，不要把工具的参数或代码说给用户。不要主动发起操作。";
+        // A short command to a foreground window does not need a spoken
+        // preamble. Keep semantic turn-taking and the same validated tool path.
+        var desktopVoice = realtime && !chart;
+        var instructions = Str(spec,"instructions") + (desktopVoice
+            ? " 只响应用户明确发给当前应用的指令。等本句说完整，第一件事是直接提交一次工具调用。简短回应放在提交之后，省略复述、开场白和参数。"
+            : " 请直接调用唯一提供的工具，不要把工具的参数或代码说给用户。不要主动发起操作。");
         return new
         {
             action = "session.update",
             session = new
             {
                 instructions, reply_language = "zh", idle_timeout_s = 0,
+                scenario = desktopVoice ? new {
+                    preset = "eager",
+                    description = "用户正在向一个 Windows 窗口下达指令。听完整句就接话，保留同一句中的连续步骤。背景人声和附和不用接话。"
+                } : null,
                 tools = new[] { new {
                     type="function", name=Str(tool,"name"), description=Str(tool,"description"),
                     parameters=tool.GetProperty("parameters"),

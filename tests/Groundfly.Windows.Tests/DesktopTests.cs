@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.IO;
 using System.Windows;
+using System.Windows.Controls;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using System.Windows.Threading;
@@ -207,9 +208,32 @@ static class DesktopTests
         Console.WriteLine("PASS / verified first step retained when cancellation stops the second step");
     }
 
-    static async Task SaveWindow(Window window, string name)
+    internal static async Task SaveWindow(Window window, string name, Expander? expanded = null)
     {
         await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+        if (expanded != null)
+        {
+            if (!expanded.IsExpanded || expanded.Content is not FrameworkElement panel)
+                throw new InvalidOperationException($"Expected open disclosure for {name}");
+
+            // Fluent reserves the final layout slot immediately, then slides the
+            // contents in. Dispatcher idle alone can catch them behind the header.
+            var timer = Stopwatch.StartNew();
+            var previous = Rect.Empty;
+            int stable = 0;
+            while (stable < 3)
+            {
+                await Task.Delay(50);
+                await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+                var bounds = panel.TransformToAncestor(expanded).TransformBounds(new Rect(panel.RenderSize));
+                bool visible = panel.IsVisible && panel.IsArrangeValid && bounds.Height > 0 &&
+                    bounds.Top > 0 && bounds.Bottom <= expanded.ActualHeight + 1;
+                stable = visible && bounds == previous ? stable + 1 : 0;
+                previous = bounds;
+                if (stable < 3 && timer.Elapsed > TimeSpan.FromSeconds(5))
+                    throw new InvalidOperationException($"Disclosure did not settle for {name}: {bounds}");
+            }
+        }
         var content = (FrameworkElement)window.Content;
         var bitmap = new RenderTargetBitmap((int)Math.Ceiling(content.ActualWidth), (int)Math.Ceiling(content.ActualHeight),
             96, 96, PixelFormats.Pbgra32);
@@ -331,7 +355,7 @@ static class DesktopTests
                 await SaveWindow(dialog, "share");
                 dialog.Mode.SelectedIndex = 1;
                 dialog.More.IsExpanded = true;
-                await SaveWindow(dialog, "guide-options");
+                await SaveWindow(dialog, "guide-options", dialog.More);
                 Check(dialog.ModeChoice == Permission.Guide && dialog.Approve.IsVisible,
                     "guide-only selection does not hide the share action");
             }

@@ -1,5 +1,7 @@
+using System.Diagnostics;
 using System.IO;
 using System.Windows;
+using System.Windows.Controls;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using System.Windows.Threading;
@@ -83,7 +85,7 @@ static class ProviderSettingsTests
             {
                 Check(first.Model.Items.Count == 2 && first.Model.SelectedIndex == 0 && first.Key.IsVisible,
                     "two realtime models");
-                await Snapshot(first, "settings-qwen");
+                await DesktopTests.SaveWindow(first, "settings-qwen", first.Bailian);
                 first.Key.Password = DashScope;
                 first.Base.Text = Dedicated;
                 first.Model.SelectedIndex = 1;
@@ -106,12 +108,11 @@ static class ProviderSettingsTests
             {
                 Check(second.Model.SelectedIndex == 1 && second.MossKey.Password.Length == 0 && second.Key.Password.Length == 0,
                     "saved secrets never echoed");
-                await Snapshot(second, "settings-moss");
+                await DesktopTests.SaveWindow(second, "settings-moss");
                 second.Bailian.IsExpanded = true;
-                await Snapshot(second, "settings-moss-review");
+                await DesktopTests.SaveWindow(second, "settings-moss-review", second.Bailian);
                 second.MaxHeight = 340;
-                await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
-                VisibleAction(second, second.SaveButton);
+                await CheckCompact(second, second.SaveButton, second.MossKey, second.Key, second.Region, second.Base);
                 second.Model.SelectedIndex = 0;
                 var before = CloudProfile.Override;
                 second.Key.Password = Moss;
@@ -155,10 +156,9 @@ static class ProviderSettingsTests
             live.DecisionOptIn.IsChecked = true;
             Check(live.Recipients.Text.Contains("MOSS 和百炼") && live.CaptionNote.Text.Contains("内置") &&
                 live.DecisionNote.Text.Contains("新加坡") && live.DecisionNote.Text.Contains("8 次"), "separate review disclosure");
-            await Snapshot(live, "share-moss-review");
+            await DesktopTests.SaveWindow(live, "share-moss-review", live.More);
             live.MaxHeight = 320;
-            await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
-            VisibleAction(live, live.Approve);
+            await CheckCompact(live, live.Approve, live.PartialSpeech, live.DecisionOptIn);
         });
         var once = Review(ShareMode.Once);
         Check(once.DecisionOptIn.IsChecked == false && once.LiveOptions.Visibility == Visibility.Collapsed &&
@@ -180,26 +180,32 @@ static class ProviderSettingsTests
         await action.Task.Unwrap();
     }
 
-    static void VisibleAction(Window dialog, FrameworkElement action)
-    {
-        var body = (FrameworkElement)dialog.Content;
-        var origin = action.TranslatePoint(new Point(), body);
-        Check(action.IsVisible && body.ActualHeight <= dialog.ActualHeight + 1 &&
-            origin.Y >= 0 && origin.Y + action.ActualHeight <= body.ActualHeight + 1,
-            "primary action remains on screen");
-    }
-
-    static async Task Snapshot(Window dialog, string name)
+    static async Task CheckCompact(Window dialog, FrameworkElement action, params FrameworkElement[] options)
     {
         await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
-        var view = (FrameworkElement)dialog.Content;
-        var bitmap = new RenderTargetBitmap((int)Math.Ceiling(view.ActualWidth), (int)Math.Ceiling(view.ActualHeight),
-            96, 96, PixelFormats.Pbgra32);
-        bitmap.Render(view);
-        var encoder = new PngBitmapEncoder();
-        encoder.Frames.Add(BitmapFrame.Create(bitmap));
-        Directory.CreateDirectory("artifacts/smoke");
-        using var stream = File.Create("artifacts/smoke/" + name + ".png");
-        encoder.Save(stream);
+        var body = (FrameworkElement)dialog.Content;
+        Check(body.ActualHeight <= dialog.ActualHeight + 1, "dialog fits the reduced window");
+
+        static bool Inside(FrameworkElement element, FrameworkElement container)
+        {
+            var origin = element.TranslatePoint(new Point(), container);
+            return element.IsVisible && element.IsEnabled && element.ActualWidth > 0 && element.ActualHeight > 0 &&
+                origin.X >= -1 && origin.Y >= -1 && origin.X + element.ActualWidth <= container.ActualWidth + 1 &&
+                origin.Y + element.ActualHeight <= container.ActualHeight + 1;
+        }
+
+        foreach (var option in options)
+        {
+            DependencyObject? parent = VisualTreeHelper.GetParent(option);
+            while (parent != null && parent is not ScrollViewer) parent = VisualTreeHelper.GetParent(parent);
+            if (parent is not ScrollViewer viewport) throw new InvalidOperationException("Expected scrollable dialog body");
+            option.BringIntoView(new Rect(option.RenderSize));
+            var timer = Stopwatch.StartNew();
+            await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+            while (!Inside(option, viewport) && timer.Elapsed < TimeSpan.FromSeconds(3))
+                await Task.Delay(40);
+            Check(Inside(option, viewport), $"{option.Name} scrolls fully into view");
+            Check(Inside(action, body), "primary action remains on screen while scrolling");
+        }
     }
 }

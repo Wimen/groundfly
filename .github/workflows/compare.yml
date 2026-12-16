@@ -10,6 +10,11 @@ on:
         description: One connection per selected provider, no retries
         type: choice
         options: [both, moss, qwen]
+      moss_study:
+        description: MOSS synthetic meeting tests only. Normal and sync both use the concise prompt.
+        type: choice
+        options: [shipping, concise, normal, sync]
+        default: shipping
       record_fixture:
         description: Save only the synthetic meeting client area and its Groundfly WPF overlays
         type: boolean
@@ -74,6 +79,7 @@ jobs:
         env:
           GROUNDFLY_RECORD_PRACTICE: ${{ inputs.record_fixture && (inputs.scenario == 'meeting' || inputs.scenario == 'redirect' || inputs.scenario == 'dual') && 'true' || 'false' }}
           FIXTURE: ${{ steps.fixture.outputs.flag }}-moss
+          GROUNDFLY_FIXTURE_STUDY: ${{ inputs.moss_study }}
           MOSS_API_KEY: ${{ secrets.MOSS_API_KEY }}
           DASHSCOPE_API_KEY: ${{ inputs.scenario == 'dual' && secrets.DASHSCOPE_API_KEY || '' }}
           DASHSCOPE_BASE_URL: ${{ inputs.scenario == 'dual' && vars.DASHSCOPE_BASE_URL || '' }}

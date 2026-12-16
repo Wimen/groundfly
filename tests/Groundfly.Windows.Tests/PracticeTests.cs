@@ -118,6 +118,11 @@ static partial class Program
             bar.Command.Text = "点击 预览";
             await bar.PreviewAsync();
             if (!bar.Ready) throw new PracticeFailure("Preview button missing");
+            if (record)
+            {
+                await Task.Delay(DesktopBar.PreviewMs);
+                if (!bar.Ready || !bar.Confirm.IsVisible) throw new PracticeFailure("Missing visible button review");
+            }
             await bar.ConfirmAsync();
         }
         await Task.Delay(400);
@@ -167,6 +172,15 @@ static partial class Program
         var mock = live ? null : new MeetingWire();
         var qwen = moss ? null : new SessionWire(client == null ? mock! : client, Mark);
         var trace = new PracticeTrace(qwen, Mark);
+        var study = moss ? Environment.GetEnvironmentVariable("GROUNDFLY_FIXTURE_STUDY") switch
+        {
+            null or "" or "shipping" => default(MossStudy),
+            "concise" => new(Concise:true),
+            "normal" => new(Concise:true, Normal:true),
+            "sync" => new(Concise:true, Sync:true),
+            _ => throw new PracticeFailure("unknown MOSS test profile")
+        } : default;
+        if (moss) Mark($"MOSS study concise={study.Concise} normal={study.Normal} sync={study.Sync}");
         IRealtimeWire wire = trial != null ? trial.Socket : qwen!;
         int started = 0, seen = 0, verified = 0, confirmations = 0, revoked = 0;
         bool early = false;
@@ -307,7 +321,8 @@ static partial class Program
         bool paired = live && Environment.GetEnvironmentVariable("GITHUB_WORKFLOW") == "Groundfly model comparison";
         if (paired) Mark($"per-step confirmation, minimum preview {DesktopBar.PreviewMs} ms");
         var session = bar.RunDesktopSessionAsync(wire, Mic(), frame, !stopStep && !paired && !repeat, stop.Token, Observe, Verify,
-            subtitles: !redirect, decider: decisions, trace: moss ? trace.Moss : null);
+            subtitles: !redirect, decider: decisions, trace: moss ? trace.Moss : null,
+            mossFactory: (transport,log) => new MossTurn(transport,log) { Study=study });
         try
         {
             while (!session.IsCompleted && !limit.IsCancellationRequested && wrong == null)
@@ -338,6 +353,8 @@ static partial class Program
                 if (bar.Ready && seen > 0 && verified < seen && (!redirect || seen == phrases.Length && revoked == seen - 1) &&
                     (!paired || Clock.ElapsedMilliseconds - previewAt >= DesktopBar.PreviewMs))
                 {
+                    if (!bar.Confirm.IsVisible || bar.Heard.Text.Length != 0)
+                        throw new PracticeFailure("A visible confirmation must replace any live caption");
                     Mark($"test approved the reviewed practice control {++confirmations}");
                     await bar.ConfirmAsync();
                 }

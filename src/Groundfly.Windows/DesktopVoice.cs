@@ -280,7 +280,8 @@ public partial class DesktopBar
 
     internal async Task RunDesktopSessionAsync(IRealtimeWire wire, IAsyncEnumerable<byte[]> audio, WindowFrame frame,
         bool automatic, CancellationToken ct, Action<DesktopMatch>? preview = null, Action<Applied>? applied = null,
-        bool subtitles = false, IDecider? decider = null, bool guidance = false, Action<string>? trace = null)
+        bool subtitles = false, IDecider? decider = null, bool guidance = false, Action<string>? trace = null,
+        Func<IMossWire,Action<string>?,MossTurn>? mossFactory = null)
     {
         var first = true;
         string? speech = null;
@@ -343,7 +344,8 @@ public partial class DesktopBar
         try
         {
             if (wire is IMossWire moss)
-                await new MossTurn(moss,trace).ConverseDesktopAsync(capture,RunPlan,MossVideo.Encode,ct,guidance);
+                await (mossFactory?.Invoke(moss,trace) ?? new MossTurn(moss,trace))
+                    .ConverseDesktopAsync(capture,RunPlan,MossVideo.Encode,ct,guidance);
             else
                 await new QwenTurn(wire).ConverseDesktopAsync(capture,RunPlan,ct,guidance);
         }

@@ -16,6 +16,22 @@ public static class SpeechCue
             "stop" or "please stop" or "cancel" or "pause" or "hold on";
     }
 
+    // Some recognizers finalize a clause just after a Mandarin correction
+    // marker. Veto the incomplete command. Never join text across turns or
+    // interpret a dictated word, control label or provisional caption as a veto.
+    internal static bool IncompleteCorrection(string? final)
+    {
+        if (!DesktopCommand.Literal(final,256)) return false;
+        var line = final!.Trim().TrimEnd('。','！','!','.', '，',',','…').TrimEnd();
+        int split = line.LastIndexOfAny(['，',',','。','！','!','、']);
+        if (split <= 0 || line[(split+1)..].Trim() is not ("改成" or "改为" or "换成" or "换为")) return false;
+        var command = line[..split].Trim();
+        var first = command.Split(['，',',','。','！','!','、'],2)[0].Trim();
+        var action = InstantCommand.Parse(first)?.Requested ?? DesktopCommand.Parse(first);
+        return action?.Action is DesktopAction.Click or DesktopAction.Check or DesktopAction.Uncheck or
+            DesktopAction.Switch or DesktopAction.Scroll or DesktopAction.Key;
+    }
+
     static string Compact(string text) => string.Concat(text.Where(c =>
         !char.IsWhiteSpace(c) && "“”「」『』‘’'\"".IndexOf(c) < 0));
 

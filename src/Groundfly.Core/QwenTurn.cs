@@ -153,12 +153,14 @@ public sealed partial class QwenTurn(IRealtimeWire wire)
         return JsonSerializer.Serialize(data);
     }
 
-    internal static string Receipt(string callId, Outcome outcome) =>
+    internal static string Receipt(string callId, Outcome outcome, bool localResult = false) =>
         Packet("conversation.item.create", "item", new
         {
             type = "function_call_output",
             call_id = callId,
-            output = JsonSerializer.Serialize(new { outcome = outcome.ToString() })
+            output = localResult && outcome == Outcome.Done
+                ? JsonSerializer.Serialize(new { outcome = nameof(Outcome.Done), turn_complete = true })
+                : JsonSerializer.Serialize(new { outcome = outcome.ToString() })
         });
 
     internal static void CheckImage(byte[] jpeg)

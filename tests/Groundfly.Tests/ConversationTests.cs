@@ -465,6 +465,8 @@ static partial class ConversationTests
     {
         public string? QwenModel { get; init; }
         internal string? Detector;
+        internal string? Instructions;
+        internal readonly ConcurrentQueue<bool> LocalResults = new();
         readonly Channel<string> packets = Channel.CreateUnbounded<string>();
         internal readonly Channel<byte[]> Pcm = Channel.CreateUnbounded<byte[]>();
         internal readonly ConcurrentQueue<string> Sent = new();
@@ -500,6 +502,7 @@ static partial class ConversationTests
                 if (type == "session.update")
                 {
                     var config = doc.RootElement.GetProperty("session");
+                    Instructions = RealtimeResponse.Str(config,"instructions");
                     Detector = RealtimeResponse.Str(config.GetProperty("turn_detection"),"type");
                     AskedForCaptions = config.TryGetProperty("input_audio_transcription", out var a) &&
                         a.ValueKind == JsonValueKind.Object && a.GetProperty("model").GetString() == "qwen3-asr-flash-realtime";
@@ -513,6 +516,7 @@ static partial class ConversationTests
                 if (type == "conversation.item.create")
                 {
                     using var output = JsonDocument.Parse(doc.RootElement.GetProperty("item").GetProperty("output").GetString()!);
+                    LocalResults.Enqueue(output.RootElement.TryGetProperty("turn_complete",out var done) && done.GetBoolean());
                     Receipts.Enqueue(output.RootElement.GetProperty("outcome").GetString()!);
                 }
                 Sent.Enqueue(type);

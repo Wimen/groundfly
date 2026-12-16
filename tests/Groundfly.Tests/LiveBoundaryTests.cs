@@ -125,18 +125,18 @@ static partial class ConversationTests
                 "F8 after local sound and before server VAD silences that proposal without suppressing a quiet retry");
 
             await CancelSound(2,18);
-            // The service never reports the preceding noise. A separate
-            // local onset belongs to a fresh request, even without offsets.
+            // Only an offset after the cancelled sound can distinguish
+            // the new onset from the older, unconfirmed noise.
             for (int i=0;i<5;i++) wire.Pcm.Writer.TryWrite(Quiet);
             wire.Pcm.Writer.TryWrite(Sound);
             wire.Pcm.Writer.TryWrite(Sound);
             await wire.WaitFor("input_audio_buffer.append",25,ct);
-            wire.Begin("fresh");
+            wire.Reply("""{"type":"input_audio_buffer.speech_started","item_id":"fresh","audio_start_ms":2360}""");
             wire.End("fresh");
             Proposal(wire,"fresh");
             await wire.WaitFor("response.create",1,ct);
             check(bound==2 && actions==1 && wire.Receipts.SequenceEqual(["Done"]),
-                "F8 during unconfirmed noise never vetoes the next separate onset");
+                "F8 during unconfirmed noise permits a demonstrably later onset");
 
             var priorReady = phases.Count(p=>p==VoicePhase.Listening);
             wire.Text("summary","ok");
@@ -157,6 +157,23 @@ static partial class ConversationTests
             await wire.WaitUntil(()=>Volatile.Read(ref bound)>=3,ct);
             check(bound==3 && actions==1 && wire.Receipts.Count==1 && captured==2,
                 "a delayed server start in cancelled audio cannot claim the next foreground snapshot");
+
+            await CancelSound(4,47);
+            Volatile.Write(ref foreground,4);
+            for (int i=0;i<6;i++) wire.Pcm.Writer.TryWrite(Quiet);
+            wire.Pcm.Writer.TryWrite(Sound);
+            wire.Pcm.Writer.TryWrite(Sound);
+            await wire.WaitFor("input_audio_buffer.append",55,ct);
+            Volatile.Write(ref foreground,5);
+            wire.Begin("unidentified");
+            wire.End("unidentified");
+            Proposal(wire,"unidentified");
+            wire.Begin("later");
+            wire.End("later");
+            wire.Text("later","ready");
+            await wire.WaitUntil(()=>Volatile.Read(ref bound)>=4,ct);
+            check(bound==4 && actions==1 && wire.Receipts.Count==1 && captured==4,
+                "a missing server offset cannot move an F8-cancelled command to the next app");
         }
         finally
         {
@@ -331,9 +348,14 @@ static partial class ConversationTests
             await wire.WaitUntil(()=>replies.Contains(QwenReply.LocalReceipt),ct);
             check(!wire.Sent.Contains("response.create") && wire.Receipts.SequenceEqual(["Done"]),
                 "a verified edit sends the tool result without consuming the next response slot");
+            check(wire.Instructions?.Contains("turn_complete") == true && wire.LocalResults.SequenceEqual([true]),
+                "only a verified desktop receipt closes the tool turn before another instruction");
             wire.Begin("ask");
             wire.End("ask");
-            wire.Text("answer","independent");
+            wire.Text("answer","已切到日历");
+            await wire.WaitUntil(()=>replies.Contains(QwenReply.Explanation),ct);
+            check(action==1 && messages.Last()=="仅回答，未操作 · Qwen · 已切到日历",
+                "an ungrounded text reply cannot pass for a verified Windows switch");
             wire.Begin("guide");
             wire.End("guide");
             Proposal(wire,"guide");
@@ -341,7 +363,7 @@ static partial class ConversationTests
             wire.Text("guide-summary","pointed");
             await wire.WaitUntil(()=>replies.Count==5,ct);
             check(wire.Receipts.SequenceEqual(["Done","Pointed"]) && replies.Count(r=>r==QwenReply.Summary)==1 &&
-                messages.SequenceEqual(["Qwen · independent","Qwen · pointed"]),
+                wire.LocalResults.SequenceEqual([true,false]) && messages.Last()=="Qwen · pointed",
                 "a local receipt leaves subsequent answers and guidance intact");
             var before = Volatile.Read(ref cleared);
             wire.Pcm.Writer.TryWrite(Sound);
@@ -351,7 +373,7 @@ static partial class ConversationTests
             wire.End("continue");
             wire.Text("next","next");
             await wire.WaitUntil(()=>replies.Count==6,ct);
-            check(!phases.Contains(VoicePhase.Interrupted) && messages.Last()=="Qwen · next",
+            check(!phases.Contains(VoicePhase.Interrupted) && messages.Last()=="仅回答，未操作 · Qwen · next",
                 "speech after a finished guide clears its arrow without reporting a cancelled action");
         }
         finally

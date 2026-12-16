@@ -271,10 +271,15 @@ public sealed partial class MossTurn
             // MOSS sends the whole evolving transcript, never append stable_text.
             input.Caption?.Invoke(valid);
             if (!done) return;
-            if (!single && !chart && SpeechCue.Withdraw(valid))
+            if (!single && !chart)
             {
-                await SkipTurn();
-                return;
+                var unfinished = SpeechCue.IncompleteCorrection(valid);
+                if (unfinished || SpeechCue.Withdraw(valid))
+                {
+                    await SkipTurn();
+                    if (unfinished) input.Status("已暂停，请重新说完整指令");
+                    return;
+                }
             }
             final = valid;
             input.CaptionCommitted?.Invoke();

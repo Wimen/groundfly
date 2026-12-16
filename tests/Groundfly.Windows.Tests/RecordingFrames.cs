@@ -1,5 +1,5 @@
 using System.IO;
-using System.Threading.Channels;
+using System.Collections.Concurrent;
 using System.Windows;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
@@ -9,8 +9,7 @@ using SkiaSharp;
 // block the WPF dispatcher. Keep every accepted timestamp, even on a hold.
 internal sealed class RecordingFrames : IAsyncDisposable
 {
-    readonly Channel<(long Time, BitmapSource Bitmap)> queue = Channel.CreateBounded<(long, BitmapSource)>(
-        new BoundedChannelOptions(10) { SingleReader = true, SingleWriter = true });
+    readonly BlockingCollection<(long Time, BitmapSource Bitmap)> queue = new(10);
     readonly Task writer;
     int dropped;
     long last = -1;
@@ -18,13 +17,16 @@ internal sealed class RecordingFrames : IAsyncDisposable
     public RecordingFrames(string folder)
     {
         Directory.CreateDirectory(folder);
-        writer = Task.Run(() => WriteFrames(folder));
+        // Keep synchronous pixel copies, PNG compression and disk I/O out
+        // of the pool used by microphone and socket continuations.
+        writer = Task.Factory.StartNew(() => WriteFrames(folder), CancellationToken.None,
+            TaskCreationOptions.LongRunning, TaskScheduler.Default);
     }
 
     public bool TryAdd(long timestamp, BitmapSource bitmap)
     {
         if (!bitmap.IsFrozen || timestamp < 0) throw new InvalidDataException("Invalid recording sample");
-        if (timestamp <= last || !queue.Writer.TryWrite((timestamp, bitmap)))
+        if (timestamp <= last || !queue.TryAdd((timestamp, bitmap)))
         {
             dropped++;
             return false;
@@ -33,7 +35,7 @@ internal sealed class RecordingFrames : IAsyncDisposable
         return true;
     }
 
-    async Task WriteFrames(string folder)
+    void WriteFrames(string folder)
     {
         var times = new List<long>();
         using var buffer = new SKBitmap();
@@ -41,7 +43,7 @@ internal sealed class RecordingFrames : IAsyncDisposable
         // Ignore GDI's unused fourth channel. A single PNG filter keeps
         // lossless encoding off the capture critical path on two-core hosts.
         var options = new SKPngEncoderOptions(SKPngEncoderFilterFlags.Sub, 1);
-        await foreach (var (time, bitmap) in queue.Reader.ReadAllAsync())
+        foreach (var (time, bitmap) in queue.GetConsumingEnumerable())
         {
             var source = bitmap;
             if (source.Format != PixelFormats.Bgr32 && source.Format != PixelFormats.Bgra32 &&
@@ -68,7 +70,8 @@ internal sealed class RecordingFrames : IAsyncDisposable
 
     public async ValueTask DisposeAsync()
     {
-        queue.Writer.TryComplete();
-        await writer.ConfigureAwait(false);
+        queue.CompleteAdding();
+        try { await writer.ConfigureAwait(false); }
+        finally { queue.Dispose(); }
     }
 }

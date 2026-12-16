@@ -4,6 +4,11 @@ using System.Threading.Channels;
 
 namespace Groundfly.Core;
 
+// Optional timestamps for the Windows test transport. Only the sender
+// writes or reads the record. Never call a logger on the device thread.
+internal readonly record struct AudioHandoff(long Captured, long Read, long Dequeued,
+    long Paced, long Waiting = 0, long Acquired = 0, long Checked = 0);
+
 internal sealed class AudioDelayException() : IOException("Microphone audio fell behind");
 internal sealed class MicrophoneStalledException() : IOException("Microphone stopped providing audio");
 
@@ -18,6 +23,8 @@ public abstract class MicrophoneInput(CancellationToken stop = default) : IAsync
     internal TimeSpan StallTimeout { get; init; } = TimeSpan.FromSeconds(3);
     double spacingMs;
     internal long CaptureTick { get; private set; }
+    internal bool MeasureHandoff { get; init; }
+    internal AudioHandoff LastHandoff { get; set; }
     protected abstract void Start();
     protected abstract void Stop();
 

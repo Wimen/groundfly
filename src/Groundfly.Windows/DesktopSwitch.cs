@@ -83,6 +83,7 @@ public partial class DesktopBar
         var match = pending = new DesktopMatch(command,area,area,[],Mechanism.Switch)
         {
             Destination = choice,
+            RequireUniqueDestination = automatic,
             Scope = automatic && foregroundInput != null ? ControlScope.Read(target) : null
         };
         ActionLabel.Text = $"切换到 {WindowCatalog.DisplayName(choice.Handle,choice.App)}";
@@ -135,13 +136,16 @@ public partial class DesktopBar
     {
         int generation = version;
         var foreground = new WindowInteropHelper(this).Handle;
+        // The bar can own focus for either an automatic or a confirmed switch.
+        // Only an explicit confirmation can disambiguate duplicate windows.
+        var uniqueRequest = match.RequireUniqueDestination ? match.Command.Value : null;
         WindowCatalog.VoiceSource? source = null;
         if (retained is { } stamp)
         {
             if (!Following || target.Background || match.Scope is not { } scope || stamp != LastInputTick())
                 throw new OperationCanceledException();
             foreground = target.Handle;
-            source = new(target, scope, stamp, match.Command.Value);
+            source = new(target, scope, stamp);
         }
         if (GetForegroundWindow() != foreground || !target.Desktop || !DesktopScreen.CanInteract())
             throw new InvalidOperationException();
@@ -153,7 +157,7 @@ public partial class DesktopBar
         Hint.Text = "正在切换…";
         try
         {
-            var receipt = await dispatch.RunAsync(ticket => WindowCatalog.Activate(next,foreground,ticket,source),
+            var receipt = await dispatch.RunAsync(ticket => WindowCatalog.Activate(next,foreground,ticket,uniqueRequest,source),
                 limit.Token,dispatchSession,DispatchStarted is { } started ? () => started(match) : null);
             // The focus change was issued. Any loss of identity now leaves an
             // unknown result, even if attaching the new source throws.

@@ -30,7 +30,8 @@ sealed class SessionWire(IRealtimeWire inner, Action<string> log) : IRealtimeWir
         if (list.EnumerateArray().Any(x => RealtimeResponse.Str(x,"type") == "function_call")) return "tool";
         return list.EnumerateArray().All(x => RealtimeResponse.Str(x,"type") == "message") ? "message" : "other";
     }
-    internal int Images { get; private set; }
+    int images;
+    internal int Images => Volatile.Read(ref images);
     internal Action<byte[]>? ImageSent { get; init; }
     internal bool LastWasTool { get; private set; }
     internal int Responses { get; private set; }
@@ -41,7 +42,10 @@ sealed class SessionWire(IRealtimeWire inner, Action<string> log) : IRealtimeWir
     {
         using var parsed = JsonDocument.Parse(json);
         var e = parsed.RootElement;
-        await inner.SendAsync(json, token);
+        // Preserve context for UI observers. A measured image with no UI
+        // callback can release the shared sender as soon as the wire writes.
+        bool useContext = ImageSent != null || RealtimeResponse.Str(e,"type") != "input_image_buffer.append";
+        await inner.SendAsync(json, token).ConfigureAwait(useContext);
         switch (e.GetProperty("type").GetString())
         {
             case "session.update" when e.GetProperty("session").TryGetProperty("turn_detection",out var vad):
@@ -57,7 +61,7 @@ sealed class SessionWire(IRealtimeWire inner, Action<string> log) : IRealtimeWir
                 break;
             case "input_image_buffer.append":
                 ImageSent?.Invoke(e.GetProperty("image").GetBytesFromBase64());
-                log($"frame {++Images}");
+                log($"frame {Interlocked.Increment(ref images)}");
                 break;
             case "conversation.item.create" when e.GetProperty("item").GetProperty("type").GetString() == "function_call_output":
                 using (var value = JsonDocument.Parse(e.GetProperty("item").GetProperty("output").GetString()!))

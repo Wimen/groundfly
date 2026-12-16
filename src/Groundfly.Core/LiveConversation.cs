@@ -178,13 +178,14 @@ internal sealed class LiveConversation<T>(
         action = null;
         ct.ThrowIfCancellationRequested();
         hasPreview = !interrupted && result == Outcome.Pointed;
-        await media.SendAsync(QwenTurn.Receipt(callId!, result), ct);
+        bool localResult = !interrupted && input.CompleteEditsLocally && result == Outcome.Done;
+        await media.SendAsync(QwenTurn.Receipt(callId!, result, localResult), ct);
         callId = null;
         // Never ask for a summary of an interrupted turn while speech is in progress.
         if (interrupted || result == Outcome.Stopped) return result;
         // A conversational summary must not override a local warning about
         // a failed, stale or unverified action.
-        if (result == Outcome.Done && input.CompleteEditsLocally)
+        if (localResult)
         {
             // Keep the conversation history accurate via the receipt above.
             // Leave the next response slot free for the next VAD commit.
@@ -251,11 +252,16 @@ internal sealed class LiveConversation<T>(
                     reviewItem = null;
                     // Use only an already enabled transcript of this utterance.
                     // A delayed final cannot undo a dispatched change or silence the next request.
-                    if (typeof(T) == typeof(DesktopPlan) && input.Caption != null && SpeechCue.Withdraw(final) &&
+                    if (typeof(T) == typeof(DesktopPlan) && input.Caption != null &&
                         (speaking != null || awaiting == Awaiting.Proposal || (response != null && !summary) || running != null))
                     {
-                        await SkipTurnAsync(media,ct);
-                        break;
+                        var unfinished = SpeechCue.IncompleteCorrection(final);
+                        if (unfinished || SpeechCue.Withdraw(final))
+                        {
+                            await SkipTurnAsync(media,ct);
+                            if (unfinished) input.Status("已暂停，请重新说完整指令");
+                            break;
+                        }
                     }
                     var words = DesktopCommand.Literal(final, 256) ? final!.Trim() : null;
                     input.SpokenRequest?.Invoke(words);
@@ -388,6 +394,8 @@ internal sealed class LiveConversation<T>(
                     var text = Reply(end);
                     if (replacement)
                         input.Status(text == null ? "上一条已停，没收到新操作，请再说一次" : "未执行新操作 · " + text);
+                    else if (!summary && input.CompleteEditsLocally && text != null)
+                        input.Status("仅回答，未操作 · " + text);
                     else if (text != null && (!summary || allowSummary)) input.Status(text);
                     else if (!summary) input.Status("没有明确操作，请继续说");
                     input.ReplyCompleted?.Invoke(summary ? QwenReply.Summary :

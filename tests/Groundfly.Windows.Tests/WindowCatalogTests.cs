@@ -90,6 +90,23 @@ internal static class WindowCatalogTests
             try
             {
                 await Task.Delay(140,ct);
+                // Consent leaves the bar in front. Introduce a second eligible
+                // window at preview time without activating it or moving the mouse.
+                int claims = 0;
+                picker.DispatchStarted += _ => Interlocked.Increment(ref claims);
+                var pickerHandle = new WindowInteropHelper(picker).Handle;
+                EnableWindow(first.Handle, false);
+                bool raced = false;
+                var result = await picker.ExecutePlanAsync(new([new(DesktopAction.Switch, second.Title)]), true, ct,
+                    preview: match =>
+                    {
+                        raced = !picker.Ready && match.Destination == second &&
+                            GetForegroundWindow() == pickerHandle && EnableWindow(first.Handle, true);
+                    });
+                Require(raced && result == Outcome.Rejected && claims == 0 && !picker.Ready &&
+                    GetForegroundWindow() == pickerHandle && (await Find()).Length == 2,
+                    "An automatic switch must remain unique through dispatch when the bar owns focus");
+
                 await picker.LocalSpeechAsync((_,_)=>Task.FromResult<string?>("切到 Groundfly UIA test"));
                 Require(!picker.Ready && picker.Chooser.IsVisible && picker.Choices.Items.Count == 2 &&
                     picker.Choices.SelectedIndex < 0, "Ambiguous title must open an unselected picker");
@@ -101,9 +118,16 @@ internal static class WindowCatalogTests
                 picker.Command.Text = "取消";
                 await picker.ConfirmAsync();
                 Require(!picker.Ready && !handles.Contains(GetForegroundWindow()), "An edit retained stale switch permission");
-                Console.WriteLine("PASS / a duplicate name requires local selection then fresh confirmation");
+
+                await picker.LocalSpeechAsync((_,_)=>Task.FromResult<string?>("切到 Groundfly UIA test"));
+                picker.Choices.SelectedIndex = 0;
+                var confirmed = picker.CurrentMatch?.Destination;
+                await picker.ConfirmAsync();
+                Require(confirmed != null && handles.Contains(confirmed.Handle) && claims == 1 &&
+                    GetForegroundWindow() == confirmed.Handle, "Explicit confirmation did not activate the chosen duplicate");
+                Console.WriteLine("PASS / a new duplicate blocks automatic switching and fresh manual selection still works");
             }
-            finally { picker.Close(); }
+            finally { if (picker.IsVisible) picker.Close(); }
             bar.Activate();
             await Task.Delay(120,ct);
             Require(GetForegroundWindow() == owner, "Test owner did not regain focus");

@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Text.Json;
 using System.Threading.Channels;
 using Groundfly.Core;
@@ -59,12 +60,32 @@ static partial class Program
         }
 
         readonly long[] clipOrigin = new long[4];
+        readonly long[] captureSlip = new long[4];
         long sendSlip;
+        AudioHandoff peak;
+        ReplayMicrophone? device;
+
+        void ReportTiming(int i,long lag)
+        {
+            var drift = End[i] - clipOrigin[i] - (clips[i].Length + 31)/32;
+            Mark($"turn {i+1}, unpadded speech end at {End[i]} ms, clip drift {drift} ms, maximum block slip {captureSlip[i]} ms");
+            Mark($"turn {i+1}, maximum transport block slip {sendSlip} ms, final block slip {lag} ms");
+            var p = peak;
+            static long Ms(long from,long to) => (long)Math.Round(Stopwatch.GetElapsedTime(from,to).TotalMilliseconds);
+            Mark($"turn {i+1}, at peak sender slip in ms, capture to read {Ms(p.Captured,p.Read)}, " +
+                $"read to dequeue {Ms(p.Read,p.Dequeued)}, pace {Ms(p.Dequeued,p.Paced)}, prepare {Ms(p.Paced,p.Waiting)}, " +
+                $"wait for socket {Ms(p.Waiting,p.Acquired)}, check permission {Ms(p.Acquired,p.Checked)}");
+            if (trial == Trial.Board) return;
+            if (Math.Abs(drift) > 120 || captureSlip[i] > 240)
+                throw new BoardException("synthetic speech timing outside the replay tolerance");
+            if (Math.Abs(lag) > 120 || sendSlip > 240)
+                throw new BoardException("audio sender outside the replay tolerance");
+        }
 
         // Exercise the same capture queue, interruption clock, backlog limit
         // and socket pacing as the Windows microphone. The WPF dispatcher
         // may be painting a frame when the next 40 ms of sound arrive.
-        internal MicrophoneInput Audio() => new ReplayMicrophone(this);
+        internal MicrophoneInput Audio() => device = new ReplayMicrophone(this) { MeasureHandoff=true };
 
         sealed class ReplayMicrophone(VerifiedExchange source) : MicrophoneInput
         {
@@ -91,7 +112,7 @@ static partial class Program
         void Produce(WaitHandle stop, Action<byte[]> capture)
         {
             var silence = new byte[FrameSize];
-            long due = Clock.ElapsedMilliseconds, clipStart = 0;
+            long due = Clock.ElapsedMilliseconds;
             long maxSlip = 0;
             for (int block=0; ; block++)
             {
@@ -106,21 +127,20 @@ static partial class Program
                     {
                         // A delayed observer or busy dispatcher must never
                         // spend the next sentence catching up on old silence.
-                        clipOrigin[i] = due = clipStart = Clock.ElapsedMilliseconds;
+                        clipOrigin[i] = due = Clock.ElapsedMilliseconds;
                         maxSlip = 0;
                         clipStarted?.Invoke(this);
                     }
-                    maxSlip = Math.Max(maxSlip, Math.Abs(Clock.ElapsedMilliseconds - due));
                     var frame = new byte[FrameSize];
                     int n = Math.Min(FrameSize,pcm.Length-offset);
                     Array.Copy(pcm,offset,frame,0,n);
+                    // Never log between timestamping a block and enqueueing it.
+                    long at = Clock.ElapsedMilliseconds;
+                    maxSlip = Math.Max(maxSlip, Math.Abs(at - due));
                     if (offset+n == pcm.Length)
                     {
-                        End[i] = Clock.ElapsedMilliseconds+(n+31)/32;
-                        var drift = End[i] - clipStart - (pcm.Length + 31)/32;
-                        Mark($"turn {i+1}, unpadded speech end at {End[i]} ms, clip drift {drift} ms, maximum block slip {maxSlip} ms");
-                        if (trial != Trial.Board && (Math.Abs(drift) > 120 || maxSlip > 240))
-                            throw new BoardException("synthetic speech timing outside the replay tolerance");
+                        End[i] = at+(n+31)/32;
+                        captureSlip[i] = maxSlip;
                     }
                     capture(frame);
                 }
@@ -150,10 +170,10 @@ static partial class Program
                     if (utterances >= clips.Length || start[utterances] < 0 || blocks <= start[utterances])
                         throw new BoardException("unexpected speech onset");
                     utterances++;
-                    images = 0;
+                    Interlocked.Exchange(ref images,0);
                     break;
                 case "response.function_call_arguments.done":
-                    if (Calls >= clips.Length || Calls != current || Calls+1 != utterances || pending != null || images == 0 ||
+                    if (Calls >= clips.Length || Calls != current || Calls+1 != utterances || pending != null || Volatile.Read(ref images) == 0 ||
                         End[Calls] == 0 || blocks < start[Calls]+Length(Calls) ||
                         e.GetProperty("name").GetString() != "propose_steps")
                         throw new BoardException("unexpected proposal or incomplete media");
@@ -191,8 +211,8 @@ static partial class Program
             {
                 if (Revision != 0 || !e.GetProperty("image").GetBytesFromBase64().AsSpan().SequenceEqual(image))
                     throw new BoardException("unexpected or stale image");
-                if (live != null) await (upload = live.SendAsync(json,ct));
-                images++;
+                if (live != null) await (upload = live.SendAsync(json,ct)).ConfigureAwait(false);
+                Interlocked.Increment(ref images);
                 return;
             }
             if (type == "conversation.item.create")
@@ -202,6 +222,7 @@ static partial class Program
                 pending = null;
             }
             int i = current;
+            long? finalLag = null;
             if (type == "input_audio_buffer.append")
             {
                 var audio = e.GetProperty("audio").GetBytesFromBase64();
@@ -218,16 +239,17 @@ static partial class Program
                 {
                     if (offset == 0) sendSlip = 0;
                     long lag = Clock.ElapsedMilliseconds - clipOrigin[i] - offset/32;
-                    sendSlip = Math.Max(sendSlip,Math.Abs(lag));
-                    if (offset + n == clips[i].Length)
+                    if (Math.Abs(lag) >= sendSlip)
                     {
-                        Mark($"turn {i+1}, maximum transport block slip {sendSlip} ms, final block slip {lag} ms");
-                        if (trial != Trial.Board && (Math.Abs(lag) > 120 || sendSlip > 240))
-                            throw new BoardException("audio sender outside the replay tolerance");
+                        sendSlip = Math.Abs(lag);
+                        peak = device!.LastHandoff;
                     }
+                    if (offset + n == clips[i].Length) finalLag = lag;
                 }
             }
-            if (live != null) { await live.SendAsync(json,ct); return; }
+            if (live != null) await live.SendAsync(json,ct).ConfigureAwait(false);
+            if (finalLag is { } atEnd) ReportTiming(i,atEnd);
+            if (live != null) return;
             if (type == "session.update") Emit(new { type="session.updated" });
             if (type == "response.create")
             {

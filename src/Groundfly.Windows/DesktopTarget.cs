@@ -68,6 +68,7 @@ internal sealed record DesktopMatch(DesktopCommand Command, Rect Frame, Rect Bou
     internal ControlScope? Scope { get; init; }
     internal BoardPage? Board { get; init; }
     internal WindowChoice? Destination { get; init; }
+    internal bool RequireUniqueDestination { get; init; }
     internal double? ScrollViewSize { get; init; }
     internal bool BrowserOnly { get; init; }
     internal bool SearchInput { get; init; }

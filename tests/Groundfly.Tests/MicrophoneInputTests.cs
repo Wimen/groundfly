@@ -25,6 +25,7 @@ static partial class ConversationTests
         await IndependentAudio(check,ct);
         await PausedDesktop(check,ct);
         await AudioPermissionAfterWait(check,ct);
+        await BacklogPriority(check,ct);
         var device = new Device();
         await using (var reader = device.GetAsyncEnumerator(ct))
         {
@@ -126,7 +127,7 @@ static partial class ConversationTests
     static async Task IndependentAudio(Action<bool,string> check,CancellationToken ct)
     {
         var wire = new Script();
-        var device = new Device();
+        var device = new Device { MeasureHandoff=true };
         using var stop = CancellationTokenSource.CreateLinkedTokenSource(ct);
         int permitted = 0, levels = 0;
         var source = Source(wire,_=>{}) with
@@ -153,6 +154,10 @@ static partial class ConversationTests
             await wire.WaitFor("input_audio_buffer.append",6,stop.Token).WaitAsync(TimeSpan.FromSeconds(2));
             check(context.Posted==0 && permitted==6 && levels==6 && wire.MaxWrites==1,
                 "six paced microphone writes bypass rendering, checking audio permission on each write");
+            var t = device.LastHandoff;
+            check(t.Captured > 0 && t.Captured<=t.Read && t.Read<=t.Dequeued && t.Dequeued<=t.Paced &&
+                t.Paced<=t.Waiting && t.Waiting<=t.Acquired && t.Acquired<=t.Checked,
+                "optional PCM diagnostics preserve capture, dequeue, pacing, semaphore and permission order");
         }
         finally
         {
@@ -242,6 +247,32 @@ static partial class ConversationTests
             "a replaceable desktop frame cannot queue behind audio while a one-shot frame still waits");
         gate.Release();
         check(await required && single.Begin(),"the approved single frame retains the sender");
+    }
+
+    static async Task BacklogPriority(Action<bool,string> check,CancellationToken ct)
+    {
+        var wire = new Script();
+        var device = new Device();
+        using var stop = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        var mic = new PcmStream(Source(wire,_=>{}) with
+        {
+            Audio=device, CanSendAudioOffThread=()=>true, ReadMicrophoneOffThread=true
+        });
+        var pump = mic.ListenAsync(stop.Token);
+        try
+        {
+            device.Push(Quiet);
+            device.Push(Quiet);
+            await wire.WaitUntil(()=>mic.DeferFrame,ct);
+            await using var reader = mic.ReadAll(stop.Token).GetAsyncEnumerator();
+            check(await reader.MoveNextAsync() && !mic.DeferFrame && await reader.MoveNextAsync() &&
+                mic.Captured==1280, "two queued desktop PCM blocks defer a frame until the sender catches up without dropping audio");
+        }
+        finally
+        {
+            stop.Cancel();
+            try { await pump; } catch (OperationCanceledException) when (stop.IsCancellationRequested) { }
+        }
     }
 
     static async Task AudioPermissionAfterWait(Action<bool,string> check,CancellationToken ct)

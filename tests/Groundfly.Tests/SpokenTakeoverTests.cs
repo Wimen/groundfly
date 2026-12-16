@@ -33,6 +33,13 @@ static partial class ConversationTests
             "Please stop playback","cancel subscription","Click Cancel","暂停\n输入"}
             .All(s=>!SpeechCue.Withdraw(s)),"quoted controls, dictation and compound requests are not standalone stops");
 
+        check(new[] { "点击收藏，改成。", "点击日落，然后点击松林，改为。", "切到日历，换成…", "勾选显示议程, 换为！" }
+            .All(SpeechCue.IncompleteCorrection), "an incomplete final Mandarin correction vetoes a preceding action");
+        check(new string?[] { null, "", "改成", "点击「换为」", "点击改成", "点击收藏，改成点击帮助", "输入标题，改为。",
+            "追加 句末，改成。", "请帮我输入，换成。", "切到日历，改为？", "怎么把时间改为。" }
+            .All(line => !SpeechCue.IncompleteCorrection(line)),
+            "a quoted label, dictated literal, question or complete correction is not an unfinished action");
+
         var wire = new Script();
         var phases = new ConcurrentQueue<VoicePhase>();
         var replies = new ConcurrentQueue<QwenReply>();
@@ -68,6 +75,15 @@ static partial class ConversationTests
             check(replies.IsEmpty && actions.IsEmpty && wire.Receipts.IsEmpty,
                 "a final stop before commit or during inference retires the matching reply");
 
+            wire.Begin("revision");
+            wire.End("revision");
+            wire.Created("revision");
+            wire.Final("revision","点击收藏，改为。");
+            Proposal(wire,"revision",created:true);
+            await wire.WaitUntil(()=>phases.Count(p=>p==VoicePhase.Interrupted)==3,ct);
+            check(replies.IsEmpty && actions.IsEmpty && wire.Receipts.IsEmpty,
+                "an unfinished correction retires the old proposal while the model is thinking");
+
             wire.Begin("C");
             wire.Delta("C","停","一下");
             wire.End("C");
@@ -81,6 +97,7 @@ static partial class ConversationTests
 
             wire.Begin("D");
             wire.Final("C","停一下");
+            wire.Delta("D","点击收藏，","改为");
             wire.Delta("D","暂停","");
             wire.Final("D","请在备注里输入暂停");
             wire.End("D");
@@ -171,6 +188,12 @@ static partial class MossLiveTests
 {
     static async Task SpokenStop(Action<bool,string> check)
     {
+        foreach (var final in new[]{"先停一下。","点击日落，然后点击松林，改成。"})
+            await VerifyStop(check,final);
+    }
+
+    static async Task VerifyStop(Action<bool,string> check,string final)
+    {
         using var session=new CancellationTokenSource(6000);
         var wire=new Script();
         var worker=wire.Run(session.Token);
@@ -178,7 +201,7 @@ static partial class MossLiveTests
         {
             await wire.Ready();
             wire.Emit("input.speech.started",new {});
-            wire.Emit("input.transcript.done",new {turn="u1",text="先停一下。"});
+            wire.Emit("input.transcript.done",new {turn="u1",text=final});
             wire.Emit("input.completed",new {turn="u1",outcome="response",run_id="run1"});
             wire.Emit("response.created",new {kind="speech",run_id="run1"});
             Ticket(wire,1,"run1",args:Edit);
@@ -187,7 +210,8 @@ static partial class MossLiveTests
             await Until(()=>wire.Trace.Contains("receipt confirmed"));
             check(wire.Phases.Contains(VoicePhase.Interrupted) && wire.Turns==1 &&
                 wire.Receipt.Single().Contains("c2 ") && !wire.Stopped,
-                "a MOSS stop vetoes a late tool, preserving a fresh, explicitly bound turn");
+                (final.StartsWith('先') ? "a MOSS stop" : "an unfinished MOSS correction") +
+                " vetoes a late tool, preserving a fresh, explicitly bound turn");
         }
         finally { await End(session,worker); }
     }

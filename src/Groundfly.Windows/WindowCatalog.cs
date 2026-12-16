@@ -132,13 +132,13 @@ internal static class WindowCatalog
 
     // Only a live, automatic switch can start in an external foreground app.
     // A manually chosen destination still requires the foreground bar.
-    internal sealed record VoiceSource(DesktopTarget Owner, ControlScope Scope, uint Tick, string Request)
+    internal sealed record VoiceSource(DesktopTarget Owner, ControlScope Scope, uint Tick)
     {
         public override string ToString() => nameof(VoiceSource);
     }
 
     internal static Applied Activate(WindowChoice choice, nint foreground, DesktopDispatch.Ticket ticket,
-        VoiceSource? source = null)
+        string? uniqueRequest = null, VoiceSource? source = null)
     {
         var ct = ticket.Token;
         ct.ThrowIfCancellationRequested();
@@ -155,8 +155,8 @@ internal static class WindowCatalog
                 LastInputTick() == source.Tick;
         }
         // A second matching window may have appeared during the preview.
-        bool StillSelected() => source == null ? CurrentDesktop(ct).Contains(choice.Handle) :
-            Find(source.Request,ct) is [var only] && only == choice;
+        bool StillSelected() => uniqueRequest == null ? source == null && CurrentDesktop(ct).Contains(choice.Handle) :
+            Find(uniqueRequest,ct) is [var only] && only == choice;
         if (!OwnsFocus() || !StillSelected() || Read(choice.Handle) != choice || !OwnsFocus())
             throw new InvalidOperationException("窗口或前台已变化，请重新选择。");
 

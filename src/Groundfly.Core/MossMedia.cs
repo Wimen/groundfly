@@ -117,7 +117,8 @@ public sealed partial class MossTurn
             // Never queue an old frame. Even a static screen gets a fresh keyframe
             // once a second, keeping the model's picture current across turns.
             var changed = previous == null || revision != lastRevision || !image.AsSpan().SequenceEqual(previous);
-            var upload = changed || Stopwatch.GetElapsedTime(sent).TotalMilliseconds >= 1000;
+            var upload = (single || !mic.DeferFrame) &&
+                (changed || Stopwatch.GetElapsedTime(sent).TotalMilliseconds >= 1000);
             int bytes = 0;
             if (upload)
             {
@@ -127,6 +128,12 @@ public sealed partial class MossTurn
                 // one-shot request has exactly one explicitly approved image.
                 var frame = new FrameWrite(started, captured, single ? Timeout.Infinite : profile.Interval(0),
                     readRevision, revision);
+                if (!single && mic.DeferFrame)
+                {
+                    input.Observed?.Invoke(false);
+                    await Task.Delay(profile.Interval(0),ct);
+                    continue;
+                }
                 if (!await SendBinary(packet,ct,frame,avoidQueue:mic.ReadsOnWorker))
                 {
                     input.Observed?.Invoke(false);

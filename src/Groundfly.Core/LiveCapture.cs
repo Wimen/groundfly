@@ -196,15 +196,25 @@ internal sealed class PcmStream(LiveCapture input, Func<Action?>? captureStart =
     Onset? pendingStart, nextAfterSkip;
     long cancelledThrough = -1;
     readonly Channel<bool> onsets = Channel.CreateBounded<bool>(1);
-    readonly Channel<(byte[] Pcm,long Tick)> samples = Channel.CreateBounded<(byte[],long)>(25);
+    readonly Channel<(byte[] Pcm,long Tick,long Read)> samples = Channel.CreateBounded<(byte[],long,long)>(25);
     readonly MicrophoneInput? microphone = input.Audio as MicrophoneInput;
     readonly object focusGate = new();
     bool Worker => microphone != null && input.CanSendAudioOffThread != null;
     internal bool ReadsOnWorker => Worker && input.ReadMicrophoneOffThread;
+    // A short sender pause can leave the socket free between paced writes.
+    // Give at least two queued blocks priority over a replaceable frame.
+    internal bool DeferFrame => ReadsOnWorker && samples.Reader.Count >= 2;
     internal Task StartSender(Func<CancellationToken,Task> send, CancellationToken ct) =>
         Worker ? Task.Run(() => send(ct),ct) : send(ct);
     internal bool CanSend() => Worker ? input.CanSendAudioOffThread!() : input.CanShare();
-    internal void BeginWrite() => microphone?.BeginWrite();
+    internal long Measure() => microphone?.MeasureHandoff == true ? Stopwatch.GetTimestamp() : 0;
+    internal void BeginWrite(long waiting = 0,long acquired = 0)
+    {
+        microphone?.BeginWrite();
+        if (waiting != 0 && microphone != null)
+            microphone.LastHandoff = microphone.LastHandoff with
+                { Waiting=waiting, Acquired=acquired, Checked=Stopwatch.GetTimestamp() };
+    }
     long total;
     public long Captured => Interlocked.Read(ref total);
     // F8, the server and a new local onset can race on different threads.
@@ -241,7 +251,11 @@ internal sealed class PcmStream(LiveCapture input, Func<Action?>? captureStart =
             cancelledThrough = -1;
             // Expiration retires speculative focus, never an explicit F8.
             if (local?.Skipped == true) return (null,true);
-            if (cancelled >= 0 && serverMs is { } at && at*16 <= cancelled)
+            // A second local sound can replace the skipped snapshot before
+            // VAD arrives. Without a usable server time it could still be the
+            // cancelled utterance. Consume it without losing the later focus.
+            if (cancelled >= 0 && (serverMs == null || (long)serverMs * 16 <= cancelled ||
+                (long)serverMs * 16 > Captured))
             {
                 if (local != null && local.Sample >= cancelled) nextAfterSkip = local;
                 return (null,true);
@@ -262,7 +276,13 @@ internal sealed class PcmStream(LiveCapture input, Func<Action?>? captureStart =
         while (await samples.Reader.WaitToReadAsync(ct))
             while (samples.Reader.TryRead(out var block))
             {
-                if (microphone != null) await microphone.Pace(block.Tick,block.Pcm.Length,ct);
+                if (microphone != null)
+                {
+                    long dequeued = Measure();
+                    await microphone.Pace(block.Tick,block.Pcm.Length,ct);
+                    if (dequeued != 0)
+                        microphone.LastHandoff = new(block.Tick,block.Read,dequeued,Stopwatch.GetTimestamp());
+                }
                 yield return block.Pcm;
             }
     }
@@ -278,6 +298,7 @@ internal sealed class PcmStream(LiveCapture input, Func<Action?>? captureStart =
         await foreach (var pcm in source.WithCancellation(ct))
         {
             ct.ThrowIfCancellationRequested();
+            long read = Measure();
             QwenTurn.CheckAudio(pcm);
             Interlocked.Add(ref total,pcm.Length / 2);
             if (detector.Push(pcm))
@@ -299,7 +320,7 @@ internal sealed class PcmStream(LiveCapture input, Func<Action?>? captureStart =
                 onsets.Writer.TryWrite(true);
             }
             input.Level?.Invoke(detector.Level);
-            if (!samples.Writer.TryWrite((pcm,microphone?.CaptureTick ?? 0)))
+            if (!samples.Writer.TryWrite((pcm,microphone?.CaptureTick ?? 0,read)))
             {
                 if (microphone != null) throw new AudioDelayException();
                 throw new InvalidDataException("Audio sender fell behind");
@@ -351,16 +372,18 @@ internal sealed class LiveMedia(IRealtimeWire wire, LiveCapture input) : IDispos
     public async Task<bool> SendAsync(string json, CancellationToken ct, int? frameVersion = null,
         FrameWrite? frame = null, bool audio = false)
     {
+        long waiting = audio ? mic.Measure() : 0;
         if (frame == null) await sender.WaitAsync(ct);
         else if (!await frame.WaitAsync(sender, ct, mic.ReadsOnWorker)) return false;
         try
         {
             ct.ThrowIfCancellationRequested();
+            long acquired = waiting != 0 ? Stopwatch.GetTimestamp() : 0;
             if (!(audio ? mic.CanSend() : input.CanShare())) throw new InvalidOperationException("Capture permission ended");
             ct.ThrowIfCancellationRequested();
-            if (frameVersion is { } version && !ReadyForImage(version)) return false;
+            if (frameVersion is { } version && (!ReadyForImage(version) || mic.DeferFrame)) return false;
             if (frame != null && !frame.Begin()) return false;
-            if (audio) mic.BeginWrite();
+            if (audio) mic.BeginWrite(waiting, acquired);
             // Record completion and release the sender without a UI round trip.
             await wire.SendAsync(json, ct).ConfigureAwait(false);
             if (frame != null)
@@ -415,7 +438,7 @@ internal sealed class LiveMedia(IRealtimeWire wire, LiveCapture input) : IDispos
                 if (!input.CanShare()) throw new InvalidOperationException("Capture permission ended");
                 QwenTurn.CheckImage(jpeg);
                 var uploaded = false;
-                if (ReadyForImage(version) && (lastSent == null ||
+                if (ReadyForImage(version) && !mic.DeferFrame && (lastSent == null ||
                     Stopwatch.GetElapsedTime(lastSent.Value) >= TimeSpan.FromSeconds(1)) &&
                     (version != lastVersion || revision != lastRevision || !jpeg.AsSpan().SequenceEqual(lastFrame)))
                 {

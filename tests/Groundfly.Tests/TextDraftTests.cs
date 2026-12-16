@@ -39,6 +39,16 @@ static class TextDraftTests
         check(big.Text.Length == TextDraft.Limit && big.Continue(add,true,out _) == null &&
             big.Continue(more,true,out _) == null && big.Continue(change,true,out _) != null,
             "Text continuation has a bounded in-memory history and allows shortening");
+        var speech = JsonSerializer.SerializeToElement(QwenTurn.PlanConfig(true,localResult:true));
+        var instructions = speech.GetProperty("instructions").GetString()!;
+        var ordinary = JsonSerializer.SerializeToElement(QwenTurn.PlanConfig(true));
+        check(speech.GetProperty("temperature").GetDouble()==0.1 && !speech.TryGetProperty("tool_choice",out _) &&
+            !speech.TryGetProperty("top_p",out _) && instructions.Contains("turn_complete") &&
+            !ordinary.GetProperty("instructions").GetString()!.Contains("turn_complete"),
+            "desktop proposals use one sampling control and separate local and server summaries");
+        check(new[] { "项目复盘", "周五下午开会", "周四上午开会", "请准时参加", "开局记录", "记事本" }
+            .All(fixture => !instructions.Contains(fixture)),
+            "no editor fixture text or expected application in the model instructions");
         foreach (var (name, expected) in new[] { ("append", more), ("new_line", add), ("replace_last", change) })
         {
             object step = new { action = name, value = expected.Value };

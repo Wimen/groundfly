@@ -12,6 +12,7 @@ public partial class FloatingDock : Window
 {
     readonly Func<nint, bool, bool> start;
     readonly Action restore;
+    readonly Action? quit;
     WindowNavigation.Point? origin;
     Rect startRect;
     bool moved;
@@ -19,10 +20,11 @@ public partial class FloatingDock : Window
     internal Point? Anchor { get; private set; }
     nint Handle => new WindowInteropHelper(this).Handle;
 
-    internal FloatingDock(Func<nint, bool, bool> start, Action restore)
+    internal FloatingDock(Func<nint, bool, bool> start, Action restore, Action? quit = null)
     {
         this.start = start;
         this.restore = restore;
+        this.quit = quit;
         InitializeComponent();
         Left = SystemParameters.WorkArea.Left + (SystemParameters.WorkArea.Width - Width) / 2;
         Top = SystemParameters.WorkArea.Top + 2;
@@ -50,10 +52,12 @@ public partial class FloatingDock : Window
 
     void Open(bool voice)
     {
-        if (!start(GetForegroundWindow(),voice)) status = State.Text = "选窗口";
+        if (!start(GetForegroundWindow(),voice)) status = State.Text = "重试";
     }
 
     void Restore(object sender, RoutedEventArgs e) => restore();
+    void ExitApp(object sender, RoutedEventArgs e) => (quit ?? restore)();
+    internal void ShortcutUnavailable() => Orb.ToolTip = "快捷键已被占用。点击输入，拖动移位，右键设置。";
 
     void Grab(object sender, MouseButtonEventArgs e)
     {

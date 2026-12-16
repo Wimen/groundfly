@@ -35,7 +35,7 @@ static class DayTests
     static Process Launch(string path, bool sample)
     {
         var start = new ProcessStartInfo(path) { UseShellExecute = false };
-        if (sample) start.ArgumentList.Add("--day");
+        start.ArgumentList.Add(sample ? "--day" : "--examples");
         start.Environment.Remove("MOSS_API_KEY");
         start.Environment.Remove("DASHSCOPE_API_KEY");
         start.Environment.Remove("DASHSCOPE_BASE_URL");
@@ -55,7 +55,7 @@ static class DayTests
     }
 
     // Only use this entry point on the isolated Windows CI runner. Interact
-    // with an ordinary launch of the shipped EXE through accessibility.
+    // with the optional example gallery through accessibility.
     public static async Task<int> Tour()
     {
         if (Environment.GetEnvironmentVariable("GITHUB_ACTIONS") != "true") return 2;

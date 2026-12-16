@@ -72,6 +72,8 @@ static partial class Program
                 if (args[0] == "--offline")
                 {
                     ProfileStoreTests.Run();
+                    await ScreenCaptureTests.Run();
+                    await DesktopFollowTests.Run();
                     await SettingsTests.Run(window);
                     await ProviderSettingsTests.Run(window);
                 }

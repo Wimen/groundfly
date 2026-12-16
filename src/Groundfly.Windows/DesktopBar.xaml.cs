@@ -12,7 +12,8 @@ namespace Groundfly.Windows;
 
 public partial class DesktopBar : Window
 {
-    readonly DesktopTarget target;
+    DesktopTarget target;
+    internal DesktopTarget CurrentTarget => target;
     readonly DesktopDispatch dispatch;
     readonly object dispatchSession = new();
     const string CheckingWindow = "正在核对窗口与控件…";
@@ -23,7 +24,7 @@ public partial class DesktopBar : Window
         set => dispatch.RequireFreshReview = value;
     }
     readonly DispatcherTimer watch = new() { Interval = TimeSpan.FromMilliseconds(100) };
-    readonly string app;
+    string app = "";
     Window? ring;
     DesktopMatch? pending;
     CancellationTokenSource? request;
@@ -50,10 +51,7 @@ public partial class DesktopBar : Window
         this.anchor = anchor;
         this.target = target;
         InitializeComponent();
-        using var process = Process.GetProcessById(target.Pid);
-        app = process.ProcessName;
-        Orb.ToolTip = $"当前窗口 {app}，按住浮标移动";
-        Voice.ToolTip = $"打开 Voice · 先预览 {app} 的共享范围";
+        DescribeTarget();
         Loaded += (_, _) =>
         {
             FitDisplay(VisualTreeHelper.GetDpi(this).DpiScaleX);
@@ -63,7 +61,6 @@ public partial class DesktopBar : Window
             watch.Start();
         };
         DpiChanged += (_, args) => FitDisplay(args.NewDpi.DpiScaleX);
-        LivePanel.IsVisibleChanged += (_, _) => SizeReview();
         bool scheduled = false;
         void Reposition(object sender, SizeChangedEventArgs args)
         {
@@ -82,14 +79,15 @@ public partial class DesktopBar : Window
         LocationChanged += (_, _) => UpdateGuideExclusion();
         watch.Tick += (_, _) =>
         {
-            if (!target.Visible) { Close(); return; }
+            if (Following) FollowForeground();
+            else if (!target.Visible) { Close(); return; }
             if (providerTick != null && !submitting && consent == null)
             {
                 if (GetForegroundWindow() == new WindowInteropHelper(this).Handle) providerTick = null;
                 else if (!OwnsFocus()) { Close(); return; }
             }
-            if (pending != null && pending.Frame != target.Frame) Cancel("窗口已移动，请重新定位");
-            if (guard != null && MouseTakenOver()) Cancel("鼠标已接管，后续操作已取消");
+            if (pending != null && pending.Frame != target.Frame) Withdraw("位置已变化，请重新指示");
+            if (guard != null && MouseTakenOver()) Withdraw("你已接管，后续操作已停止");
             if (sharedUntil > 0)
             {
                 var seconds = Math.Max(0, (sharedUntil - Environment.TickCount64 + 999) / 1000);
@@ -132,6 +130,11 @@ public partial class DesktopBar : Window
         Deactivated += (_, _) =>
         {
             if (!IsVisible || consent != null) return;
+            if (Following)
+            {
+                Dispatcher.BeginInvoke(FollowForeground);
+                return;
+            }
             if (!submitting) { Close(); return; }
             // An automation provider may briefly take focus while being invoked.
             Dispatcher.BeginInvoke(() =>
@@ -141,7 +144,7 @@ public partial class DesktopBar : Window
                     (foreground != 0 && foreground != target.Handle && foreground != new WindowInteropHelper(this).Handle))) Close();
             });
         };
-        Closed += (_, _) => { watch.Stop(); Cancel(""); };
+        Closed += (_, _) => { watch.Stop(); EndFollowing(); Cancel(""); };
     }
 
     // Some UIA providers transfer native foreground ownership during a
@@ -149,8 +152,10 @@ public partial class DesktopBar : Window
     // that exact target while the user's OS input timestamp is unchanged.
     bool OwnsFocus()
     {
-        if (!IsVisible || !IsActive) return false;
+        if (!IsVisible) return false;
         var owner = GetForegroundWindow();
+        if (Following && TargetIsFront(owner)) return true;
+        if (!IsActive) return false;
         return owner == new WindowInteropHelper(this).Handle ||
             (owner == target.Handle && providerTick != null && LastInputTick() == providerTick);
     }
@@ -200,13 +205,8 @@ public partial class DesktopBar : Window
 
     internal void FitWidth(double available)
     {
-        Backing.Width = Math.Clamp(Math.Floor(available) - 8, 256, 482);
-        // Outer shadows, shell padding, optional contrast border and action slot.
-        EntryPanel.MaxWidth = Backing.Width - 32 - 13 - 4 - 64;
-        SizeReview();
+        Backing.Width = Math.Clamp(Math.Floor(available) - 8, 256, 522);
     }
-
-    void SizeReview() => Detail.MinWidth = LivePanel.IsVisible ? Math.Min(320, Backing.Width - 32) : 0;
 
     // Exclude the visible cards and their shadows, not the transparent
     // backing. In particular, a compact voice pill must not push a guide
@@ -296,6 +296,11 @@ public partial class DesktopBar : Window
         };
         var h = new WindowInteropHelper(ring).EnsureHandle();
         SetStyle(h, -20, GetStyle(h, -20) | 0x08000020);
+        if (desktopFrame != null && !DesktopScreen.Exclude(ring))
+        {
+            CloseOverlay();
+            throw new InvalidOperationException("Unable to exclude the annotation layer");
+        }
         ring.Show();
         if (!SetWindowPos(h, -1, (int)bounds.Left, (int)bounds.Top,
             (int)Math.Ceiling(bounds.Width), (int)Math.Ceiling(bounds.Height), 0x0010))
@@ -330,7 +335,10 @@ public partial class DesktopBar : Window
             if (match.Method is Mechanism.Navigate or Mechanism.Scroll)
                 DrawOverlay(match.Frame, new DesktopMarker(MarkerShape.Box));
             else
-                DrawOverlay(match.Frame, new DesktopMarker(match.Command.Shape,match), [match]);
+            {
+                var visible = ProjectMark(match);
+                DrawOverlay(visible.Frame, new DesktopMarker(visible.Command.Shape,visible), [visible]);
+            }
         }
         Confirm.IsEnabled = manual && !match.ReadOnly;
     }
@@ -343,7 +351,8 @@ public partial class DesktopBar : Window
         ActionLabel.Text = marks.Count == 1 ? marks[0].Label : $"屏幕指引   ·   {marks.Count} 个位置";
         Hint.Text = explanation ?? "";
         Position();
-        DrawOverlay(marks[0].Frame, new GuideLayer(marks, occupied), marks);
+        var projected = marks.Select(ProjectMark).ToArray();
+        DrawOverlay(projected[0].Frame, new GuideLayer(projected, occupied), projected);
     }
 
     // If the exact action already fits in the editor, reuse that line for
@@ -485,7 +494,10 @@ public partial class DesktopBar : Window
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
         timeout.CancelAfter(TimeSpan.FromSeconds(5));
         var token = timeout.Token;
-        return await Task.Run(() => target.Locate(command, token), token).WaitAsync(token);
+        var selected = target;
+        var match = await Task.Run(() => selected.Locate(command, token), token).WaitAsync(token);
+        if (selected != target) throw new OperationCanceledException();
+        return match;
     }
 
     internal async Task ConfirmAsync()
@@ -543,7 +555,8 @@ public partial class DesktopBar : Window
             if (!OwnsFocus()) throw new InvalidOperationException($"Review window lost focus ({FocusOwner()})");
             var inherited = GetForegroundWindow() == target.Handle ? providerTick : null;
             var before = LastInputTick();
-            var result = await dispatch.RunAsync(step => target.Commit(match, hwnd, inherited, step), token, dispatchSession);
+            var selected = target;
+            var result = await dispatch.RunAsync(step => selected.Commit(match, hwnd, inherited, step), token, dispatchSession);
             RequireFreshReview = result.Outcome != Outcome.Done;
             // Cancellation may stop foreground recovery but cannot change a
             // completed readback into a report that nothing was dispatched.
@@ -559,7 +572,7 @@ public partial class DesktopBar : Window
         {
             if (ReferenceEquals(pending, match)) Clear();
             submitting = false;
-            if (IsVisible && !IsActive) Close();
+            if (!Following && IsVisible && !IsActive) Close();
         }
     }
 

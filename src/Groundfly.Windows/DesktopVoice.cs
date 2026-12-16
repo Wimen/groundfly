@@ -68,18 +68,13 @@ public partial class DesktopBar
         Voice.IsChecked = true;
         Voice.ToolTip = mode switch
         {
-            ShareMode.Live => "停止语音和窗口共享 · F8 取消本轮 · Esc 退出",
+            ShareMode.Live => "停止语音和画面共享 · F8 取消本轮 · Esc 退出",
             ShareMode.Once => "停止单句语音 · Esc 退出",
             _ => "停止本次共享"
         };
         System.Windows.Automation.AutomationProperties.SetName(Voice,
             mode is ShareMode.Live or ShareMode.Once ? "关闭 Voice 并停止共享" : "结束本次共享");
-        Capsule.Padding = new Thickness(4,2,2,2);
-        Capsule.Margin = new Thickness(0,40,0,0);
-        Orb.HorizontalAlignment = HorizontalAlignment.Center;
-        Orb.VerticalAlignment = VerticalAlignment.Top;
-        Orb.Margin = new Thickness(0);
-        Orb.Height = Orb.Width = 48;
+        ShareScope.Text = target.Desktop ? "整个桌面" : "窗口";
         Hint.Text = "";
         if (IsActive) Voice.Focus();
     }
@@ -103,7 +98,7 @@ public partial class DesktopBar
             firstSamples = true;
             ShowPhase("正在听");
         }
-        Orb.Level(value);
+        Waveform.Level(value);
     }
 
     string InterruptedHint => dispatch.Busy || RequireFreshReview
@@ -142,6 +137,7 @@ public partial class DesktopBar
 
     void EndSharing()
     {
+        EndFollowing();
         sharedUntil = 0;
         reviewStatus = "";
         guideOnly = allowSimple = useDecision = captions = false;
@@ -153,7 +149,7 @@ public partial class DesktopBar
     {
         if (submitting || demoRunning || !IsVisible) return;
         if (sharing) { Cancel("已停止共享和待执行的操作"); return; }
-        Cancel("准备窗口预览…");
+        Cancel(target.Desktop ? "正在准备桌面预览…" : "准备窗口预览…");
         var text = Command.Text.Trim();
         if (mode == ShareMode.Text && string.IsNullOrWhiteSpace(text))
         {
@@ -205,13 +201,15 @@ public partial class DesktopBar
         Command.IsReadOnly = true;
         try
         {
-            var frame = await Task.Run(() => WindowFrame.Capture(target), ct).WaitAsync(ct);
+            if (target.Desktop) ExcludeControls();
+            var frame = await Task.Run(() => target.Desktop ? DesktopScreen.Capture() :
+                WindowFrame.Capture(target), ct).WaitAsync(ct);
             if (request != source || !IsActive) return;
             source.CancelAfter(Timeout.InfiniteTimeSpan);
             if (!Review(frame, options.Region, options.Model, mode, profile.DecisionKey != null, profile.IsMoss) || request != source || !IsActive ||
-                target.Frame != frame.Bounds || ct.IsCancellationRequested)
+                !FrameCurrent(frame) || ct.IsCancellationRequested)
             {
-                if (request == source) Cancel("已取消共享或窗口发生变化");
+                if (request == source) Cancel("共享已取消或显示区域已变化");
                 return;
             }
             var readOnly = guideOnly;
@@ -222,8 +220,13 @@ public partial class DesktopBar
             source.CancelAfter(TimeSpan.FromSeconds(seconds));
             var started = Environment.TickCount64;
             sharedUntil = started + (mode == ShareMode.Live ? 60_000 : 25_000);
-            sharedMode = mode switch { ShareMode.Text => "仅图文", ShareMode.Once => "单句语音", _ => "窗口与麦克风共享中" };
+            sharedMode = mode switch
+            {
+                ShareMode.Text => "仅图文", ShareMode.Once => "单句语音",
+                _ => target.Desktop ? "整个桌面与麦克风共享中" : "窗口与麦克风共享中"
+            };
             ShowSession(mode == ShareMode.Text ? "发送中" : "连接中", mode);
+            if (mode == ShareMode.Live) BeginFollowing(frame,captions,ct);
             Pulse();
             DesktopPlan? plan;
             using (var session = new ProviderSession(profile))
@@ -232,7 +235,7 @@ public partial class DesktopBar
                 if (mode != ShareMode.Live) omni.CancelAfter(TimeSpan.FromSeconds(25));
                 await session.ConnectAsync(omni.Token);
                 ct.ThrowIfCancellationRequested();
-                if (request != source || !IsActive || target.Frame != frame.Bounds) throw new InvalidOperationException();
+                if (request != source || (!IsActive && !Following) || !FrameCurrent(frame)) throw new InvalidOperationException();
                 if (mode == ShareMode.Live)
                 {
                     await RunDesktopSessionAsync(session.Wire, MainWindow.Record(), frame, automatic, ct, subtitles: captions, decider: decider, guidance: readOnly);
@@ -259,7 +262,7 @@ public partial class DesktopBar
                 ShowSession("复核中", null);
             }
             ct.ThrowIfCancellationRequested();
-            if (request != source || !IsActive || target.Frame != frame.Bounds) throw new InvalidOperationException();
+            if (request != source || !IsActive || !FrameCurrent(frame)) throw new InvalidOperationException();
             if (plan == null) { Hint.Text = "没有收到可用步骤，请换个说法。未执行操作。"; return; }
             await ExecutePlanAsync(plan, automatic, ct, review: decider == null ? null :
                 ReviewFor(decider, mode == ShareMode.Text ? text : null), guidance:readOnly);
@@ -275,6 +278,7 @@ public partial class DesktopBar
             sharing = false;
             Command.IsReadOnly = false;
             EndSharing();
+            if (target.Desktop && IsVisible && !IsActive) Close();
         }
     }
 
@@ -283,19 +287,32 @@ public partial class DesktopBar
         bool subtitles = false, IDecider? decider = null, bool guidance = false, Action<string>? trace = null,
         Func<IMossWire,Action<string>?,MossTurn>? mossFactory = null)
     {
-        var first = true;
+        // Desktop sharing follows the visible work area. A fresh first frame
+        // avoids replaying the application visible before consent and connection.
+        var first = !target.Desktop;
         string? speech = null;
-        bool CanShare() => !ct.IsCancellationRequested && IsVisible && frame.Bounds == target.Frame &&
-            (OwnsFocus() || (submitting && GetForegroundWindow() == target.Handle));
+        DesktopTarget? spokenOver = null;
+        bool CanShare() => !ct.IsCancellationRequested && IsVisible && FrameCurrent(frame) &&
+            (Following || OwnsFocus() || (submitting && GetForegroundWindow() == target.Handle));
         async Task<byte[]> Snapshot(CancellationToken token)
         {
             if (first) { first = false; return frame.Jpeg; }
-            var changed = await Task.Run(() => WindowFrame.Capture(target), token).WaitAsync(token);
+            var changed = await Task.Run(() => frame.Screen != null ? DesktopScreen.Capture(frame) :
+                WindowFrame.Capture(target), token).WaitAsync(token);
             if (frame.Bounds != changed.Bounds) throw new InvalidOperationException();
             return changed.Jpeg;
         }
         async Task<Outcome> RunPlan(DesktopPlan plan, CancellationToken token)
         {
+            if (Following)
+            {
+                FollowForeground();
+                if (spokenOver != target || !OwnsFocus())
+                {
+                    Hint.Text = "应用已切换，上一条操作已撤下";
+                    return Outcome.Stopped;
+                }
+            }
             using var current = CancellationTokenSource.CreateLinkedTokenSource(token);
             livePlan = current;
             try
@@ -317,7 +334,7 @@ public partial class DesktopBar
         if (sharedUntil == 0)
         {
             sharedUntil = Environment.TickCount64 + 60_000;
-            sharedMode = "窗口与音频";
+            sharedMode = target.Desktop ? "整个桌面与麦克风共享中" : "窗口与音频";
         }
         SetCaption(null);
         if (subtitles) _ = LearnControlsAsync(ct);
@@ -327,6 +344,11 @@ public partial class DesktopBar
             () => { if (!ct.IsCancellationRequested) InterruptPlan(); },
             message => { if (CanShare()) Hint.Text = message; })
         {
+            UtteranceStarted = () =>
+            {
+                if (Following) FollowForeground();
+                spokenOver = target;
+            },
             NextSkip = token => skips.Reader.ReadAsync(token).AsTask(),
             SpokenRequest = subtitles && decider != null ? value => speech = value : null,
             Caption = subtitles ? text => UpdateCue(text, ct) : null,
@@ -343,6 +365,7 @@ public partial class DesktopBar
         };
         try
         {
+            BeginFollowing(frame,subtitles,ct);
             if (wire is IMossWire moss)
                 await (mossFactory?.Invoke(moss,trace) ?? new MossTurn(moss,trace))
                     .ConverseDesktopAsync(capture,RunPlan,MossVideo.Encode,ct,guidance);

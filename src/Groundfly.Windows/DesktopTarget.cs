@@ -78,17 +78,41 @@ internal sealed class DesktopTarget
     public readonly nint Handle;
     public readonly int Pid;
 
-    public DesktopTarget(nint handle)
+    [DllImport("user32.dll")] static extern nint GetDesktopWindow();
+    [DllImport("user32.dll")] static extern nint GetShellWindow();
+
+    // The screen is the model's coordinate system. The foreground HWND is
+    // only the current destination of a verified action. Never use the UIA
+    // desktop root as a write destination or walk all of its descendants.
+    internal bool Desktop { get; }
+    internal bool Background { get; }
+    internal static DesktopTarget ForDesktop(nint foreground)
     {
-        Handle = handle;
-        GetWindowThreadProcessId(handle, out Pid);
-        if (Pid <= 0 || Pid == Environment.ProcessId || !Visible) throw new InvalidOperationException();
+        if (foreground == 0 || foreground == GetDesktopWindow() || foreground == GetShellWindow() ||
+            !IsWindowVisible(foreground) || IsIconic(foreground) ||
+            GetWindowThreadProcessId(foreground,out var pid) == 0 || pid == Environment.ProcessId)
+            return new(GetDesktopWindow(),true,true);
+        return new(foreground,true,false);
     }
 
-    public bool Visible => IsWindowVisible(Handle) && !IsIconic(Handle) &&
+    public DesktopTarget(nint handle) : this(handle,false,false) { }
+    DesktopTarget(nint handle,bool desktop,bool background)
+    {
+        Handle = handle;
+        Desktop = desktop;
+        Background = background;
+        GetWindowThreadProcessId(handle, out Pid);
+        if (!background && (Pid <= 0 || Pid == Environment.ProcessId || !Visible))
+            throw new InvalidOperationException();
+    }
+
+    public bool Visible => Background ? !DesktopScreen.Bounds.IsEmpty :
+        IsWindowVisible(Handle) && !IsIconic(Handle) &&
         GetWindowThreadProcessId(Handle, out var pid) != 0 && pid == Pid;
 
-    public Rect Frame => Visible && GetWindowRect(Handle, out var window) ? window.Rect : Rect.Empty;
+    public Rect Frame => Background ? DesktopScreen.Bounds :
+        Visible && GetWindowRect(Handle,out var box) && box.Right > box.Left && box.Bottom > box.Top
+            ? box.Rect : Rect.Empty;
 
     static System.Windows.Automation.Condition Query(DesktopCommand command) => command.Action switch
     {
@@ -132,7 +156,7 @@ internal sealed class DesktopTarget
     (string? Label, Rect Box)[] LocalControls(bool labels, CancellationToken ct)
     {
         var frame = Frame;
-        if (frame.IsEmpty) return [];
+        if (Background || frame.IsEmpty) return [];
         var root = AutomationElement.FromHandle(Handle);
         var types = new[] { ControlType.Edit, ControlType.CheckBox, ControlType.Button, ControlType.Group,
             ControlType.ComboBox, ControlType.MenuItem, ControlType.TabItem, ControlType.RadioButton };
@@ -182,6 +206,12 @@ internal sealed class DesktopTarget
         ct.ThrowIfCancellationRequested();
         var frame = Frame;
         if (frame.IsEmpty) throw new InvalidOperationException();
+        if (Background)
+        {
+            if (command is { Action: DesktopAction.Point, Point: { } at })
+                return (new(command,frame,DesktopScreen.Mark(at),[],Mechanism.Highlight),null);
+            throw new InvalidOperationException("Bring an application to the foreground first");
+        }
         if (command.Action == DesktopAction.Key)
         {
             if (!DesktopCommand.AllowedKey(command.Value)) throw new InvalidOperationException();
@@ -270,7 +300,7 @@ internal sealed class DesktopTarget
         if (scroll && command.Value is "up" or "down") return (new(command, frame, frame, [], Mechanism.Navigate), null);
         // Coordinates can annotate a canvas but never authorize an arbitrary click.
         if (command.Action == DesktopAction.Point && candidates.Count == 0 && command.Point is { } point)
-            return (new(command, frame, WindowNavigation.Mark(Handle, point), [], Mechanism.Highlight), null);
+            return (new(command, frame, Desktop ? DesktopScreen.Mark(point) : WindowNavigation.Mark(Handle, point), [], Mechanism.Highlight), null);
         throw new InvalidOperationException();
     }
 

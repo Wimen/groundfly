@@ -35,14 +35,15 @@ public partial class DesktopBar
             return Outcome.Unverified;
         }
         int ticket = version;
-        var frame = target.Frame;
+        var selected = target;
+        var frame = selected.Frame;
         bool touched = false, issued = false;
         int refreshed = -1;
         string? explanation = null;
         void Check()
         {
             ct.ThrowIfCancellationRequested();
-            if (ticket != version) throw new OperationCanceledException();
+            if (ticket != version || selected != target) throw new OperationCanceledException();
             if (!OwnsFocus() || frame.IsEmpty || frame != target.Frame) throw new InvalidOperationException();
         }
         try
@@ -110,7 +111,7 @@ public partial class DesktopBar
                     Hint.Text = prefix + "已是所需状态，无需切换。";
                     continue;
                 }
-                var automatic = !RequireFreshReview && !mismatch && allowSimple && refreshed != i && match.CanRunWithConsent;
+                var automatic = IsActive && !RequireFreshReview && !mismatch && allowSimple && refreshed != i && match.CanRunWithConsent;
                 if (automatic && WindowNavigation.GetCursorPos(out var cursor)) guard = cursor;
                 else automatic = false;
                 ShowMatch(match, prefix, manual: false, keepMarker: keepMarker);

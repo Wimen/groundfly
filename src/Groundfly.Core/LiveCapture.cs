@@ -15,6 +15,9 @@ public sealed record LiveCapture(
     Action Interrupt,
     Action<string> Status)
 {
+    // Latch the user's current application at speech onset, independently of
+    // caption availability. Never reroute a pending plan after a focus change.
+    public Action? UtteranceStarted { get; init; }
     // Opt-in live captions are presentation only. A null value retires the hint.
     public Action<string?>? Caption { get; init; }
     // Only for normal end of speech. Corrections, cancellations and lost

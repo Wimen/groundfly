@@ -241,6 +241,7 @@ public sealed partial class MossTurn
             drainBeforeSpeech = null;
             awaitingTicket = true;
             hearing = true;
+            input.UtteranceStarted?.Invoke();
             if (interrupted) input.Update(VoicePhase.Interrupted,"听到新声音，已暂停旧操作");
             else input.Update(VoicePhase.Hearing,"听到了 · 正在收音");
             Trace(local ? "local onset" : "speech started");

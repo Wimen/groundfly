@@ -183,6 +183,7 @@ internal sealed class LiveConversation<T>(
                 reviewItem = speech;
                 input.SpokenRequest?.Invoke(null);
                 speaking = speech;
+                input.UtteranceStarted?.Invoke();
                 captionItem = speech;
                 media.AcceptScreens(newUtterance: true);
                 input.Update(VoicePhase.Hearing, "听到了 · 正在收音");

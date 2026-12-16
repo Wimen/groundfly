@@ -1,0 +1,149 @@
+using System.Diagnostics;
+using System.Runtime.InteropServices;
+using System.Windows;
+using System.Windows.Interop;
+using Groundfly.Core;
+using static Groundfly.Windows.Native;
+
+namespace Groundfly.Windows;
+
+public partial class DesktopBar
+{
+    const int StopShareKey = 0x4753, StopTurnKey = 0x4754;
+    const uint ForegroundChanged = 3;
+    delegate void ForegroundHandler(nint hook,uint kind,nint window,int control,int child,uint thread,uint when);
+    [DllImport("user32.dll")] static extern nint SetWinEventHook(uint first,uint last,nint module,
+        ForegroundHandler callback,uint process,uint thread,uint flags);
+    [DllImport("user32.dll")] static extern bool UnhookWinEvent(nint hook);
+    [DllImport("user32.dll")] static extern bool SetWindowDisplayAffinity(nint handle,uint affinity);
+
+    WindowFrame? desktopFrame;
+    ForegroundHandler? foregroundHandler;
+    nint foregroundHook, hotkeyHandle;
+    bool stopKey, skipKey, excluded, followingCaptions;
+    CancellationToken followingToken;
+    internal bool Following => desktopFrame != null && !followingToken.IsCancellationRequested;
+
+    void DescribeTarget()
+    {
+        app = "桌面";
+        if (!target.Background)
+        {
+            try
+            {
+                using var process = Process.GetProcessById(target.Pid);
+                app = process.ProcessName;
+            }
+            catch (Exception) { app = "前台应用"; }
+        }
+        Orb.ToolTip = $"当前应用 {app}，按住拖动";
+        Voice.ToolTip = target.Desktop ? "打开 Voice · 先预览整个桌面" : $"打开 Voice · 先预览 {app} 的共享范围";
+        ShareScope.Text = target.Desktop ? (target.Background ? "桌面" : $"桌面 · {app}") : "窗口";
+    }
+
+    bool FrameCurrent(WindowFrame frame) => target.Desktop ? DesktopScreen.IsCurrent(frame) :
+        frame.Screen == null && frame.Bounds == target.Frame;
+
+    DesktopMatch ProjectMark(DesktopMatch match) =>
+        target.Desktop && match.ReadOnly ? match with { Frame = DesktopScreen.Bounds } : match;
+
+    bool TargetIsFront(nint owner) => owner != 0 && (owner == target.Handle ||
+        target.Background && owner == GetShellWindow());
+    [DllImport("user32.dll")] static extern nint GetShellWindow();
+
+    // Only called after the user asks to share. Standby and local commands
+    // remain visible to screen recorders. Never capture our own captions.
+    void ExcludeControls()
+    {
+        if (excluded) return;
+        if (!DesktopScreen.Exclude(this))
+            throw new InvalidOperationException("Unable to exclude the assistant surface");
+        excluded = true;
+    }
+
+    void BeginFollowing(WindowFrame approved,bool subtitles,CancellationToken ct)
+    {
+        if (!target.Desktop) return;
+        if (!DesktopScreen.IsCurrent(approved)) throw new InvalidOperationException("Display layout changed");
+        ExcludeControls();
+        if (desktopFrame != null) return;
+        followingToken = ct;
+        followingCaptions = subtitles;
+        desktopFrame = approved;
+        hotkeyHandle = new WindowInteropHelper(this).Handle;
+        HwndSource.FromHwnd(hotkeyHandle).AddHook(HandleStopKeys);
+        stopKey = RegisterHotKey(hotkeyHandle,StopShareKey,0x4000,0x1b);
+        skipKey = RegisterHotKey(hotkeyHandle,StopTurnKey,0x4000,0x77);
+        foregroundHandler = (_,_,window,_,_,_,_) =>
+        {
+            if (!Following || window == 0 || !IsVisible) return;
+            // Use the current owner even if Windows queued several changes.
+            // A transient detour still invalidates the previous approval.
+            if (window != target.Handle && (pending != null || livePlan != null))
+                Withdraw("已切换应用，上一条操作已撤下");
+            FollowForeground();
+        };
+        // Out-of-context on this dispatcher. Ignore our own confirmation UI.
+        foregroundHook = SetWinEventHook(ForegroundChanged,ForegroundChanged,0,foregroundHandler,0,0,2);
+        FollowForeground(); // The regular 100 ms watch also covers a missed notification.
+    }
+
+    nint HandleStopKeys(nint hwnd,int message,nint id,nint l,ref bool handled)
+    {
+        if (message != 0x0312 || !Following) return 0;
+        if (id == StopShareKey) { handled = true; Close(); }
+        else if (id == StopTurnKey) { handled = true; CancelLivePlan(); }
+        return 0;
+    }
+
+    void Withdraw(string message)
+    {
+        if (!Following) { Cancel(message); return; }
+        if (CanSkip) CancelLivePlan();
+        else InterruptPlan();
+        Hint.Text = message;
+    }
+
+    void FollowForeground()
+    {
+        if (!Following || !IsVisible) return;
+        var owner = GetForegroundWindow();
+        if (owner == 0 || owner == hotkeyHandle || owner == target.Handle && target.Visible) return;
+        if (GetWindowThreadProcessId(owner,out var pid) == 0 || pid == Environment.ProcessId) return;
+        DesktopTarget next;
+        try { next = DesktopTarget.ForDesktop(owner); }
+        catch (InvalidOperationException) { return; } // The foreground window has already gone away.
+        if (next.Handle == target.Handle && next.Pid == target.Pid) return;
+        var hadWork = CanSkip || pending != null;
+        Withdraw(hadWork ? "已切换应用，上一条操作已撤下" : "");
+        providerTick = null;
+        learning?.Cancel();
+        learning = null;
+        vocabulary = [];
+        target = next;
+        DescribeTarget();
+        Voice.ToolTip = "停止桌面和麦克风共享";
+        if (followingCaptions) _ = LearnControlsAsync(followingToken);
+        if (!hadWork && firstSamples) ShowPhase("正在听");
+        if (anchor == null) Position();
+    }
+
+    void EndFollowing()
+    {
+        desktopFrame = null;
+        followingCaptions = false;
+        if (foregroundHook != 0) UnhookWinEvent(foregroundHook);
+        foregroundHook = 0;
+        foregroundHandler = null;
+        if (hotkeyHandle != 0)
+        {
+            if (stopKey) UnregisterHotKey(hotkeyHandle,StopShareKey);
+            if (skipKey) UnregisterHotKey(hotkeyHandle,StopTurnKey);
+            HwndSource.FromHwnd(hotkeyHandle)?.RemoveHook(HandleStopKeys);
+            hotkeyHandle = 0;
+        }
+        if (excluded && IsVisible)
+            SetWindowDisplayAffinity(new WindowInteropHelper(this).Handle,0);
+        excluded = false;
+    }
+}

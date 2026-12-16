@@ -49,15 +49,10 @@ public partial class DesktopBar
         Seconds.Text = screenCount = "";
         LivePanel.Visibility = Visibility.Collapsed;
         Voice.IsChecked = false;
-        Voice.ToolTip = $"打开 Voice · 先预览 {app} 的共享范围";
+        Voice.ToolTip = target.Desktop ? "打开 Voice · 先预览整个桌面" : $"打开 Voice · 先预览 {app} 的共享范围";
         System.Windows.Automation.AutomationProperties.SetName(Voice, "启用 Voice 语音");
-        Capsule.Margin = new Thickness(0);
-        Capsule.Padding = new Thickness(6,6,7,6);
-        Orb.HorizontalAlignment = HorizontalAlignment.Left;
-        Orb.VerticalAlignment = VerticalAlignment.Center;
-        Orb.Margin = new Thickness(6,0,0,0);
-        Orb.Width = Orb.Height = 40;
-        Orb.Level(null);
+        Orb.Working(false);
+        Waveform.Level(null);
         EntryPanel.Visibility = Visibility.Visible;
         if (IsVisible && IsActive) Command.Focus();
     }
@@ -71,7 +66,7 @@ public partial class DesktopBar
         if (string.IsNullOrEmpty(text)) { Heard.Text = ""; return; }
         // Keep the newest words visible within the two-line card, including
         // on narrow displays. Never cut through a surrogate pair or accent.
-        var width = Math.Min(Heard.MaxWidth, Backing.Width - 60);
+        var width = Math.Min(Heard.MaxWidth, Math.Max(42, Backing.Width - 238));
         int limit = Math.Max(2, (int)(width / (Heard.FontSize + 1)) * 2 - 2);
         if (text.Length > limit)
         {

@@ -31,7 +31,34 @@ static class FloatingTests
     {
         [FieldOffset(0)] public uint Type;
         [FieldOffset(8)] public ushort Code;
+        [FieldOffset(10)] public ushort Scan;
         [FieldOffset(12)] public uint Flags;
+    }
+
+    static async Task FirstLaunch(int owner)
+    {
+        if (!DayRecorder.Allowed || !Environment.Is64BitProcess) throw new InvalidOperationException();
+        var field = await Wait(owner,"Key");
+        var memory = (TogglePattern)(await Wait(owner,"Remember")).GetCurrentPattern(TogglePattern.Pattern);
+        if (!field.Current.IsPassword || memory.Current.ToggleState != ToggleState.Off ||
+            Find(owner,"WindowsList") != null || Find(owner,"DayDemo") != null || Find(owner,"OpenBar") != null)
+            throw new InvalidOperationException("Expected first-run model setup only");
+        field.SetFocus();
+        await Task.Delay(120);
+        // Non-credential fixture entered locally. Never activate a network session.
+        var strokes = "sk-groundfly-invalid-offline-test".SelectMany(c=>new[]{
+            new KeyboardInput { Type=1, Scan=c, Flags=4 },new KeyboardInput { Type=1, Scan=c, Flags=6 }
+        }).ToArray();
+        GetWindowThreadProcessId(GetForegroundWindow(),out var pid);
+        if (pid!=owner || !field.Current.HasKeyboardFocus ||
+            SendKeys((uint)strokes.Length,strokes,Marshal.SizeOf<KeyboardInput>())!=strokes.Length)
+            throw new InvalidOperationException("First-run setup must own keyboard focus");
+        await Task.Delay(160);
+        await Click(owner,"SaveSetup");
+        await Wait(owner,"OpenBar");
+        if (Find(owner,"WindowsList") != null || Find(owner,"DayDemo") != null)
+            throw new InvalidOperationException("Unexpected window picker or example gallery");
+        Console.WriteLine("PASS / normal package starts at one key then opens the dock without a window picker or example");
     }
 
     static async Task Press(int owner, ushort key)
@@ -309,22 +336,19 @@ static class FloatingTests
             SetWindowPos(other,0,Math.Max(2,w - 862),28,Math.Min(w-14,818),Math.Min(h-96,600),0x10);
             SetWindowPos(editor,0,26,Math.Max(42,(h-475)/2),Math.Min(818,w-58),Math.Min(480,h-120),0x10);
             await Front(home.MainWindowHandle);
-            var motion = (TogglePattern)(await Wait(home.Id,"PointerMotion")).GetCurrentPattern(TogglePattern.Pattern);
-            if (motion.Current.ToggleState == ToggleState.Off) motion.Toggle();
-            Console.WriteLine($"Motion preference for recording: {motion.Current.ToggleState}");
-            await Click(home.Id,"FloatingMode");
-            await Wait(home.Id,"OpenBar");
+            await FirstLaunch(home.Id);
             await Front(editor);
             var mic = (TogglePattern)(await Wait(home.Id, "Voice")).GetCurrentPattern(TogglePattern.Pattern);
             if (mic.Current.ToggleState != ToggleState.Off) throw new InvalidOperationException("Unexpected capture state");
             await Click(home.Id,"Voice");
-            await Wait(home.Id,"Key");
-            await Click(home.Id,"CancelSetup");
+            await Wait(home.Id,"ShareOnce");
+            await Wait(home.Id,"Heading","整个桌面");
+            await Click(home.Id,"Decline");
             await Wait(home.Id,"Command");
             await Press(home.Id,0x1b);
             await Wait(home.Id,"OpenBar");
             await Front(editor);
-            Console.WriteLine("PASS / Voice without a key offers setup, cancel restores typing, Escape restores standby");
+            Console.WriteLine("PASS / Voice previews the entire desktop once, cancel restores typing and Escape restores standby");
             parked.AddRange(ParkRunnerWindows(owners));
             await Task.Delay(400);
             if (!SetCursorPos((int)(w*.35),(int)(h*.58))) throw new InvalidOperationException();

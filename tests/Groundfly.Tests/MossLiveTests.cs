@@ -24,7 +24,9 @@ static class MossLiveTests
         internal readonly ConcurrentQueue<string?> Captions = [];
         internal readonly ConcurrentQueue<string?> Requests = [];
         internal readonly TaskCompletionSource Picture = new(TaskCreationOptions.RunContinuationsAsynchronously);
-        internal bool Stopped, Closed, Overlap;
+        internal TaskCompletionSource? AllowPicture;
+        internal volatile bool Stopped;
+        internal bool Closed, Overlap;
         internal volatile bool Allowed = true;
         internal volatile bool Speaking;
         int sending;
@@ -103,6 +105,8 @@ static class MossLiveTests
             try
             {
                 await Task.Yield();
+                if (bytes[0] == 6 && AllowPicture != null) await AllowPicture.Task.WaitAsync(ct);
+                ct.ThrowIfCancellationRequested();
                 Media.Enqueue(bytes);
                 if (bytes[0] == 6) Picture.TrySetResult();
             }
@@ -294,6 +298,72 @@ static class MossLiveTests
             try {await worker.WaitAsync(TimeSpan.FromSeconds(2));}
             catch (Exception ex) when (ex is OperationCanceledException or InvalidOperationException) {}
             check(wire.Stopped && wire.Closed && wire.Turns==0,"MOSS loss of capture permission ends the session without actions");
+        }
+        using (var session=new CancellationTokenSource(6000))
+        {
+            var wire=new Script();
+            var status=new ConcurrentQueue<string>();
+            var request=new MossTurn(wire,wire.Trace.Enqueue).ListenPlanAsync(wire.Mic(),Jpeg,status.Enqueue,(_,_,_)=>Frame,session.Token);
+            await wire.Ready();
+            await Until(()=>wire.Media.Any(p=>p[0]==0));
+            wire.Emit("input.speech.started",new {});
+            wire.Emit("input.speech.stopped",new {});
+            // Hold back the transcript until the microphone has really stopped.
+            await Until(()=>wire.Stopped);
+            int count=wire.Media.Count(p=>p[0]==0);
+            check(!request.IsCompleted && !wire.Closed && !status.Any(s=>s.Contains("可随时改口")),
+                "MOSS single voice stops PCM at speech end and awaits a delayed transcript");
+            wire.Emit("input.transcript.done",new {turn="u1",text="Explain this"});
+            wire.Emit("input.completed",new {turn="u1",outcome="response",run_id="run1"});
+            wire.Emit("response.created",new {kind="speech",run_id="run1"});
+            wire.Emit("output.transcript.done",new {run_id="run1",text=Edit});
+            wire.Emit("response.ended",new {run_id="run1",status="completed"});
+            var plan=await request;
+            check(plan?.Steps is [{ Action: DesktopAction.Explain, Value: Edit }] && wire.Receipt.IsEmpty &&
+                wire.Media.Count(p=>p[0]==0)==count && wire.Closed && !status.Any(s=>s.Contains(Edit)),
+                "MOSS single voice preserves a completed spoken reply as text even when it contains tool JSON");
+        }
+        using (var session=new CancellationTokenSource(6000))
+        {
+            var wire=new Script {AllowPicture=new(TaskCreationOptions.RunContinuationsAsynchronously)};
+            var request=new MossTurn(wire,wire.Trace.Enqueue).ListenPlanAsync(wire.Mic(),Jpeg,_=>{},(_,_,_)=>Frame,session.Token);
+            await Until(()=>wire.Trace.Contains("media ready"));
+            wire.Emit("input.speech.started",new {});
+            // Some replies have a final transcript without an earlier VAD stop.
+            wire.Emit("input.transcript.done",new {turn="u1",text="Point to the title"});
+            await Until(()=>wire.Stopped);
+            wire.AllowPicture.SetResult();
+            await wire.Ready();
+            wire.Emit("input.completed",new {turn="u1",outcome="response",run_id="run1"});
+            wire.Emit("response.created",new {kind="speech",run_id="run1"});
+            wire.Tool(1,Point,single:true);
+            check((await request)?.IsGuide == true && wire.Media.Count(p=>p[0]==6)==1,
+                "MOSS single voice ends PCM at a final transcript without dropping an in-flight approved frame");
+        }
+        foreach (var (id,status,text,reason) in new[] { ("other","completed",Edit,"unbound"), ("run1","failed",Edit,"failed"),
+            ("run1","completed",new string('x',257),"oversized"), ("run1","completed","hidden\ncommand","invalid") })
+        {
+            using var session=new CancellationTokenSource(6000);
+            var wire=new Script();
+            var request=new MossTurn(wire,wire.Trace.Enqueue).ListenPlanAsync(wire.Mic(),Jpeg,_=>{},(_,_,_)=>Frame,session.Token,true);
+            await wire.Ready();
+            wire.User(1);
+            wire.Emit("output.transcript.done",new {run_id=id,text});
+            wire.Emit("response.ended",new {run_id="run1",status});
+            check(await request == null && wire.Receipt.IsEmpty && wire.Stopped,
+                $"MOSS single voice refuses {reason} spoken replies");
+        }
+        using (var session=new CancellationTokenSource(6000))
+        {
+            var wire=new Script();
+            var request=new MossTurn(wire,wire.Trace.Enqueue).ListenAsync(wire.Mic(),Jpeg,_=>{},
+                (_,_)=>throw new InvalidOperationException("Spoken prose cannot edit a chart"),(_,_,_)=>Frame,session.Token);
+            await wire.Ready();
+            wire.User(1);
+            wire.Emit("output.transcript.done",new {run_id="run1",text="""{"mode":"apply","kind":"bar"}"""});
+            wire.Emit("response.ended",new {run_id="run1",status="completed"});
+            check(await request == null && wire.Receipt.IsEmpty && wire.Stopped,
+                "MOSS single chart never turns spoken prose into a goal");
         }
         using (var session=new CancellationTokenSource(6000))
         {

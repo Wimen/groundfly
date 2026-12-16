@@ -65,7 +65,7 @@ public sealed partial class MossTurn
         readonly HashSet<string> seenRuns = [];
         readonly HashSet<string> rejectedRuns = [];
         readonly Dictionary<string,Outcome> receipts = [];
-        string? turn, run, startedRun, final;
+        string? turn, run, startedRun, final, singleAnswer;
         bool hearing, completed, authorized, displayed, captionSeen, stableSeen, hasImage;
         long epoch, activeEpoch;
         CancellationTokenSource? action;
@@ -83,10 +83,12 @@ public sealed partial class MossTurn
             using var capture = CancellationTokenSource.CreateLinkedTokenSource(scope.Token);
             var mic = new PcmStream(input);
             var media = capture.Token;
-            input.Update(VoicePhase.Starting,"正在听 · 可随时改口，Esc 停止");
+            input.Update(VoicePhase.Starting,single ? "请说一句，按 Esc 停止" : "正在听 · 可随时改口，Esc 停止");
             var sending = owner.Audio(mic,media);
             var listening = mic.ListenAsync(media);
-            var screens = owner.Screens(input,mic,video,encode,single,media,()=>hasImage=true);
+            // A short utterance can end while the one approved frame is being
+            // encoded. End PCM immediately without cancelling that frame.
+            var screens = owner.Screens(input,mic,video,encode,single,scope.Token,()=>hasImage=true);
             var onset = mic.NextOnset(media);
             var skip = input.WaitForSkip(scope.Token);
             Task<MossEvent>? packet = null;
@@ -96,8 +98,8 @@ public sealed partial class MossTurn
                 {
                     ct.ThrowIfCancellationRequested();
                     packet ??= owner.Read(scope.Token);
-                    var pending = new List<Task>(7) { packet, skip };
-                    if (!media.IsCancellationRequested) pending.AddRange([listening,sending,screens,onset]);
+                    var pending = new List<Task>(7) { packet, skip, screens };
+                    if (!media.IsCancellationRequested) pending.AddRange([listening,sending,onset]);
                     if (active != null) pending.Add(active);
                     await Task.WhenAny(pending);
                     ct.ThrowIfCancellationRequested();
@@ -112,11 +114,11 @@ public sealed partial class MossTurn
                         hearing = false;
                         input.Update(VoicePhase.Interrupted,"本轮已取消，仍在听");
                     }
+                    if (screens.IsCompleted) await screens;
                     if (!media.IsCancellationRequested)
                     {
                         if (listening.IsCompleted) await listening;
                         if (sending.IsCompleted) await sending;
-                        if (screens.IsCompleted) await screens;
                         // Local takeover wins even if execution and a server
                         // receipt both become ready in this same dispatcher tick.
                         if (onset.IsCompleted)
@@ -131,8 +133,9 @@ public sealed partial class MossTurn
                     {
                         var next = await packet;
                         packet = null;
+                        if (single && next.Name is ("input.speech.stopped" or "input.transcript.done"))
+                            capture.Cancel();
                         await Handle(next);
-                        if (single && completed && !media.IsCancellationRequested) capture.Cancel();
                     }
                     if (active?.IsCompleted == true) await ReportResult();
                 }
@@ -164,7 +167,7 @@ public sealed partial class MossTurn
             if (old != null) calls.Retire(old.Id);
             if (run != null) rejectedRuns.Add(run);
             if (startedRun != null) rejectedRuns.Add(startedRun);
-            startedRun = run = null;
+            startedRun = run = singleAnswer = null;
             authorized = completed = displayed = false;
             input.Caption?.Invoke(null);
             input.SpokenRequest?.Invoke(null);
@@ -255,7 +258,7 @@ public sealed partial class MossTurn
                     await Begin(false);
                     break;
                 case "input.speech.stopped":
-                    if (hearing) input.Update(VoicePhase.Thinking,"正在理解这句话…");
+                    if (hearing) input.Update(VoicePhase.Thinking,single ? "已停止收音，正在理解这句话…" : "正在理解这句话…");
                     Trace("speech stopped");
                     break;
                 case "input.transcript.updated": await Caption(e,false); break;
@@ -404,11 +407,18 @@ public sealed partial class MossTurn
                     Trace("spoken reply");
                     if (rid == run && authorized && current == null && calls.Pending == null &&
                         e.Field("text") is { } answer && DesktopCommand.Literal(answer,256))
-                        input.Status("MOSS · " + answer);
+                    {
+                        if (!single) input.Status("MOSS · " + answer);
+                        else if (!chart) singleAnswer = answer;
+                    }
                     break;
                 case "response.ended":
                     Trace(EndStatus(e));
                     if (rid == null || rid != run || current != null) break;
+                    // Spoken prose is display-only, even when it resembles tool JSON.
+                    if (single && !chart && authorized && calls.Pending == null &&
+                        e.Field("status") == "completed" && singleAnswer != null)
+                        proposed = new DesktopPlan([new(DesktopAction.Explain,singleAnswer)]) as T;
                     rejectedRuns.Add(rid);
                     authorized = false;
                     calls.Clear();

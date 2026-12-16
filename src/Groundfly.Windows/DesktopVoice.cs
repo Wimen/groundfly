@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using System.Threading.Channels;
 using System.Windows;
 using System.Windows.Controls;
@@ -52,15 +53,21 @@ public partial class DesktopBar
         await ShareAsync(ShareMode.Live);
     }
 
-    void ShowSession(string text, bool voice)
+    void ShowSession(string text, ShareMode? mode)
     {
         EntryPanel.Visibility = Visibility.Collapsed;
         LivePanel.Visibility = Visibility.Visible;
         LiveState.Text = text;
         LiveState.ToolTip = guideOnly ? "只做指引" : allowSimple ? "简单操作预览后执行" : "每一步都问我";
         Voice.IsChecked = true;
-        Voice.ToolTip = voice ? "停止语音和窗口共享 · F8 取消本轮 · Esc 退出" : "停止本次共享";
-        System.Windows.Automation.AutomationProperties.SetName(Voice, voice ? "关闭 Voice 并停止共享" : "结束本次共享");
+        Voice.ToolTip = mode switch
+        {
+            ShareMode.Live => "停止语音和窗口共享 · F8 取消本轮 · Esc 退出",
+            ShareMode.Once => "停止单句语音 · Esc 退出",
+            _ => "停止本次共享"
+        };
+        System.Windows.Automation.AutomationProperties.SetName(Voice,
+            mode is ShareMode.Live or ShareMode.Once ? "关闭 Voice 并停止共享" : "结束本次共享");
         Capsule.Padding = new Thickness(4,2,2,2);
         Capsule.Margin = new Thickness(0,40,0,0);
         Orb.HorizontalAlignment = HorizontalAlignment.Center;
@@ -161,6 +168,33 @@ public partial class DesktopBar
         using var source = new CancellationTokenSource(TimeSpan.FromSeconds(5));
         request = source;
         var ct = source.Token;
+        // Follow actual microphone lifetime for either provider. Status text
+        // can change independently while the transcript is in flight.
+        async IAsyncEnumerable<byte[]> RecordOnce([EnumeratorCancellation] CancellationToken token = default)
+        {
+            try
+            {
+                await foreach (var pcm in MainWindow.Record(token))
+                {
+                    if (!firstSamples && request == source)
+                    {
+                        firstSamples = true;
+                        LiveState.Text = "正在听";
+                    }
+                    yield return pcm;
+                }
+            }
+            finally
+            {
+                if (request == source && !ct.IsCancellationRequested)
+                {
+                    LiveState.Text = "思考中";
+                    sharedMode = "单句语音 · 麦克风已关";
+                    Voice.ToolTip = "停止本次共享 · Esc 退出";
+                    System.Windows.Automation.AutomationProperties.SetName(Voice, "结束本次共享");
+                }
+            }
+        }
         sharing = true;
         Command.IsReadOnly = true;
         try
@@ -180,9 +214,10 @@ public partial class DesktopBar
                 ? new BailianDecider(options, reviewKey) : null;
             var seconds = mode == ShareMode.Live || useDecision ? 60 : 25;
             source.CancelAfter(TimeSpan.FromSeconds(seconds));
-            sharedUntil = Environment.TickCount64 + seconds * 1000;
+            var started = Environment.TickCount64;
+            sharedUntil = started + (mode == ShareMode.Live ? 60_000 : 25_000);
             sharedMode = mode switch { ShareMode.Text => "仅图文", ShareMode.Once => "单句语音", _ => "窗口与麦克风共享中" };
-            ShowSession(mode == ShareMode.Text ? "发送中" : "连接中", mode != ShareMode.Text);
+            ShowSession(mode == ShareMode.Text ? "发送中" : "连接中", mode);
             Pulse();
             DesktopPlan? plan;
             using (var session = new ProviderSession(profile))
@@ -198,7 +233,7 @@ public partial class DesktopBar
                     return;
                 }
                 plan = mode == ShareMode.Text ? await session.PlanTextAsync(text, frame.Jpeg, omni.Token, readOnly) :
-                    await session.ListenPlanAsync(MainWindow.Record(), frame.Jpeg, message =>
+                    await session.ListenPlanAsync(RecordOnce(), frame.Jpeg, message =>
                     {
                         if (request == source) Hint.Text = message;
                     }, omni.Token, readOnly);
@@ -213,8 +248,9 @@ public partial class DesktopBar
             }
             else
             {
+                sharedUntil = started + 60_000;
                 sharedMode = "复核共享中 · 麦克风已关";
-                ShowSession("复核中", false);
+                ShowSession("复核中", null);
             }
             ct.ThrowIfCancellationRequested();
             if (request != source || !IsActive || target.Frame != frame.Bounds) throw new InvalidOperationException();
@@ -270,7 +306,7 @@ public partial class DesktopBar
         }
         int observed = 0, sent = 0;
         long usage = 0;
-        ShowSession("准备中", true);
+        ShowSession("准备中", ShareMode.Live);
         if (sharedUntil == 0)
         {
             sharedUntil = Environment.TickCount64 + 60_000;

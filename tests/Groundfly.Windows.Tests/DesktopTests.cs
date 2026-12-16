@@ -22,6 +22,7 @@ static class DesktopTests
                 {
                     await DesktopDispatchTests.Run();
                     await KeyDeliveryTests.Run();
+                    await CheckUnavailableInput();
                     await CheckDockNotice();
                 }
                 var start = new ProcessStartInfo("powershell.exe")
@@ -159,14 +160,12 @@ static class DesktopTests
         using var hardStop = deadline.Token.Register(() => client?.Dispose());
         void Mark(string stage) => Console.WriteLine($"{clock.ElapsedMilliseconds} ms  {stage}");
         if (client != null) await Program.ConnectForTest(client, deadline.Token);
-        var wire = new SessionWire(client == null ? new PlanWire() : client, Mark);
+        var wire = new SessionWire(client == null ? new PlanWire(PlanTests.ExplicitCheck) : client, Mark);
         var plan = await new QwenTurn(wire).PlanTextAsync(
             "在 New note 空白输入框里输入 Groundfly，然后勾选 Gridlines。只做这两件事。", frame.Jpeg, deadline.Token);
         client?.Dispose();
         Mark($"connection ended, steps {plan?.Steps.Count ?? 0}");
-        if (plan == null || plan.Steps.Count != 2 || plan.Steps[0].Action != DesktopAction.Fill ||
-            plan.Steps[0].Value != "Groundfly" || plan.Steps[1].Action != DesktopAction.Click ||
-            plan.Steps[1].Value != "Gridlines") throw new InvalidDataException("Wrong plan");
+        if (plan == null || !PlanTests.ExpectedForm(plan)) throw new InvalidDataException("Wrong form plan");
         // Keep the bar launched from Home. Destroying the foreground
         // window and immediately creating a substitute can leave a different
         // process in front even while WPF still reports IsActive.
@@ -184,7 +183,22 @@ static class DesktopTests
             observed.StepFailed += error => Mark($"local fixture failed: {error}");
         }
         using var work = new CancellationTokenSource(TimeSpan.FromSeconds(12));
-        var task = bar.ExecutePlanAsync(plan, false, work.Token, applied: r =>
+        int previews = 0;
+        var task = bar.ExecutePlanAsync(plan, false, work.Token, preview: match =>
+        {
+            // Reject a fallback to a different field or a button with the
+            // right caption before confirming anything in the external app.
+            bool correct = previews switch
+            {
+                0 => match.Method is Mechanism.Fill or Mechanism.StandardEdit &&
+                    match.Edit is { Before: "", After: "Groundfly" },
+                1 => match is { Method: Mechanism.Toggle, Checked: System.Windows.Automation.ToggleState.Off },
+                _ => false
+            };
+            if (!correct || plan.Steps[previews] != match.Command || completed != previews)
+                throw new InvalidOperationException("Unexpected form control or initial state");
+            Mark($"verified preview {++previews}, {match.Method}, {match.Command.Action}");
+        }, applied: r =>
         {
             Mark($"read back {r.Outcome} active {bar.IsActive}, visible {bar.IsVisible}, foreground {bar.FocusOwner()}");
             if (r.Outcome != Outcome.Done) throw new InvalidDataException("Unverified step");
@@ -195,7 +209,7 @@ static class DesktopTests
             while (!task.IsCompleted && !bar.Ready) await Task.Delay(25, work.Token);
             var step = plan.Steps[i];
             if (!bar.Ready || !bar.Highlighted || bar.CurrentCommand is not { } candidate ||
-                candidate.Action != step.Action || candidate.Value != step.Value || completed != i)
+                candidate != step || completed != i || previews != i+1)
                 throw new InvalidOperationException($"No preview at step {i + 1}, ready {bar.Ready}, active {bar.IsActive}, marker {bar.Highlighted}, outcome {(task.IsCompletedSuccessfully ? task.Result.ToString() : "pending")}");
             await bar.ConfirmAsync();
             while (!task.IsCompleted && completed <= i) await Task.Delay(25, work.Token);
@@ -206,7 +220,12 @@ static class DesktopTests
             Mark($"verified edit {i + 1} in the test process");
         }
         var outcome = await task;
-        if (outcome != Outcome.Done || completed != 2) throw new InvalidOperationException($"Incomplete plan {outcome}, verified {completed}");
+        if (outcome != Outcome.Done || completed != 2 || previews != 2)
+            throw new InvalidOperationException($"Incomplete plan {outcome}, verified {completed}");
+        var after = await Task.Run(() => target.Locate(new(DesktopAction.Check,"Gridlines"),work.Token), work.Token)
+            .WaitAsync(work.Token);
+        if (!after.AlreadySet || after.Checked != System.Windows.Automation.ToggleState.On)
+            throw new InvalidOperationException("The named checkbox did not stay on");
         Mark("PASS / model plan and two verified external edits");
         if (!live)
         {
@@ -303,6 +322,30 @@ static class DesktopTests
     static extern nint WindowFromPoint(WindowNavigation.Point point);
 
     // Layout fixtures only. No live request, microphone or desktop capture.
+    static async Task CheckUnavailableInput()
+    {
+        // Never open the runner's default or any installed capture device.
+        // Use an invalid positive ID whose low 16 bits cannot name the mapper.
+        const int unavailable = 0x7ffe;
+        int deviceCount = NAudio.Wave.WaveIn.DeviceCount;
+        if (deviceCount < 0 || deviceCount >= unavailable || MainWindow.WaveMapper != -1)
+            throw new InvalidOperationException("Cannot isolate the unavailable input");
+        for (int attempt = 0; attempt < 2; attempt++)
+        {
+            using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+            var source = new MainWindow.DeviceInput(limit.Token,unavailable);
+            await using var reader = source.GetAsyncEnumerator(limit.Token);
+            try
+            {
+                await reader.MoveNextAsync();
+                throw new InvalidOperationException("Unavailable device did not fail");
+            }
+            catch (MicrophoneStalledException ex) when (!limit.IsCancellationRequested &&
+                ProviderErrors.Brief(ex) == "没收到麦克风数据\n请检查输入设备") { }
+        }
+        Console.WriteLine("PASS / two unavailable WinMM opens returned device guidance, no installed input selected");
+    }
+
     static async Task CheckDockNotice()
     {
         var app = Native.GetForegroundWindow();

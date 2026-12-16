@@ -4,11 +4,26 @@ using System.Text.Json;
 static class PlanTests
 {
     internal const string Good = """{"steps":[{"action":"type","value":"Groundfly","target":"New note"},{"action":"click","value":"Gridlines","x":120,"y":215}]}""";
+    internal const string ExplicitCheck = """{"steps":[{"action":"type","value":"Groundfly","target":"New note"},{"action":"check","value":"Gridlines"}]}""";
+
+    // The recorded form has one named empty textbox and an unchecked
+    // checkbox. Windows additionally verifies the control and its state.
+    internal static bool ExpectedForm(DesktopPlan? plan) => plan?.Steps is
+        [{ Action: DesktopAction.Fill, Target: "New note", Value: "Groundfly" },
+         { Action: DesktopAction.Check or DesktopAction.Click, Value: "Gridlines" }];
+
     public static async Task Run(Action<bool,string> check)
     {
         var p = DesktopPlan.Decode(Good);
         check(p is { Steps.Count: 2 } && p.Steps[0].Target == "New note" && p.Steps[1].Point == new ImagePoint(120,215),
             "ordered desktop plan with label and normalized point");
+        check(ExpectedForm(p) && ExpectedForm(DesktopPlan.Decode(ExplicitCheck)),
+            "the two-step Windows form can request a named check or a click on the unchecked box");
+        foreach (var bad in new[] { ExplicitCheck.Replace("New note","Private"),
+            ExplicitCheck.Replace("Groundfly","Other"), ExplicitCheck.Replace("Gridlines","Preview"),
+            ExplicitCheck.Replace("check","uncheck"), ExplicitCheck.Replace("check","point"),
+            ExplicitCheck.Replace(",\"target\":\"New note\"","") })
+            check(!ExpectedForm(DesktopPlan.Decode(bad)), "wrong form field, value or checkbox operation is rejected");
         var grounded = DesktopPlan.Decode("""{"steps":[{"action":"type","target":"Title","value":"Review","x":0,"y":999},{"action":"check","value":"Agenda","x":120,"y":340},{"action":"uncheck","value":"Extra","x":37,"y":41}]}""");
         check(grounded?.Steps.SequenceEqual([new(DesktopAction.Fill,"Review","Title"),
             new(DesktopAction.Check,"Agenda"),new(DesktopAction.Uncheck,"Extra")]) == true,

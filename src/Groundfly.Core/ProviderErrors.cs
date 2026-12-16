@@ -43,7 +43,7 @@ public static class ProviderErrors
     public static string Brief(Exception error) => error switch
     {
         MicrophoneStalledException => "没收到麦克风数据\n请检查输入设备",
-        AudioDelayException => "音频发送超时\n请检查网络",
+        AudioDelayException => "语音传输延迟\n点麦克风重试",
         _ => error.Data[nameof(FailureKind)] switch
         {
             FailureKind.BillingOrLimit => "模型暂不可用\n请检查额度",
@@ -62,7 +62,7 @@ public static class ProviderErrors
         if (exception is MicrophoneStalledException)
             return "未收到麦克风音频，已停止会话。请检查输入设备和麦克风权限后重试。";
         if (exception is AudioDelayException)
-            return "音频发送延迟过大，已停止本次会话。请检查网络后重新开启语音。";
+            return "语音传输延迟过大，已停止共享。请检查电脑负载和网络后重新开启语音。";
         if (exception.Data[nameof(FailureKind)] is not FailureKind cause) return null;
         if (exception.Data["Provider"] is "MOSS")
             return cause switch

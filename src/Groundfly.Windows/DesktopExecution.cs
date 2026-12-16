@@ -329,6 +329,7 @@ public partial class DesktopBar
                     ? (issued ? "已输入，未能确认新结果。请核对列表，尚未点击。" : "未能核对候选列表，请重新指示。")
                     : failure is BoardException board ? board.Message :
                     failure is EditorIssue edit ? edit.Message :
+                    failure is LookupTimeout slow ? (issued ? "定位超时，后续已停止。请核对已完成的操作。" : slow.Message) :
                     failure is LocalMiss absent ? absent.Message :
                     "窗口或控件已变化，或找不到唯一目标。已停止后续操作，请核对结果。";
             }

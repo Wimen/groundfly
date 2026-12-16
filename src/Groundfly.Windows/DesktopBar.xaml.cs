@@ -604,6 +604,10 @@ public partial class DesktopBar : Window
         {
             if (request == source) Cancel(ex.Message);
         }
+        catch (LookupTimeout ex)
+        {
+            if (request == source) Cancel(ex.Message);
+        }
         catch (Exception)
         {
             if (request == source) Cancel("没有找到唯一可用目标，请核对名称或空白输入框。");
@@ -641,7 +645,8 @@ public partial class DesktopBar : Window
         var prior = lastWrite;
         try
         {
-            var match = await Task.Run(() => selected.Locate(command, token, prior), token).WaitAsync(token);
+            var read = Task.Run(() => selected.Locate(command, token, prior), token);
+            var match = await AwaitLookup(read,token,ct);
             if (selected != target) throw new OperationCanceledException();
             return match;
         }

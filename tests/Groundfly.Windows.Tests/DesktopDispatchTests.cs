@@ -38,8 +38,41 @@ static class DesktopDispatchTests
         Console.WriteLine("PASS / checkbox readback after a provider failure, changed identity rejected, no second toggle");
     }
 
+    static async Task CheckSlowLookup()
+    {
+        using var limit = new CancellationTokenSource();
+        var rect = new Rect(2,2,100,60);
+        var match = new DesktopMatch(new(DesktopAction.Check,"Gridlines"),rect,rect,[4,5],
+            Mechanism.Toggle, ToggleState.Off, IsCheckbox:true);
+        var read = new TaskCompletionSource<DesktopMatch>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var waiting = DesktopBar.AwaitLookup(read.Task,limit.Token);
+        limit.Cancel();
+        read.SetResult(match);
+        // Also test completion before an already-cancelled WaitAsync. A
+        // result in that order used to outlive its five-second budget.
+        foreach (var task in new[]{waiting,DesktopBar.AwaitLookup(read.Task,limit.Token)})
+        {
+            try
+            {
+                await task;
+                throw new InvalidOperationException("Expired editor preview");
+            }
+            catch (DesktopBar.LookupTimeout error) when (error.Message.Contains("未执行")) { }
+        }
+        try
+        {
+            await DesktopBar.AwaitLookup(read.Task,limit.Token,limit.Token);
+            throw new InvalidOperationException("Cancelled session produced a control");
+        }
+        catch (OperationCanceledException) { }
+        if (await DesktopBar.AwaitLookup(read.Task,CancellationToken.None) != match)
+            throw new InvalidOperationException("Fresh control lost");
+        Console.WriteLine("PASS / late and expired lookups cannot preview, session cancellation wins over timeout");
+    }
+
     internal static async Task Run()
     {
+        await CheckSlowLookup();
         using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(8));
         var ct = deadline.Token;
         var dispatch = new DesktopDispatch();

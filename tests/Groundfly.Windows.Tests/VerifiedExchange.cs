@@ -61,6 +61,9 @@ static partial class Program
 
         readonly long[] clipOrigin = new long[4];
         readonly long[] captureSlip = new long[4];
+        readonly int[] capturePeak = new int[4];
+        readonly long[] captureGap = new long[4];
+        readonly TimeSpan[] gcPauseAtStart = new TimeSpan[4];
         long sendSlip;
         AudioHandoff peak;
         int peakBlock;
@@ -70,9 +73,12 @@ static partial class Program
         void ReportTiming(int i,long lag)
         {
             var drift = End[i] - clipOrigin[i] - (clips[i].Length + 31)/32;
+            var paused = GC.GetTotalPauseDuration() - gcPauseAtStart[i];
             Mark($"turn {i+1}, unpadded speech end at {End[i]} ms, clip drift {drift} ms, maximum block slip {captureSlip[i]} ms");
             Mark($"turn {i+1}, maximum transport block slip {sendSlip} ms, final block slip {lag} ms");
             Mark($"turn {i+1}, peak sender block {peakBlock} of {Length(i)}, same block capture lag {peakCaptureLag} ms");
+            Mark($"turn {i+1}, peak capture block {capturePeak[i]}, largest capture gap {captureGap[i]} ms, " +
+                $"GC pauses through final send {paused.TotalMilliseconds:F1} ms, pool threads {ThreadPool.ThreadCount}");
             var p = peak;
             static long Ms(long from,long to) => (long)Math.Round(Stopwatch.GetElapsedTime(from,to).TotalMilliseconds);
             Mark($"turn {i+1}, at peak sender slip in ms, capture to read {Ms(p.Captured,p.Read)}, " +
@@ -116,7 +122,7 @@ static partial class Program
         {
             var silence = new byte[FrameSize];
             long due = Clock.ElapsedMilliseconds;
-            long maxSlip = 0;
+            long maxSlip = 0, previous = 0;
             for (int block=0; ; block++)
             {
                 if (stop.WaitOne(0)) return;
@@ -131,7 +137,8 @@ static partial class Program
                         // A delayed observer or busy dispatcher must never
                         // spend the next sentence catching up on old silence.
                         clipOrigin[i] = due = Clock.ElapsedMilliseconds;
-                        maxSlip = 0;
+                        maxSlip = previous = 0;
+                        gcPauseAtStart[i] = GC.GetTotalPauseDuration();
                         clipStarted?.Invoke(this);
                     }
                     var frame = new byte[FrameSize];
@@ -139,7 +146,13 @@ static partial class Program
                     Array.Copy(pcm,offset,frame,0,n);
                     // Never log between timestamping a block and enqueueing it.
                     long at = Clock.ElapsedMilliseconds;
-                    maxSlip = Math.Max(maxSlip, Math.Abs(at - due));
+                    if (Math.Abs(at - due) >= maxSlip)
+                    {
+                        maxSlip = Math.Abs(at - due);
+                        capturePeak[i] = block-start[i]+1;
+                    }
+                    if (previous != 0) captureGap[i] = Math.Max(captureGap[i],at-previous);
+                    previous = at;
                     if (offset+n == pcm.Length)
                     {
                         End[i] = at+(n+31)/32;

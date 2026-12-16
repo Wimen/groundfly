@@ -15,7 +15,7 @@
     <Resource Include="Assets/Wing.png" />
     <InternalsVisibleTo Include="Groundfly.Windows.Tests" />
     <ProjectReference Include="../Groundfly.Core/Groundfly.Core.csproj"/>
-    <PackageReference Include="NAudio.WinMM" Version="2.2.1" />
+    <PackageReference Include="NAudio.WinMM" Version="3.3.0" />
     <PackageReference Include="System.Speech" Version="10.0.16" />
     <PackageReference Include="SkiaSharp" Version="4.159.0" />
   </ItemGroup>

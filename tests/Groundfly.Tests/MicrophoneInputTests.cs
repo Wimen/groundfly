@@ -113,7 +113,7 @@ static partial class ConversationTests
             }
         }
         check(silent.Closed==1, "silent 40 ms PCM keeps the microphone alive beyond its stall timeout");
-        check(ProviderErrors.Brief(new AudioDelayException())=="音频发送超时\n请检查网络" &&
+        check(ProviderErrors.Brief(new AudioDelayException())=="语音传输延迟\n点麦克风重试" &&
             ProviderErrors.Brief(ProviderErrors.Reject(FailureKind.Permission))=="连接未授权\n请检查模型设置" &&
             ProviderErrors.Brief(ProviderErrors.Reject(FailureKind.BillingOrLimit))=="模型暂不可用\n请检查额度" &&
             ProviderErrors.Brief(new IOException("sensitive"))=="会话已停止\n请检查连接" &&

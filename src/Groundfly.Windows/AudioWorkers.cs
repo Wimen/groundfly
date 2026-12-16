@@ -1,8 +1,8 @@
 namespace Groundfly.Windows;
 
-// WaveInEvent holds a pool worker while the microphone is open. Slow UIA,
-// capture or codec calls should not have to finish before a 40 ms audio
-// continuation can run. This is a demand-driven minimum for this process,
+// The WinMM callback has a dedicated thread. Slow UIA, capture or codec
+// calls should not have to finish before a 40 ms sample can be processed
+// or sent. This is a demand-driven minimum for this process,
 // not a CPU reservation or a change to the number of I/O threads.
 internal static class AudioWorkers
 {

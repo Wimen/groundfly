@@ -1,12 +1,10 @@
 Groundfly for Windows · Third-party notices
 
-NAudio.Core and NAudio.WinMM 2.2.1
-https://github.com/naudio/NAudio
+NAudio.Core, NAudio.WinMM and NAudio.Midi 3.3.0
+https://github.com/naudio/NAudio/tree/v3.3.0
 The MIT License (MIT)
 
-Copyright © Mark Heath 2023
-
-All rights reserved.
+Copyright 2008-2026 Mark Heath
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
 of this software and associated documentation files (the "Software"), to deal
@@ -27,6 +25,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 .NET Runtime, Windows Desktop Runtime and System.Speech 10.0.16
+System.Numerics.Tensors 9.0.0
 https://github.com/dotnet/runtime
 https://github.com/dotnet/wpf
 The MIT License (MIT)

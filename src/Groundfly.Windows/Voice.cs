@@ -91,14 +91,19 @@ public partial class MainWindow
     // silently losing the start or a negation when the sender falls behind.
     internal static IAsyncEnumerable<byte[]> Record(CancellationToken ct = default) => new DeviceInput(ct);
 
-    sealed class DeviceInput(CancellationToken ct) : MicrophoneInput(ct)
+    // Let the Windows wave mapper choose an input that supports the format.
+    // Device zero is the first enumerated device, not necessarily the user's
+    // preferred microphone. Resolve the input afresh for every new session.
+    internal const int WaveMapper = -1;
+    internal sealed class DeviceInput(CancellationToken ct, int device = WaveMapper) : MicrophoneInput(ct)
     {
-        WaveInEvent? mic;
+        WaveIn? mic;
 
         protected override void Start()
         {
-            mic = new WaveInEvent
+            mic = new WaveIn
             {
+                DeviceNumber = device,
                 WaveFormat = new WaveFormat(16000, 16, 1),
                 BufferMilliseconds = 40,
                 NumberOfBuffers = 3

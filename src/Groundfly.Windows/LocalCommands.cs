@@ -20,6 +20,26 @@ public partial class DesktopBar
     }
 
     sealed class LocalMiss(string reason) : Exception(reason);
+    internal sealed class LookupTimeout() : TimeoutException("应用响应较慢，这一步未执行。请稍后重试。");
+
+    // A provider can finish while WPF is busy. WaitAsync then has a result
+    // even though the lookup budget expired before we could show it.
+    // A superseded request must never create a preview or start a fallback.
+    internal static async Task<DesktopMatch> AwaitLookup(Task<DesktopMatch> lookup,
+        CancellationToken limit, CancellationToken session = default)
+    {
+        try
+        {
+            var result = await lookup.WaitAsync(limit);
+            session.ThrowIfCancellationRequested();
+            limit.ThrowIfCancellationRequested();
+            return result;
+        }
+        catch (OperationCanceledException) when (limit.IsCancellationRequested && !session.IsCancellationRequested)
+        {
+            throw new LookupTimeout();
+        }
+    }
 
     async Task<DesktopMatch> LocateLocal(DesktopCommand command, InstantIntent? intent, CancellationToken ct)
     {
@@ -55,7 +75,7 @@ public partial class DesktopBar
                 match = match with { BrowserOnly = true, Scope = ControlScope.Read(selected) };
             return match;
         }
-        var result = await Task.Run(Resolve, ct).WaitAsync(ct);
+        var result = await AwaitLookup(Task.Run(Resolve,ct),ct);
         if (target != selected) throw new OperationCanceledException();
         return result;
     }

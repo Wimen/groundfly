@@ -314,22 +314,14 @@ internal static class ControlSnapshotTests
                 // cross-process UIA provider has published the new grid.
                 await Published(target, "overflow-end", ct);
                 var partial = target.Controls(ct);
-                // Discovering runtime IDs for the entire cold WPF grid can
-                // itself exhaust the label deadline before any name is read.
-                // Check rejection on that empty snapshot too, then require
-                // a separate, useful bounded prefix from the published grid.
-                if (!partial.Complete && partial.Visited == 0 && partial.Elapsed.TotalMilliseconds >= 1550)
-                {
-                    Reject(() => partial.Ordinal(Point, 1, true));
-                    Console.WriteLine($"Cold grid timed out before names at {partial.Elapsed.TotalMilliseconds:F0} ms, no selection");
-                    await Published(target, "overflow-end", ct);
-                    partial = target.Controls(ct);
-                }
+                // Require a useful prefix on the first read, even when the
+                // entire sibling list could not be acquired in time.
                 Console.WriteLine($"Truncated table {partial.Visited} visited, {partial.Names.Length} labels, " +
                     $"{partial.Obstacles.Length} obstacles, {partial.Elapsed.TotalMilliseconds:F0} ms, complete {partial.Complete}");
-                if (partial.Complete || partial.Visited > ControlReader.NodeLimit || partial.Names.Length == 0 ||
+                if (partial.Complete || partial.Visited is < 1 or > ControlReader.NodeLimit || partial.Names.Length == 0 ||
                     partial.Obstacles.Length == 0) throw new InvalidOperationException("Unexpected traversal budget");
                 Reject(() => partial.Ordinal(Point, 1, true));
+                Reject(() => partial.Points(new(DesktopAction.Point, partial.Names[0])));
                 await Change("close");
                 Console.WriteLine("PASS / inline popup, ordered controls, hidden duplicate, desktop scope, " +
                     "stale marks withdrawn, truncated traversal rejected, zero writes");

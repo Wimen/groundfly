@@ -72,9 +72,8 @@ internal static class ControlReader
         var seen = new HashSet<string>();
         string? incomplete = null;
         int widest = 0;
-        // A panel such as WPF UniformGrid may flatten into its parent and
-        // report no SizeOfSet. Count raw siblings without values, names,
-        // bounds or live element references before a large metadata request.
+        // Only the popup search uses a filtered batch. Count potential
+        // containers without fetching names, bounding boxes or values.
         var ids = new CacheRequest { TreeScope = TreeScope.Element, TreeFilter = Condition.TrueCondition,
             AutomationElementMode = AutomationElementMode.None };
         ids.Add(AutomationElement.RuntimeIdProperty);
@@ -92,11 +91,14 @@ internal static class ControlReader
         // A raw, one-level cache cannot cross an unchecked password container.
         // Do not include Name in this request. Only validated controls below
         // may supply an accessible label, and no value/text pattern is used.
-        IEnumerable<AutomationElement> Children(AutomationElement parent, ControlType role, Condition filter)
+        IEnumerable<AutomationElement> Children(AutomationElement parent, ControlType role, bool popupAncestors)
         {
-            // FindAll has no native limit. Keep potentially virtualized lists
-            // and the tail of a scan on interruptible sibling navigation.
-            bool stream = role == ControlType.List || role == ControlType.Tree ||
+            // FindAll cannot return a bounded prefix. On a flattened WPF
+            // grid even counting the direct children can consume the whole
+            // time budget. Stream raw siblings immediately so early labels
+            // and rectangles survive an incomplete scan. Only use a filtered
+            // batch to skip background leaves above an explicitly named popup.
+            bool stream = !popupAncestors || role == ControlType.List || role == ControlType.Tree ||
                 role == ControlType.Table || role == ControlType.DataGrid || role == ControlType.Document ||
                 NodeLimit - visited < 64;
             AutomationElementCollection? batch = null;
@@ -108,7 +110,7 @@ internal static class ControlReader
                     // provider result. All rows come from a single traversal.
                     int remaining = NodeLimit - visited;
                     int count;
-                    using (ids.Activate()) count = parent.FindAll(TreeScope.Children, filter).Count;
+                    using (ids.Activate()) count = parent.FindAll(TreeScope.Children, PopupBranches).Count;
                     widest = Math.Max(widest, count);
                     if (count > remaining)
                     {
@@ -118,7 +120,7 @@ internal static class ControlReader
                     }
                     else if (count > 0 && Continue())
                     {
-                        using (request.Activate()) batch = parent.FindAll(TreeScope.Children, filter);
+                        using (request.Activate()) batch = parent.FindAll(TreeScope.Children, PopupBranches);
                         if (batch.Count != count) incomplete ??= "changed-layer";
                     }
                     else yield break;
@@ -151,8 +153,7 @@ internal static class ControlReader
         void Scan(AutomationElement parent, string container, string? layer, bool enabled, int depth, ControlType parentRole)
         {
             if (depth >= DepthLimit) { incomplete ??= "depth-limit"; return; }
-            var filter = popupOnly && layer == null ? PopupBranches : Condition.TrueCondition;
-            foreach (var item in Children(parent, parentRole, filter))
+            foreach (var item in Children(parent, parentRole, popupOnly && layer == null))
             {
                 if (!Continue() || visited >= NodeLimit) { incomplete ??= "node-limit"; return; }
                 visited++;

@@ -74,21 +74,25 @@ static partial class Program
         var paint = new DispatcherTimer(DispatcherPriority.SystemIdle) { Interval=TimeSpan.FromMilliseconds(8) };
         paint.Tick += (_,_) => Thread.Sleep(++paints % 10 == 0 ? 43 : 29);
         int clip=0, duringPause=0;
-        Task<int>? busy = null;
-        // Three overlapping waits represent blocking background work.
-        // Never stall the capture thread or the dispatcher to start them.
-        static async Task<int> BusyWorkers(VerifiedExchange microphone)
+        var trigger = online ? null : new TaskCompletionSource<VerifiedExchange?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var busy = trigger == null ? null : BusyWorkers(trigger.Task);
+        // Register all three waits before capture. The first packet of
+        // phrase three only signals the gate, with no inline work or JIT
+        // of the test setup on the device thread.
+        static async Task<int> BusyWorkers(Task<VerifiedExchange?> start)
         {
             using var gate = new CountdownEvent(3);
-            var counts = await Task.WhenAll(Enumerable.Range(0,3).Select(_ => Task.Run(() =>
+            async Task<int> Wait()
             {
+                var microphone = await start.ConfigureAwait(false);
+                if (microphone == null) return 0;
                 gate.Signal();
                 if (!gate.Wait(TimeSpan.FromSeconds(2))) return -1;
                 var before = microphone.SentBlocks;
                 Thread.Sleep(260);
                 return microphone.SentBlocks - before;
-            }))).ConfigureAwait(false);
-            return counts.Min();
+            }
+            return (await Task.WhenAll(Wait(),Wait(),Wait()).ConfigureAwait(false)).Min();
         }
         var dispatcher = bar.Dispatcher;
         var exchange = new VerifiedExchange(client,empty.Jpeg,Trial.Draft,ClipStarted);
@@ -97,7 +101,7 @@ static partial class Program
             if (online) { film?.Speech(); return; }
             // Deliberately freeze WPF at the start of the second spoken
             // request. Count actual PCM packets accepted during the pause.
-            if (++clip == 3) busy = BusyWorkers(microphone);
+            if (++clip == 3) trigger!.TrySetResult(microphone);
             if (clip != 2) return;
             dispatcher.InvokeAsync(() =>
             {
@@ -206,6 +210,7 @@ static partial class Program
         finally
         {
             paint.Stop();
+            trigger?.TrySetResult(null);
             stop.Cancel();
             try { await session; }
             catch (OperationCanceledException) when (stop.IsCancellationRequested) { }

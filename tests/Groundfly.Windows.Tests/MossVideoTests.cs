@@ -41,7 +41,7 @@ static class MossVideoTests
         return jpeg.ToArray();
     }
 
-    static void CheckFrame(byte[] vp8, int width, int height)
+    internal static SKBitmap DecodeFrame(ReadOnlySpan<byte> vp8)
     {
         if (vp8 is not [_, _, _, 0x9d, 0x01, 0x2a, ..] || (vp8[0] & 0x11) != 0x10)
             throw new InvalidOperationException("Expected a raw, visible VP8 keyframe");
@@ -52,9 +52,14 @@ static class MossVideoTests
         BinaryPrimitives.WriteInt32LittleEndian(webp.AsSpan(4), webp.Length - 8);
         "WEBPVP8 "u8.CopyTo(webp.AsSpan(8));
         BinaryPrimitives.WriteInt32LittleEndian(webp.AsSpan(16), vp8.Length);
-        vp8.CopyTo(webp, 20);
-        using var decoded = SKBitmap.Decode(webp);
-        if (decoded == null || decoded.Width != width || decoded.Height != height ||
+        vp8.CopyTo(webp.AsSpan(20));
+        return SKBitmap.Decode(webp) ?? throw new InvalidDataException("Undecodable VP8 frame");
+    }
+
+    static void CheckFrame(byte[] vp8, int width, int height)
+    {
+        using var decoded = DecodeFrame(vp8);
+        if (decoded.Width != width || decoded.Height != height ||
             decoded.GetPixel(width / 4, height / 2) is not { Red: > 200, Blue: < 50 } ||
             decoded.GetPixel(3 * width / 4, height / 2) is not { Blue: > 200, Red: < 50 })
             throw new InvalidOperationException("Decoded VP8 dimensions or colors");

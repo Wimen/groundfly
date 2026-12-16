@@ -10,9 +10,9 @@ using Groundfly.Core;
 
 static class DesktopTests
 {
-    public static int Run(bool live, bool vision = false, bool spokenVision = false, bool moss = false)
+    public static int Run(bool live, bool vision = false, bool spokenVision = false, bool moss = false, bool moving = false)
     {
-        if (moss && (!live || !spokenVision)) return 2;
+        if (moss && !live || (moss || moving) && !spokenVision) return 2;
         var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
         app.Startup += async (_, _) =>
         {
@@ -25,8 +25,9 @@ static class DesktopTests
                     ArgumentList = { "-NoProfile", "-STA", "-File", Path.Combine(AppContext.BaseDirectory, "desktop-target.ps1") }
                 };
                 var swapName = $"Groundfly-Swap-{Guid.NewGuid():N}";
-                using var swap = spokenVision && !live ? new EventWaitHandle(false, EventResetMode.AutoReset, swapName) : null;
+                using var swap = spokenVision && (!live || moving) ? new EventWaitHandle(false, EventResetMode.AutoReset, swapName) : null;
                 if (spokenVision) start.ArgumentList.Add("-SpeechVision");
+                if (moving) start.ArgumentList.Add("-MoveDuringSpeech");
                 if (swap != null)
                 {
                     start.ArgumentList.Add("-SwapEvent");
@@ -49,7 +50,7 @@ static class DesktopTests
                         var decoy = await child.StandardOutput.ReadLineAsync().WaitAsync(TimeSpan.FromSeconds(5));
                         if (decoy == null || decoy == expected || decoy.Length != 9 || !decoy.StartsWith("NOTE "))
                             throw new InvalidDataException("Missing independent decoy");
-                        await Program.SpokenVision(child, target, expected, decoy, swap, live, moss);
+                        await Program.SpokenVision(child, target, expected, decoy, swap, live, moss, moving);
                     }
                     else if (vision) await TestVision(child, target, expected, live);
                     else if (live) await TestPlan(child, target, true);

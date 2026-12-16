@@ -41,6 +41,8 @@ static partial class Program
         if (args is ["--practice"] or ["--practice-live"]) return Practice(args[0] == "--practice-live");
         if (args is ["--speech-vision"] or ["--speech-vision-live"] or ["--speech-vision-moss"])
             return DesktopTests.Run(args[0] != "--speech-vision", spokenVision: true, moss: args[0] == "--speech-vision-moss");
+        if (args is ["--speech-move"] or ["--speech-move-live"] or ["--speech-move-moss"])
+            return DesktopTests.Run(args[0] != "--speech-move", spokenVision: true, moss: args[0] == "--speech-move-moss", moving: true);
         if (args is ["--vision"] or ["--vision-live"]) return DesktopTests.Run(args[0] == "--vision-live", true);
         if (args is ["--desktop"] or ["--desktop-text-live"]) return DesktopTests.Run(args[0] == "--desktop-text-live");
         if (args is not (["--chart-workspace"] or ["--excel-installed"] or ["--offline"] or ["--live"] or ["--correction"] or ["--correction-live"])) return 2;

@@ -9,6 +9,7 @@ sealed class SessionWire(IRealtimeWire inner, Action<string> log) : IRealtimeWir
     bool identified;
     string? speech;
     internal int Images { get; private set; }
+    internal Action<byte[]>? ImageSent { get; init; }
     internal bool LastWasTool { get; private set; }
     internal bool RejectedProposal { get; private set; }
     internal int Responses { get; private set; }
@@ -22,7 +23,10 @@ sealed class SessionWire(IRealtimeWire inner, Action<string> log) : IRealtimeWir
         await inner.SendAsync(json, token);
         switch (e.GetProperty("type").GetString())
         {
-            case "input_image_buffer.append": log($"frame {++Images}"); break;
+            case "input_image_buffer.append":
+                ImageSent?.Invoke(e.GetProperty("image").GetBytesFromBase64());
+                log($"frame {++Images}");
+                break;
             case "conversation.item.create" when e.GetProperty("item").GetProperty("type").GetString() == "function_call_output":
                 using (var value = JsonDocument.Parse(e.GetProperty("item").GetProperty("output").GetString()!))
                     Outcomes.Add(value.RootElement.GetProperty("outcome").GetString()!);

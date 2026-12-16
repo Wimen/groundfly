@@ -1,5 +1,5 @@
 # Isolated WinForms process for the Windows UI Automation test. No network or user files.
-param([switch]$SpeechVision, [string]$SwapEvent)
+param([switch]$SpeechVision, [string]$SwapEvent, [switch]$MoveDuringSpeech)
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.Windows.Forms
 $form = New-Object System.Windows.Forms.Form
@@ -56,8 +56,8 @@ if ($SpeechVision) {
     foreach ($control in $form.Controls) {
         $control.Add_Click({ $form.Text = 'Unexpected activation' })
     }
-    # Only the offline test gets a one-shot signal. The window itself stays
-    # fixed so a stale preview must be rejected by rechecking control bounds.
+    # A one-shot event moves just the two controls. The original offline
+    # stale-click test retains the label and moves only after its preview.
     if ($SwapEvent) {
         $swap = [System.Threading.EventWaitHandle]::OpenExisting($SwapEvent)
         $timer = New-Object System.Windows.Forms.Timer
@@ -68,8 +68,16 @@ if ($SpeechVision) {
             $old = $blue.Location
             $blue.Location = $gray.Location
             $gray.Location = $old
+            if ($MoveDuringSpeech) {
+                # A correct label from the earlier image must not be enough
+                # for local name resolution to hide a missed screen update.
+                do { $next = "NOTE " + (Get-Random -Minimum 1100 -Maximum 9900) } while ($next -eq $expected -or $next -eq $other)
+                $blue.Text = $next
+                $blue.AccessibleName = $next
+            }
             $form.Refresh()
-            [Console]::WriteLine('Swapped')
+            if ($MoveDuringSpeech) { [Console]::WriteLine($next) }
+            else { [Console]::WriteLine('Swapped') }
             [Console]::Out.Flush()
         })
         $timer.Start()

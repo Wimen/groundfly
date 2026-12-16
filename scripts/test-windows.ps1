@@ -65,6 +65,8 @@ try {
         }
         dotnet run --project tests/Groundfly.Windows.Tests -c Release --no-build -- --practice
         if ($LASTEXITCODE -ne 0) { $failed.Add("Practice voice replay") }
+        dotnet run --project tests/Groundfly.Windows.Tests -c Release --no-build -- --dual
+        if ($LASTEXITCODE -ne 0) { $failed.Add("Speech plus image decision review") }
         dotnet run --project tests/Groundfly.Windows.Tests -c Release --no-build -- --redirect
         if ($LASTEXITCODE -ne 0) { $failed.Add("Spoken redirection in the practice window") }
         dotnet run --project tests/Groundfly.Windows.Tests -c Release --no-build -- --cancel-plan

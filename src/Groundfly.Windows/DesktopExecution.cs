@@ -9,13 +9,14 @@ public partial class DesktopBar
     // Every step resolves a new target. A subsequent user command, microphone
     // onset or focus loss invalidates outstanding confirmations and previews.
     internal async Task<Outcome> ExecutePlanAsync(DesktopPlan plan, bool allowSimple, CancellationToken ct,
-        Action<DesktopMatch>? preview = null, Action<Applied>? applied = null)
+        Action<DesktopMatch>? preview = null, Action<Applied>? applied = null, DesktopReview? review = null)
     {
         if (plan.Steps.Count is < 1 or > DesktopPlan.Limit) return Outcome.Rejected;
         InterruptPlan();
         int ticket = version;
         var frame = target.Frame;
-        bool touched = false, verified = true;
+        bool touched = false;
+        int refreshed = -1;
         string? explanation = null;
         void Check()
         {
@@ -33,7 +34,7 @@ public partial class DesktopBar
                 foreach (var point in plan.Steps.Where(s => s.Action == DesktopAction.Point))
                 {
                     Check();
-                    var match = await LocateAsync(point, ct);
+                    var match = await ResolvePoint(point, review, Check, ct);
                     Check();
                     if (!match.ReadOnly || match.Frame != frame || marks.Any(m => m.Bounds == match.Bounds))
                         throw new InvalidOperationException("Guide targets must be distinct");
@@ -58,7 +59,11 @@ public partial class DesktopBar
                 Hint.Text = prefix + "正在找目标…";
                 DesktopMatch match;
                 bool mismatch = false;
-                try { match = await LocateAsync(step, ct); }
+                try
+                {
+                    match = step.Action == DesktopAction.Point ? await ResolvePoint(step, review, Check, ct) :
+                        await LocateAsync(step, ct);
+                }
                 catch (InvalidOperationException) when (step.Action == DesktopAction.Fill && step.Target != null)
                 {
                     // A verbatim label is preferred. An alternative can only be
@@ -74,10 +79,10 @@ public partial class DesktopBar
                     Hint.Text = prefix + "已是所需状态，无需切换。";
                     continue;
                 }
-                var automatic = !mismatch && allowSimple && verified && match.CanRunWithConsent;
+                var automatic = !mismatch && allowSimple && refreshed != i && match.CanRunWithConsent;
                 if (automatic && WindowNavigation.GetCursorPos(out var cursor)) guard = cursor;
                 else automatic = false;
-                ShowMatch(match, prefix, manual: !automatic);
+                ShowMatch(match, prefix, manual: false);
                 preview?.Invoke(match);
                 if (match.ReadOnly)
                 {
@@ -86,34 +91,80 @@ public partial class DesktopBar
                         await Task.Delay(PreviewMs + 450, ct);
                     continue;
                 }
+                WindowFrame? before = null;
+                string? manualReason = null;
+                var previewDelay = automatic ? Task.Delay(PreviewMs, ct) : Task.CompletedTask;
+                if (review != null)
+                {
+                    Hint.Text = prefix + "正在复核当前操作，尚未执行…";
+                    before = await ReviewFrame(Check, ct);
+                    var result = await review.Ask(DecisionStage.Before, step, [before.Jpeg], Check, ct);
+                    if (result?.NeedsNewPlan == true)
+                    {
+                        InterruptPlan();
+                        Hint.Text = "画面已变化，旧计划已停止。请按当前画面重新指示。";
+                        return touched ? Outcome.Unverified : Outcome.Stale;
+                    }
+                    if (!review.CanAutomate(result))
+                    {
+                        automatic = false;
+                        manualReason = result == null ? "决策复核不可用，请手动核对后确认。" :
+                            "本步需要你确认。请核对目标和操作内容。";
+                    }
+                }
                 if (automatic)
                 {
                     Hint.Text = "即将执行，移动鼠标或按 Esc 可停止。";
-                    await Task.Delay(PreviewMs, ct);
+                    await previewDelay;
                 }
                 else
                 {
+                    guard = null;
                     Hint.Text = EntryPanel.Visibility == Visibility.Collapsed ? "正在预览，尚未写入。" :
                         mismatch ? $"未找到「{step.Target}」。蓝框标出唯一的空白输入框，请核对后确认。" :
-                        "请核对本步操作与蓝框。修改指令或按 Esc 可以取消。";
+                        refreshed == i ? "窗口内容变化，已重新定位。请核对新位置，再次确认。" :
+                        manualReason ?? "请核对本步操作与蓝框。修改指令或按 Esc 可以取消。";
+                    Confirm.IsEnabled = true;
                     var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
                     approval = gate;
                     await gate.Task.WaitAsync(ct);
                     if (approval == gate) approval = null;
                 }
                 Check();
-                var result = await CommitAsync(match, ct);
+                if (before != null)
+                {
+                    var latest = await ReviewFrame(Check, ct);
+                    if (DesktopReview.Change(before, latest) >= .035)
+                    {
+                        // Discard an old approval. Refresh only the uncommitted
+                        // step, once; no previous write can be repeated.
+                        if (refreshed == i) throw new InvalidOperationException("Unstable layout");
+                        refreshed = i;
+                        i--;
+                        Clear();
+                        continue;
+                    }
+                    before = latest;
+                }
+                var receipt = await CommitAsync(match, ct);
                 touched = true;
-                applied?.Invoke(result);
-                if (result.Outcome != Outcome.Done) verified = false;
+                if (review != null && before != null && receipt.Outcome == Outcome.Unverified &&
+                    match.Method is Mechanism.Invoke or Mechanism.Navigate)
+                    receipt = await CheckEffect(review, match, before, Check, ct);
+                applied?.Invoke(receipt);
+                if (receipt.Outcome != Outcome.Done)
+                {
+                    if (ticket == version) Hint.Text = receipt.Message;
+                    return Outcome.Unverified;
+                }
                 // A completed edit remains verified if its provider took focus.
                 // Only subsequent steps require a still-active session.
                 if (i + 1 < plan.Steps.Count) Check();
-                if (ticket == version) Hint.Text = prefix + result.Message;
+                if (ticket == version) Hint.Text = prefix + receipt.Message;
                 if (i + 1 < plan.Steps.Count) await Task.Delay(240, ct);
             }
             if (explanation != null) Hint.Text = explanation;
-            return !touched ? Outcome.Pointed : verified ? Outcome.Done : Outcome.Unverified;
+            return touched ? Outcome.Done : Outcome.Pointed;
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested || ticket != version)
         {
@@ -122,6 +173,11 @@ public partial class DesktopBar
         }
         catch (Exception failure)
         {
+            if (ProviderErrors.Explain(failure) != null)
+            {
+                if (ticket == version) InterruptPlan();
+                throw;
+            }
             StepFailed?.Invoke(failure);
             if (ticket == version)
             {

@@ -4,8 +4,8 @@ on:
     inputs:
       scenario:
         type: choice
-        description: Test case (one synthetic session, 14 second ceiling)
-        options: [chart, correction, desktop-text, practice, vision, redirect, day]
+        description: One synthetic session, 14 s max (dual up to 20 s plus 4 System One calls)
+        options: [chart, correction, desktop-text, practice, vision, redirect, day, dual]
       region:
         type: choice
         description: Region of the DashScope key
@@ -49,6 +49,9 @@ jobs:
       - name: Verify automation in the isolated practice application
         if: inputs.scenario == 'practice'
         run: dotnet tests/Groundfly.Windows.Tests/bin/Release/net10.0-windows/Groundfly.Windows.Tests.dll --practice
+      - name: Verify the decision path locally
+        if: inputs.scenario == 'dual'
+        run: dotnet tests/Groundfly.Windows.Tests/bin/Release/net10.0-windows/Groundfly.Windows.Tests.dll --dual
       - name: Verify spoken correction in the practice window locally
         if: inputs.scenario == 'redirect'
         run: dotnet tests/Groundfly.Windows.Tests/bin/Release/net10.0-windows/Groundfly.Windows.Tests.dll --redirect
@@ -71,6 +74,7 @@ jobs:
             "vision" { "--vision-live" }
             "redirect" { "--redirect-live" }
             "practice" { "--practice-live" }
+            "dual" { "--dual-live" }
             "correction" { "--correction-live" }
             default { throw "Unknown scenario" }
           }

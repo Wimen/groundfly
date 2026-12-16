@@ -11,7 +11,19 @@ internal enum ShareMode { Text, Once, Live }
 public partial class DesktopBar
 {
     Window? consent;
-    bool sharing, allowSimple, captions;
+    bool sharing, allowSimple, captions, useDecision;
+    int decisions;
+    string reviewStatus = "";
+
+    DesktopReview ReviewFor(IDecider decider, string? request, bool spoken = false) =>
+        new(decider, request, spoken)
+        {
+            Observed = (_, result, elapsed) =>
+            {
+                var count = decider is BailianDecider service ? service.Requests : ++decisions;
+                reviewStatus = result == null ? " · 复核不可用" : $" · 复核 {count} 次 {elapsed} ms";
+            }
+        };
     CancellationTokenSource? livePlan;
 
     void DismissCurrent(object sender, RoutedEventArgs e) => CancelLivePlan();
@@ -26,9 +38,11 @@ public partial class DesktopBar
     long sharedUntil;
     string sharedMode = "";
 
-    internal bool Review(WindowFrame frame, string region, string model, ShareMode mode = ShareMode.Once)
+    internal bool Review(WindowFrame frame, string region, string model, ShareMode mode = ShareMode.Once, bool dedicated = false)
     {
-        captions = allowSimple = false;
+        captions = allowSimple = useDecision = false;
+        decisions = 0;
+        reviewStatus = "";
         var panel = new StackPanel { Margin = new Thickness(22) };
         var location = region == "cn" ? "北京" : "新加坡";
         var details = mode switch
@@ -60,6 +74,20 @@ public partial class DesktopBar
             Margin = new Thickness(0, 12, 0, 0), FontSize = 14
         };
         if (mode == ShareMode.Live) panel.Children.Add(partialSpeech);
+        var decision = new CheckBox
+        {
+            Name = "DecisionOptIn",
+            Content = "附加百炼决策复核  ·  decision-model，单独计费",
+            IsEnabled = dedicated, Margin = new Thickness(0, 12, 0, 3), FontSize = 14
+        };
+        panel.Children.Add(decision);
+        panel.Children.Add(new TextBlock
+        {
+            Text = dedicated ?
+                "勾选后，另发送本窗口的后续截图、请求文字或字幕、步骤及候选位置。最长 60 秒，最多 8 次，每次 1 至 2 张图。不会自动重试。" :
+                "使用决策复核需在百炼设置中粘贴工作空间的按量付费 Base URL。",
+            TextWrapping = TextWrapping.Wrap, Foreground = Brushes.SlateGray, FontSize = 13, LineHeight = 20
+        });
         var actions = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right,
             Margin = new Thickness(0, 16, 0, 0) };
         var cancel = new Button { Content = "取消", IsCancel = true, Padding = new Thickness(16, 7, 16, 7) };
@@ -82,6 +110,7 @@ public partial class DesktopBar
         {
             if (consent.ShowDialog() != true) return false;
             allowSimple = automatic.IsChecked == true;
+            useDecision = dedicated && decision.IsChecked == true;
             captions = mode == ShareMode.Live && partialSpeech.IsChecked == true;
             return true;
         }
@@ -95,6 +124,7 @@ public partial class DesktopBar
     void EndSharing()
     {
         sharedUntil = 0;
+        reviewStatus = "";
         HideMedia();
         AppName.Text = app + "    /    本地";
         AppName.Foreground = Brushes.White;
@@ -119,20 +149,21 @@ public partial class DesktopBar
         request = source;
         var ct = source.Token;
         sharing = true;
-        TextButton.IsEnabled = VoiceButton.IsEnabled = LocalButton.IsEnabled = false;
+        TextButton.IsEnabled = VoiceButton.IsEnabled = LocalButton.IsEnabled = GuideButton.IsEnabled = false;
         LiveButton.Content = "取消";
         try
         {
             var frame = await Task.Run(() => WindowFrame.Capture(target), ct).WaitAsync(ct);
             if (request != source || !IsActive) return;
             source.CancelAfter(Timeout.InfiniteTimeSpan);
-            if (!Review(frame, options.Region, options.Model, mode) || request != source || !IsActive ||
+            if (!Review(frame, options.Region, options.Model, mode, options.Dedicated) || request != source || !IsActive ||
                 target.Frame != frame.Bounds || ct.IsCancellationRequested)
             {
                 if (request == source) Cancel("已取消共享或窗口发生变化");
                 return;
             }
-            var seconds = mode == ShareMode.Live ? 60 : 25;
+            var decider = useDecision ? new BailianDecider(options, profile.Key) : null;
+            var seconds = mode == ShareMode.Live || useDecision ? 60 : 25;
             source.CancelAfter(TimeSpan.FromSeconds(seconds));
             sharedUntil = Environment.TickCount64 + seconds * 1000;
             sharedMode = mode switch { ShareMode.Text => "仅图文", ShareMode.Once => "单句语音", _ => "窗口与麦克风共享中" };
@@ -143,29 +174,37 @@ public partial class DesktopBar
             DesktopPlan? plan;
             using (var wire = new DashScopeWire())
             {
-                await wire.ConnectAsync(profile.Key, ct, options);
+                using var omni = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                if (mode != ShareMode.Live) omni.CancelAfter(TimeSpan.FromSeconds(25));
+                await wire.ConnectAsync(profile.Key, omni.Token, options);
                 ct.ThrowIfCancellationRequested();
                 if (request != source || !IsActive || target.Frame != frame.Bounds) throw new InvalidOperationException();
                 if (mode == ShareMode.Live)
                 {
-                    await RunDesktopSessionAsync(wire, MainWindow.Record(), frame, allowSimple, ct, subtitles: captions);
+                    await RunDesktopSessionAsync(wire, MainWindow.Record(), frame, allowSimple, ct, subtitles: captions, decider: decider);
                     return;
                 }
                 var turn = new QwenTurn(wire);
-                plan = mode == ShareMode.Text ? await turn.PlanTextAsync(text, frame.Jpeg, ct) :
+                plan = mode == ShareMode.Text ? await turn.PlanTextAsync(text, frame.Jpeg, omni.Token) :
                     await turn.ListenPlanAsync(MainWindow.Record(), frame.Jpeg, message =>
                     {
                         if (request == source) Hint.Text = message;
-                    }, ct);
+                    }, omni.Token);
             }
-            // Disconnected before a human has to read or approve any single-turn step.
-            EndSharing();
-            LiveButton.Content = "取消操作";
-            source.CancelAfter(TimeSpan.FromMinutes(2));
+            // Omni is disconnected. Extra observation is possible only when
+            // separately approved, within the original 60-second deadline.
+            if (decider == null)
+            {
+                EndSharing();
+                LiveButton.Content = "取消操作";
+                source.CancelAfter(TimeSpan.FromMinutes(2));
+            }
+            else sharedMode = "复核共享中 · 麦克风已关";
             ct.ThrowIfCancellationRequested();
             if (request != source || !IsActive || target.Frame != frame.Bounds) throw new InvalidOperationException();
             if (plan == null) { Hint.Text = "没有收到可用步骤，请换个说法。未执行操作。"; return; }
-            await ExecutePlanAsync(plan, allowSimple, ct);
+            await ExecutePlanAsync(plan, allowSimple, ct, review: decider == null ? null :
+                ReviewFor(decider, mode == ShareMode.Text ? text : null));
         }
         catch (Exception ex)
         {
@@ -176,16 +215,17 @@ public partial class DesktopBar
         {
             if (request == source) request = null;
             sharing = false;
-            TextButton.IsEnabled = VoiceButton.IsEnabled = LocalButton.IsEnabled = true;
+            TextButton.IsEnabled = VoiceButton.IsEnabled = LocalButton.IsEnabled = GuideButton.IsEnabled = true;
             EndSharing();
         }
     }
 
     internal async Task RunDesktopSessionAsync(IRealtimeWire wire, IAsyncEnumerable<byte[]> audio, WindowFrame frame,
         bool automatic, CancellationToken ct, Action<DesktopMatch>? preview = null, Action<Applied>? applied = null,
-        bool subtitles = false)
+        bool subtitles = false, IDecider? decider = null)
     {
         var first = true;
+        string? speech = null;
         bool CanShare() => !ct.IsCancellationRequested && IsVisible && frame.Bounds == target.Frame &&
             (OwnsFocus() || (submitting && GetForegroundWindow() == target.Handle));
         async Task<byte[]> Snapshot(CancellationToken token)
@@ -200,7 +240,11 @@ public partial class DesktopBar
             using var current = CancellationTokenSource.CreateLinkedTokenSource(token);
             livePlan = current;
             SkipPlan.Visibility = Visibility.Visible;
-            try { return await ExecutePlanAsync(plan, automatic, current.Token, preview, applied); }
+            try
+            {
+                var review = decider == null ? null : ReviewFor(decider, speech, subtitles);
+                return await ExecutePlanAsync(plan, automatic, current.Token, preview, applied, review);
+            }
             finally
             {
                 SkipPlan.Visibility = Visibility.Collapsed;
@@ -215,6 +259,7 @@ public partial class DesktopBar
             () => { if (!ct.IsCancellationRequested) InterruptPlan(); },
             message => { if (CanShare()) Hint.Text = message; })
         {
+            SpokenRequest = subtitles && decider != null ? value => speech = value : null,
             Caption = subtitles ? text => UpdateCue(text, ct) : null,
             Level = value => { MicLevel.Value = value; Orb.Level(value); },
             Usage = tokens => usage += tokens,

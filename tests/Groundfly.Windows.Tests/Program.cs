@@ -31,6 +31,7 @@ static partial class Program
         if (args is ["--cancel-plan"]) return Practice(false, true, true);
         if (args is ["--notepad"]) return NotepadTests.Run();
         if (args is ["--redirect"] or ["--redirect-live"]) return Practice(args[0] == "--redirect-live", true);
+        if (args is ["--dual"] or ["--dual-live"]) return Practice(args[0] == "--dual-live", dual:true);
         if (args is ["--practice"] or ["--practice-live"]) return Practice(args[0] == "--practice-live");
         if (args is ["--vision"] or ["--vision-live"]) return DesktopTests.Run(args[0] == "--vision-live", true);
         if (args is ["--desktop"] or ["--desktop-text-live"]) return DesktopTests.Run(args[0] == "--desktop-text-live");

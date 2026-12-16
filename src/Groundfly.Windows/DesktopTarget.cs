@@ -120,8 +120,18 @@ internal sealed class DesktopTarget
         return null;
     }
 
+    // Only read-only highlights may expose a list of ambiguous matches. A
+    // numbered selection does not weaken Find's unique-target rule for writes.
+    internal DesktopMatch[] PointCandidates(DesktopCommand command, CancellationToken ct)
+    {
+        if (command.Action != DesktopAction.Point) throw new InvalidOperationException();
+        var points = new List<DesktopMatch>();
+        var result = Find(command, ct, points).Match;
+        return points.Count == 0 ? [result] : points.OrderBy(m => m.Bounds.Top).ThenBy(m => m.Bounds.Left).ToArray();
+    }
+
     // Run UI Automation on a worker. Only inspect descendants of the selected window.
-    (DesktopMatch Match, AutomationElement? Element) Find(DesktopCommand command, CancellationToken ct)
+    (DesktopMatch Match, AutomationElement? Element) Find(DesktopCommand command, CancellationToken ct, List<DesktopMatch>? points = null)
     {
         ct.ThrowIfCancellationRequested();
         var frame = Frame;
@@ -187,9 +197,10 @@ internal sealed class DesktopTarget
                 }
                 else continue;
             }
-            if (found != null) throw new InvalidOperationException();
+            if (found != null && points == null) throw new InvalidOperationException();
             found = item;
             match = new DesktopMatch(command, frame, bounds, item.GetRuntimeId(), method, state, percent);
+            points?.Add(match);
         }
         if (Frame != frame) throw new InvalidOperationException();
         if (match != null && found != null) return (match, found);

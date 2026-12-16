@@ -64,7 +64,7 @@ public partial class DesktopBar : Window
             if (sharedUntil > 0)
             {
                 var seconds = Math.Max(0, (sharedUntil - Environment.TickCount64 + 999) / 1000);
-                AppName.Text = $"{app}    /    {sharedMode}    {seconds}s";
+                AppName.Text = $"{app}    /    {sharedMode}    {seconds}s{reviewStatus}";
             }
         };
         PreviewKeyDown += async (_, e) =>

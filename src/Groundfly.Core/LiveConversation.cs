@@ -19,10 +19,10 @@ internal sealed class LiveConversation<T>(
 
     readonly HashSet<string> inputs = [], responses = [], calls = [];
     string? speaking;
-    string? captionItem;
+    string? captionItem, reviewItem;
     Awaiting awaiting;
     RealtimeResponse? response;
-    bool summary;
+    bool summary, allowSummary;
     CancellationTokenSource? action;
     Task<Outcome>? running;
     string? callId;
@@ -79,6 +79,7 @@ internal sealed class LiveConversation<T>(
             session.Cancel();
             action?.Cancel();
             input.Caption?.Invoke(null);
+            input.SpokenRequest?.Invoke(null);
             input.Interrupt();
             // Join every producer before disposing the socket and mic. Preserve
             // the error from the event loop rather than a secondary cancellation.
@@ -139,6 +140,9 @@ internal sealed class LiveConversation<T>(
         callId = null;
         // Never ask for a summary of an interrupted turn while speech is in progress.
         if (interrupted || result == Outcome.Stopped) return;
+        // A conversational summary must not override a local warning about
+        // a failed, stale or unverified action.
+        allowSummary = result is Outcome.Done or Outcome.Pointed;
         awaiting = Awaiting.Summary;
         await media.SendAsync(QwenTurn.Packet("response.create"), ct);
     }
@@ -164,6 +168,8 @@ internal sealed class LiveConversation<T>(
                 var speech = Id(e, "item_id");
                 if (!inputs.Add(speech)) break;
                 await InterruptAsync(media, ct);
+                reviewItem = speech;
+                input.SpokenRequest?.Invoke(null);
                 speaking = speech;
                 captionItem = speech;
                 media.AcceptScreens();
@@ -171,6 +177,13 @@ internal sealed class LiveConversation<T>(
                 break;
             case "conversation.item.input_audio_transcription.delta":
             case "conversation.item.input_audio_transcription.completed":
+                if (input.SpokenRequest != null && reviewItem != null && Str(e,"item_id") == reviewItem &&
+                    Str(e,"type") == "conversation.item.input_audio_transcription.completed")
+                {
+                    var final = Str(e, "transcript");
+                    input.SpokenRequest(DesktopCommand.Literal(final, 256) ? final!.Trim() : null);
+                    reviewItem = null;
+                }
                 if (input.Caption == null || captionItem == null || Str(e, "item_id") != captionItem) break;
                 // Qwen sends a complete stable prefix and a revisable suffix, not
                 // append-only chunks. Never pass either to the tool dispatcher.
@@ -178,6 +191,11 @@ internal sealed class LiveConversation<T>(
                 input.Caption(DesktopCommand.Literal(heard, 256) ? heard.Trim() : null);
                 break;
             case "conversation.item.input_audio_transcription.failed":
+                if (reviewItem != null && Str(e, "item_id") == reviewItem)
+                {
+                    reviewItem = null;
+                    input.SpokenRequest?.Invoke(null);
+                }
                 if (captionItem != null && Str(e, "item_id") == captionItem) ClearCaption();
                 break;
             case "input_audio_buffer.speech_stopped":
@@ -218,7 +236,7 @@ internal sealed class LiveConversation<T>(
                 {
                     if (!IsTextOnly(end)) throw new InvalidDataException("Unexpected continuation");
                     var text = Reply(end);
-                    if (text != null) input.Status(text);
+                    if (text != null && (!summary || allowSummary)) input.Status(text);
                     else if (!summary) input.Status("没有明确操作，请继续说");
                     break;
                 }

@@ -28,6 +28,7 @@ static class ConversationTests
                 ProviderErrors.Explain(ex) is { Length: > 0 } text && !text.Contains("do not echo"), $"safe error class {expected}");
         }
         await Captions(check, timeout.Token);
+        await UnverifiedSummary(check, timeout.Token);
         await SlowSender(check, timeout.Token);
         await PauseDuringResponse(check, timeout.Token);
         await ManyTurns(check, timeout.Token);
@@ -40,10 +41,11 @@ static class ConversationTests
     {
         var wire = new Script();
         var changes = new ConcurrentQueue<string?>();
+        var finals = new ConcurrentQueue<string?>();
         using var stop = CancellationTokenSource.CreateLinkedTokenSource(timeout);
         int actions = 0;
         var run = new QwenTurn(wire).ConverseDesktopAsync(Source(wire, _ => { }) with
-            { Caption = changes.Enqueue }, (_, _) => { actions++; return Task.FromResult(Outcome.Done); }, stop.Token);
+            { Caption = changes.Enqueue, SpokenRequest = finals.Enqueue }, (_, _) => { actions++; return Task.FromResult(Outcome.Done); }, stop.Token);
         wire.Open();
         wire.Pcm.Writer.TryWrite(Quiet);
         await wire.WaitFor("input_image_buffer.append", 1, timeout);
@@ -56,14 +58,46 @@ static class ConversationTests
               actions == 0, "stable prefix plus revisable suffix replaces the preview before commit");
         wire.End("live");
         wire.Delta("live", "点击", "发送");
+        wire.Final("wrong","别的对话");
+        wire.Final("live","  会议主题输入项目复盘  ");
+        wire.Final("live","重复结果");
         wire.Begin("next");
+        wire.Final("live","上一轮的迟到结果");
         wire.Delta("next", "圈出", "预览");
         await wire.WaitUntil(() => changes.Count >= 4, timeout);
         check(changes.ToArray()[2] == null && changes.Last() == "圈出预览" && actions == 0,
             "stale captions retired without dispatch on commit or change of speaker turn");
+        check(finals.SequenceEqual([null,"会议主题输入项目复盘",null]),
+            "only a final, once per matching turn, can reach the decision gate");
         stop.Cancel();
         try { await run; } catch (OperationCanceledException) when (stop.IsCancellationRequested) { }
-        check(changes.Last() == null && wire.MicClosed, "closed session clears transcript and microphone");
+        check(changes.Last() == null && finals.Count == 4 && finals.Last() == null && wire.MicClosed,
+            "closed session clears transcript and microphone");
+    }
+
+    static async Task UnverifiedSummary(Action<bool, string> check, CancellationToken timeout)
+    {
+        var wire = new Script();
+        var messages = new ConcurrentQueue<string>();
+        using var stop = CancellationTokenSource.CreateLinkedTokenSource(timeout);
+        var run = new QwenTurn(wire).ConverseAsync(Source(wire, messages.Enqueue),
+            (_, _) => Task.FromResult(Outcome.Unverified), stop.Token);
+        wire.Open();
+        wire.Pcm.Writer.TryWrite(Quiet);
+        await wire.WaitFor("input_image_buffer.append", 1, timeout);
+        wire.Begin("u1");
+        wire.End("u1");
+        wire.Tool("r1", "c1", FakeWire.Ok);
+        await wire.WaitFor("response.create", 1, timeout);
+        wire.Text("summary", "已完成");
+        wire.Begin("u2");
+        wire.End("u2");
+        wire.Text("r2", "请核对");
+        await wire.WaitUntil(() => messages.Contains("Qwen · 请核对"), timeout);
+        check(wire.Receipts.SequenceEqual(["Unverified"]) && !messages.Contains("Qwen · 已完成"),
+            "a confident summary cannot overwrite an unverified local receipt");
+        stop.Cancel();
+        try { await run; } catch (OperationCanceledException) when (stop.IsCancellationRequested) { }
     }
 
     static async Task SlowSender(Action<bool, string> check, CancellationToken timeout)
@@ -289,6 +323,8 @@ static class ConversationTests
         internal bool AskedForCaptions;
         internal TaskCompletionSource? BlockAudio;
         internal TaskCompletionSource Blocked = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        internal void Final(string id, string transcript) =>
+            Emit(new { type = "conversation.item.input_audio_transcription.completed", item_id = id, transcript });
         internal void Delta(string id, string text, string stash) =>
             Emit(new { type = "conversation.item.input_audio_transcription.delta", item_id = id, text, stash });
         public int MaxWrites { get; private set; }

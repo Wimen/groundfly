@@ -232,6 +232,7 @@ static class DesktopTests
         Check(bar.Highlighted && !bar.Ready && bar.CurrentCommand?.Shape == MarkerShape.Arrow, "arrow annotation");
         await Preview("click Duplicate");
         Check(!bar.Highlighted && !bar.Ready, "ambiguous name rejected");
+        await TestReview.Guards(bar);
         await Preview("point Private");
         Check(!bar.Highlighted, "password excluded");
         var capture = await Task.Run(() => WindowFrame.Capture(target));
@@ -295,7 +296,16 @@ static class DesktopTests
         Check(!bar.Ready, "nonempty editor protected");
         await Preview("click Preview");
         Check(bar.Ready, "fresh button preview");
+        using var uncertain = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        var noEvidence = new TestReview((input,_) => Task.FromResult<DecisionResult?>(
+            input.Stage == DecisionStage.After ? new(Done:.15, Replan:.10) : new(Risk:.3, Confidence:.97, Replan:0)));
+        var unverified = bar.ExecutePlanAsync(new([new(DesktopAction.Click,"Preview"), new(DesktopAction.Uncheck,"Gridlines")]),
+            true,uncertain.Token,review:new(noEvidence, "Click Preview then uncheck Gridlines"));
+        while (!unverified.IsCompleted && !bar.Ready) await Task.Delay(20,uncertain.Token);
+        Check(bar.Ready && bar.CurrentCommand?.Value == "Preview", "a decision cannot authorize a button");
         await bar.ConfirmAsync();
+        Check(await unverified == Outcome.Unverified && !bar.Ready,
+            "no second step after an unverified button invocation");
         await VerifyTitle("Clicked", "confirmed button invoked in external process");
         await Preview("key end");
         Check(bar.Ready, "allowed navigation key requires a preview");

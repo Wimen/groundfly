@@ -15,6 +15,9 @@ public sealed record LiveCapture(
 {
     // Opt-in live captions are presentation only. A null value retires the hint.
     public Action<string?>? Caption { get; init; }
+    // Final ASR for the corresponding user turn only. A decision may
+    // require human review on this evidence, never initiate an action.
+    public Action<string?>? SpokenRequest { get; init; }
     public Action<double>? Level { get; init; }
     public Action<int>? Usage { get; init; }
     public Action<bool>? Observed { get; init; }

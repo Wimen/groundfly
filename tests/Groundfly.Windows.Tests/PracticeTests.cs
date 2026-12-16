@@ -13,7 +13,7 @@ static partial class Program
 {
     const string MeetingHash = "6035F43F838F0A6830538CED9878B15133734A8E634C5E34A504A2DDF3D72923";
 
-    static int Practice(bool live, bool redirect = false, bool stopStep = false)
+    static int Practice(bool live, bool redirect = false, bool stopStep = false, bool dual = false)
     {
         var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
         app.Startup += async (_, _) =>
@@ -39,7 +39,7 @@ static partial class Program
                     if (target.Pid != child.Id || child.HasExited || !child.MainWindowTitle.Contains("会议便笺"))
                         throw new InvalidOperationException("Practice window");
                     await Task.Delay(350);
-                    await Meeting(child, target, live, redirect, stopStep);
+                    await Meeting(child, target, live, redirect, stopStep, dual);
                 }
                 finally { if (!child.HasExited) child.Kill(); }
                 app.Shutdown(0);
@@ -54,7 +54,7 @@ static partial class Program
         return app.Run();
     }
 
-    static async Task Meeting(Process child, DesktopTarget target, bool live, bool redirect, bool stopStep)
+    static async Task Meeting(Process child, DesktopTarget target, bool live, bool redirect, bool stopStep, bool dual)
     {
         byte[][] phrases = redirect ?
             [LoadFixture("initial-title.wav", "0AE9A1ED5CFF21E1E748C540765C775BDDD8C27DA978F6BBF76349C2176E39C3"),
@@ -68,10 +68,11 @@ static partial class Program
         var frame = await Task.Run(() => WindowFrame.Capture(target));
         if (!bar.IsActive || frame.Jpeg.Length < 2500 || child.HasExited || target.Pid != child.Id)
             throw new InvalidOperationException("No selected practice window");
+        var decisions = dual ? new FixtureDecider(live, Mark) : null;
         Clock.Restart();
         using var client = live ? new DashScopeWire() : null;
         var mock = live ? null : new MeetingWire();
-        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(live ? 14 : 25));
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(!live ? 25 : dual ? 20 : 14));
         using var stop = CancellationTokenSource.CreateLinkedTokenSource(deadline.Token);
         using var hardStop = deadline.Token.Register(() => client?.Dispose());
         if (client != null) await ConnectForTest(client, deadline.Token);
@@ -133,7 +134,7 @@ static partial class Program
             if (!live) Mark($"after edit foreground {bar.FocusOwner()}");
             if (result.Outcome == Outcome.Done) Mark($"verified practice edit {++verified}");
         }
-        var session = bar.RunDesktopSessionAsync(wire, Mic(), frame, !stopStep, stop.Token, Observe, Verify, subtitles: !redirect);
+        var session = bar.RunDesktopSessionAsync(wire, Mic(), frame, !stopStep, stop.Token, Observe, Verify, subtitles: !redirect, decider: decisions);
         try
         {
             while (!session.IsCompleted && !deadline.IsCancellationRequested && !wrong)
@@ -178,10 +179,18 @@ static partial class Program
             (redirect && (revisedAt == 0 || stoppedAt < revisedAt || (!stopStep && stoppedAt == revisedAt))))
             throw new InvalidDataException("Unexpected session outcome");
         // Prove the actual application consumed both values via its normal preview command.
-        bar.Command.Text = "点击 预览";
-        await bar.PreviewAsync();
-        if (!bar.Ready) throw new InvalidOperationException("Preview button missing");
-        await bar.ConfirmAsync();
+        if (decisions != null)
+        {
+            using var reviewLimit = new CancellationTokenSource(TimeSpan.FromSeconds(13));
+            await decisions.VerifyPreview(bar, reviewLimit.Token);
+        }
+        else
+        {
+            bar.Command.Text = "点击 预览";
+            await bar.PreviewAsync();
+            if (!bar.Ready) throw new InvalidOperationException("Preview button missing");
+            await bar.ConfirmAsync();
+        }
         await Task.Delay(400);
         bool actual = await Task.Run(() =>
         {
@@ -223,6 +232,8 @@ sealed class MeetingWire : IRealtimeWire
         var call = "call-" + turn;
         Emit(new { type = "input_audio_buffer.speech_stopped", item_id = turn });
         Emit(new { type = "input_audio_buffer.committed", item_id = turn });
+        if (!redirect) Emit(new { type = "conversation.item.input_audio_transcription.completed",
+            item_id = turn, transcript = "在会议主题里输入项目复盘，然后勾选显示议程。" });
         Emit(new { type = "response.created", response = new { id } });
         string args = !redirect ? """{"steps":[{"action":"type","value":"项目复盘","target":"会议主题"},{"action":"click","value":"显示议程","x":110,"y":320}]}"""
             : JsonSerializer.Serialize(new { steps = new[] { new { action = "type", value = correction ? "测试会议" : "项目复盘", target = "会议主题" } } });

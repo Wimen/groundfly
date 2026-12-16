@@ -293,7 +293,8 @@ public partial class DesktopBar
     internal async Task RunDesktopSessionAsync(IRealtimeWire wire, IAsyncEnumerable<byte[]> audio, WindowFrame frame,
         bool automatic, CancellationToken ct, Action<DesktopMatch>? preview = null, Action<Applied>? applied = null,
         bool subtitles = false, IDecider? decider = null, bool guidance = false, Action<string>? trace = null,
-        Func<IMossWire,Action<string>?,MossTurn>? mossFactory = null, Action<FrameTiming>? frameSent = null)
+        Func<IMossWire,Action<string>?,MossTurn>? mossFactory = null, Action<FrameTiming>? frameSent = null,
+        Action<QwenReply>? replyCompleted = null, QwenVad detection = QwenVad.Semantic)
     {
         // Consent can stay open for seconds. Capture the first live frame
         // again after the connection is ready, even for a single-window share.
@@ -316,7 +317,8 @@ public partial class DesktopBar
                 FollowForeground();
                 if (spokenOver != target || !OwnsFocus())
                 {
-                    Hint.Text = "应用已切换，上一条操作已撤下";
+                    Hint.Text = spokenOver == null ? "刚才没能确认前台应用，请切回目标再说一次" :
+                        "应用已切换，上一条操作已撤下";
                     return Outcome.Stopped;
                 }
             }
@@ -353,10 +355,11 @@ public partial class DesktopBar
         {
             ScreenRevision = () => dispatch.ScreenRevision,
             FrameSent = frameSent,
+            ReplyCompleted = replyCompleted,
             UtteranceStarted = () =>
             {
                 if (Following) FollowForeground();
-                spokenOver = target;
+                spokenOver = TargetAtSpeechStart(GetForegroundWindow());
             },
             NextSkip = token => skips.Reader.ReadAsync(token).AsTask(),
             SpokenRequest = subtitles && decider != null ? value => speech = value : null,
@@ -365,7 +368,7 @@ public partial class DesktopBar
                 if (hint != null && (ct.IsCancellationRequested || spokenOver != target || !OwnsFocus())) return;
                 UpdateToolCue(hint, ct);
             },
-            Caption = subtitles ? text => UpdateCue(text, ct) : null,
+            Caption = subtitles ? text => UpdateCue(!Following || spokenOver == target ? text : null, ct) : null,
             CaptionCommitted = subtitles ? () => HoldCue(ct,recheck:true) : null,
             Level = RenderLevel,
             Phase = SetPhase,
@@ -384,7 +387,7 @@ public partial class DesktopBar
                 await (mossFactory?.Invoke(moss,trace) ?? new MossTurn(moss,trace))
                     .ConverseDesktopAsync(capture,RunPlan,MossVideo.Encode,ct,guidance);
             else
-                await new QwenTurn(wire).ConverseDesktopAsync(capture,RunPlan,ct,guidance);
+                await new QwenTurn(wire).ConverseDesktopAsync(capture,RunPlan,ct,guidance,detection);
         }
         finally
         {

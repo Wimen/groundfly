@@ -48,6 +48,37 @@ MOSS task failed"""
         self.assertTrue(all(v is None for v in moss["timings_ms"].values()))
         self.assertEqual(moss_usage.attempt(text), (False, (20, 500, 0)))
 
+    def test_comparison_keeps_detectors_and_missing_settings_separate(self):
+        def variant(vad):
+            return MEETING.replace("Qwen synthetic voice", "Qwen synthetic voice\n"
+                                   "2 ms Qwen voice activity detection " + vad)
+        report = compare_trials.report([MEETING, variant("Semantic"), variant("Semantic"),
+                                        variant("SemanticEc"), variant("Server")])
+        self.assertEqual({g["vad"]: g["attempts"] for g in report["groups"]},
+                         {None: 1, "semantic_vad": 2, "semantic_vad_ec": 1, "server_vad": 1})
+        self.assertNotIn("private", json.dumps(compare_trials.report([variant("private")])))
+        with self.assertRaises(ValueError):
+            compare_trials.report([variant("Server\n3 ms Qwen voice activity detection Semantic")])
+
+    def test_matched_qwen_replies_distinguish_empty_text_and_invalid(self):
+        start = """CASE: redirect
+1 ms Qwen synthetic voice
+2 ms matched Qwen reply Proposal
+3 ms begin revised spoken title
+4 ms response 2 ended (no tool), reported tokens so far -1
+5 ms matched Qwen reply """
+        for reply, expected in (("Empty", ["empty_reply", "no_tool_reply"]),
+                                ("Explanation", ["no_tool_reply", "text_only_reply"]),
+                                ("Invalid", ["invalid_reply"]), ("Summary", []), ("Proposal", [])):
+            row, = compare_trials.report([start + reply])["trials"]
+            self.assertEqual(row["observed_issues"], expected)
+            self.assertEqual(row["status"], "incomplete")
+
+    def test_moss_studies_stay_separate(self):
+        start = "CASE: meeting\nFIXTURE: --practice-moss\nGROUNDFLY_FIXTURE_STUDY: "
+        groups = compare_trials.report([start + "shipping", start + "concise"])["groups"]
+        self.assertEqual({g["study"] for g in groups}, {"shipping", "concise"})
+
     def test_preview_mode_requires_dispatch_without_a_prompt(self):
         direct = MEETING.replace("CASE: meeting", "CASE: direct").replace("--practice-live", "--direct-live")
         self.assertEqual(compare_trials.report([direct])["trials"][0]["status"], "incomplete")

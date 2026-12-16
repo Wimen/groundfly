@@ -32,6 +32,8 @@ static partial class ConversationTests
         HintParser(check);
         await StreamedHints(check,timeout.Token);
         await SkipWaiting(check,timeout.Token);
+        await SpokenStop(check,timeout.Token);
+        await MissingCorrection(check,timeout.Token);
         await UnverifiedSummary(check, timeout.Token);
         await SlowSender(check, timeout.Token);
         await StaticWindowDuringSpeech(check,timeout.Token);

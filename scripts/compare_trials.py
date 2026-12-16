@@ -33,10 +33,12 @@ TERMINAL = {
 TERMINAL.update(direct=TERMINAL["meeting"], dual=TERMINAL["meeting"], repeat=TERMINAL["redirect"])
 PROFILE = {"False False False": "shipping", "True False False": "concise",
            "True True False": "normal", "True False True": "sync"}
+QWEN_VAD = {"Semantic": "semantic_vad", "SemanticEc": "semantic_vad_ec", "Server": "server_vad"}
 TIMINGS = ("first_annotation", "first_preview", "first_ready", "first_dispatch", "final_readback")
 REVISIONS = ("revoke", "revoke_from_audible", "preview_gone", "recovery")
-INCIDENTS = ("no_tool_reply", "timeout", "wrong_annotation", "wrong_proposal", "wrong_write",
-             "unverified_write", "stale_dispatch", "unbound_tool", "billing_or_limit")
+INCIDENTS = ("no_tool_reply", "empty_reply", "text_only_reply", "invalid_reply", "timeout",
+             "wrong_annotation", "wrong_proposal", "wrong_write", "unverified_write",
+             "stale_dispatch", "unbound_tool", "billing_or_limit")
 
 
 def split_job(text):
@@ -96,7 +98,11 @@ def split_job(text):
 def trial(source, scenario, provider, events, markers, sequenced):
     times = dict.fromkeys(TIMINGS)
     revisions, reads, previews, issues = [], [], [], set()
-    profile = annotation = terminal = None
+    profile = vad = annotation = terminal = None
+    # A late packet belonging to a cancelled turn can appear in the
+    # transport log. Prefer replies bound by the desktop session if present.
+    matched = provider == "qwen" and any(re.fullmatch(
+        r"matched Qwen reply (Proposal|Empty|Explanation|Invalid|Summary)", event) for event in events)
     for marker in markers:
         if provider == "moss" and (m := re.fullmatch(r"GROUNDFLY_FIXTURE_STUDY: (shipping|concise|normal|sync)", marker)):
             profile = m[1]
@@ -108,10 +114,22 @@ def trial(source, scenario, provider, events, markers, sequenced):
             tool = ended_without_tool = False
         if provider == "moss" and (m := re.fullmatch(r"MOSS study concise=(\w+) normal=(\w+) sync=(\w+)", event)):
             profile = PROFILE.get(" ".join(m.groups()))
-        if event == "tool proposal received" or re.fullmatch(r"response \d+ ended \(tool\), reported tokens so far \d+", event):
-            tool = True
-        if event == "reply completed" or re.fullmatch(r"response \d+ ended \(no tool\), reported tokens so far \d+", event):
-            ended_without_tool = not tool
+        if provider == "qwen" and (m := re.fullmatch(r"Qwen voice activity detection (\w+)", event)):
+            if vad is not None and QWEN_VAD.get(m[1]) != vad:
+                raise ValueError("Conflicting Qwen speech detectors in one fixture")
+            vad = QWEN_VAD.get(m[1])
+        if matched:
+            if event == "matched Qwen reply Empty":
+                issues.update(("no_tool_reply", "empty_reply"))
+            elif event == "matched Qwen reply Explanation":
+                issues.update(("no_tool_reply", "text_only_reply"))
+            elif event == "matched Qwen reply Invalid":
+                issues.add("invalid_reply")
+        else:
+            if event == "tool proposal received" or re.fullmatch(r"response \d+ ended \(tool\), reported tokens so far -?\d+", event):
+                tool = True
+            if event == "reply completed" or re.fullmatch(r"response \d+ ended \(no tool\), reported tokens so far -?\d+", event):
+                ended_without_tool = not tool
         if event in ("unbound proposal ignored", "overlapping unbound proposal ignored"):
             issues.add("unbound_tool")
         if event == "session time limit reached":
@@ -176,7 +194,7 @@ def trial(source, scenario, provider, events, markers, sequenced):
     if scenario in ("direct", "notepad"):
         complete = complete and times["first_ready"] is None and times["first_dispatch"] is not None
     status = "failed" if failed else "skipped" if skipped else "verified" if complete else "incomplete"
-    return dict(source=source, scenario=scenario, provider=provider, study=profile,
+    return dict(source=source, scenario=scenario, provider=provider, study=profile, vad=vad,
                 status=status, correct_previews=len(previews) if scenario in EDITS and (previews or failed) else None,
                 observed_issues=sorted(issues), timings_ms=times, corrections_ms=revisions)
 
@@ -206,9 +224,11 @@ def report(logs):
         for block in split_job(text):
             row = trial(source, *block)
             trials.append(row)
-            groups[block[:2]].append(row)
-    return dict(trials=trials, groups=[dict(scenario=s, provider=p, **summary(rows))
-                                      for (s, p), rows in sorted(groups.items())])
+            groups[(*block[:2], row["vad"] or "", row["study"] or "")].append(row)
+    return dict(trials=trials, groups=[
+        dict(scenario=s, provider=p, vad=vad or None, study=study or None, **summary(rows))
+        for (s, p, vad, study), rows in sorted(groups.items())
+    ])
 
 
 if __name__ == "__main__":

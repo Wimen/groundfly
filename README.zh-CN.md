@@ -4,19 +4,22 @@
 <p align="center">
   <a href="README.md">English</a> ·
   <a href="https://github.com/Wimen/groundfly/actions/workflows/windows.yml?query=branch%3Amain+is%3Asuccess">下载 Windows x64 版</a> ·
-  <a href="docs/Groundfly-Windows.mp4">观看桌面演示</a> ·
+  <a href="docs/Groundfly-Qwen-Windows.mp4">看 30 秒语音实录</a> ·
+  <a href="docs/Groundfly-Windows.mp4">跨应用与五子棋</a> ·
   <a href="docs/windows-flow.zh-CN.png">技术架构图</a>
 </p>
 
 在空白记事本里写一句话，切到浏览器，让 Groundfly 用箭头标出你要找的位置。想回去时，说一句“切回记事本”。悬浮条一直在桌面上，启动时不用选窗口。
 
-<p align="center"><a href="docs/Groundfly-Windows.mp4"><img src="docs/demo.gif" width="780" alt="在 Windows 上，Groundfly 在语音结束前标出标题框，随后填写标题并勾选显示议程。"></a></p>
+<p align="center"><a href="docs/Groundfly-Qwen-Windows.mp4"><img src="docs/qwen-meeting.gif" width="780" alt="Qwen 实测。说话时标出会议主题，写入项目复盘，再勾选显示议程。"></a></p>
 
-*桌面实录按原速播放。会议便笺使用合成语音和预设模型事件。[记事本](docs/notepad.mp4)与 [Edge 五子棋](docs/gomoku.mp4)使用本机指令操作真实应用。另见[真实模型测试记录](docs/voice-trials.md)。*
+[**看 30 秒实录**](docs/Groundfly-Qwen-Windows.mp4)　云端 Windows 连接真实 Qwen，合成中文语音驱动记事本和测试表单。第三段改口由测试脚本确认新标题。看[成功和失败的完整记录](docs/qwen-desktop.md)。
+
+[跨应用与五子棋演示](docs/Groundfly-Windows.mp4)按原速播放。会议便笺使用预设模型事件，[记事本](docs/notepad.mp4)和 [Edge 网页](docs/gomoku.mp4)使用本机指令。
 
 ## 第一次使用
 
-1. 登录 GitHub。在[通过测试的 Windows 构建](https://github.com/Wimen/groundfly/actions/workflows/windows.yml?query=branch%3Amain+event%3Apush+is%3Asuccess)里打开最近一次提交，在 **Artifacts** 下下载 **Groundfly-win-x64**。有写入权限的账号也可以从[私有发布草稿](https://github.com/Wimen/groundfly/releases)下载 **0.4.0-preview.1**。
+1. 登录 GitHub。在[通过测试的 Windows 构建](https://github.com/Wimen/groundfly/actions/workflows/windows.yml?query=branch%3Amain+event%3Apush+is%3Asuccess)里打开最近一次提交，在 **Artifacts** 下下载 **Groundfly-win-x64**。有写入权限的账号也可以从[私有发布草稿](https://github.com/Wimen/groundfly/releases)下载 **0.4.0-preview.2**。
 2. 解压 ZIP，核对 `SHA256SUMS.txt`，用普通账户运行 **Groundfly.exe**。Windows x64 版本已包含 .NET，预览版尚未签名，请遵循设备管理要求。
 3. 打开一个空白记事本，点桌面上的翼标，或按 **Ctrl+Alt+G**。在浮条里输入 `输入 项目复盘`，按 **Enter**。蓝框会标出编辑区，随后写入“项目复盘”并核对结果。这条指令不需要密钥。
 
@@ -36,7 +39,7 @@
 | 一次讲解几个位置 | `指引 会议主题：先填名称；显示议程：按需勾选；指向 预览：最后查看` | 在[会议便笺示例](docs/validation.md)中，同时出现三个带编号的标记。 |
 | 翻页后接着往下 | `向下翻`，再输入 `再往下一点` | 在同一个滚动区域继续翻页。需要模拟键盘时会先询问。 |
 
-**浏览器五子棋**　用 Edge 或 Chrome 打开[在线五子棋](https://playgomokuonline.com/zh-hans/play/)，选择 **与朋友对战**，让 15×15 棋盘完整出现在屏幕上。先试 `指一下G7，旁边写上候选位置`，再试 `指一下H8，旁边写上正中央`。输入 `落子 H8` 就会落子。Groundfly 根据屏幕画面定位交点，点击后核对新增棋子的颜色和位置。目前只适配这个网页的本机双人场景。四次[本机指令测试](docs/validation.md#reproducible-windows-evidence)共走了 40 手，全部核对成功。从输入指令到确认落子，中位耗时为 1.21 秒，包含预览时间。
+**浏览器五子棋**　用 Edge 或 Chrome 打开[在线五子棋](https://playgomokuonline.com/zh-hans/play/)，选择 **与朋友对战**，让 15×15 棋盘完整出现在屏幕上。先试 `在棋盘左上角画个箭头`，再试 `指一下棋盘正中央，旁边写上改到这里`。在空棋盘输入 `在棋盘正中央落一颗黑子` 或 `落子 H8`，就会下第一手。Groundfly 根据屏幕画面定位交点，点击后核对新增棋子的颜色和位置。目前只适配这个网页的本机双人场景。四次[本机指令测试](docs/validation.md#reproducible-windows-evidence)共走了 40 手，全部核对成功。从输入指令到确认落子，中位耗时为 1.21 秒，包含预览时间。
 
 <p align="center"><a href="docs/gomoku.mp4"><img src="docs/gomoku.png" width="720" alt="Groundfly 在真实 Edge 网页里用箭头和文字标出五子棋交点。"></a></p>
 
@@ -78,6 +81,8 @@
 | 在浮条中按住 **F9** | 本机听写，最长 8 秒。需要兼容的微软简体中文 SAPI 引擎。未识别为短指令的文字保留在输入框。 |
 | **Ctrl+Enter** / **Ctrl+Shift+Space** | 预览一张桌面画面和文字 / 预览一张画面并说一句，最长 25 秒 |
 | **F8** / **Esc** | 跳过本轮并继续听 / 停止共享并收起浮条 |
+
+需要打断时，直接说下一句或按 **F8**。开启实时字幕的 Qwen 和带原生转写的 MOSS 收到单独一句“先停一下”时，可以撤下本轮待执行操作。转写可能迟到，已发出的操作仍需在应用里核对。改口有时只能停下旧动作，收不到新动作时请再说一次。
 
 待机时不采集屏幕和声音。**实时共享包括所有显示器和通知**，单次最长 60 秒。请先关闭敏感内容，云服务可能按量计费。Qwen 每秒最多接收一张 JPEG，MOSS 最高接收每秒五帧的 VP8 视频。回复用文字和屏幕标记呈现，目前没有语音播报。
 

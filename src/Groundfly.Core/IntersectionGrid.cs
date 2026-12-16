@@ -4,7 +4,7 @@ namespace Groundfly.Core;
 // the supplied image. This reader has no access to a browser or input device.
 public sealed record IntersectionGrid(int Size, int Left, int Top, int Right, int Bottom, string Cells)
 {
-    const int Lines = 15;
+    internal const int Lines = 15;
     const int MinSide = 216;
 
     public (int X, int Y) Center(int column, int row)

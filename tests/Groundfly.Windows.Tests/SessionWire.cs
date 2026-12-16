@@ -9,10 +9,29 @@ sealed class SessionWire(IRealtimeWire inner, Action<string> log) : IRealtimeWir
     bool identified;
     string? speech;
     bool argumentStarted;
+    readonly Dictionary<string,int> responseNumbers = new();
+
+    int Number(JsonElement response)
+    {
+        if (RealtimeResponse.Str(response,"id") is not { Length: > 0 and <= 256 } id) return 0;
+        responseNumbers.TryAdd(id, responseNumbers.Count + 1);
+        return responseNumbers[id];
+    }
+
+    static int Count(JsonElement usage,string field) =>
+        usage.ValueKind == JsonValueKind.Object && usage.TryGetProperty(field,out var value) &&
+        value.ValueKind == JsonValueKind.Number && value.TryGetInt32(out var count) && count >= 0 ? count : -1;
+
+    static string Classify(JsonElement response)
+    {
+        if (!response.TryGetProperty("output",out var list) || list.ValueKind != JsonValueKind.Array) return "absent";
+        if (list.GetArrayLength()==0) return "empty";
+        if (list.EnumerateArray().Any(x => RealtimeResponse.Str(x,"type") == "function_call")) return "tool";
+        return list.EnumerateArray().All(x => RealtimeResponse.Str(x,"type") == "message") ? "message" : "other";
+    }
     internal int Images { get; private set; }
     internal Action<byte[]>? ImageSent { get; init; }
     internal bool LastWasTool { get; private set; }
-    internal bool RejectedProposal { get; private set; }
     internal int Responses { get; private set; }
     internal int Receipts { get; private set; }
     internal int Tokens { get; private set; }
@@ -43,6 +62,10 @@ sealed class SessionWire(IRealtimeWire inner, Action<string> log) : IRealtimeWir
         var packet = parsed.RootElement;
         switch (packet.GetProperty("type").GetString())
         {
+            case "conversation.item.created" when packet.TryGetProperty("item",out var created) &&
+                RealtimeResponse.Str(created,"type") == "function_call_output":
+                log("provider echoed tool receipt");
+                break;
             case "conversation.item.input_audio_transcription.delta":
                 if (++Captions == 1) log("first partial caption received");
                 var sameTurn = packet.TryGetProperty("item_id",out var cid) && cid.GetString() == speech;
@@ -58,7 +81,14 @@ sealed class SessionWire(IRealtimeWire inner, Action<string> log) : IRealtimeWir
                 }
                 break;
             case "conversation.item.input_audio_transcription.failed": log("no partial captions"); break;
-            case "session.updated": log("session ready"); break;
+            case "session.updated":
+                log("session ready");
+                if (packet.TryGetProperty("session",out var details) && details.ValueKind == JsonValueKind.Object &&
+                    details.TryGetProperty("turn_detection",out var vad) &&
+                    RealtimeResponse.Str(vad,"type") is { } detector &&
+                    detector is "server_vad" or "semantic_vad" or "semantic_vad_ec")
+                    log($"server detector {detector}, silence milliseconds {Count(vad,"silence_duration_ms")}");
+                break;
             case "input_audio_buffer.speech_started":
                 speech = packet.GetProperty("item_id").GetString();
                 log("server speech start");
@@ -69,7 +99,7 @@ sealed class SessionWire(IRealtimeWire inner, Action<string> log) : IRealtimeWir
                 break;
             case "response.created":
                 argumentStarted = false;
-                log("response started");
+                log($"response started (local id {Number(packet.GetProperty("response"))})");
                 break;
             case "response.function_call_arguments.delta":
                 if (!argumentStarted) log("first tool argument fragment received");
@@ -82,13 +112,16 @@ sealed class SessionWire(IRealtimeWire inner, Action<string> log) : IRealtimeWir
             case "response.done":
                 Responses++;
                 var response = packet.GetProperty("response");
-                if (response.TryGetProperty("usage", out var usage) && usage.ValueKind == JsonValueKind.Object &&
-                    usage.TryGetProperty("total_tokens", out var total) && total.TryGetInt32(out var count))
-                    Tokens += count;
-                var tool = response.TryGetProperty("output", out var list) && list.ValueKind == JsonValueKind.Array &&
-                    list.EnumerateArray().Any(x => x.GetProperty("type").GetString() == "function_call");
-                LastWasTool = tool;
-                var kind = tool ? "tool" : "no tool";
+                response.TryGetProperty("usage",out var usage);
+                var total = Count(usage,"total_tokens");
+                if (total > 0) Tokens += total;
+                var rawStatus = RealtimeResponse.Str(response,"status");
+                var status = rawStatus is "completed" or "failed" or "incomplete" or "cancelled" or "canceled"
+                    ? rawStatus : "unknown";
+                var shape = Classify(response);
+                LastWasTool = shape == "tool";
+                var kind = LastWasTool ? "tool" : "no tool";
+                log($"local id {Number(response)}, status {status}, output {shape}, tokens this reply {total}, input {Count(usage,"input_tokens")}, output {Count(usage,"output_tokens")}");
                 log($"response {Responses} ended ({kind}), reported tokens so far {Tokens}");
                 break;
             case "input_image_buffer.rejected":
@@ -111,7 +144,6 @@ sealed class SessionWire(IRealtimeWire inner, Action<string> log) : IRealtimeWir
                 log($"missing steps, root type {root.ValueKind}");
                 return;
             }
-            RejectedProposal = DesktopPlan.Decode(args) == null;
             log($"plan fields {root.EnumerateObject().Count()}, steps type {steps.ValueKind}, validated {DesktopPlan.Decode(args) != null}");
             if (steps.ValueKind != JsonValueKind.Array) return;
             foreach (var step in steps.EnumerateArray().Take(6))

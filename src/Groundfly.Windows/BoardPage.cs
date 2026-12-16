@@ -125,7 +125,12 @@ internal sealed record BoardPage(ControlScope Scope, string DocumentId, Rect Vie
         if (!mark && (command.Action != DesktopAction.Click || !cell.Empty(Grid)))
             throw new BoardException($"{cell.Cell} 已有棋子，请换一个空位。");
         if (!mark && cell.Expected(Grid) == null)
+        {
+            var next = new BoardPoint(cell.Column,cell.Row).Expected(Grid);
+            if (next != null)
+                throw new BoardException(next == 'B' ? "现在轮到黑方，未落子。" : "现在轮到白方，未落子。");
             throw new BoardException("暂时无法核对双方的手数。");
+        }
         var center = Position(cell);
         var radius = Math.Clamp((Grid.Right - Grid.Left) / 14d * .24, 4, 16);
         var bounds = new Rect(center.X-radius,center.Y-radius,2*radius,2*radius);

@@ -4,6 +4,18 @@ namespace Groundfly.Core;
 // be negated. It cannot produce an executable desktop command or coordinates.
 public static class SpeechCue
 {
+    // A complete utterance may veto a pending action. Never interpret the
+    // name of a button, dictated text or a partial caption as a stop.
+    internal static bool Withdraw(string? final)
+    {
+        if (!DesktopCommand.Literal(final, 32)) return false;
+        var line = final!.Trim().TrimEnd('。','！','!','.').TrimEnd().ToLowerInvariant();
+        if (line.StartsWith('请')) line = line[1..].TrimStart();
+        return line is "停" or "停下" or "停一下" or "先停一下" or "停止" or "停止操作" or
+            "暂停" or "先暂停" or "等一下" or "先等一下" or "取消" or "取消操作" or
+            "stop" or "please stop" or "cancel" or "pause" or "hold on";
+    }
+
     static string Compact(string text) => string.Concat(text.Where(c =>
         !char.IsWhiteSpace(c) && "“”「」『』‘’'\"".IndexOf(c) < 0));
 

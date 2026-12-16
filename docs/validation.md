@@ -2,7 +2,7 @@
 
 [Windows builds](https://github.com/Wimen/groundfly/actions/workflows/windows.yml?query=branch%3Amain+event%3Apush+is%3Asuccess) · [Realtime trials](voice-trials.md) · [Architecture](architecture.md) · [0.3 archive](https://github.com/Wimen/groundfly/blob/d01ff8bdc51373a76289b347be54851873321d37/docs/validation.md)
 
-## 0.4.0-preview.1
+## 0.4.0-preview.2
 
 Download **Groundfly-win-x64** from a successful push build on `main`. The [private release drafts](https://github.com/Wimen/groundfly/releases) also list the exact source run and SHA-256 values for the archived builds. Each ZIP contains `Groundfly.exe`, `START.txt`, `SHA256SUMS.txt` and `NOTICES.txt`. The build is self-contained for Windows x64 and unsigned. Check the executable from the extracted directory in PowerShell.
 
@@ -16,6 +16,8 @@ if ((Get-FileHash -LiteralPath .\Groundfly.exe -Algorithm SHA256).Hash -ne $expe
 
 ### What the recordings establish
 
+[The 29.7-second Qwen recording](Groundfly-Qwen-Windows.mp4) shows actual model responses to synthetic speech. The [run log and timestamps](qwen-desktop.md) include all eight attempts behind those examples. The [animated meeting preview](qwen-meeting.gif) shows the original timing from 1.40 s until the state readback and stops before the scripted Preview button check.
+
 [Watch the 47.5-second walkthrough](Groundfly-Windows.mp4) or inspect each capture separately. The chapters start at 0:00, 0:13.25 and 0:29.97. The [recording run](https://github.com/Wimen/groundfly/actions/runs/49772447909) produced 357 meeting frames, 486 desktop frames and 398 browser frames, with zero dropped samples reported by the recorder. The longest gaps were 92, 82 and 103 ms. Those three fixtures passed. The same run missed an unrelated popup marker at its 1,550 ms traversal limit. The export preserves the source timestamps. Repeated video frames fill the intervals between samples. The meeting track uses the original WAV aligned to its capture offset.
 
 | Recording | Input | Verification |
@@ -28,7 +30,11 @@ The earlier [66-second walkthrough](https://github.com/Wimen/groundfly/blob/ca18
 
 ### Reproducible Windows evidence
 
-The [final candidate](https://github.com/Wimen/groundfly/actions/runs/49776837100) passed the Windows suite and the independent Edge game check. Its [Windows log](https://github.com/Wimen/groundfly/actions/runs/49776837100/job/153349546944) includes 559 cross-platform checks, a verified WinForms edit and checkbox change, a lost-peer simulation with no second toggle, and a no-caption Notepad replay. Three partial instructions located the intended popup control in 647, 655 and 621 ms. Packaging for distribution uses the subsequent successful push build on `main`.
+The [first preview candidate](https://github.com/Wimen/groundfly/actions/runs/49776837100) passed the Windows suite and the independent Edge game check. Its [Windows log](https://github.com/Wimen/groundfly/actions/runs/49776837100/job/153349546944) includes 559 cross-platform checks, a verified WinForms edit and checkbox change, a lost-peer simulation with no second toggle, and a no-caption Notepad replay. Three partial instructions located the intended popup control in 647, 655 and 621 ms. Packaging for distribution uses the subsequent successful push build on `main`.
+
+The [second preview candidate](https://github.com/Wimen/groundfly/actions/runs/49785799524/job/153380396883) covered four board arrows, a cancelled move, a refusal to play white first and ten verified moves. In a second Edge match the same voice connection pointed at H8, left the board empty, then played one black stone at H8. The browser history showed exactly one move. These two spoken phrases used **replayed model events**. The second phrase named the center again. This check does not establish pronoun resolution or playing strength.
+
+The [desktop follow run](https://github.com/Wimen/groundfly/actions/runs/49787878949/job/153387582154) passed 595 core checks. Two missing foreground reads did not inherit a speech target. A live change of foreground application withdrew the old preview in 66 ms in that run. The packaged app verified a Notepad edit and switched back automatically after a manual app change. Its [Edge run](https://github.com/Wimen/groundfly/actions/runs/49787878949/job/153387582773) also passed both board checks using local commands and replayed replies.
 
 Earlier development runs below preserve both successes and failed checks.
 
@@ -67,12 +73,15 @@ The [Qwen workflow](../.github/workflows/voice.yml) and the [comparison workflow
 | `notepad` | One Qwen utterance and an isolated blank Notepad client. One verified insertion and receipt, without a manual confirmation or additional caption service. |
 | `direct` | Qwen hears the meeting instruction. Require both edits to verify with the normal short previews, no manual approvals and no decision review. |
 | `gomoku` | Two Qwen requests using a cropped empty board and two synthetic phrases. First point to the center without clicking. Then place a single stone and verify the page history. A local game check runs before using the key. |
+| `board-conversation` | The same two Qwen phrases in one connection. Verify an arrow, an empty page history, then one black stone, one dispatch and the Pointed and Done receipts. An offline two-turn rehearsal runs before using the provider. |
 | `meeting`, `dual` | Verify the title, checkbox and rendered preview. Manual confirmation is simulated. The dual case adds up to four Bailian review calls per provider. |
 | `redirect`, `repeat` | One or two spoken corrections before approval. Only the final title may be written. |
 | `vision`, `move`, `switch` | Read a randomized visual label, follow a moving target or find a new blue control while speech is in progress. Check the visible marker and zero edits. |
 | `guide` | A typed request and an image. Require three labels and zero writes. |
 
-The first three scenarios require Qwen. A paired run uses the providers in sequence. It can still attempt the second service after a first-service failure. Check [provider availability and earlier failures](voice-trials.md) before choosing it. When requested, the recording job saves only the designated meeting or Notepad client with its Groundfly overlays. The browser job can save the verified public board. Text logs report event names, counts, timing and error categories. A socket write time cannot establish which image a model saw.
+The first four scenarios require Qwen. For `meeting`, `direct`, `redirect` and `repeat`, an optional `qwen_vad` experiment compares [speech detection](https://help.aliyun.com/zh/model-studio/client-events) on the same synthetic fixture. Each dispatch uses just one detector. The default is `semantic_vad`. The additional options select `semantic_vad_ec` on Qwen 3.8 or `server_vad`. This setting only affects the requested comparison.
+
+A paired run uses the providers in sequence. It can still attempt the second service after a first-service failure. Check [provider availability and earlier failures](voice-trials.md) before choosing it. When requested, the recording job saves only the designated meeting or Notepad client with its Groundfly overlays. The browser job can save the verified public board. Text logs report fixed event names, counters, per-response token usage where available, timing and error categories. Negative token counts indicate that the service omitted the field. A socket write time cannot establish which image a model saw.
 
 Nine [WAV fixtures](../tests/Groundfly.Windows.Tests) use offline [MeloTTS](https://huggingface.co/csukuangfj/vits-melo-tts-zh_en) synthesis through sherpa-onnx and 16 kHz mono PCM. The fixture loader checks hashes before playback. The files stay outside the distributed app.
 

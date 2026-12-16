@@ -4,19 +4,22 @@
 <p align="center">
   <a href="README.zh-CN.md">简体中文</a> ·
   <a href="https://github.com/Wimen/groundfly/actions/workflows/windows.yml?query=branch%3Amain+is%3Asuccess">Windows x64 builds</a> ·
-  <a href="docs/Groundfly-Windows.mp4">Watch the desktop demo</a> ·
+  <a href="docs/Groundfly-Qwen-Windows.mp4">30 seconds with Qwen</a> ·
+  <a href="docs/Groundfly-Windows.mp4">App switching and Gomoku</a> ·
   <a href="docs/architecture.md">Architecture</a>
 </p>
 
 Open a blank note, ask Groundfly to type a sentence, then move to your browser. The same small control can point to a button, draw an arrow with a note or take you back to Notepad. You choose the app by using it. There is no window picker at startup.
 
-<p align="center"><a href="docs/Groundfly-Windows.mp4"><img src="docs/demo.gif" width="780" alt="Groundfly on Windows marks a field during speech and completes two edits."></a></p>
+<p align="center"><a href="docs/Groundfly-Qwen-Windows.mp4"><img src="docs/qwen-meeting.gif" width="780" alt="Live Qwen outlines the meeting title during speech, fills in the title and checks Show agenda."></a></p>
 
-*Recorded on Windows at the original pace. The meeting uses synthetic Mandarin speech and scripted model events. The [Notepad](docs/notepad.mp4) and [Edge](docs/gomoku.mp4) clips use local commands and real applications. [Live model trials](docs/voice-trials.md) are reported separately.*
+[**Watch 30 seconds with Qwen**](docs/Groundfly-Qwen-Windows.mp4) · Synthetic Mandarin drives system Notepad and a test form on hosted Windows. The correction clip includes one scripted approval. [See all eight runs, including failures.](docs/qwen-desktop.md)
+
+[App switching and Gomoku](docs/Groundfly-Windows.mp4) runs at the original speed. It uses scripted events for the meeting and local commands for [Notepad](docs/notepad.mp4) and [Edge](docs/gomoku.mp4).
 
 ## Get started
 
-1. Sign in to GitHub. Open the latest successful **push** in [Windows validation](https://github.com/Wimen/groundfly/actions/workflows/windows.yml?query=branch%3Amain+event%3Apush+is%3Asuccess) and download **Groundfly-win-x64** from **Artifacts**. Writers can also use the private **0.4.0-preview.1** [release draft](https://github.com/Wimen/groundfly/releases).
+1. Sign in to GitHub. Open the latest successful **push** in [Windows validation](https://github.com/Wimen/groundfly/actions/workflows/windows.yml?query=branch%3Amain+event%3Apush+is%3Asuccess) and download **Groundfly-win-x64** from **Artifacts**. Writers can also use the private **0.4.0-preview.2** [release draft](https://github.com/Wimen/groundfly/releases).
 2. Extract the ZIP. Check `SHA256SUMS.txt` and run **Groundfly.exe** as a standard user. The unsigned x64 build includes .NET. Follow your device policy.
 3. Click the wing or press **Ctrl+Alt+G**. The interface is in Chinese. Type `输入 项目复盘` over a blank Notepad document and press **Enter**. The assistant outlines the editor, writes the four characters and reads back the result. This command needs no key.
 
@@ -36,7 +39,7 @@ Open a blank note, ask Groundfly to type a sentence, then move to your browser. 
 | Show a sequence | `指引 会议主题：先填名称；显示议程：按需勾选；指向 预览：最后查看` | Three numbered marks appear together on the [sample meeting form](docs/validation.md). |
 | Navigate a page | `向下翻`, then `再往下一点` | A verified scroll can be repeated on the same container. A keyboard fallback asks first. |
 
-**Try the browser demo.** Open [Play Gomoku Online](https://playgomokuonline.com/zh-hans/play/) in Edge or Chrome. Choose **与朋友对战** for local play and keep the entire 15×15 board visible. Try `指一下G7，旁边写上候选位置`, then `指一下H8，旁边写上正中央`. Enter `落子 H8` to play. Groundfly measures the grid from the visible pixels and checks the color and position of the new stone. This adapter supports that specific page. All [40 local test moves](docs/validation.md#reproducible-windows-evidence) were verified, with a median of 1.21 s from command to readback including the preview.
+**Try the browser demo.** Open [Play Gomoku Online](https://playgomokuonline.com/zh-hans/play/) in Edge or Chrome. Choose **与朋友对战** for local play and keep the entire 15×15 board visible. Try `在棋盘左上角画个箭头` to mark the top left, then `指一下棋盘正中央，旁边写上改到这里` to annotate the center. Play the first black stone with `在棋盘正中央落一颗黑子` or `落子 H8`. Groundfly measures the grid from the visible pixels and checks the color and position of the new stone. This adapter supports that specific page. All [40 local test moves](docs/validation.md#reproducible-windows-evidence) were verified, with a median of 1.21 s from command to readback including the preview.
 
 <p align="center"><a href="docs/gomoku.mp4"><img src="docs/gomoku.png" width="720" alt="Groundfly points to a named intersection on the public 15 by 15 board in Edge."></a></p>
 
@@ -78,6 +81,8 @@ Paste an unmasked key in Settings. Remembering a profile is optional and uses Wi
 | Hold **F9** in the bar | Dictate a short local command for up to 8 seconds. Requires a compatible Microsoft Mandarin SAPI engine. Unrecognized speech stays editable. |
 | **Ctrl+Enter** / **Ctrl+Shift+Space** | Review one image with text / one image with up to 25 seconds of speech |
 | **F8** / **Esc** | Skip the current live request / end sharing and return to standby |
+
+Speak again or press **F8** to interrupt. With Qwen captions enabled or MOSS native transcription, a complete “先停一下” or “please stop” can withdraw a pending turn. Transcripts can arrive late. A correction may stop the first action without producing a replacement. In that case, give the new instruction again.
 
 The wing captures nothing while idle. **Live desktop sharing includes all displays and notifications** for up to 60 seconds. Close sensitive content first. Providers can charge for usage. Qwen receives up to one JPEG per second. MOSS negotiates up to five VP8 frames per second. Responses appear as text and on-screen marks. Voice playback is unavailable.
 

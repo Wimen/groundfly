@@ -7,6 +7,10 @@ namespace Groundfly.Core;
 
 public enum VoicePhase { Starting, Hearing, Interrupted, Thinking, Reviewing, Listening }
 
+// Emitted only after matching a complete Qwen reply to the active request.
+// An interrupted proposal, an unrelated response and a late summary are silent.
+public enum QwenReply { Proposal, Explanation, Empty, Invalid, Summary }
+
 // Local Stopwatch ticks only. Sequence starts at one per connection and counts
 // successful socket writes. The provider does not report which image it used.
 // Snapshot includes JPEG creation. Encoding covers transport preparation
@@ -55,6 +59,7 @@ public sealed record LiveCapture(
     public Action<string?>? SpokenRequest { get; init; }
     public Action<double>? Level { get; init; }
     public Action<int>? Usage { get; init; }
+    public Action<QwenReply>? ReplyCompleted { get; init; }
     public Action<bool>? Observed { get; init; }
     // An atomic generation counter, incremented even when focus returns to
     // the same window. This callback must never wait for the UI thread.

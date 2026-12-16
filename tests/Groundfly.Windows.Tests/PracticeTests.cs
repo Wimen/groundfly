@@ -368,9 +368,20 @@ static partial class Program
             bar.ConfirmationAvailable += Available;
             bar.DispatchStarted += Claimed;
         }
+        var detection = client == null ? QwenVad.Semantic :
+            Environment.GetEnvironmentVariable("GROUNDFLY_FIXTURE_VAD") switch
+            {
+                null or "" or "shipping" => QwenVad.Semantic,
+                "semantic_ec" when Environment.GetEnvironmentVariable("GROUNDFLY_MODEL") == DashScopeWire.DefaultModel
+                    => QwenVad.SemanticEc,
+                "server" => QwenVad.Server,
+                _ => throw new PracticeFailure("unsupported detection profile")
+            };
+        if (client != null) Mark($"Qwen voice activity detection {detection}");
         var session = bar.RunDesktopSessionAsync(wire, Mic(), frame, !stopStep && !paired && !repeat, stop.Token, Observe, Verify,
             subtitles: !redirect, decider: decisions, trace: moss ? trace.Moss : null,
-            mossFactory: (transport,log) => new MossTurn(transport,log) { Study=study }, frameSent:frames.Enqueue);
+            mossFactory: (transport,log) => new MossTurn(transport,log) { Study=study }, frameSent:frames.Enqueue,
+            replyCompleted:trace.Reply, detection:detection);
         try
         {
             while (!session.IsCompleted && !limit.IsCancellationRequested && wrong == null)

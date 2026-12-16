@@ -6,6 +6,13 @@ sealed class PracticeTrace(SessionWire? qwen, Action<string> log)
 {
     readonly List<string> outcomes = [];
     int frames, confirmed, cancellations;
+    QwenReply? lastReply;
+
+    internal void Reply(QwenReply reply)
+    {
+        lastReply = reply;
+        log($"matched Qwen reply {reply}");
+    }
     bool proposed, paired, caption;
 
     internal int Frames => qwen?.Images ?? frames;
@@ -65,9 +72,15 @@ sealed class PracticeTrace(SessionWire? qwen, Action<string> log)
     {
         if (qwen != null)
         {
-            if (qwen.RejectedProposal) throw new PracticeFailure("invalid proposal");
-            return qwen.Responses > 0 && !qwen.LastWasTool ||
-                qwen.Receipts == turns && qwen.Responses > turns;
+            // Late and unbound response.done packets must not end a new turn.
+            return lastReply switch
+            {
+                QwenReply.Empty => throw new PracticeFailure("empty reply without an operation"),
+                QwenReply.Explanation => throw new PracticeFailure("text reply without an operation"),
+                QwenReply.Invalid => throw new PracticeFailure("unusable reply"),
+                QwenReply.Summary => qwen.Receipts == turns,
+                _ => false
+            };
         }
         // An async effect may speak before or after it has been applied.
         // A completed spoken reply alone is never a successful tool call.

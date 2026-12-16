@@ -52,6 +52,7 @@ static partial class Program
     {
         using var profileIsolation = ProfileStore.UseTemporaryDirectoryForTests();
         if (args is ["--browser"] or ["--browser-qwen"]) return Browser(args[0] == "--browser-qwen");
+        if (args is ["--browser-conversation"] or ["--browser-conversation-qwen"]) return Browser(args[0] == "--browser-conversation-qwen", conversation:true);
         if (args is ["--autocomplete-fixture"]) return AutocompleteTests.Fixture();
         if (args is ["--controls-fixture"]) return ControlSnapshotTests.Fixture();
         if (args is ["--guide"] or ["--offline"]) MossVideoTests.Run();

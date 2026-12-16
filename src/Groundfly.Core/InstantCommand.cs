@@ -45,12 +45,18 @@ public static partial class InstantCommand
             return new(new(DesktopAction.Point,string.Empty),
                 Adjacent:adjacent.Groups["direction"].Value == "上" ? AdjacentPoint.Above : AdjacentPoint.Below);
 
+        // “标注” after a leading arrow describes its target, not a note.
+        const string arrow = "用箭头标注";
+        if (phrase.StartsWith(arrow, StringComparison.Ordinal) && BoardPoint.Qualified(phrase[arrow.Length..].TrimStart()))
+            phrase = "指一下" + phrase[arrow.Length..];
+        if (phrase.StartsWith('在') && BoardPoint.Qualified(phrase[1..]))
+            phrase = "给" + phrase[1..];
         string? note = null;
         var caption = Caption().Match(phrase);
         if (caption.Success)
         {
             note = caption.Groups["note"].Value.Trim();
-            if (!SafeLabel(note,36)) return null;
+            if (!SafeLabel(note,36, note:true)) return null;
             phrase = phrase[..caption.Index].TrimEnd();
         }
 
@@ -72,6 +78,12 @@ public static partial class InstantCommand
             label = label[(end+1)..].TrimStart();
         }
         if (label.StartsWith('第') || !SafeLabel(label,64)) return null;
+        if (BoardPoint.Qualified(label))
+        {
+            if (popup || ordinal != null || (BoardPoint.Landmark(label) ?? BoardPoint.Parse(label)) is not { } cell)
+                return null;
+            label = cell.Label;
+        }
         var shape = point.Groups["arrow"].Success ? MarkerShape.Arrow :
             point.Groups["circle"].Success ? MarkerShape.Circle : MarkerShape.Box;
         return new(new(DesktopAction.Point,label,Shape:shape,Note:note),Ordinal:ordinal,PopupOnly:popup);
@@ -115,12 +127,15 @@ public static partial class InstantCommand
         return 10 * Digit(s[0]) + (s.Length == 3 ? Digit(s[2]) : 0);
     }
 
-    static bool SafeLabel(string text,int limit)
+    static bool SafeLabel(string text,int limit,bool note=false)
     {
         if (text.Length > limit || !Label().IsMatch(text)) return false;
         // Screen notes are visible to bystanders. Reject likely secrets,
         // dictated codes and extra clauses, including spaced-out spellings.
         var compact = text.Replace(" ","").Replace("-","").Replace("_","").ToLowerInvariant();
+        // A note can say “改到这里” once the user has named a target.
+        // “这里” alone still cannot identify a control or a window.
+        if (!note && (compact.Contains("这里") || compact.Contains("那个") || compact.Contains("这个"))) return false;
         return !text.StartsWith("sk-",StringComparison.OrdinalIgnoreCase) &&
             !Conflicting().IsMatch(compact) && !Sensitive().IsMatch(compact);
     }
@@ -148,7 +163,7 @@ public static partial class InstantCommand
 
     [GeneratedRegex("不|别|取消|算了|等等|停止|先停|打住|撤销|换成|改成|改为|还是|然后|再|接着|并|同时|或者|以及|和|" +
         "点击|点一下|按下|按键|按回车|勾选|输入|填入|写入|滚动|[往向][上下]翻|查找|圈出|指向|指一下|框出|箭头|写上|标注|注明|删除|复制|粘贴|" +
-        "这里|那个|这个|弹窗|弹层|对话框|第.{1,3}个")]
+        "弹窗|弹层|对话框|第.{1,3}个")]
     private static partial Regex Conflicting();
 
     [GeneratedRegex("密码|密钥|私钥|口令|令牌|验证码|动态码|安全码|身份证|银行卡|信用卡|账号|帐号|账户|手机|电话|邮箱|住址|" +

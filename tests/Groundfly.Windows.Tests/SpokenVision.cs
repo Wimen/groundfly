@@ -174,7 +174,7 @@ static partial class Program
             Mark($"guide {marks}, speech end to annotation {Clock.ElapsedMilliseconds - speechEnd} ms");
         }
         var session = bar.RunDesktopSessionAsync(wire, Audio(), frame, false, stop.Token, Observe, _ => actions++,
-            guidance: true, trace: moss ? progress.Moss : null);
+            guidance: true, trace: moss ? progress.Moss : null, replyCompleted:progress.Reply);
         try
         {
             while (!session.IsCompleted && !limit.IsCancellationRequested && !progress.Finished(1))

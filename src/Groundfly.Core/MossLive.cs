@@ -113,11 +113,7 @@ public sealed partial class MossTurn
                     {
                         await skip;
                         skip = input.WaitForSkip(scope.Token);
-                        ignoreSpeech = hearing;
-                        if (turn != null) retiredTurns.Add(turn);
-                        await StopAction(false);
-                        hearing = false;
-                        input.Update(VoicePhase.Interrupted,"本轮已取消，仍在听");
+                        await SkipTurn();
                     }
                     if (screens.IsCompleted) await screens;
                     if (!media.IsCancellationRequested)
@@ -186,6 +182,15 @@ public sealed partial class MossTurn
                 ambiguous = false;
             }
             Trace("unbound proposal ignored");
+        }
+
+        async Task SkipTurn()
+        {
+            ignoreSpeech = hearing;
+            if (turn != null) retiredTurns.Add(turn);
+            await StopAction(false);
+            hearing = false;
+            input.Update(VoicePhase.Interrupted,"本轮已取消，仍在听");
         }
 
         async Task StopAction(bool remote)
@@ -264,6 +269,11 @@ public sealed partial class MossTurn
             // MOSS sends the whole evolving transcript, never append stable_text.
             input.Caption?.Invoke(valid);
             if (!done) return;
+            if (!single && !chart && SpeechCue.Withdraw(valid))
+            {
+                await SkipTurn();
+                return;
+            }
             final = valid;
             input.CaptionCommitted?.Invoke();
             hearing = false;

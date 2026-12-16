@@ -142,6 +142,12 @@ internal static class DesktopFollowTests
         try
         {
             await Wait(() => sawNotepad, "Notepad frame");
+            if (bar.TargetAtSpeechStart(0) != null || bar.TargetAtSpeechStart(0) != null ||
+                bar.TargetAtSpeechStart(meeting.Handle) != null ||
+                bar.TargetAtSpeechStart(note.Handle) != bar.CurrentTarget ||
+                bar.TargetAtSpeechStart(Native.GetForegroundWindow()) != bar.CurrentTarget)
+                throw new InvalidOperationException("Missing or changed foreground accepted for a new utterance");
+            Console.WriteLine("PASS / unresolved foreground twice cannot inherit an old speech target");
             replay.Start(0);
             await Wait(() => bar.Ready && bar.Confirm.IsVisible, "first approval");
             if (bar.CurrentCommand?.Value != "项目复盘" || !previews.SequenceEqual([note.Handle]))

@@ -23,7 +23,7 @@ internal sealed class LiveConversation<T>(
     Awaiting awaiting;
     RealtimeResponse? response;
     ProposalHint? hint;
-    bool summary, allowSummary;
+    bool summary, allowSummary, replacing;
     CancellationTokenSource? action;
     Task<Outcome>? running;
     string? callId;
@@ -60,11 +60,7 @@ internal sealed class LiveConversation<T>(
                 {
                     await skip;
                     skip = input.WaitForSkip(ct);
-                    skipped = speaking;
-                    reviewItem = null;
-                    input.SpokenRequest?.Invoke(null);
-                    await InterruptAsync(media,ct);
-                    input.Update(VoicePhase.Interrupted,"本轮已取消，仍在听");
+                    await SkipTurnAsync(media, ct);
                 }
                 // A new utterance takes priority over a tool finishing in the same tick.
                 if (onset.IsCompleted)
@@ -73,7 +69,7 @@ internal sealed class LiveConversation<T>(
                     onset = media.NextOnset(ct);
                     if (speaking == null && (running != null || hasPreview || response != null || awaiting == Awaiting.Proposal))
                     {
-                        await InterruptAsync(media, ct);
+                        await InterruptAsync(media, ct, newSpeech:true);
                         input.Update(VoicePhase.Interrupted, "听到新声音，已暂停旧操作");
                     }
                 }
@@ -126,7 +122,17 @@ internal sealed class LiveConversation<T>(
         }
     }
 
-    async Task InterruptAsync(LiveMedia media, CancellationToken ct)
+    async Task SkipTurnAsync(LiveMedia media, CancellationToken ct)
+    {
+        skipped = speaking;
+        replacing = false;
+        reviewItem = null;
+        input.SpokenRequest?.Invoke(null);
+        await InterruptAsync(media,ct);
+        input.Update(VoicePhase.Interrupted,"本轮已取消，仍在听");
+    }
+
+    async Task InterruptAsync(LiveMedia media, CancellationToken ct, bool newSpeech = false)
     {
         action?.Cancel();
         RetireHint();
@@ -137,10 +143,16 @@ internal sealed class LiveConversation<T>(
         // Only a response.created supplies the server's response ID. If it is
         // still in flight we must consume it before binding a later response.
         if (awaiting != Awaiting.Nothing) awaiting = Awaiting.Obsolete;
-        if (running != null) await FinishActionAsync(media, true, ct);
+        if (running != null)
+        {
+            var prior = await FinishActionAsync(media, true, ct);
+            // The local onset can precede the server speech event. Do not
+            // reset this on a second notification for the same utterance.
+            replacing = newSpeech && prior == Outcome.Stopped;
+        }
     }
 
-    async Task FinishActionAsync(LiveMedia media, bool interrupted, CancellationToken ct)
+    async Task<Outcome> FinishActionAsync(LiveMedia media, bool interrupted, CancellationToken ct)
     {
         Outcome result;
         try { result = await running!; }
@@ -155,12 +167,13 @@ internal sealed class LiveConversation<T>(
         await media.SendAsync(QwenTurn.Receipt(callId!, result), ct);
         callId = null;
         // Never ask for a summary of an interrupted turn while speech is in progress.
-        if (interrupted || result == Outcome.Stopped) return;
+        if (interrupted || result == Outcome.Stopped) return result;
         // A conversational summary must not override a local warning about
         // a failed, stale or unverified action.
         allowSummary = result is Outcome.Done or Outcome.Pointed;
         awaiting = Awaiting.Summary;
         await media.SendAsync(QwenTurn.Packet("response.create"), ct);
+        return result;
     }
 
     static string Id(JsonElement element, string field) =>
@@ -189,7 +202,7 @@ internal sealed class LiveConversation<T>(
             case "input_audio_buffer.speech_started":
                 var speech = Id(e, "item_id");
                 if (!inputs.Add(speech)) break;
-                await InterruptAsync(media, ct);
+                await InterruptAsync(media, ct, newSpeech:true);
                 reviewItem = speech;
                 input.SpokenRequest?.Invoke(null);
                 speaking = speech;
@@ -200,12 +213,20 @@ internal sealed class LiveConversation<T>(
                 break;
             case "conversation.item.input_audio_transcription.delta":
             case "conversation.item.input_audio_transcription.completed":
-                if (input.SpokenRequest != null && reviewItem != null && Str(e,"item_id") == reviewItem &&
+                if (reviewItem != null && Str(e,"item_id") == reviewItem &&
                     Str(e,"type") == "conversation.item.input_audio_transcription.completed")
                 {
                     var final = Str(e, "transcript");
-                    input.SpokenRequest(DesktopCommand.Literal(final, 256) ? final!.Trim() : null);
                     reviewItem = null;
+                    // Use only an already enabled transcript of this utterance.
+                    // A delayed final cannot undo a dispatched change or silence the next request.
+                    if (typeof(T) == typeof(DesktopPlan) && input.Caption != null && SpeechCue.Withdraw(final) &&
+                        (speaking != null || awaiting == Awaiting.Proposal || (response != null && !summary) || running != null))
+                    {
+                        await SkipTurnAsync(media,ct);
+                        break;
+                    }
+                    input.SpokenRequest?.Invoke(DesktopCommand.Literal(final, 256) ? final!.Trim() : null);
                 }
                 if (input.Caption == null || captionItem == null || Str(e, "item_id") != captionItem) break;
                 // Qwen sends a complete stable prefix and a revisable suffix, not
@@ -268,7 +289,12 @@ internal sealed class LiveConversation<T>(
                     usage.TryGetProperty("total_tokens", out var count) && count.ValueKind == JsonValueKind.Number &&
                     count.TryGetInt32(out var tokens) && tokens > 0) input.Usage?.Invoke(tokens);
                 var completed = response;
-                if (!summary) media.AcceptScreens();
+                var replacement = replacing && !summary;
+                if (!summary)
+                {
+                    media.AcceptScreens();
+                    replacing = false;
+                }
                 response = null;
                 if (summary || IsTextOnly(end))
                 {
@@ -277,8 +303,12 @@ internal sealed class LiveConversation<T>(
                     if (!summary) input.Caption?.Invoke(null);
                     input.Update(VoicePhase.Listening);
                     var text = Reply(end);
-                    if (text != null && (!summary || allowSummary)) input.Status(text);
+                    if (replacement)
+                        input.Status(text == null ? "上一条已停，没收到新操作，请再说一次" : "未执行新操作 · " + text);
+                    else if (text != null && (!summary || allowSummary)) input.Status(text);
                     else if (!summary) input.Status("没有明确操作，请继续说");
+                    input.ReplyCompleted?.Invoke(summary ? QwenReply.Summary :
+                        text == null ? QwenReply.Empty : QwenReply.Explanation);
                     break;
                 }
                 var args = completed.Finish(end);
@@ -288,7 +318,8 @@ internal sealed class LiveConversation<T>(
                     RetireHint();
                     input.Caption?.Invoke(null);
                     input.Update(VoicePhase.Listening);
-                    input.Status("指令无效或已过期，未执行");
+                    input.Status(replacement ? "上一条已停，新指令未生效，请再说一次" : "指令无效或已过期，未执行");
+                    input.ReplyCompleted?.Invoke(QwenReply.Invalid);
                     break;
                 }
                 ct.ThrowIfCancellationRequested();
@@ -296,6 +327,7 @@ internal sealed class LiveConversation<T>(
                 callId = completed.CallId;
                 input.Update(VoicePhase.Reviewing);
                 running = execute(command, action.Token);
+                input.ReplyCompleted?.Invoke(QwenReply.Proposal);
                 break;
         }
     }
@@ -308,7 +340,8 @@ internal sealed class LiveConversation<T>(
             foreach (var part in content.EnumerateArray())
             {
                 if (Str(part, "type") != "text" || Str(part, "text") is not { Length: > 0 } text) continue;
-                return "Qwen · " + string.Concat(text.Where(c => !char.IsControl(c)).Take(180));
+                var display = string.Concat(text.Where(c => !char.IsControl(c)).Take(180)).Trim();
+                if (display.Length != 0) return "Qwen · " + display;
             }
         }
         return null;

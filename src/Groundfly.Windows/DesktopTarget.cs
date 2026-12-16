@@ -74,7 +74,7 @@ internal sealed record DesktopMatch(DesktopCommand Command, Rect Frame, Rect Bou
     internal string Label => Method switch
     {
         Mechanism.Toggle => Checked == ToggleState.Off ? $"勾选「{Command.Value}」" : $"取消勾选「{Command.Value}」",
-        Mechanism.BoardMove => $"落子 {BoardPoint.Parse(Command.Value)?.Cell}",
+        Mechanism.BoardMove => $"落子 {BoardPoint.Parse(Command.Value)?.MoveLabel}",
         Mechanism.Highlight when Id.Length == 0 && Board == null => $"大致位置 · {Command.Value}",
         Mechanism.Scroll => Command.Value == "up" ? "向上翻一页" : "向下翻一页",
         Mechanism.Navigate when Command.Action == DesktopAction.Scroll => Command.Value == "up" ? "按 Page Up 翻页" : "按 Page Down 翻页",

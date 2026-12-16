@@ -176,10 +176,11 @@ public partial class DesktopBar : Window
     // Some UIA providers transfer native foreground ownership during a
     // successful edit, even while WPF reports the bar active. Only retain
     // that exact target while the user's OS input timestamp is unchanged.
-    bool OwnsFocus()
+    bool OwnsFocus() => OwnsFocus(GetForegroundWindow());
+
+    bool OwnsFocus(nint owner)
     {
-        if (!IsVisible) return false;
-        var owner = GetForegroundWindow();
+        if (!IsVisible || owner == 0) return false;
         if (Following && TargetIsFront(owner)) return true;
         if (!IsActive) return false;
         return owner == new WindowInteropHelper(this).Handle ||

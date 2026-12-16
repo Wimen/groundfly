@@ -105,6 +105,12 @@ public partial class DesktopBar
         Hint.Text = message;
     }
 
+    // Following can retain the last application while Windows transfers
+    // foreground ownership. That cache is not an utterance target. A later
+    // recovery of the previous window cannot retroactively bind this turn.
+    internal DesktopTarget? TargetAtSpeechStart(nint owner) =>
+        !Following || (target.Visible && OwnsFocus(owner)) ? target : null;
+
     void FollowForeground()
     {
         if (!Following || !IsVisible) return;

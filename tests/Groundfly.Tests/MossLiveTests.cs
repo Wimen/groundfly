@@ -169,6 +169,7 @@ static partial class MossLiveTests
     internal static async Task Run(Action<bool,string> check)
     {
         await BindingOrders(check);
+        await SpokenStop(check);
         await StudyContracts(check);
         check(MossTurn.Screen(16000,Frame,100).AsSpan(0,10).SequenceEqual(new byte[]{6,128,62,0,0,0,0,0,0,1}),
             "MOSS screen header uses 16 kHz samples and little-endian flags");

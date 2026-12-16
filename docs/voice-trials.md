@@ -2,6 +2,8 @@
 
 **Use Qwen3.8-Omni Flash Realtime for the meeting demo.** It showed the first valid edit preview in 1.34–1.38 seconds in three earlier paired trials. MOSS-Live 1.1 took 3.98–6.97 seconds. MOSS remains useful for continuous video and corrections. In the two-correction test, only MOSS completed the final edit.
 
+[The Windows voice recording](Groundfly-Qwen-Windows.mp4) and [its eight Qwen tests](qwen-desktop.md) include the short automatic preview and a real Windows text editor. The historical paired trials below use a different approval policy.
+
 ## What the clocks measure
 
 A Windows runner played synthetic Mandarin speech to Groundfly. In the meeting task the harness approved each edit after at least 850 ms of preview. It verified a title and checkbox in a separate application, then opened that application's preview to check the rendered result.
@@ -69,4 +71,4 @@ Nine of the 15 MOSS attempts yielded final usage receipts in these logs. Those r
 
 ## Reproduce the counts
 
-Save one comparison job log per file. Run `python scripts/compare_trials.py first.log second.log` and match each source number to the input order. The parser separates providers and ignores offline replays. A verified edit task requires every expected preview and readback plus the final scenario check. New numbered logs also require a successful provider exit marker. Missing times stay null.
+Save one comparison job log per file. Run `python scripts/compare_trials.py first.log second.log` and match each source number to the input order. The parser ignores offline replays. It groups results by task, provider, Qwen speech detector and MOSS study. Missing settings form their own group. When the client reports matched replies, the parser distinguishes empty responses, text without a tool and invalid proposals. Delayed transport packets alone cannot establish a missing operation. A verified edit task requires every expected preview and readback plus the final scenario check. New numbered logs also require a successful provider exit marker. Missing times stay null.

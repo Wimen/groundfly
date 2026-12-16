@@ -13,7 +13,7 @@ using static Groundfly.Windows.Native;
 // site's history independently. This executable is never part of the app.
 static partial class Program
 {
-    static int Browser(bool online)
+    static int Browser(bool online, bool conversation = false)
     {
         if (Environment.GetEnvironmentVariable("RUNNER_ENVIRONMENT") != "github-hosted" ||
             Environment.GetEnvironmentVariable("GITHUB_ACTIONS") != "true" ||
@@ -28,7 +28,7 @@ static partial class Program
             {
                 await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
                 Clock.Start();
-                await ExerciseBoard(online);
+                await ExerciseBoard(online, conversation);
                 app.Shutdown(0);
             }
             catch (Exception failure)
@@ -42,7 +42,7 @@ static partial class Program
         return app.Run();
     }
 
-    static async Task ExerciseBoard(bool online)
+    static async Task ExerciseBoard(bool online, bool conversation)
     {
         using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(145));
         var ct = stop.Token;
@@ -98,7 +98,8 @@ static partial class Program
         if (!bar.IsActive) throw new InvalidOperationException("Bar activation");
         using var film = CancellationTokenSource.CreateLinkedTokenSource(ct);
         var recording = Stopwatch.StartNew();
-        var video = !DayRecorder.Allowed ? Task.CompletedTask : RecordBoard(selected,crop,recording,film.Token);
+        var record = DayRecorder.Allowed && !conversation;
+        var video = record ? RecordBoard(selected,crop,recording,film.Token) : Task.CompletedTask;
         try
         {
             var move = 0;
@@ -116,7 +117,7 @@ static partial class Program
                         throw new InvalidOperationException("Incomplete board session");
                     var lastMove = recording.ElapsedMilliseconds;
                     await Task.Delay(420,ct);
-                    if (DayRecorder.Allowed)
+                    if (record)
                     {
                         film.Cancel();
                         await video;
@@ -125,9 +126,28 @@ static partial class Program
                         if (timestamps.Length < 30 || timestamps.Max() < lastMove)
                             throw new InvalidOperationException("Recording missing the last board state");
                     }
-                    Mark($"PASS / {move} board moves verified with exactly {count} dispatches and {approvals} confirmation prompts");
+                    Mark($"PASS / verified board moves {move}, dispatches {count}, confirmation prompts {approvals}");
                     Return("DONE");
                     return;
+                }
+                if (conversation)
+                {
+                    if (input != "POINT H8" || move != 0 || count != 0) throw new InvalidDataException();
+                    await BoardConversation(online,selected,board,bar,Return,ct);
+                    if (count != 1 || approvals != 0) throw new InvalidDataException();
+                    move = 1;
+                    Return("PLAYED H8");
+                    continue;
+                }
+                if (!online && input == "WRONG H8" && move == 0 && count == 0)
+                {
+                    bar.Command.Text = "在棋盘正中央落一颗白子";
+                    await bar.PreviewAsync(direct:true);
+                    if (count != 0 || approvals != 0 || bar.Ready || bar.Highlighted ||
+                        !bar.Hint.Text.Contains("轮到黑方")) throw new InvalidOperationException("Wrong color not refused");
+                    Mark("white refused on an empty board, no dispatch");
+                    Return("WRONG H8");
+                    continue;
                 }
                 var parts = input.Split(' ');
                 if (parts is not [_,_] || BoardPoint.Parse(parts[1]) is not { } cell || cell.Cell != parts[1])
@@ -151,8 +171,15 @@ static partial class Program
                 }
                 else
                 {
-                    var words = mark ? $"指一下{cell.Cell}，旁边写上{(cell.Cell=="H8" ? "改到正中央" : "候选位置")}"
-                        : $"落子 {cell.Cell}";
+                    var words = (parts[0], cell.Cell) switch
+                    {
+                        ("POINT","A1") => "在棋盘左上角画个箭头",
+                        ("POINT","O8") => "用箭头标出棋盘右边中点",
+                        ("POINT","H8") => "指一下棋盘正中央，旁边写上改到这里",
+                        ("POINT",_) => $"指一下{cell.Cell}，旁边写上候选位置",
+                        ("PLAY","H8") => "在棋盘正中央落一颗黑子",
+                        _ => $"落子 {cell.Cell}"
+                    };
                     bar.Command.Text=words;
                     bar.Command.CaretIndex=words.Length;
                     if (!online) await Task.Delay(135,ct);
@@ -170,7 +197,8 @@ static partial class Program
                 while (!pending.IsCompleted && !bar.Highlighted) await Task.Delay(15,ct);
                 if (bar.CurrentMatch is not { Board: { } scene } current ||
                     !bar.Highlighted || bar.Ready || current.ReadOnly != mark ||
-                    BoardPoint.Parse(current.Command.Value) != cell || count != move || approvals != 0 ||
+                    BoardPoint.Parse(current.Command.Value) is not { } shown || shown.Cell != cell.Cell ||
+                    !online && !mark && cell.Cell=="H8" && shown.Color!='B' || count != move || approvals != 0 ||
                     mark && (current.Command.Shape != MarkerShape.Arrow || bar.VisibleGuide?.Count != 1))
                     throw new InvalidOperationException("Missing exact board preview");
                 var center = scene.Position(cell);
@@ -240,24 +268,22 @@ static partial class Program
         });
     }
 
-    static async Task<DesktopPlan> BoardVoice(DesktopTarget target,bool mark, CancellationToken ct)
-    {
-        var profile = CloudProfile.Current(out _);
-        if (profile == null || profile.IsMoss) throw new InvalidOperationException("Missing Qwen profile");
-        var speech = mark
-            ? LoadFixture("board-point.wav","DD53C9CB1A2ED85D3F5DB4684925D57D80C4CAD22710E7CA9FE4896C2F8A8BC3")
-            : LoadFixture("board-move.wav","2ADE1099DCC01817CA139497B532A53B8D761B90FE939B3D777B31CF2BA774C4");
-        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        timeout.CancelAfter(23500);
-        // Use just the blank, verified game surface. Exclude browser chrome and the desktop.
-        var image = await Task.Run(() =>
+    static byte[] BoardSpeech(bool mark) => mark
+        ? LoadFixture("board-point.wav","DD53C9CB1A2ED85D3F5DB4684925D57D80C4CAD22710E7CA9FE4896C2F8A8BC3")
+        : LoadFixture("board-move.wav","2ADE1099DCC01817CA139497B532A53B8D761B90FE939B3D777B31CF2BA774C4");
+
+    // Use just the blank, verified game surface. Exclude browser chrome and the desktop.
+    static Task<byte[]> BoardImage(DesktopTarget target, CancellationToken ct, BoardPage? expected = null) =>
+        Task.Run(() =>
         {
-            var board = BoardPage.Read(target,timeout.Token);
-            if (board.Grid.Cells.Any(c=>c!='.')) throw new InvalidOperationException("Not a blank game");
+            var board = BoardPage.Read(target,ct);
+            if (expected != null && expected != board || board.Grid.Cells.Any(c=>c!='.'))
+                throw new BoardException("blank board changed");
             return WindowFrame.ReadPixels(target,(pixels,w,h) =>
             {
-                var grid = IntersectionGrid.Detect(pixels,w,h,w*4,timeout.Token);
-                if (grid == null || grid!=board.Grid) throw new InvalidOperationException("Stale screen");
+                var grid = IntersectionGrid.Detect(pixels,w,h,w*4,ct);
+                if (grid == null || grid!=board.Grid || ControlScope.Read(target)!=board.Scope)
+                    throw new BoardException("stale board crop");
                 int margin = (grid.Right-grid.Left)/14;
                 var area = new Int32Rect(grid.Left-margin,grid.Top-margin,
                     grid.Right-grid.Left+margin*2,grid.Bottom-grid.Top+margin*2);
@@ -271,16 +297,34 @@ static partial class Program
                 encoder.Save(bytes);
                 return bytes.ToArray();
             });
-        },timeout.Token).WaitAsync(timeout.Token);
+        },ct).WaitAsync(ct);
+
+    static DesktopPlan CheckBoardPlan(DesktopPlan? plan, bool mark, bool strict)
+    {
+        if (plan == null) throw new BoardException("no plan");
+        var steps = strict ? plan.Steps : plan.Steps.Where(s=>s.Action!=DesktopAction.Explain).ToArray();
+        if (steps is not [var command]) throw new BoardException("step count");
+        if (command.Action!=(mark ? DesktopAction.Point : DesktopAction.Click)) throw new BoardException("wrong action");
+        if (BoardPoint.Parse(command.Value) is not { } cell) throw new BoardException("unparsed cell");
+        if (cell.Cell!="H8") throw new BoardException("wrong cell");
+        if (!mark && cell.Color=='W') throw new BoardException("wrong color");
+        if (mark && command.Shape!=MarkerShape.Arrow) throw new BoardException("wrong shape");
+        return plan;
+    }
+
+    static async Task<DesktopPlan> BoardVoice(DesktopTarget target,bool mark, CancellationToken ct)
+    {
+        var profile = CloudProfile.Current(out _);
+        if (profile == null || profile.IsMoss) throw new InvalidOperationException("Missing Qwen profile");
+        var speech = BoardSpeech(mark);
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        timeout.CancelAfter(23500);
+        var image = await BoardImage(target,timeout.Token);
         using var session = new ProviderSession(profile);
         Mark("Qwen, synthetic speech and a cropped game surface only");
         await session.ConnectAsync(timeout.Token);
         var plan = await session.ListenPlanAsync(Replay(speech,null),image,_=>{},timeout.Token,mark);
         Mark("checking the returned tool against the requested center");
-        if (plan == null || plan.Steps.Where(step=>step.Action!=DesktopAction.Explain).ToArray() is not [var command] ||
-            command.Action!=(mark ? DesktopAction.Point : DesktopAction.Click) ||
-            BoardPoint.Parse(command.Value)?.Cell!="H8" || mark && command.Shape!=MarkerShape.Arrow)
-            throw new InvalidOperationException("No valid center proposal");
-        return plan;
+        return CheckBoardPlan(plan,mark,strict:false);
     }
 }

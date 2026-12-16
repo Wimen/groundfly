@@ -30,10 +30,14 @@ def options():
     parser.add_argument("--channel", choices=("msedge", "chromium"),
                         default="msedge" if sys.platform == "win32" else "chromium")
     parser.add_argument("--qwen", action="store_true", help="two voice requests, a center hint and a move")
+    parser.add_argument("--conversation", action="store_true", help="one two-turn session, replayed unless --qwen is set")
     parser.add_argument("--short", action="store_true", help="stop after the first stone and occupied-cell check")
-    parser.add_argument("--artifacts", type=Path, default=Path("artifacts/browser"))
+    parser.add_argument("--artifacts", type=Path)
     args = parser.parse_args()
-    if args.qwen and not args.driver:
+    if not args.artifacts:
+        folder = "qwen-board" if args.qwen else "browser"
+        args.artifacts = Path("artifacts") / (folder + ("-conversation" if args.conversation else ""))
+    if (args.qwen or args.conversation) and not args.driver:
         parser.error("voice requires the Windows driver")
     if args.driver:
         if (sys.platform != "win32" or os.getenv("RUNNER_ENVIRONMENT") != "github-hosted"
@@ -159,7 +163,7 @@ def exercise(board, args, moves, model_settings):
         print(answer.decode("ascii"), flush=True)
 
     board.page.bring_to_front()
-    mode = "--browser-qwen" if args.qwen else "--browser"
+    mode = "--browser" + ("-conversation" if args.conversation else "") + ("-qwen" if args.qwen else "")
     with subprocess.Popen(["dotnet", str(args.driver.resolve()), mode],
                           stdin=subprocess.PIPE, stdout=subprocess.PIPE, env=child_environment() | model_settings,
                           creationflags=subprocess.CREATE_NO_WINDOW) as process:
@@ -167,14 +171,15 @@ def exercise(board, args, moves, model_settings):
         reader.start()
         try:
             exchange(None, "READY")
-            hints = ("POINT H8",) if args.qwen else ("POINT G7", "POINT H8", "REVISE G7")
+            hints = ("POINT H8",) if args.qwen or args.conversation else (
+                "POINT A1", "POINT O8", "POINT G7", "POINT H8", "REVISE G7", "WRONG H8")
             for request in hints:
                 exchange(request)
                 board.verify()
             for cell in moves:
                 exchange(f"PLAY {cell}", f"PLAYED {cell}")
                 board.verify(cell)
-                if cell == moves[0]:
+                if cell == moves[0] and not args.conversation:
                     exchange(f"REFUSE {cell}", f"REFUSED {cell}")
                     board.verify()
                 if cell in (moves[0], moves[-1]):
@@ -203,7 +208,7 @@ def main():
     for key in list(os.environ):
         if SECRET.search(key):
             del os.environ[key]
-    moves = MOVES[:1] if args.short or args.qwen else MOVES
+    moves = MOVES[:1] if args.short or args.qwen or args.conversation else MOVES
     headless = args.probe and sys.platform == "linux" and not os.getenv("DISPLAY")
     launch = {"channel": args.channel}
     if args.probe and args.channel == "chromium" and sys.platform == "linux" and shutil.which("chromium"):

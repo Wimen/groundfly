@@ -188,8 +188,9 @@ internal sealed class LiveConversation<T>(
                 if (input.Caption == null || captionItem == null || Str(e, "item_id") != captionItem) break;
                 // Qwen sends a complete stable prefix and a revisable suffix, not
                 // append-only chunks. Never pass either to the tool dispatcher.
-                var heard = Str(e, "transcript") ?? ((Str(e, "text") ?? "") + Str(e, "stash"));
-                input.Caption(DesktopCommand.Literal(heard, 256) ? heard.Trim() : null);
+                var heard = Str(e,"type") == "conversation.item.input_audio_transcription.completed"
+                    ? Str(e,"transcript") : (Str(e,"text") ?? "") + Str(e,"stash");
+                input.Caption(DesktopCommand.Literal(heard, 256) ? heard!.Trim() : null);
                 break;
             case "conversation.item.input_audio_transcription.failed":
                 if (reviewItem != null && Str(e, "item_id") == reviewItem)

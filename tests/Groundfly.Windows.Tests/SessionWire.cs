@@ -7,6 +7,7 @@ sealed class SessionWire(IRealtimeWire inner, Action<string> log) : IRealtimeWir
 {
     internal int Captions { get; private set; }
     bool identified;
+    string? speech;
     internal int Images { get; private set; }
     internal bool LastWasTool { get; private set; }
     internal bool RejectedProposal { get; private set; }
@@ -39,6 +40,7 @@ sealed class SessionWire(IRealtimeWire inner, Action<string> log) : IRealtimeWir
         {
             case "conversation.item.input_audio_transcription.delta":
                 if (++Captions == 1) log("first partial caption received");
+                var sameTurn = packet.TryGetProperty("item_id",out var cid) && cid.GetString() == speech;
                 if (!identified)
                 {
                     var heard = (packet.TryGetProperty("text", out var text) ? text.GetString() : "") +
@@ -46,14 +48,20 @@ sealed class SessionWire(IRealtimeWire inner, Action<string> log) : IRealtimeWir
                     if (SpeechCue.Point(heard, ["会议主题", "显示议程"])?.Value == "会议主题")
                     {
                         identified = true;
-                        log("first caption match for synthetic field");
+                        log($"first caption match for synthetic field, active turn {sameTurn}");
                     }
                 }
                 break;
             case "conversation.item.input_audio_transcription.failed": log("no partial captions"); break;
             case "session.updated": log("session ready"); break;
-            case "input_audio_buffer.speech_started": log("server speech start"); break;
-            case "input_audio_buffer.committed": log("server input committed"); break;
+            case "input_audio_buffer.speech_started":
+                speech = packet.GetProperty("item_id").GetString();
+                log("server speech start");
+                break;
+            case "input_audio_buffer.committed":
+                speech = null;
+                log("server input committed");
+                break;
             case "response.created": log("response started"); break;
             case "response.function_call_arguments.done":
                 log("tool proposal received");

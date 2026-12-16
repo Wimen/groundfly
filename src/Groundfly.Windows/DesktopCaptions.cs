@@ -3,8 +3,12 @@ using Groundfly.Core;
 
 namespace Groundfly.Windows;
 
+internal enum CuePhase { Vocabulary, Candidate, Visible, Retained, Removed, Missed }
+
 public partial class DesktopBar
 {
+    internal event Action<CuePhase>? CueChanged;
+    string? currentCaption;
     CancellationTokenSource? cueLookup;
     DesktopCommand? earlyPoint;
     string[] vocabulary = [];
@@ -20,7 +24,12 @@ public partial class DesktopBar
         {
             var token = local.Token;
             var names = await Task.Run(() => target.CueNames(token), token).WaitAsync(token);
-            if (!token.IsCancellationRequested && learning == local && IsVisible) vocabulary = names;
+            if (!token.IsCancellationRequested && learning == local && IsVisible)
+            {
+                vocabulary = names;
+                CueChanged?.Invoke(CuePhase.Vocabulary);
+                if (currentCaption != null && earlyPoint == null) UpdateCue(currentCaption,ct);
+            }
         }
         catch (Exception) { /* Named-verb matching is still available. */ }
         finally { if (learning == local) learning = null; }
@@ -33,6 +42,7 @@ public partial class DesktopBar
         learning?.Cancel();
         learning = null;
         vocabulary = [];
+        currentCaption = null;
         firstSamples = false;
         Heard.Text = Seconds.Text = screenCount = "";
         LivePanel.Visibility = Visibility.Collapsed;
@@ -56,12 +66,14 @@ public partial class DesktopBar
     // and the first proposal. Never turn this match into an approval.
     internal void HoldCue(CancellationToken ct)
     {
+        currentCaption = null;
         Heard.Text = "";
         if (!ShowingCue || ct.IsCancellationRequested || !OwnsFocus() || pending?.Frame != target.Frame)
         {
             RetireCue();
             return;
         }
+        CueChanged?.Invoke(CuePhase.Retained);
         _ = ExpireCue(++cueGeneration,ct);
     }
 
@@ -77,17 +89,23 @@ public partial class DesktopBar
         ++cueGeneration;
         cueLookup?.Cancel();
         cueLookup = null;
-        if (earlyPoint != null && pending?.Command == earlyPoint) Clear();
+        if (earlyPoint != null && pending?.Command == earlyPoint)
+        {
+            Clear();
+            CueChanged?.Invoke(CuePhase.Removed);
+        }
         earlyPoint = null;
     }
 
     internal void UpdateCue(string? text, CancellationToken ct)
     {
+        currentCaption = text;
         Heard.Text = text is { Length: > 58 } ? "…" + text[^57..] : text ?? "";
         var point = text == null ? null : SpeechCue.Point(text,vocabulary);
         if (point == earlyPoint) return;
         RetireCue();
         if (point == null || ct.IsCancellationRequested || pending != null || submitting || !OwnsFocus()) return;
+        CueChanged?.Invoke(CuePhase.Candidate);
         earlyPoint = point;
         cueLookup = CancellationTokenSource.CreateLinkedTokenSource(ct);
         _ = PointWhileSpeakingAsync(point, cueLookup);
@@ -106,9 +124,15 @@ public partial class DesktopBar
                 !OwnsFocus() || pending != null || submitting || frame != match.Frame ||
                 target.Frame != frame || !match.ReadOnly) return;
             ShowMatch(match, manual: false, showLabel: false);
+            CueChanged?.Invoke(CuePhase.Visible);
         }
         catch (Exception)
         {
+            if (source == cueLookup && !source.IsCancellationRequested)
+            {
+                earlyPoint = null;
+                CueChanged?.Invoke(CuePhase.Missed);
+            }
             // Partial speech frequently does not yet name a unique control.
             // Do not cancel full audio understanding when a hint cannot be placed.
         }

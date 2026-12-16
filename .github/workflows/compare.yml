@@ -10,6 +10,11 @@ on:
         description: One connection per selected provider, no retries
         type: choice
         options: [both, moss, qwen]
+      record_fixture:
+        description: Save only the synthetic meeting client area and its Groundfly WPF overlays
+        type: boolean
+        required: false
+        default: false
       allow_billing:
         description: Send synthetic data to selected providers and, for dual, DashScope (may incur charges)
         type: boolean
@@ -52,6 +57,7 @@ jobs:
       - name: Qwen 3.8 control
         if: inputs.provider == 'qwen' || inputs.provider == 'both'
         env:
+          GROUNDFLY_RECORD_PRACTICE: ${{ inputs.record_fixture && inputs.scenario != 'guide' && 'true' || 'false' }}
           FIXTURE: ${{ steps.fixture.outputs.flag }}-live
           DASHSCOPE_API_KEY: ${{ secrets.DASHSCOPE_API_KEY }}
           DASHSCOPE_BASE_URL: ${{ vars.DASHSCOPE_BASE_URL }}
@@ -62,9 +68,18 @@ jobs:
         # Report both independent results even if the Qwen control failed.
         if: ${{ !cancelled() && steps.fixture.outcome == 'success' && (inputs.provider == 'moss' || inputs.provider == 'both') }}
         env:
+          GROUNDFLY_RECORD_PRACTICE: ${{ inputs.record_fixture && inputs.scenario != 'guide' && 'true' || 'false' }}
           FIXTURE: ${{ steps.fixture.outputs.flag }}-moss
           MOSS_API_KEY: ${{ secrets.MOSS_API_KEY }}
           DASHSCOPE_API_KEY: ${{ inputs.scenario == 'dual' && secrets.DASHSCOPE_API_KEY || '' }}
           DASHSCOPE_BASE_URL: ${{ inputs.scenario == 'dual' && vars.DASHSCOPE_BASE_URL || '' }}
           GROUNDFLY_REGION: cn
         run: dotnet tests/Groundfly.Windows.Tests/bin/Release/net10.0-windows/Groundfly.Windows.Tests.dll $env:FIXTURE
+      - name: Save the verified synthetic window and timing only
+        if: success() && inputs.record_fixture && (inputs.scenario == 'meeting' || inputs.scenario == 'redirect' || inputs.scenario == 'dual')
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: verified-meeting
+          path: artifacts/verified-meeting/
+          if-no-files-found: error
+          retention-days: 3

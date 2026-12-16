@@ -65,7 +65,9 @@ static partial class Program
             [LoadFixture("initial-title.wav", "0AE9A1ED5CFF21E1E748C540765C775BDDD8C27DA978F6BBF76349C2176E39C3"),
              LoadFixture("revised-title.wav", "DB40AFAEFC90B9E2C7F3E0FA0FE7D2FE812DED9374589652B488089520D3F536")] :
             [LoadFixture("meeting.wav", MeetingHash)];
-        var bar = new DesktopBar(target);
+        var record = live && MeetingFilm.Requested;
+        if (record) PointerTrail.MotionPreference = true;
+        var bar = new DesktopBar(target, record ? MeetingFilm.Anchor(target) : null);
         bar.StepFailed += error =>
         {
             if (live) Mark($"practice step failed ({MossTrial.Category(error)})");
@@ -94,7 +96,9 @@ static partial class Program
         var decisions = dual ? new FixtureDecider(live, Mark) : null;
         // Release the realtime connection before the separate, bounded review
         // of the practice app's Preview button. All four reviews share a budget.
-        await ExerciseMeeting(child, target, bar, frame, phrases, live, moss, redirect, stopStep, decisions);
+        Clock.Restart();
+        await using var film = record ? new MeetingFilm(target,bar,child,Clock,moss) : null;
+        await ExerciseMeeting(child, target, bar, frame, phrases, live, moss, redirect, stopStep, decisions, film);
         // Prove the actual application consumed both values via its normal preview command.
         if (decisions != null)
         {
@@ -131,15 +135,15 @@ static partial class Program
             Directory.CreateDirectory("artifacts/smoke");
             File.WriteAllBytes(redirect ? "artifacts/smoke/revised.jpg" : "artifacts/smoke/practice.jpg", result.Jpeg);
         }
+        if (film != null) await film.Complete();
         if (bar.IsVisible) bar.Close();
         Mark(redirect ? "PASS / only the revised title appeared in the external editor" :
             "PASS / meeting title and agenda verified in the separate practice application");
     }
 
     static async Task ExerciseMeeting(Process child, DesktopTarget target, DesktopBar bar, WindowFrame frame,
-        byte[][] phrases, bool live, bool moss, bool redirect, bool stopStep, FixtureDecider? decisions)
+        byte[][] phrases, bool live, bool moss, bool redirect, bool stopStep, FixtureDecider? decisions, MeetingFilm? film)
     {
-        Clock.Restart();
         Mark(!live ? "offline fixture" : moss ? "MOSS synthetic voice" : "Qwen synthetic voice");
         using var trial = moss ? new MossTrial(Mark) : null;
         using var client = live && !moss ? new DashScopeWire() : null;
@@ -162,6 +166,14 @@ static partial class Program
         int seen = 0, verified = 0, confirmations = 0;
         bool early = false;
         long revisedAt = 0, stoppedAt = 0, speechEnd = 0, previewAt = 0;
+        long cueEnd = -1;
+        if (live && !redirect) bar.CueChanged += state =>
+        {
+            if (state == CuePhase.Removed) cueEnd = Clock.ElapsedMilliseconds;
+            if (state == CuePhase.Visible)
+                Mark($"cue {state}, title target {bar.CurrentCommand?.Value == "会议主题"}");
+            else Mark($"cue {state}");
+        };
         async IAsyncEnumerable<byte[]> Mic([EnumeratorCancellation] CancellationToken token = default)
         {
             var blank = new byte[FrameSize];
@@ -187,6 +199,7 @@ static partial class Program
                 }
                 next = Clock.ElapsedMilliseconds;
                 speechEnd = next + (pcm.Length + 31) / 32; // unpadded 16 kHz mono duration
+                film?.Speech();
                 Mark(correction ? "begin revised spoken title" : "begin synthetic meeting request");
                 for (int offset = 0; offset < pcm.Length; offset += FrameSize)
                 {
@@ -226,6 +239,7 @@ static partial class Program
                   match.Checked == ToggleState.Off))
                 throw wrong = new PracticeFailure("unexpected practice proposal or target");
             previewAt = Clock.ElapsedMilliseconds;
+            if (live && seen == 0 && cueEnd >= 0) Mark($"cue removal to first preview {previewAt - cueEnd} ms");
             seen++;
             if (live) Mark($"preview {seen}, speech end to preview {previewAt - speechEnd} ms");
             else Mark($"visible preview {seen}, foreground {bar.FocusOwner()}");

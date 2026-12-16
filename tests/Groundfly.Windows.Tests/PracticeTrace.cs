@@ -5,8 +5,8 @@ using Groundfly.Core;
 sealed class PracticeTrace(SessionWire? qwen, Action<string> log)
 {
     readonly List<string> outcomes = [];
-    int frames, confirmed;
-    bool cancelled, proposed, paired, caption;
+    int frames, confirmed, cancellations;
+    bool proposed, paired, caption;
 
     internal int Frames => qwen?.Images ?? frames;
     internal bool Caption => qwen != null ? qwen.Captions != 0 : caption;
@@ -22,7 +22,7 @@ sealed class PracticeTrace(SessionWire? qwen, Action<string> log)
             case "first caption" or "first stable caption": caption = true; break;
             case "tool proposal received": proposed = true; break;
             case "tool pair verified" or "async ticket verified": paired = true; break;
-            case "cancel sent" or "cancel received": cancelled = true; break;
+            case "cancel sent" or "cancel received": cancellations++; break;
             case "receipt confirmed":
                 if (confirmed < outcomes.Count) confirmed++;
                 break;
@@ -74,7 +74,7 @@ sealed class PracticeTrace(SessionWire? qwen, Action<string> log)
         return outcomes.Count > 0 && outcomes[^1] != "Stopped" && confirmed >= outcomes.Count;
     }
 
-    internal void Check(bool redirect)
+    internal void Check(int corrections)
     {
         if (qwen == null)
         {
@@ -83,11 +83,11 @@ sealed class PracticeTrace(SessionWire? qwen, Action<string> log)
             if (confirmed < outcomes.Count) throw new PracticeFailure("missing receipt confirmation");
         }
         if (Receipts.Count == 0) throw new PracticeFailure("no action receipt");
-        if (redirect)
+        if (corrections > 0)
         {
             // MOSS can cancel a superseded tool instead of sending Stopped.
-            if (!Receipts.SequenceEqual(["Stopped", "Done"]) &&
-                !(cancelled && Receipts.SequenceEqual(["Done"])))
+            if (Receipts.Count + cancellations != corrections + 1 || Receipts[^1] != "Done" ||
+                Receipts.Take(Receipts.Count - 1).Any(status => status != "Stopped"))
                 throw new PracticeFailure("missing interruption or revised receipt");
         }
         else if (!Receipts.SequenceEqual(["Done"])) throw new PracticeFailure("meeting action did not complete");

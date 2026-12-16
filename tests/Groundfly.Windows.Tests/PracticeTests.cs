@@ -12,7 +12,7 @@ static partial class Program
 {
     const string MeetingHash = "6035F43F838F0A6830538CED9878B15133734A8E634C5E34A504A2DDF3D72923";
 
-    static int Practice(bool live, bool redirect = false, bool stopStep = false, bool dual = false, bool moss = false)
+    static int Practice(bool live, bool redirect = false, bool stopStep = false, bool dual = false, bool moss = false, bool repeat = false)
     {
         var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
         app.Startup += async (_, _) =>
@@ -40,7 +40,7 @@ static partial class Program
                     if (target.Pid != child.Id || child.HasExited || !child.MainWindowTitle.Contains("会议便笺"))
                         throw new PracticeFailure("Practice window");
                     await Task.Delay(350);
-                    await Meeting(child, target, live, redirect, stopStep, dual, moss);
+                    await Meeting(child, target, live, redirect, stopStep, dual, moss, repeat);
                 }
                 finally { if (!child.HasExited) child.Kill(); }
                 app.Shutdown(0);
@@ -59,12 +59,15 @@ static partial class Program
         return app.Run();
     }
 
-    static async Task Meeting(Process child, DesktopTarget target, bool live, bool redirect, bool stopStep, bool dual, bool moss)
+    static async Task Meeting(Process child, DesktopTarget target, bool live, bool redirect, bool stopStep, bool dual, bool moss, bool repeat)
     {
         byte[][] phrases = redirect ?
             [LoadFixture("initial-title.wav", "0AE9A1ED5CFF21E1E748C540765C775BDDD8C27DA978F6BBF76349C2176E39C3"),
              LoadFixture("revised-title.wav", "DB40AFAEFC90B9E2C7F3E0FA0FE7D2FE812DED9374589652B488089520D3F536")] :
             [LoadFixture("meeting.wav", MeetingHash)];
+        // Third synthetic request says “不对，在会议主题里输入产品设计。”
+        if (repeat)
+            phrases = [.. phrases, LoadFixture("final-title.wav", "5A9FFB91B91356D3E4A9A9E719E98BB73CF883796C8C04AEA72D89A5696350C2")];
         var record = live && MeetingFilm.Requested;
         if (record) PointerTrail.MotionPreference = true;
         var bar = new DesktopBar(target, record ? MeetingFilm.Anchor(target) : null);
@@ -125,7 +128,7 @@ static partial class Program
             if (root.Current.ProcessId != child.Id) return false;
             var title = root.FindFirst(TreeScope.Descendants, new PropertyCondition(AutomationElement.AutomationIdProperty, "TitleLine"));
             var details = root.FindFirst(TreeScope.Descendants, new PropertyCondition(AutomationElement.AutomationIdProperty, "Details"));
-            return redirect ? title?.Current.Name == "测试会议" && details?.Current.IsOffscreen != false :
+            return redirect ? title?.Current.Name == (repeat ? "产品设计" : "测试会议") && details?.Current.IsOffscreen != false :
                 title?.Current.Name == "项目复盘" && details?.Current.IsOffscreen == false;
         });
         if (!actual) throw new PracticeFailure("Practice rendering mismatch");
@@ -133,7 +136,8 @@ static partial class Program
         {
             var result = await Task.Run(() => WindowFrame.Capture(target));
             Directory.CreateDirectory("artifacts/smoke");
-            File.WriteAllBytes(redirect ? "artifacts/smoke/revised.jpg" : "artifacts/smoke/practice.jpg", result.Jpeg);
+            var proof = repeat ? "final-title" : redirect ? "revised" : "practice";
+            File.WriteAllBytes($"artifacts/smoke/{proof}.jpg", result.Jpeg);
         }
         if (film != null) await film.Complete();
         if (bar.IsVisible) bar.Close();
@@ -147,12 +151,13 @@ static partial class Program
         Mark(!live ? "offline fixture" : moss ? "MOSS synthetic voice" : "Qwen synthetic voice");
         using var trial = moss ? new MossTrial(Mark) : null;
         using var client = live && !moss ? new DashScopeWire() : null;
+        var repeat = phrases.Length == 3;
         using var deadline = moss ? null : new CancellationTokenSource(
-            TimeSpan.FromSeconds(!live ? 25 : decisions != null ? 20 : 14));
+            TimeSpan.FromSeconds(!live || repeat ? 25 : decisions != null ? 20 : 14));
         var limit = trial?.Token ?? deadline!.Token;
         using var stop = CancellationTokenSource.CreateLinkedTokenSource(limit);
         using var hardStop = limit.Register(() => client?.Dispose());
-        if (trial != null) await trial.Open(correction: redirect, dual: decisions != null);
+        if (trial != null) await trial.Open(correction: redirect, dual: decisions != null, repeat: repeat);
         if (client != null)
         {
             Mark("checking Qwen connection configuration");
@@ -163,14 +168,14 @@ static partial class Program
         var qwen = moss ? null : new SessionWire(client == null ? mock! : client, Mark);
         var trace = new PracticeTrace(qwen, Mark);
         IRealtimeWire wire = trial != null ? trial.Socket : qwen!;
-        int seen = 0, verified = 0, confirmations = 0;
+        int started = 0, seen = 0, verified = 0, confirmations = 0, revoked = 0;
         bool early = false;
         long revisedAt = 0, stoppedAt = 0, speechEnd = 0, previewAt = 0;
         long cueEnd = -1, cueStart = -1;
         long revokedAt = -1, firstSignalAt = -1;
         if (redirect) bar.PreviewRevoked += () =>
         {
-            if (revisedAt > 0 && seen == 1 && revokedAt < 0) revokedAt = Clock.ElapsedMilliseconds;
+            if (revisedAt > 0 && seen == revoked + 1 && revokedAt < 0) revokedAt = Clock.ElapsedMilliseconds;
         };
         if (live && !redirect) bar.CueChanged += state =>
         {
@@ -203,16 +208,29 @@ static partial class Program
                 token.ThrowIfCancellationRequested();
             }
             for (int i = 0; i < 5; i++) { yield return blank; await Pace(); }
-            foreach (var pcm in phrases)
+            for (int index = 0; index < phrases.Length; index++)
             {
-                bool correction = pcm != phrases[0];
+                var pcm = phrases[index];
+                bool correction = index > 0;
                 if (correction)
                 {
-                    while (seen == 0 || (stopStep && trace.Receipts.Count == 0)) { yield return blank; await Pace(); }
-                    if (!stopStep) revisedAt = Clock.ElapsedMilliseconds;
+                    // Each correction must interrupt a different visible proposal.
+                    while (seen < index || revoked < index - 1 || (repeat && !bar.Ready) ||
+                        (stopStep && trace.Receipts.Count == 0))
+                    {
+                        yield return blank;
+                        await Pace();
+                    }
+                    if (!stopStep)
+                    {
+                        stoppedAt = 0;
+                        firstSignalAt = revokedAt = -1;
+                        revisedAt = Clock.ElapsedMilliseconds;
+                    }
                 }
                 next = Clock.ElapsedMilliseconds;
                 speechEnd = next + (pcm.Length + 31) / 32; // unpadded 16 kHz mono duration
+                started++;
                 film?.Speech();
                 Mark(correction ? "begin revised spoken title" : "begin synthetic meeting request");
                 for (int offset = 0; offset < pcm.Length; offset += FrameSize)
@@ -233,7 +251,7 @@ static partial class Program
                             firstSignalAt = Clock.ElapsedMilliseconds;
                     }
                     yield return part;
-                    if (offset == FrameSize * 4) mock?.Start(correction, !redirect);
+                    if (offset == FrameSize * 4) mock?.Start(index, !redirect);
                     if (bar.ShowingCue && !early && (!live ||
                         cueStart >= 0 && Clock.ElapsedMilliseconds - cueStart >= 150 && Clock.ElapsedMilliseconds < speechEnd))
                     {
@@ -252,7 +270,7 @@ static partial class Program
                 }
                 Mark("finished synthetic meeting request");
                 for (int i = 0; i < 4; i++) { yield return blank; await Pace(); }
-                mock?.Finish(redirect, correction);
+                mock?.Finish(redirect, index);
             }
             while (true) { yield return blank; await Pace(); }
         }
@@ -261,8 +279,10 @@ static partial class Program
         void Observe(DesktopMatch match)
         {
             if (child.HasExited || !target.Visible || target.Pid != child.Id || match.Frame != frame.Bounds ||
+                (redirect && started != seen + 1) ||
                 !(seen == 0 && match.Method == Mechanism.Fill && match.Command.Value == "项目复盘" ||
-                  seen == 1 && redirect && verified == 0 && match.Method == Mechanism.Fill && match.Command.Value == "测试会议" ||
+                  redirect && seen == revoked && seen < phrases.Length && verified == 0 && match.Method == Mechanism.Fill &&
+                    (seen == 1 && match.Command.Value == "测试会议" || seen == 2 && match.Command.Value == "产品设计") ||
                   seen == 1 && !redirect && match.Method == Mechanism.Toggle && match.Command.Value == "显示议程" &&
                   match.Checked == ToggleState.Off))
                 throw wrong = new PracticeFailure("unexpected practice proposal or target");
@@ -274,7 +294,8 @@ static partial class Program
         }
         void Verify(Applied result)
         {
-            if (redirect && seen != 2) throw wrong = new PracticeFailure("superseded edit was dispatched");
+            if (redirect && (seen != phrases.Length || revoked != seen - 1))
+                throw wrong = new PracticeFailure("superseded edit was dispatched");
             if (result.Outcome != Outcome.Done) throw wrong = new PracticeFailure("edit readback failed");
             verified++;
             if (live) Mark($"edit readback {verified}, preview to edit {Clock.ElapsedMilliseconds - previewAt} ms, " +
@@ -285,7 +306,7 @@ static partial class Program
         // The standalone Qwen regression continues to exercise Preview mode.
         bool paired = live && Environment.GetEnvironmentVariable("GITHUB_WORKFLOW") == "Groundfly model comparison";
         if (paired) Mark($"per-step confirmation, minimum preview {DesktopBar.PreviewMs} ms");
-        var session = bar.RunDesktopSessionAsync(wire, Mic(), frame, !stopStep && !paired, stop.Token, Observe, Verify,
+        var session = bar.RunDesktopSessionAsync(wire, Mic(), frame, !stopStep && !paired && !repeat, stop.Token, Observe, Verify,
             subtitles: !redirect, decider: decisions, trace: moss ? trace.Moss : null);
         try
         {
@@ -303,16 +324,18 @@ static partial class Program
                 {
                     stoppedAt = Clock.ElapsedMilliseconds;
                     Mark($"old field preview revoked after {stoppedAt - revisedAt} ms");
-                    if (revokedAt < revisedAt) throw new PracticeFailure("missing local revocation");
+                    if (revokedAt < revisedAt || revokedAt > stoppedAt) throw new PracticeFailure("missing local revocation");
                     Mark($"dispatch revoked {revokedAt-revisedAt} ms from correction start");
                     if (firstSignalAt >= revisedAt)
                         Mark($"dispatch revoked {revokedAt-firstSignalAt} ms from first audible PCM block");
                     if (verified != 0 || !await Task.Run(() => TitleStillBlank(target)).WaitAsync(limit))
                         throw new PracticeFailure("superseded title changed the field");
+                    if (!stopStep && stoppedAt <= revisedAt) throw new PracticeFailure("invalid interruption timing");
+                    revoked++;
                     Mark("blank field verified after interruption");
                 }
                 if (trace.Finished(phrases.Length)) break;
-                if (bar.Ready && seen > 0 && verified < seen && (!redirect || seen == 2) &&
+                if (bar.Ready && seen > 0 && verified < seen && (!redirect || seen == phrases.Length && revoked == seen - 1) &&
                     (!paired || Clock.ElapsedMilliseconds - previewAt >= DesktopBar.PreviewMs))
                 {
                     Mark($"test approved the reviewed practice control {++confirmations}");
@@ -330,17 +353,17 @@ static partial class Program
             Mark($"verified edits {verified}, approvals {confirmations}, frames {trace.Frames}, receipts {trace.Receipts.Count}");
         }
         if (limit.IsCancellationRequested) Mark("session time limit reached");
-        trace.Check(redirect);
+        trace.Check(phrases.Length - 1);
         limit.ThrowIfCancellationRequested();
         if (bar.LivePanel.IsVisible || !bar.EntryPanel.IsVisible || bar.Voice.IsChecked != false)
             throw new PracticeFailure("session did not restore text entry");
-        if (paired && confirmations != (redirect ? 1 : 2)) throw new PracticeFailure("unexpected confirmation count");
+        if ((paired || repeat) && confirmations != (redirect ? 1 : 2)) throw new PracticeFailure("unexpected confirmation count");
         if (!redirect && !live && !early) throw new PracticeFailure("missing early hint");
         if (!redirect) Mark($"captions observed {trace.Caption}, early read-only title cue {early}");
-        if (seen != 2 || verified != (redirect ? 1 : 2))
+        if (seen != (redirect ? phrases.Length : 2) || verified != (redirect ? 1 : 2))
             throw new PracticeFailure("unexpected preview or verified edit count");
-        if (redirect && (revisedAt == 0 || stoppedAt < revisedAt || (!stopStep && stoppedAt == revisedAt)))
-            throw new PracticeFailure("original preview was not revoked on interruption");
+        if (revoked != phrases.Length - 1) throw new PracticeFailure("not all superseded previews were revoked");
+        if (repeat) Mark("two separate previews revoked before the only approved edit");
     }
 
     static bool TitleStillBlank(DesktopTarget target)
@@ -361,16 +384,16 @@ sealed class MeetingWire : IRealtimeWire
     readonly Channel<string> queue = Channel.CreateUnbounded<string>();
     public MeetingWire() => Emit(new { type = "session.created" });
     void Emit(object value) => queue.Writer.TryWrite(JsonSerializer.Serialize(value));
-    static string Turn(bool correction) => correction ? "second" : "first";
-    public void Start(bool correction, bool captions)
+    static string Turn(int index) => $"turn-{index}";
+    public void Start(int index, bool captions)
     {
-        Emit(new { type = "input_audio_buffer.speech_started", item_id = Turn(correction) });
+        Emit(new { type = "input_audio_buffer.speech_started", item_id = Turn(index) });
         if (captions) Emit(new { type = "conversation.item.input_audio_transcription.delta",
-            item_id = Turn(correction), text = "请在会议主题，", stash = "" });
+            item_id = Turn(index), text = "请在会议主题，", stash = "" });
     }
-    public void Finish(bool redirect, bool correction)
+    public void Finish(bool redirect, int index)
     {
-        var turn = Turn(correction);
+        var turn = Turn(index);
         var id = "plan-" + turn;
         var call = "call-" + turn;
         Emit(new { type = "input_audio_buffer.speech_stopped", item_id = turn });
@@ -378,8 +401,9 @@ sealed class MeetingWire : IRealtimeWire
         if (!redirect) Emit(new { type = "conversation.item.input_audio_transcription.completed",
             item_id = turn, transcript = "在会议主题里输入项目复盘，然后勾选显示议程。" });
         Emit(new { type = "response.created", response = new { id } });
+        var title = index switch { 0 => "项目复盘", 1 => "测试会议", _ => "产品设计" };
         string args = !redirect ? """{"steps":[{"action":"type","value":"项目复盘","target":"会议主题","x":900,"y":960},{"action":"check","value":"显示议程","x":110,"y":320}]}"""
-            : JsonSerializer.Serialize(new { steps = new[] { new { action = "type", value = correction ? "测试会议" : "项目复盘", target = "会议主题" } } });
+            : JsonSerializer.Serialize(new { steps = new[] { new { action = "type", value = title, target = "会议主题" } } });
         Emit(new { type = "response.function_call_arguments.done", response_id = id, call_id = call, name = "propose_steps", arguments = args });
         var output = new { type = "function_call", status = "completed", name = "propose_steps", arguments = args, call_id = call };
         Emit(new { type = "response.done", response = new { id, status = "completed", output = new[] { output } } });

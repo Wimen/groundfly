@@ -34,6 +34,8 @@ static partial class Program
         if (args is ["--tour"]) return DayTests.Tour().GetAwaiter().GetResult();
         if (args is ["--practice-moss"] or ["--redirect-moss"] or ["--dual-moss"])
             return Practice(true, redirect: args[0] == "--redirect-moss", dual: args[0] == "--dual-moss", moss: true);
+        if (args is ["--redirect-twice"] or ["--redirect-twice-live"] or ["--redirect-twice-moss"])
+            return Practice(args[0] != "--redirect-twice", redirect: true, moss: args[0] == "--redirect-twice-moss", repeat: true);
         if (args is ["--cancel-plan"]) return Practice(false, true, true);
         if (args is ["--notepad"]) return NotepadTests.Run();
         if (args is ["--redirect"] or ["--redirect-live"]) return Practice(args[0] == "--redirect-live", true);
@@ -43,6 +45,9 @@ static partial class Program
             return DesktopTests.Run(args[0] != "--speech-vision", spokenVision: true, moss: args[0] == "--speech-vision-moss");
         if (args is ["--speech-move"] or ["--speech-move-live"] or ["--speech-move-moss"])
             return DesktopTests.Run(args[0] != "--speech-move", spokenVision: true, moss: args[0] == "--speech-move-moss", moving: true);
+        if (args is ["--speech-switch"] or ["--speech-switch-live"] or ["--speech-switch-moss"])
+            return DesktopTests.Run(args[0] != "--speech-switch", spokenVision: true,
+                moss: args[0] == "--speech-switch-moss", moving: true, switchTarget: true);
         if (args is ["--vision"] or ["--vision-live"]) return DesktopTests.Run(args[0] == "--vision-live", true);
         if (args is ["--desktop"] or ["--desktop-text-live"]) return DesktopTests.Run(args[0] == "--desktop-text-live");
         if (args is not (["--chart-workspace"] or ["--excel-installed"] or ["--offline"] or ["--live"] or ["--correction"] or ["--correction-live"])) return 2;

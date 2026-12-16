@@ -13,15 +13,15 @@ sealed class MossTrial(Action<string> log) : IDisposable
     internal MossWire Socket { get; } = new();
     internal CancellationToken Token => soft.Token;
 
-    internal async Task Open(bool correction = false, bool dual = false)
+    internal async Task Open(bool correction = false, bool dual = false, bool repeat = false)
     {
         var key = Environment.GetEnvironmentVariable("MOSS_API_KEY");
         if (!DashScopeOptions.UsableKey(key)) throw ProviderErrors.Reject(FailureKind.Permission);
         if (Interlocked.Exchange(ref opened, 1) != 0) throw new InvalidOperationException("Only one MOSS trial per run");
         elapsed.Start();
-        // A correction requires two model turns in the same connection.
+        // Each correction adds a full model turn in the same connection.
         // Keep a separate hard stop even if session shutdown stalls.
-        int limit = correction ? 28 : dual ? 23 : 18;
+        int limit = repeat ? 40 : correction ? 28 : dual ? 23 : 18;
         hard.CancelAfter(TimeSpan.FromSeconds(limit));
         kill = hard.Token.Register(Socket.Dispose);
         soft.CancelAfter(TimeSpan.FromSeconds(limit - 1.5));

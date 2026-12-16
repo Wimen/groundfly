@@ -1,5 +1,5 @@
 # Isolated WinForms process for the Windows UI Automation test. No network or user files.
-param([switch]$SpeechVision, [string]$SwapEvent, [switch]$MoveDuringSpeech)
+param([switch]$SpeechVision, [string]$SwapEvent, [switch]$MoveDuringSpeech, [switch]$SwitchTarget)
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.Windows.Forms
 $form = New-Object System.Windows.Forms.Form
@@ -65,15 +65,24 @@ if ($SpeechVision) {
         $timer.Add_Tick({
             if (!$swap.WaitOne(0)) { return }
             $timer.Stop()
-            $old = $blue.Location
-            $blue.Location = $gray.Location
-            $gray.Location = $old
+            if ($SwitchTarget) {
+                # Leave the original label and button intact as a decoy. The
+                # blue target becomes a different control at the other row.
+                $gray.BackColor = $blue.BackColor
+                $blue.BackColor = [System.Drawing.Color]::FromArgb(70, 70, 70)
+                $active = $gray
+            } else {
+                $old = $blue.Location
+                $blue.Location = $gray.Location
+                $gray.Location = $old
+                $active = $blue
+            }
             if ($MoveDuringSpeech) {
                 # A correct label from the earlier image must not be enough
                 # for local name resolution to hide a missed screen update.
                 do { $next = "NOTE " + (Get-Random -Minimum 1100 -Maximum 9900) } while ($next -eq $expected -or $next -eq $other)
-                $blue.Text = $next
-                $blue.AccessibleName = $next
+                $active.Text = $next
+                $active.AccessibleName = $next
             }
             $form.Refresh()
             if ($MoveDuringSpeech) { [Console]::WriteLine($next) }

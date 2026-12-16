@@ -31,7 +31,7 @@ static partial class Program
     }
 
     internal static async Task SpokenVision(Process child, DesktopTarget target, string expected, string decoy,
-        EventWaitHandle? swap, bool live, bool moss, bool moving)
+        EventWaitHandle? swap, bool live, bool moss, bool moving, bool switchTarget)
     {
         // Pinned synthetic Mandarin. “用圆圈标出蓝色按钮，名称要包括英文和数字。”
         var pcm = LoadFixture("speech-vision.wav", "41FA908AAF55F370571897F0C1268F6D61B9554B1C1C5C30ED227E9227F3B1E7");
@@ -65,7 +65,8 @@ static partial class Program
                 throw new PracticeFailure("unexpected fixture activation or window change");
         }
         Untouched();
-        if (!bar.IsActive || !IsBlue(blue.Bounds) || IsBlue(gray.Bounds) || blue.Bounds.IntersectsWith(gray.Bounds))
+        if (!bar.IsActive || !IsBlue(blue.Bounds) || IsBlue(gray.Bounds) || blue.Bounds.IntersectsWith(gray.Bounds) ||
+            (switchTarget && (gray.Id.Length == 0 || blue.Id.Length == 0 || blue.Id.SequenceEqual(gray.Id))))
             throw new PracticeFailure("wrong picture or button colors");
         var motion = moving ? new MovingFrames(swap!, child.StandardOutput, Clock, Sample(blue.Bounds), Sample(gray.Bounds)) : null;
         var mark = await RunSpokenVision(bar, frame, pcm, live ? null : new VisionReplay(expected), moss, motion);
@@ -74,9 +75,10 @@ static partial class Program
         var current = await Task.Run(() => VisionButton(target, wanted));
         if (moving)
         {
-            var other = await Task.Run(() => VisionButton(target, decoy));
-            if (wanted == expected || wanted == decoy || other.Bounds != blue.Bounds || !other.Id.SequenceEqual(gray.Id))
-                throw new PracticeFailure("fixture did not exchange the controls and refresh the target name");
+            var other = await Task.Run(() => VisionButton(target, switchTarget ? expected : decoy));
+            if (wanted == expected || wanted == decoy || other.Bounds != blue.Bounds ||
+                !other.Id.SequenceEqual(switchTarget ? blue.Id : gray.Id))
+                throw new PracticeFailure("unexpected decoy control or stale blue button name");
         }
         var raw = mark.Command.Point is { } point ?
             current.Bounds.Contains(Center(WindowNavigation.Mark(target.Handle, point))) ? "inside" : "outside" : "absent";
@@ -86,14 +88,15 @@ static partial class Program
                 "format only" : "different";
         Mark($"visual evidence: label {name}, provider center {raw}, " +
             $"matched by UIA {mark.Id.Length != 0}, final center on blue {current.Bounds.Contains(Center(mark.Bounds))}");
-        if (current.Bounds != (moving ? gray.Bounds : blue.Bounds) || !current.Id.SequenceEqual(blue.Id) ||
+        if (current.Bounds != (moving ? gray.Bounds : blue.Bounds) || !current.Id.SequenceEqual(switchTarget ? gray.Id : blue.Id) ||
             mark.Command.Value != wanted || mark.Id.Length == 0 || !mark.Id.SequenceEqual(current.Id) ||
             !current.Bounds.Contains(Center(mark.Bounds)) || (moving ? blue.Bounds : gray.Bounds).Contains(Center(mark.Bounds)))
             throw new PracticeFailure("annotation did not match the current blue button by name and center");
         if (moving)
         {
             Mark($"provider coordinates relative to current button {raw}");
-            Mark("PASS / fresh randomized UIA name, circle centered on the moved button, zero actions");
+            Mark(switchTarget ? "PASS / updated blue button selected over the original gray decoy, zero actions" :
+                "PASS / fresh randomized UIA name, circle centered on the moved button, zero actions");
         }
         else Mark($"PASS / exact randomized UIA name, circle center inside blue button, provider coordinates {raw}, zero actions");
 

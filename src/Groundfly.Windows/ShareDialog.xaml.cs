@@ -1,6 +1,8 @@
 using System.Windows;
 using System.Windows.Automation;
+using System.Windows.Input;
 using System.Windows.Threading;
+using Groundfly.Core;
 
 namespace Groundfly.Windows;
 
@@ -17,23 +19,55 @@ public partial class ShareDialog : Window
         InitializeComponent();
         Owner = owner;
         DialogLayout.Fit(this);
-        // MOSS supplies separate turn, response and task identifiers. Keep
-        // desktop writes under explicit step-by-step review in this preview.
+        // MOSS edits always require explicit step-by-step approval.
         if (moss) Mode.Items.RemoveAt(2);
         string destination = moss ? "MOSS " : "百炼";
         string location = region == "cn" ? "北京" : "新加坡";
-        Heading.Text = mode == ShareMode.Text ? "发送这张窗口截图？" : "共享这个窗口和麦克风？";
-        Summary.Text = mode switch
+        string service = model switch
         {
-            ShareMode.Text => $"{destination}将收到这一张窗口截图和输入的文字。麦克风保持关闭。",
-            ShareMode.Once => $"{destination}将收到这一张窗口截图和接下来的一句语音，最长 25 秒。",
-            _ => $"{destination}将收到麦克风音频、操作结果和这个窗口的画面。每秒最多 {(moss ? 5 : 1)} 张，最长 60 秒。按 Esc 随时结束。"
+            DashScopeWire.DefaultModel => "Qwen 3.8 Omni",
+            DashScopeWire.EarlierModel => "Qwen 3.5 Omni",
+            _ => model
         };
+        Service.Text = moss ? "MOSS · MOSS-Live 1.1" : $"百炼（{location}） · {service}";
+        Service.ToolTip = moss ? "MOSS-Live 1.1" : model;
         Snapshot.Source = frame.Preview;
-        AppName.Text = app;
-        AppName.ToolTip = app;
-        Service.Text = moss ? "MOSS-Live 1.1" : $"百炼（{location}）  {model}";
+        if (frame.Screen is { } screen)
+        {
+            Heading.Text = mode switch
+            {
+                ShareMode.Text => "发送桌面画面和文字？",
+                ShareMode.Once => "发送桌面画面和一句语音？",
+                _ => "共享整个桌面和麦克风？"
+            };
+            Scope.Text = $"整个桌面 · {screen.Count} 块屏幕";
+            AppName.Text = "包括其他应用和通知。";
+            ScopeNote.Text = mode == ShareMode.Live ? "按 Esc 随时结束。" : "仅发送这一帧桌面画面。";
+            Summary.Text = mode switch
+            {
+                ShareMode.Text => $"{destination}将收到预览中的桌面画面和你输入的文字。麦克风保持关闭。",
+                ShareMode.Once => $"{destination}将收到预览中的桌面画面和接下来的一句语音，最长 25 秒。按 Esc 可停止。",
+                _ => $"{destination}将收到麦克风声音、桌面画面和操作结果，每秒最多 {(moss ? 5 : 1)} 帧，最长 60 秒。切换应用后仍会共享后续画面，其中可能含有敏感信息。"
+            };
+        }
+        else
+        {
+            Heading.Text = mode == ShareMode.Text ? "发送这张窗口截图？" : "共享这个窗口和麦克风？";
+            Scope.Text = "仅此窗口";
+            AppName.Text = app;
+            AppName.ToolTip = app;
+            ScopeNote.Text = mode == ShareMode.Live ? "按 Esc 随时结束。" : "仅发送这一张窗口截图。";
+            Summary.Text = mode switch
+            {
+                ShareMode.Text => $"{destination}将收到这一张窗口截图和输入的文字。麦克风保持关闭。",
+                ShareMode.Once => $"{destination}将收到这一张窗口截图和接下来的一句语音，最长 25 秒。",
+                _ => $"{destination}将收到麦克风音频、操作结果和这个窗口的画面。每秒最多 {(moss ? 5 : 1)} 张，最长 60 秒。后续画面可能含有敏感信息。"
+            };
+        }
+        AutomationProperties.SetName(Snapshot, "共享预览 · " + Scope.Text);
         Approve.Content = mode switch { ShareMode.Text => "发送", ShareMode.Once => "说一句", _ => "开始语音" };
+        if (mode == ShareMode.Text) Approve.ContentTemplate = null;
+        AutomationProperties.SetName(Approve, (string)Approve.Content);
         LiveOptions.Visibility = mode == ShareMode.Live ? Visibility.Visible : Visibility.Collapsed;
         More.Header = mode == ShareMode.Live ? "字幕与决策复核" : "决策复核";
         CaptionNote.Text = moss ? "使用 MOSS 内置字幕。说完前只标位置，不会修改窗口。"
@@ -41,7 +75,7 @@ public partial class ShareDialog : Window
         AutomationProperties.SetHelpText(PartialSpeech, CaptionNote.Text);
         DecisionOptIn.IsEnabled = dedicated;
         DecisionNote.Text = dedicated
-            ? $"另向百炼（{location}）发送此窗口的后续截图、请求或字幕、步骤和候选位置，单独计费。60 秒内最多 8 次，每次 1 至 2 张图。"
+            ? $"另向百炼（{location}）发送请求或字幕、步骤和候选位置，画面仅限当前应用窗口。60 秒内最多 8 次，每次 1 至 2 张图，单独计费。"
             : "如需复核，请在「模型设置」中填写百炼 API Key 和专属 Base URL。";
         AutomationProperties.SetHelpText(DecisionOptIn, DecisionNote.Text);
         DecisionOptIn.Checked += (_, _) => ShowRecipients();
@@ -51,8 +85,17 @@ public partial class ShareDialog : Window
         ShowRecipients();
         Describe();
 
-        // The recipient and the extra charge remain visible even if the advanced
-        // options are collapsed again. Sharing always requires an explicit action.
+        SizeChanged += (_, _) =>
+        {
+            if (MaxWidth >= 424 && Width >= 424) return;
+            Options.Margin = new Thickness(16,14,16,14);
+            Footer.Padding = new Thickness(16,12,16,14);
+        };
+        // Opening the dialog and pressing Enter never grant access. Only
+        // enable the explicit action after the actual preview has rendered.
+        ContentRendered += (_, _) => Approve.IsEnabled = Snapshot.Source != null &&
+            Snapshot.ActualWidth > 0 && Snapshot.ActualHeight > 0 && Scope.IsVisible;
+
         void ShowRecipients()
         {
             Recipients.Text = !dedicated || DecisionOptIn.IsChecked != true
@@ -64,9 +107,19 @@ public partial class ShareDialog : Window
     void Describe() => Explanation.Text = ModeChoice switch
     {
         Permission.Guide => "只在屏幕上标注和解释。不会点击、输入、滚动或按键。",
-        Permission.Preview => "允许预览后填写空白框、切换复选框和滚动。点击按钮和快捷键仍会先问你。",
-        _ => "只标注时直接显示。改动前显示目标，等你确认。"
+        Permission.Preview => "预览后可填写空白框、切换复选框和滚动。点击按钮和快捷键仍会先问你。",
+        _ => "可以直接标出位置。每次修改前先预览，等你确认。"
     };
 
-    void Allow(object sender, RoutedEventArgs e) => DialogResult = true;
+    void MoveDialog(object sender, MouseButtonEventArgs e)
+    {
+        if (e.LeftButton == MouseButtonState.Pressed) DragMove();
+    }
+
+    void Dismiss(object sender, RoutedEventArgs e) => DialogResult = false;
+
+    void Allow(object sender, RoutedEventArgs e)
+    {
+        if (Approve.IsEnabled && IsActive && IsVisible && Mode.SelectedIndex >= 0) DialogResult = true;
+    }
 }

@@ -1,62 +1,196 @@
 <Window x:Class="Groundfly.Windows.ShareDialog"
  xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
  xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
- Title="Groundfly · 确认共享" FontFamily="Segoe UI, Microsoft YaHei UI" FontSize="14"
- Width="530" SizeToContent="Height" ResizeMode="NoResize" ShowInTaskbar="False"
- Topmost="True" WindowStartupLocation="CenterScreen" ThemeMode="Light" Background="White" Foreground="#192C41"
- UseLayoutRounding="True">
+ Title="Groundfly · 确认共享" ThemeMode="Light" WindowStyle="None" AllowsTransparency="True"
+ Background="{x:Null}" Foreground="#192541" Width="564" SizeToContent="Height"
+ FontFamily="Segoe UI, Microsoft YaHei UI" FontSize="14" WindowStartupLocation="CenterScreen" Topmost="True"
+ ResizeMode="NoResize" ShowInTaskbar="False" UseLayoutRounding="True" TextOptions.TextFormattingMode="Display">
  <Window.Resources>
-  <ResourceDictionary>
-   <ResourceDictionary.MergedDictionaries><ResourceDictionary Source="WorkspaceChrome.xaml"/></ResourceDictionary.MergedDictionaries>
-  </ResourceDictionary>
+  <SolidColorBrush x:Key="Muted" Color="#516783"/>
+  <SolidColorBrush x:Key="Line" Color="#D5E1F2"/>
+  <SolidColorBrush x:Key="Blue" Color="#245FDF"/>
+  <SolidColorBrush x:Key="Tint" Color="#EEF4FF"/>
+  <LinearGradientBrush x:Key="Panel" StartPoint="0.15,0" EndPoint="0.85,1">
+   <GradientStop Color="#FBFDFF" Offset="0"/><GradientStop Color="#EEF5FF" Offset=".65"/>
+   <GradientStop Color="#FAFCFF" Offset="1"/>
+  </LinearGradientBrush>
+  <LinearGradientBrush x:Key="Primary" StartPoint="0,0" EndPoint="1,.6">
+   <GradientStop Color="#3276FF" Offset="0"/><GradientStop Color="#245BEC" Offset="1"/>
+  </LinearGradientBrush>
+  <Style x:Key="Heading" TargetType="TextBlock">
+   <Setter Property="FontWeight" Value="SemiBold"/><Setter Property="FontSize" Value="15"/>
+   <Setter Property="VerticalAlignment" Value="Center"/>
+  </Style>
+  <Style x:Key="Note" TargetType="TextBlock">
+   <Setter Property="FontSize" Value="13"/><Setter Property="LineHeight" Value="20"/>
+   <Setter Property="Foreground" Value="{StaticResource Muted}"/><Setter Property="TextWrapping" Value="Wrap"/>
+  </Style>
+  <Style TargetType="Button">
+   <Setter Property="Foreground" Value="#192541"/><Setter Property="Background" Value="#A8FFFFFF"/>
+   <Setter Property="BorderBrush" Value="#CEDBEE"/><Setter Property="BorderThickness" Value="1"/>
+   <Setter Property="Padding" Value="16,6"/><Setter Property="MinHeight" Value="40"/>
+   <Setter Property="FontWeight" Value="SemiBold"/><Setter Property="Cursor" Value="Hand"/>
+   <Setter Property="Template"><Setter.Value>
+    <ControlTemplate TargetType="Button">
+     <Grid>
+      <Border CornerRadius="13" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}"
+        BorderThickness="{TemplateBinding BorderThickness}"/>
+      <Border x:Name="State" CornerRadius="13" Background="Transparent"/>
+      <ContentPresenter Margin="{TemplateBinding Padding}" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+      <Border x:Name="Focus" Margin="-3" CornerRadius="16" BorderThickness="2" BorderBrush="{StaticResource Blue}"
+        IsHitTestVisible="False" Visibility="Hidden"/>
+     </Grid>
+     <ControlTemplate.Triggers>
+      <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="State" Property="Background" Value="#142862C2"/></Trigger>
+      <Trigger Property="IsPressed" Value="True"><Setter TargetName="State" Property="Background" Value="#30204DA9"/></Trigger>
+      <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="Focus" Property="Visibility" Value="Visible"/></Trigger>
+      <Trigger Property="IsEnabled" Value="False"><Setter Property="Opacity" Value=".55"/></Trigger>
+     </ControlTemplate.Triggers>
+    </ControlTemplate>
+   </Setter.Value></Setter>
+   <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
+  </Style>
+  <!-- Each choice is a real selection item for keyboard and UI Automation. -->
+  <Style x:Key="Segments" TargetType="ListBox">
+   <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
+   <Setter Property="KeyboardNavigation.TabNavigation" Value="Once"/>
+   <Setter Property="ItemsPanel"><Setter.Value><ItemsPanelTemplate><UniformGrid Rows="1"/></ItemsPanelTemplate></Setter.Value></Setter>
+   <Setter Property="Template"><Setter.Value>
+    <ControlTemplate TargetType="ListBox">
+     <Border Background="{StaticResource Tint}" BorderBrush="{StaticResource Line}" BorderThickness="1"
+       CornerRadius="10" Padding="3"><ItemsPresenter/></Border>
+    </ControlTemplate>
+   </Setter.Value></Setter>
+   <Setter Property="ItemContainerStyle"><Setter.Value>
+    <Style TargetType="ListBoxItem">
+     <Setter Property="Foreground" Value="{StaticResource Muted}"/><Setter Property="Cursor" Value="Hand"/>
+     <Setter Property="Template"><Setter.Value>
+      <ControlTemplate TargetType="ListBoxItem">
+       <Border x:Name="Chip" Height="38" CornerRadius="7" Padding="5,0" BorderThickness="1" Background="Transparent">
+        <Viewbox HorizontalAlignment="Center" VerticalAlignment="Center" StretchDirection="DownOnly"><ContentPresenter/></Viewbox>
+       </Border>
+       <ControlTemplate.Triggers>
+        <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Chip" Property="Background" Value="#132862C2"/></Trigger>
+        <Trigger Property="IsSelected" Value="True">
+         <Setter TargetName="Chip" Property="Background" Value="White"/>
+         <Setter TargetName="Chip" Property="BorderBrush" Value="#CAD9F0"/>
+         <Setter Property="Foreground" Value="{StaticResource Blue}"/><Setter Property="FontWeight" Value="SemiBold"/>
+        </Trigger>
+        <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="Chip" Property="BorderBrush" Value="{StaticResource Blue}"/></Trigger>
+       </ControlTemplate.Triggers>
+      </ControlTemplate>
+     </Setter.Value></Setter>
+    </Style>
+   </Setter.Value></Setter>
+  </Style>
+  <Style x:Key="Switch" TargetType="CheckBox">
+   <Setter Property="Cursor" Value="Hand"/>
+   <Setter Property="Template"><Setter.Value>
+    <ControlTemplate TargetType="CheckBox">
+     <Border Padding="0,8" Background="Transparent">
+      <Border x:Name="Track" Width="38" Height="22" CornerRadius="11" Background="#8395AD" Padding="3">
+       <Ellipse x:Name="Thumb" Width="16" Fill="White" HorizontalAlignment="Left"/>
+      </Border>
+     </Border>
+     <ControlTemplate.Triggers>
+      <Trigger Property="IsChecked" Value="True">
+       <Setter TargetName="Track" Property="Background" Value="{StaticResource Blue}"/>
+       <Setter TargetName="Thumb" Property="HorizontalAlignment" Value="Right"/>
+      </Trigger>
+      <Trigger Property="IsMouseOver" Value="True"><Setter Property="Opacity" Value=".84"/></Trigger>
+      <Trigger Property="IsEnabled" Value="False"><Setter Property="Opacity" Value=".55"/></Trigger>
+     </ControlTemplate.Triggers>
+    </ControlTemplate>
+   </Setter.Value></Setter>
+  </Style>
  </Window.Resources>
- <Grid Background="White">
-  <Grid.RowDefinitions><RowDefinition/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
-  <ScrollViewer x:Name="Body" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Focusable="False">
-   <StackPanel Margin="24,18,24,14">
-    <TextBlock x:Name="Heading" Style="{StaticResource DialogHeading}"/>
-    <TextBlock x:Name="Summary" Style="{StaticResource DialogNote}" Margin="0,5,0,12"/>
-    <Border CornerRadius="9" Padding="6" Background="{StaticResource Paper}" BorderBrush="{StaticResource Rule}" BorderThickness="1">
-     <Image x:Name="Snapshot" MaxHeight="160" Stretch="Uniform" RenderOptions.BitmapScalingMode="HighQuality" AutomationProperties.Name="本次共享的窗口预览"/>
-    </Border>
-    <Grid Margin="0,6,0,0">
-     <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="2.3*"/></Grid.ColumnDefinitions>
-     <TextBlock x:Name="AppName" FontSize="13" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
-     <TextBlock x:Name="Service" Grid.Column="1" Style="{StaticResource DialogNote}" TextAlignment="Right" Margin="10,0,0,0"/>
-    </Grid>
-    <DockPanel Margin="0,14,0,5">
-     <TextBlock Text="允许助手" VerticalAlignment="Center" Margin="0,0,20,0" FontWeight="SemiBold"/>
-     <ComboBox x:Name="Mode" HorizontalAlignment="Stretch" MinWidth="0" MinHeight="36"
-      VerticalContentAlignment="Center" Padding="10,5" AutomationProperties.Name="此次协作权限" SelectedIndex="0">
-      <ComboBoxItem Content="每一步都问我"/>
-      <ComboBoxItem Content="只做指引"/>
-      <ComboBoxItem Content="简单操作预览后执行"/>
-     </ComboBox>
-    </DockPanel>
-    <TextBlock x:Name="Explanation" Style="{StaticResource DialogNote}" AutomationProperties.LiveSetting="Polite"/>
-    <Expander x:Name="More" Margin="0,12,0,0" Padding="12,6" Header="更多选项" IsExpanded="False" HorizontalContentAlignment="Stretch">
-     <StackPanel Margin="0,4,0,4">
-      <StackPanel x:Name="LiveOptions" Margin="0,0,0,6">
-       <CheckBox x:Name="PartialSpeech" HorizontalAlignment="Left" Content="实时字幕和提前定位"/>
-       <TextBlock x:Name="CaptionNote" Style="{StaticResource DialogNote}" Margin="28,0,0,0"/>
-      </StackPanel>
-      <CheckBox x:Name="DecisionOptIn" HorizontalAlignment="Left" Content="允许百炼 decision-model 复核本次操作">
-       <CheckBox.ContentTemplate>
-        <DataTemplate><TextBlock Text="{Binding}" TextWrapping="Wrap"/></DataTemplate>
-       </CheckBox.ContentTemplate>
-      </CheckBox>
-      <TextBlock x:Name="DecisionNote" Style="{StaticResource DialogNote}" Margin="28,0,0,0"/>
-     </StackPanel>
-    </Expander>
-   </StackPanel>
-  </ScrollViewer>
-  <Border Grid.Row="1" Style="{StaticResource DialogActions}">
+ <Grid>
+  <Border Margin="14" CornerRadius="26" Background="White" IsHitTestVisible="False">
+   <Border.Effect><DropShadowEffect Color="#193A68" BlurRadius="14" Opacity=".22" Direction="270" ShadowDepth="3"/></Border.Effect>
+  </Border>
+  <Border Margin="14" CornerRadius="26" Background="{StaticResource Panel}" BorderBrush="#F9FDFF" BorderThickness="1">
    <Grid>
-    <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-    <TextBlock x:Name="Recipients" Style="{StaticResource DialogNote}" Margin="0,0,12,0" VerticalAlignment="Center" AutomationProperties.LiveSetting="Polite"/>
-    <Button Grid.Column="1" x:Name="Decline" Content="取消" MinWidth="68" IsCancel="True"/>
-    <Button Grid.Column="2" Margin="10,0,0,0" Style="{StaticResource Primary}" x:Name="Approve"
-     Click="Allow" AutomationProperties.AutomationId="ShareOnce" Content="开始语音"/>
+    <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+    <Border MinHeight="62" BorderBrush="{StaticResource Line}" BorderThickness="0,0,0,1" Background="Transparent" MouseLeftButtonDown="MoveDialog">
+     <TextBlock x:Name="Heading" FontSize="20" FontWeight="SemiBold" VerticalAlignment="Center" Margin="26,9,56,9"
+       TextWrapping="Wrap" AutomationProperties.AutomationId="Heading"/>
+    </Border>
+    <Button Click="Dismiss" Width="34" MinHeight="34" Height="34" Margin="0,0,17,0" VerticalAlignment="Center"
+      HorizontalAlignment="Right" Background="Transparent" BorderThickness="0" Padding="0"
+      AutomationProperties.Name="关闭" AutomationProperties.AutomationId="CloseShare">
+     <Path Data="M0,0 L10,10 M10,0 L0,10" Stroke="#425674" StrokeThickness="1.35" StrokeStartLineCap="Round" StrokeEndLineCap="Round"/>
+    </Button>
+    <ScrollViewer Grid.Row="1" x:Name="Body" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Focusable="False">
+     <StackPanel x:Name="Options" Margin="26,21,26,17">
+      <Border Background="#ADFFFFFF" CornerRadius="14" Padding="14" BorderBrush="#1C263C62" BorderThickness="1">
+       <Grid>
+        <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="2.1*"/></Grid.ColumnDefinitions>
+        <Border Background="{StaticResource Tint}" CornerRadius="7" VerticalAlignment="Center">
+         <Image x:Name="Snapshot" MaxHeight="94" Stretch="Uniform" RenderOptions.BitmapScalingMode="HighQuality"
+           AutomationProperties.AutomationId="Snapshot"/>
+        </Border>
+        <StackPanel Grid.Column="1" Margin="16,0,0,0" VerticalAlignment="Center">
+         <TextBlock x:Name="Scope" TextWrapping="Wrap" FontSize="16" FontWeight="SemiBold" AutomationProperties.AutomationId="Scope"/>
+         <TextBlock x:Name="AppName" Style="{StaticResource Note}" Margin="0,5,0,0" TextTrimming="CharacterEllipsis" MaxHeight="42"/>
+         <TextBlock x:Name="ScopeNote" Style="{StaticResource Note}"/>
+        </StackPanel>
+       </Grid>
+      </Border>
+      <TextBlock Text="接收方" Style="{StaticResource Heading}" Margin="0,19,0,7"/>
+      <TextBlock x:Name="Service" FontSize="15" Foreground="{StaticResource Blue}" TextWrapping="Wrap" AutomationProperties.AutomationId="Service"/>
+      <TextBlock x:Name="Summary" Style="{StaticResource Note}" Margin="0,5,0,0" AutomationProperties.AutomationId="Summary"/>
+      <TextBlock Text="操作权限" Style="{StaticResource Heading}" Margin="0,19,0,9"/>
+      <ListBox x:Name="Mode" Style="{StaticResource Segments}" SelectedIndex="0"
+        AutomationProperties.Name="此次协作权限" AutomationProperties.AutomationId="Mode">
+       <ListBoxItem Content="每一步都问我" AutomationProperties.AutomationId="Ask"/>
+       <ListBoxItem Content="只做指引" AutomationProperties.AutomationId="Guide"/>
+       <ListBoxItem Content="简单操作预览后执行" AutomationProperties.AutomationId="Preview"/>
+      </ListBox>
+      <TextBlock x:Name="Explanation" Style="{StaticResource Note}" Margin="0,6,0,0" AutomationProperties.LiveSetting="Polite"/>
+      <Expander x:Name="More" Margin="0,17,0,0" Padding="12,6" BorderBrush="{StaticResource Line}" Background="#A8FFFFFF"
+        IsExpanded="False" HorizontalContentAlignment="Stretch" AutomationProperties.AutomationId="More">
+       <StackPanel Margin="0,6,0,3">
+        <DockPanel x:Name="LiveOptions" Margin="0,0,0,14">
+         <CheckBox DockPanel.Dock="Right" x:Name="PartialSpeech" Margin="10,0,0,0" VerticalAlignment="Center"
+           Style="{StaticResource Switch}" AutomationProperties.Name="实时字幕与提前定位" AutomationProperties.AutomationId="PartialSpeech"/>
+         <StackPanel>
+          <TextBlock FontWeight="SemiBold" TextWrapping="Wrap" Text="实时字幕与提前定位"/>
+          <TextBlock x:Name="CaptionNote" Style="{StaticResource Note}" Margin="0,4,0,0"/>
+         </StackPanel>
+        </DockPanel>
+        <DockPanel>
+         <CheckBox DockPanel.Dock="Right" x:Name="DecisionOptIn" Margin="10,0,0,0" VerticalAlignment="Center"
+           Style="{StaticResource Switch}" AutomationProperties.Name="允许百炼 decision-model 复核本次操作" AutomationProperties.AutomationId="DecisionOptIn"/>
+         <StackPanel>
+          <TextBlock FontWeight="SemiBold" TextWrapping="Wrap" Text="百炼决策复核"/>
+          <TextBlock x:Name="DecisionNote" Style="{StaticResource Note}" Margin="0,4,0,0"/>
+         </StackPanel>
+        </DockPanel>
+       </StackPanel>
+      </Expander>
+     </StackPanel>
+    </ScrollViewer>
+
+    <Border Grid.Row="2" x:Name="Footer" BorderBrush="{StaticResource Line}" BorderThickness="0,1,0,0" Padding="26,17,26,19">
+     <Grid>
+      <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+      <TextBlock x:Name="Recipients" Style="{StaticResource Note}" Margin="0,0,10,0" VerticalAlignment="Center"
+        AutomationProperties.LiveSetting="Polite" AutomationProperties.AutomationId="Recipients"/>
+      <Button Grid.Column="1" x:Name="Decline" Content="取消" MinWidth="66" IsCancel="True" AutomationProperties.AutomationId="Decline"/>
+      <Button Grid.Column="2" x:Name="Approve" Background="{StaticResource Primary}" BorderThickness="0" Foreground="White"
+        Padding="17,6" Margin="10,0,0,0" Click="Allow" AutomationProperties.AutomationId="ShareOnce" IsEnabled="False">
+       <Button.ContentTemplate>
+        <DataTemplate>
+         <StackPanel Orientation="Horizontal">
+          <Path Stroke="White" StrokeThickness="1.5" Width="14" Height="17" Stretch="Uniform" StrokeStartLineCap="Round" StrokeEndLineCap="Round"
+            VerticalAlignment="Center" Margin="0,0,8,0" Data="M6 3 A3 3 0 0 1 12 3 V8 A3 3 0 0 1 6 8 Z M2.8 7.5 A6.2 6.2 0 0 0 15.2 7.5 M9 13.7 V17"/>
+          <TextBlock Text="{Binding}"/>
+         </StackPanel>
+        </DataTemplate>
+       </Button.ContentTemplate>
+      </Button>
+     </Grid>
+    </Border>
    </Grid>
   </Border>
  </Grid>

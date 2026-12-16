@@ -3,7 +3,7 @@ using Groundfly.Core;
 
 static class MossUsageTests
 {
-    internal static void Run(Action<bool,string> check)
+    internal static async Task Run(Action<bool,string> check)
     {
         var reports = new List<string>();
         MossTurn Turn() => new(new MossTestWire(), reports.Add);
@@ -37,6 +37,52 @@ static class MossUsageTests
             invalid.RecordUsage(malformed);
             check(invalid.Usage == null && reports[^1] == "MOSS usage unavailable",
                 "MOSS malformed or partial usage stays unknown");
+        }
+
+        static MossTestWire Wire(bool ended = true)
+        {
+            var wire = new MossTestWire();
+            wire.Setup();
+            wire.Emit("conversation.item.created", new { });
+            if (ended) wire.Emit("response.ended", new { status = "completed" });
+            return wire;
+        }
+        static Task<DesktopPlan?> Ask(MossTurn t) =>
+            t.PlanTextAsync("Guide me", [255,216,255,217], CancellationToken.None, true);
+
+        var client = Wire();
+        client.Emit("session.closing", new { reason = "normal" });
+        client.Emit("session.closed", receipt.Data);
+        var closing = new MossTurn(client);
+        await Ask(closing);
+        check(closing.Usage == turn.Usage && client.Events.Count(e => e == "session.close") == 1,
+            "MOSS reads the final receipt after an optional shutdown notice");
+
+        var server = Wire(ended:false);
+        server.Emit("session.closing", new { reason = "disconnect" });
+        server.Emit("response.ended", new { status = "completed" });
+        server.Emit("session.closed", receipt.Data);
+        var interrupted = new MossTurn(server);
+        bool stopped = false;
+        try { await Ask(interrupted); }
+        catch (InvalidDataException ex) { stopped = ex.Data["Provider"] is "MOSS"; }
+        check(stopped && interrupted.Usage == turn.Usage && !server.Events.Contains("session.close"),
+            "MOSS server shutdown stops work and drains the receipt without a redundant close");
+
+        var dropped = new MossTurn(Wire());
+        await Ask(dropped);
+        check(dropped.Usage == null, "MOSS connection lost before receipt leaves the totals unknown");
+        foreach (var notice in new object[] { new { code = 429 }, new { reason = "insufficient_balance private" } })
+        {
+            var limited = Wire();
+            limited.Emit("session.closing", notice);
+            bool refused = false;
+            try { await Ask(new MossTurn(limited)); }
+            catch (InvalidDataException ex)
+            {
+                refused = ex.Data[nameof(FailureKind)] is FailureKind.BillingOrLimit && !ex.Message.Contains("private");
+            }
+            check(refused, "MOSS billing errors still surface during receipt collection");
         }
     }
 }

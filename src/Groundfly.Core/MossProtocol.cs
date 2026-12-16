@@ -14,11 +14,6 @@ internal readonly record struct MossEvent(string Name, JsonElement Data)
         if (name == "error" || data.ValueKind == JsonValueKind.Object && data.TryGetProperty("error",out var error) &&
             error.ValueKind is not (JsonValueKind.Null or JsonValueKind.False) && !string.IsNullOrWhiteSpace(error.ToString()))
             throw MossWire.Failure(ProviderErrors.Classify(data));
-        if (name == "session.closing")
-        {
-            var details = JsonSerializer.SerializeToElement(new { error = Str(data,"reason") ?? "closed" });
-            throw MossWire.Failure(ProviderErrors.Classify(details));
-        }
         return new(name,data.ValueKind == JsonValueKind.Undefined ? default : data.Clone());
     }
 
@@ -29,7 +24,7 @@ public sealed partial class MossTurn(IMossWire wire, Action<string>? trace = nul
 {
     readonly SemaphoreSlim gate = new(1,1);
     Task<string>? incoming;
-    bool attached, closed;
+    bool attached, closed, serverClosing;
     int started;
     Func<bool>? allowed;
 
@@ -78,7 +73,7 @@ public sealed partial class MossTurn(IMossWire wire, Action<string>? trace = nul
         finally { gate.Release(); }
     }
 
-    async Task<MossEvent> Read(CancellationToken ct)
+    async Task<MossEvent> Read(CancellationToken ct, bool draining = false)
     {
         // Keep a single reader through normal session.close even when the
         // owner cancels its wait. The caller disposes the socket on failure.
@@ -87,6 +82,17 @@ public sealed partial class MossTurn(IMossWire wire, Action<string>? trace = nul
         try { raw = await incoming.WaitAsync(ct); }
         finally { if (incoming.IsCompleted) incoming = null; }
         var packet = MossEvent.Parse(raw);
+        if (packet.Name == "session.closing")
+        {
+            // Stop active work immediately. During shutdown the optional
+            // notice can precede session.closed and its final counters.
+            serverClosing = true;
+            var code = packet.Data.ValueKind == JsonValueKind.Object && packet.Data.TryGetProperty("code", out var c)
+                ? c.ToString() : null;
+            var details = JsonSerializer.SerializeToElement(new { error = new { code, message = packet.Field("reason") } });
+            var cause = ProviderErrors.Classify(details);
+            if (!draining || cause == FailureKind.BillingOrLimit) throw MossWire.Failure(cause);
+        }
         if (packet.Name == "session.closed")
         {
             closed = true;
@@ -99,7 +105,7 @@ public sealed partial class MossTurn(IMossWire wire, Action<string>? trace = nul
     {
         for (var i=0;i<64;i++)
         {
-            var next = await Read(ct);
+            var next = await Read(ct, draining: name == "session.closed");
             if (next.Name == name) return next;
             if (closed) break;
         }
@@ -131,7 +137,7 @@ public sealed partial class MossTurn(IMossWire wire, Action<string>? trace = nul
         using var timeout = new CancellationTokenSource(900);
         try
         {
-            await Send(new { action="session.close" },timeout.Token);
+            if (!serverClosing) await Send(new { action="session.close" },timeout.Token);
             await WaitFor("session.closed",timeout.Token);
             trace?.Invoke("session closed");
         }

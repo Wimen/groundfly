@@ -73,7 +73,7 @@ WorkbookTests.Run(Check);
 ExcelObjectTests.Run(Check);
 await VoiceTests.Run(Check);
 await PlanTests.Run(Check);
-MossUsageTests.Run(Check);
+await MossUsageTests.Run(Check);
 await MossTests.Run(Check);
 await MossLiveTests.Run(Check);
 await DecisionTests.Run(Check);

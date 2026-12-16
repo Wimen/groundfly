@@ -1,4 +1,4 @@
-param([switch]$Build, [switch]$Short, [switch]$Qwen, [switch]$Conversation)
+param([switch]$Build, [switch]$Short, [switch]$Qwen, [switch]$Conversation, [switch]$Handoff)
 $ErrorActionPreference = "Stop"
 if ($env:RUNNER_ENVIRONMENT -ne "github-hosted" -or $env:GITHUB_ACTIONS -ne "true") {
     throw "Use the disposable hosted Windows desktop for input tests."
@@ -17,5 +17,6 @@ $flags = @("--channel", "msedge", "--driver", "tests/Groundfly.Windows.Tests/bin
 if ($Short) { $flags += "--short" }
 if ($Qwen) { $flags += "--qwen" }
 if ($Conversation) { $flags += "--conversation" }
+if ($Handoff) { $flags += "--handoff" }
 python tests/browser/gomoku.py @flags
 if ($LASTEXITCODE) { throw "Browser acceptance check failed." }

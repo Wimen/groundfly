@@ -13,7 +13,7 @@ using static Groundfly.Windows.Native;
 // site's history independently. This executable is never part of the app.
 static partial class Program
 {
-    static int Browser(bool online, bool conversation = false)
+    static int Browser(bool online, bool conversation = false, bool handoff = false)
     {
         if (Environment.GetEnvironmentVariable("RUNNER_ENVIRONMENT") != "github-hosted" ||
             Environment.GetEnvironmentVariable("GITHUB_ACTIONS") != "true" ||
@@ -28,7 +28,7 @@ static partial class Program
             {
                 await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
                 Clock.Start();
-                await ExerciseBoard(online, conversation);
+                await ExerciseBoard(online, conversation, handoff);
                 app.Shutdown(0);
             }
             catch (Exception failure)
@@ -42,7 +42,7 @@ static partial class Program
         return app.Run();
     }
 
-    static async Task ExerciseBoard(bool online, bool conversation)
+    static async Task ExerciseBoard(bool online, bool conversation, bool handoff)
     {
         using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(145));
         var ct = stop.Token;
@@ -88,7 +88,13 @@ static partial class Program
         if (crop.Width < 600 || crop.Height < 400 || crop.Width > 2600 || crop.Height > 1700)
             throw new InvalidOperationException();
         Mark($"verified document and full board in {crop.Width}x{crop.Height} browser");
-        var bar = new DesktopBar(selected, new Point(crop.Left+crop.Width/2,crop.Top+2));
+        var anchor = new Point(crop.Left+crop.Width/2,crop.Top+2);
+        if (handoff)
+        {
+            await BoardHandoff(online,selected,board,anchor,ct);
+            return;
+        }
+        var bar = new DesktopBar(selected,anchor);
         var count = 0;
         bar.DispatchStarted += _ => Interlocked.Increment(ref count);
         bar.StepFailed += ex => Console.WriteLine($"Step stopped ({ex.GetType().Name})");
@@ -272,13 +278,13 @@ static partial class Program
         ? LoadFixture("board-point.wav","DD53C9CB1A2ED85D3F5DB4684925D57D80C4CAD22710E7CA9FE4896C2F8A8BC3")
         : LoadFixture("board-move.wav","2ADE1099DCC01817CA139497B532A53B8D761B90FE939B3D777B31CF2BA774C4");
 
-    // Use just the blank, verified game surface. Exclude browser chrome and the desktop.
+    // Use only the verified game surface. Exclude browser chrome and the desktop.
     static Task<byte[]> BoardImage(DesktopTarget target, CancellationToken ct, BoardPage? expected = null) =>
         Task.Run(() =>
         {
             var board = BoardPage.Read(target,ct);
-            if (expected != null && expected != board || board.Grid.Cells.Any(c=>c!='.'))
-                throw new BoardException("blank board changed");
+            if (expected != null ? expected != board : board.Grid.Cells.Any(c=>c!='.'))
+                throw new BoardException("board changed before capture");
             return WindowFrame.ReadPixels(target,(pixels,w,h) =>
             {
                 var grid = IntersectionGrid.Detect(pixels,w,h,w*4,ct);

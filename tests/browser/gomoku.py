@@ -31,12 +31,18 @@ def options():
                         default="msedge" if sys.platform == "win32" else "chromium")
     parser.add_argument("--qwen", action="store_true", help="two voice requests, a center hint and a move")
     parser.add_argument("--conversation", action="store_true", help="one two-turn session, replayed unless --qwen is set")
+    parser.add_argument("--handoff", action="store_true",
+                        help="follow the board requests with a spoken switch and a Notepad edit")
     parser.add_argument("--short", action="store_true", help="stop after the first stone and occupied-cell check")
     parser.add_argument("--artifacts", type=Path)
     args = parser.parse_args()
+    if args.handoff:
+        if args.short or args.conversation:
+            parser.error("select one board scenario")
+        args.conversation = True
     if not args.artifacts:
         folder = "qwen-board" if args.qwen else "browser"
-        args.artifacts = Path("artifacts") / (folder + ("-conversation" if args.conversation else ""))
+        args.artifacts = Path("artifacts") / (folder + ("-handoff" if args.handoff else "-conversation" if args.conversation else ""))
     if (args.qwen or args.conversation) and not args.driver:
         parser.error("voice requires the Windows driver")
     if args.driver:
@@ -163,9 +169,16 @@ def exercise(board, args, moves, model_settings):
         print(answer.decode("ascii"), flush=True)
 
     board.page.bring_to_front()
-    mode = "--browser" + ("-conversation" if args.conversation else "") + ("-qwen" if args.qwen else "")
+    mode = "--browser" + ("-handoff" if args.handoff else "-conversation" if args.conversation else "") + ("-qwen" if args.qwen else "")
+    driver_env = child_environment() | model_settings
+    if args.handoff:
+        # The Notepad fixture checks its repository, and for live runs also
+        # checks the ref. Only the driver may record the verified windows.
+        for name in ("GITHUB_REPOSITORY", "GITHUB_REF", "GROUNDFLY_RECORD_HANDOFF"):
+            if name in os.environ:
+                driver_env[name] = os.environ[name]
     with subprocess.Popen(["dotnet", str(args.driver.resolve()), mode],
-                          stdin=subprocess.PIPE, stdout=subprocess.PIPE, env=child_environment() | model_settings,
+                          stdin=subprocess.PIPE, stdout=subprocess.PIPE, env=driver_env,
                           creationflags=subprocess.CREATE_NO_WINDOW) as process:
         reader = threading.Thread(target=read_output, args=(process.stdout,), daemon=True)
         reader.start()
@@ -184,6 +197,9 @@ def exercise(board, args, moves, model_settings):
                     board.verify()
                 if cell in (moves[0], moves[-1]):
                     board.snapshot(args.artifacts)
+            if args.handoff:
+                exchange("SWITCH", "NOTED")
+                board.verify()
             exchange("QUIT", "DONE")
             process.stdin.close()
             if process.wait(timeout=TIMEOUT):

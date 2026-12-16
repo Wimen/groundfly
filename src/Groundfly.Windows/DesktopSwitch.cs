@@ -54,7 +54,7 @@ public partial class DesktopBar
         }
         switchRequest = command;
         switchPreview = preview;
-        if (choices.Length == 1) SelectDestination(choices[0],direct && ArmPreview(barOnly:true));
+        if (choices.Length == 1) SelectDestination(choices[0],direct && ArmPreview(switchingWindow:true));
         else
         {
             ActionLabel.Text = "切到哪个窗口？";
@@ -80,7 +80,11 @@ public partial class DesktopBar
         var notify = switchPreview;
         HideWindowChoices();
         var area = target.Frame;
-        var match = pending = new DesktopMatch(command,area,area,[],Mechanism.Switch) { Destination = choice };
+        var match = pending = new DesktopMatch(command,area,area,[],Mechanism.Switch)
+        {
+            Destination = choice,
+            Scope = automatic && foregroundInput != null ? ControlScope.Read(target) : null
+        };
         ActionLabel.Text = $"切换到 {choice.App}";
         Hint.Text = choice.Title;
         Position();
@@ -108,10 +112,9 @@ public partial class DesktopBar
             }
             if (approval!=gate || pending is not { Destination:not null } chosen)
                 throw new OperationCanceledException();
-            approval=null;
             var result=await CommitAsync(chosen,ct);
             applied?.Invoke(result);
-            if (IsVisible) Hint.Text = result.Message;
+            if (IsVisible && approval == gate && !ct.IsCancellationRequested) Hint.Text = result.Message;
             return result.Outcome;
         }
         catch (OperationCanceledException)
@@ -128,10 +131,18 @@ public partial class DesktopBar
         finally { if (approval==gate) approval=null; }
     }
 
-    async Task<Applied> ActivateWindow(DesktopMatch match, WindowChoice next, CancellationToken ct)
+    async Task<Applied> ActivateWindow(DesktopMatch match, WindowChoice next, uint? retained, CancellationToken ct)
     {
         int generation = version;
         var foreground = new WindowInteropHelper(this).Handle;
+        WindowCatalog.VoiceSource? source = null;
+        if (retained is { } stamp)
+        {
+            if (!Following || target.Background || match.Scope is not { } scope || stamp != LastInputTick())
+                throw new OperationCanceledException();
+            foreground = target.Handle;
+            source = new(target, scope, stamp, match.Command.Value);
+        }
         if (GetForegroundWindow() != foreground || !target.Desktop || !DesktopScreen.CanInteract())
             throw new InvalidOperationException();
         using var limit = CancellationTokenSource.CreateLinkedTokenSource(ct);
@@ -142,16 +153,14 @@ public partial class DesktopBar
         Hint.Text = "正在切换…";
         try
         {
-            var receipt = await dispatch.RunAsync(ticket => WindowCatalog.Activate(next,foreground,ticket),
+            var receipt = await dispatch.RunAsync(ticket => WindowCatalog.Activate(next,foreground,ticket,source),
                 limit.Token,dispatchSession,DispatchStarted is { } started ? () => started(match) : null);
-            if (receipt.Outcome != Outcome.Done || generation != version || !Activating(GetForegroundWindow()))
-            {
-                RequireFreshReview = true;
-                return Applied.Unknown;
-            }
             // The focus change was issued. Any loss of identity now leaves an
             // unknown result, even if attaching the new source throws.
             RequireFreshReview = true;
+            if (generation != version || limit.IsCancellationRequested) return Applied.Unknown;
+            if (receipt.Outcome != Outcome.Done) return receipt;
+            if (!Activating(GetForegroundWindow())) return Applied.Unknown;
             ForgetReference();
             try
             {

@@ -2,7 +2,7 @@
 
 **Use Qwen3.8-Omni Flash Realtime for the meeting demo.** It showed the first valid edit preview in 1.34–1.38 seconds in three earlier paired trials. MOSS-Live 1.1 took 3.98–6.97 seconds. MOSS remains useful for continuous video and corrections. In the two-correction test, only MOSS completed the final edit.
 
-[The Windows voice recording](Groundfly-Qwen-Windows.mp4) and [its eight Qwen tests](qwen-desktop.md) include the short automatic preview and a real Windows text editor. The historical paired trials below use a different approval policy.
+[The Windows voice recording](Groundfly-Qwen-Windows.mp4) and [its eight Qwen tests](qwen-desktop.md) include the short automatic preview and a real Windows text editor. See [twenty additional Qwen trials](qwen-corrections.md) for changes to speech detection and corrections. The historical paired trials below use a different approval policy.
 
 ## What the clocks measure
 

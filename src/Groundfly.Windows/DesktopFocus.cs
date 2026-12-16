@@ -22,6 +22,7 @@ public partial class DesktopBar
     nint foregroundHook, hotkeyHandle;
     bool stopKey, skipKey, excluded, followingCaptions;
     CancellationToken followingToken;
+    (nint Owner, uint? Tick) speechFocus;
     internal bool Following => desktopFrame != null && !followingToken.IsCancellationRequested;
 
     void DescribeTarget()
@@ -108,8 +109,16 @@ public partial class DesktopBar
     // Following can retain the last application while Windows transfers
     // foreground ownership. That cache is not an utterance target. A later
     // recovery of the previous window cannot retroactively bind this turn.
-    internal DesktopTarget? TargetAtSpeechStart(nint owner) =>
-        !Following || (target.Visible && OwnsFocus(owner)) ? target : null;
+    internal DesktopTarget? TargetAtSpeechStart(nint owner)
+    {
+        // A late voice switch cannot inherit focus or keyboard input that
+        // arrived while the model was deciding. Store no actual keystrokes.
+        speechFocus = default;
+        if (!Following) return target;
+        if (!target.Visible || !OwnsFocus(owner)) return null;
+        speechFocus = (owner, LastInputTick());
+        return target;
+    }
 
     void FollowForeground()
     {
@@ -144,6 +153,7 @@ public partial class DesktopBar
     void EndFollowing()
     {
         desktopFrame = null;
+        speechFocus = default;
         followingCaptions = false;
         if (foregroundHook != 0) UnhookWinEvent(foregroundHook);
         foregroundHook = 0;

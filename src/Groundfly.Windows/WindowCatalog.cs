@@ -115,15 +115,34 @@ internal static class WindowCatalog
         return DesktopScreen.CanInteract() ? choices.ToArray() : [];
     }
 
-    static bool OwnsFocus(nint bar) => bar != 0 && GetWindowThreadProcessId(bar, out int pid) != 0 &&
-        pid == Environment.ProcessId && InputSurface.Available(bar) && GetForegroundWindow() == bar;
+    // Only a live, automatic switch can start in an external foreground app.
+    // A manually chosen destination still requires the foreground bar.
+    internal sealed record VoiceSource(DesktopTarget Owner, ControlScope Scope, uint Tick, string Request)
+    {
+        public override string ToString() => nameof(VoiceSource);
+    }
 
-    internal static Applied Activate(WindowChoice choice, nint foreground, DesktopDispatch.Ticket ticket)
+    internal static Applied Activate(WindowChoice choice, nint foreground, DesktopDispatch.Ticket ticket,
+        VoiceSource? source = null)
     {
         var ct = ticket.Token;
         ct.ThrowIfCancellationRequested();
-        if (!OwnsFocus(foreground) || !CurrentDesktop(ct).Contains(choice.Handle) ||
-            Read(choice.Handle) != choice || !OwnsFocus(foreground))
+        bool OwnsFocus()
+        {
+            if (foreground == 0 || GetForegroundWindow() != foreground || !InputSurface.Available(foreground))
+                return false;
+            if (source == null)
+                return GetWindowThreadProcessId(foreground, out int pid) != 0 && pid == Environment.ProcessId &&
+                    GetForegroundWindow() == foreground;
+            var app = source.Owner;
+            return app.Desktop && !app.Background && app.Handle == foreground && app.Visible &&
+                ControlScope.Read(app) == source.Scope && GetForegroundWindow() == foreground &&
+                LastInputTick() == source.Tick;
+        }
+        // A second matching window may have appeared during the preview.
+        bool StillSelected() => source == null ? CurrentDesktop(ct).Contains(choice.Handle) :
+            Find(source.Request,ct) is [var only] && only == choice;
+        if (!OwnsFocus() || !StillSelected() || Read(choice.Handle) != choice || !OwnsFocus())
             throw new InvalidOperationException("窗口或前台已变化，请重新选择。");
 
         ticket.Claim();
@@ -135,21 +154,24 @@ internal static class WindowCatalog
 
         // Restore without activating. There is at most one focus request, and
         // no retry or redirection to a different HWND if Windows refuses it.
-        if (Read(choice.Handle) != choice || !OwnsFocus(foreground) || !InTime()) return unknown;
+        if (Read(choice.Handle) != choice || !OwnsFocus() || !InTime()) return unknown;
         if (choice.Minimized)
         {
             if (!ShowWindowAsync(choice.Handle, ShowNoActivate)) return unknown;
             while (IsIconic(choice.Handle))
-                if (!OwnsFocus(foreground) || !Pause()) return unknown;
-            if (Read(choice.Handle) != restored || !OwnsFocus(foreground)) return unknown;
+                if (!OwnsFocus() || !Pause()) return unknown;
+            if (Read(choice.Handle) != restored || !OwnsFocus()) return unknown;
         }
-        if (!InTime() || !SetForegroundWindow(choice.Handle)) return unknown;
+        if (!InTime()) return unknown;
+        if (choice.Handle != foreground && !SetForegroundWindow(choice.Handle))
+            return OwnsFocus() && InTime()
+                ? new Applied(Outcome.Unverified, "Windows 未切换窗口，请从任务栏手动切换。") : unknown;
         do
         {
             var current = GetForegroundWindow();
             if (current == choice.Handle)
                 return InputSurface.Available(current) && Read(current) == restored &&
-                    GetForegroundWindow() == current && InTime()
+                    GetForegroundWindow() == current && (source == null || LastInputTick() == source.Tick) && InTime()
                     ? new Applied(Outcome.Done, "已切换窗口。") : unknown;
             if (current != 0 && current != foreground || !DesktopScreen.CanInteract()) break;
         } while (Pause());

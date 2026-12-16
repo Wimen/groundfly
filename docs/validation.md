@@ -2,7 +2,7 @@
 
 [Windows builds](https://github.com/Wimen/groundfly/actions/workflows/windows.yml?query=branch%3Amain+event%3Apush+is%3Asuccess) · [Realtime trials](voice-trials.md) · [Architecture](architecture.md) · [0.3 archive](https://github.com/Wimen/groundfly/blob/d01ff8bdc51373a76289b347be54851873321d37/docs/validation.md)
 
-## 0.4.0-preview.2
+## 0.4.0-preview.3
 
 Download **Groundfly-win-x64** from a successful push build on `main`. The [private release drafts](https://github.com/Wimen/groundfly/releases) also list the exact source run and SHA-256 values for the archived builds. Each ZIP contains `Groundfly.exe`, `START.txt`, `SHA256SUMS.txt` and `NOTICES.txt`. The build is self-contained for Windows x64 and unsigned. Check the executable from the extracted directory in PowerShell.
 
@@ -29,6 +29,10 @@ if ((Get-FileHash -LiteralPath .\Groundfly.exe -Algorithm SHA256).Hash -ne $expe
 The earlier [66-second walkthrough](https://github.com/Wimen/groundfly/blob/ca18cf2f47160e06894b734f80dc455f691186d7/docs/Groundfly-Windows.mp4) and [paired Qwen and MOSS recording](model-comparison.mp4) used earlier builds and different confirmation timings. [Earlier timings](realtime-comparison.md) preserve their original protocol.
 
 ### Reproducible Windows evidence
+
+The [third preview browser check](https://github.com/Wimen/groundfly/actions/runs/49801097774/job/153433178439) played ten moves, pointed and played in a two-turn replay, then followed four requests into Notepad. The [recorded rehearsal](https://github.com/Wimen/groundfly/actions/runs/49801056962/job/153433036972) repeated the last task on another hosted desktop. Both used simulated model events. The maximum duration error across the four synthetic phrases was 15 ms and 60 ms respectively.
+
+An [earlier recording](https://github.com/Wimen/groundfly/actions/runs/49799850970) passed application checks despite replaying a 3.2-second clip in under a second after a dispatcher stall. Exclude it from timing comparisons. Each utterance now starts its own pacing clock, with the recorder yielding to input and application work. The handoff test fails if a clip differs in duration by over 120 ms or a 40 ms block misses its scheduled start by over 240 ms. These are fixture limits, independent of the microphone and the model.
 
 The [first preview candidate](https://github.com/Wimen/groundfly/actions/runs/49776837100) passed the Windows suite and the independent Edge game check. Its [Windows log](https://github.com/Wimen/groundfly/actions/runs/49776837100/job/153349546944) includes 559 cross-platform checks, a verified WinForms edit and checkbox change, a lost-peer simulation with no second toggle, and a no-caption Notepad replay. Three partial instructions located the intended popup control in 647, 655 and 621 ms. Packaging for distribution uses the subsequent successful push build on `main`.
 
@@ -62,7 +66,11 @@ dotnet run --project tests/Groundfly.Tests -c Release
 | `--practice`, `--dual`, `--redirect`, `--redirect-twice`, `--cancel-plan` | Simulated provider calls, corrections before approval, the final text, the checkbox, optional review and F8 without dropping the connection. |
 | Hosted desktop runs | The default packaged launcher, persistent floating control, foreground changes, real Notepad, the voice replay, the exact executable digest and `--notepad-voice`. |
 
-The [Windows workflow](../.github/workflows/windows.yml) also offers `browser` and `capture_probe` on manual dispatch. The public site check requires network access and a disposable hosted desktop. Neither option uses a model key. The standard push job avoids the public site.
+The [Windows workflow](../.github/workflows/windows.yml) has three optional checks on a hosted desktop. The default push job avoids the public site. None of these checks uses a model key.
+
+- `browser` runs the public same-device game in Edge, a two-turn voice replay and a four-turn replay across Edge and Notepad. The site needs network access.
+- `handoff_only` runs the four-turn replay and records its test windows. An [earlier run with differently sized windows](https://github.com/Wimen/groundfly/actions/runs/49795935742) exposed a stale bounds check. The [fixed run](https://github.com/Wimen/groundfly/actions/runs/49796713756/job/153417988515) verified four receipts and three dispatches without a confirmation. The first arrow made no move. See [how we fixed the issue](open-skydive.md#what-happens-when-windows-changes-focus-mid-sentence).
+- `capture_probe` measures Windows Graphics Capture on a dedicated test window.
 
 ## Optional live checks
 
@@ -74,16 +82,17 @@ The [Qwen workflow](../.github/workflows/voice.yml) and the [comparison workflow
 | `direct` | Qwen hears the meeting instruction. Require both edits to verify with the normal short previews, no manual approvals and no decision review. |
 | `gomoku` | Two Qwen requests using a cropped empty board and two synthetic phrases. First point to the center without clicking. Then place a single stone and verify the page history. A local game check runs before using the key. |
 | `board-conversation` | The same two Qwen phrases in one connection. Verify an arrow, an empty page history, then one black stone, one dispatch and the Pointed and Done receipts. An offline two-turn rehearsal runs before using the provider. |
+| `handoff` | One Qwen connection and four spoken requests across Edge and a fresh system Notepad. Verify a center arrow, a black stone, a unique foreground switch and a note. The observer checks web history before the switch. The driver checks the destination and exact editor text. Only checked game crops and a blank editor client may be uploaded. |
 | `meeting`, `dual` | Verify the title, checkbox and rendered preview. Manual confirmation is simulated. The dual case adds up to four Bailian review calls per provider. |
 | `redirect`, `repeat` | One or two spoken corrections before approval. Only the final title may be written. |
 | `vision`, `move`, `switch` | Read a randomized visual label, follow a moving target or find a new blue control while speech is in progress. Check the visible marker and zero edits. |
 | `guide` | A typed request and an image. Require three labels and zero writes. |
 
-The first four scenarios require Qwen. For `meeting`, `direct`, `redirect` and `repeat`, an optional `qwen_vad` experiment compares [speech detection](https://help.aliyun.com/zh/model-studio/client-events) on the same synthetic fixture. Each dispatch uses just one detector. The default is `semantic_vad`. The additional options select `semantic_vad_ec` on Qwen 3.8 or `server_vad`. This setting only affects the requested comparison.
+The first five scenarios require Qwen. For `meeting`, `direct`, `redirect` and `repeat`, an optional `qwen_vad` experiment compares [speech detection](https://help.aliyun.com/zh/model-studio/client-events) on the same synthetic fixture. Each dispatch uses just one detector. The shipping detector in continuous Qwen 3.8 desktop sessions is `semantic_vad_ec`. Choose `semantic` for the [earlier default](qwen-corrections.md), `semantic_ec` to pin the new setting or `server` to try `server_vad`. This setting only affects the requested comparison.
 
-A paired run uses the providers in sequence. It can still attempt the second service after a first-service failure. Check [provider availability and earlier failures](voice-trials.md) before choosing it. When requested, the recording job saves only the designated meeting or Notepad client with its Groundfly overlays. The browser job can save the verified public board. Text logs report fixed event names, counters, per-response token usage where available, timing and error categories. Negative token counts indicate that the service omitted the field. A socket write time cannot establish which image a model saw.
+A paired run uses the providers in sequence. It can still attempt the second service after a first-service failure. Check [provider availability and earlier failures](voice-trials.md) before choosing it. The browser job saves a screenshot of the verified public board. With `record_fixture`, supported tasks can additionally save frames of the designated meeting or Notepad client, or the two test windows for `handoff`. The recorder adds the test bar and markers at their measured positions. The recording contains no full-desktop capture. The `verified-handoff` artifact contains timestamped PNGs and audio offsets for the four fixed WAVs. It is retained for three days. Text logs report fixed event names, counters, per-response token usage where available, timing and error categories. Negative token counts indicate that the service omitted the field. A socket write time cannot establish which image a model saw.
 
-Nine [WAV fixtures](../tests/Groundfly.Windows.Tests) use offline [MeloTTS](https://huggingface.co/csukuangfj/vits-melo-tts-zh_en) synthesis through sherpa-onnx and 16 kHz mono PCM. The fixture loader checks hashes before playback. The files stay outside the distributed app.
+Eleven [WAV fixtures](../tests/Groundfly.Windows.Tests) use offline [MeloTTS](https://huggingface.co/csukuangfj/vits-melo-tts-zh_en) synthesis through sherpa-onnx and 16 kHz mono PCM. The fixture loader checks hashes before playback. The files stay outside the distributed app.
 
 ## Manual acceptance on a Windows PC
 

@@ -27,6 +27,7 @@ static partial class ConversationTests
             check(ProviderErrors.Classify(message) == expected && !ex.Message.Contains("do not echo") &&
                 ProviderErrors.Explain(ex) is { Length: > 0 } text && !text.Contains("do not echo"), $"safe error class {expected}");
         }
+        await DesktopDetectors(check, timeout.Token);
         await Captions(check, timeout.Token);
         await RetainedCue(check, timeout.Token);
         HintParser(check);
@@ -42,6 +43,48 @@ static partial class ConversationTests
         await SharingEnds(check, timeout.Token);
         await StaleResponse(check, timeout.Token);
         await CloseDuringAction(check, timeout.Token);
+    }
+
+    static async Task DesktopDetectors(Action<bool,string> check, CancellationToken ct)
+    {
+        const string current = DashScopeWire.DefaultModel, earlier = DashScopeWire.EarlierModel;
+        (string? model, QwenVad? option, string expected)[] cases =
+        [
+            (null, null, "semantic_vad_ec"),
+            (current, null, "semantic_vad_ec"),
+            (earlier, null, "semantic_vad"),
+            (current, QwenVad.Semantic, "semantic_vad"),
+            (current, QwenVad.SemanticEc, "semantic_vad_ec"),
+            (current, QwenVad.Server, "server_vad")
+        ];
+        foreach (var (model, option, expected) in cases)
+        {
+            var wire = new Script { QwenModel = model };
+            using var stop = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            var run = new QwenTurn(wire).ConverseDesktopAsync(Source(wire,_=>{}),
+                (_,_)=>Task.FromResult(Outcome.Done),stop.Token,vad:option);
+            try
+            {
+                wire.Open();
+                await wire.WaitFor("session.update",1,ct);
+                check(wire.Detector == expected && !wire.AskedForCaptions,
+                    $"continuous desktop {model ?? "offline"} sends {expected} for {option?.ToString() ?? "shipping"}");
+            }
+            finally
+            {
+                stop.Cancel();
+                try { await run; } catch (OperationCanceledException) when (stop.IsCancellationRequested) { }
+            }
+        }
+        var old = new Script { QwenModel = earlier };
+        bool rejected = false;
+        try
+        {
+            await new QwenTurn(old).ConverseDesktopAsync(Source(old,_=>{}),
+                (_,_)=>Task.FromResult(Outcome.Done),ct,vad:QwenVad.SemanticEc);
+        }
+        catch (ArgumentException e) when (e.ParamName == "vad") { rejected = true; }
+        check(rejected && old.Sent.IsEmpty, "Qwen 3.5 rejects an unsupported EC override before sending a session update");
     }
 
     static async Task SkipWaiting(Action<bool,string> check,CancellationToken timeout)
@@ -409,6 +452,8 @@ static partial class ConversationTests
 
     sealed class Script : IRealtimeWire
     {
+        public string? QwenModel { get; init; }
+        internal string? Detector;
         readonly Channel<string> packets = Channel.CreateUnbounded<string>();
         internal readonly Channel<byte[]> Pcm = Channel.CreateUnbounded<byte[]>();
         internal readonly ConcurrentQueue<string> Sent = new();
@@ -440,8 +485,12 @@ static partial class ConversationTests
                 using var doc = JsonDocument.Parse(json);
                 var type = doc.RootElement.GetProperty("type").GetString()!;
                 if (type == "session.update")
-                    AskedForCaptions = doc.RootElement.GetProperty("session").TryGetProperty("input_audio_transcription", out var a) &&
+                {
+                    var config = doc.RootElement.GetProperty("session");
+                    Detector = RealtimeResponse.Str(config.GetProperty("turn_detection"),"type");
+                    AskedForCaptions = config.TryGetProperty("input_audio_transcription", out var a) &&
                         a.ValueKind == JsonValueKind.Object && a.GetProperty("model").GetString() == "qwen3-asr-flash-realtime";
+                }
                 if (type == "input_audio_buffer.append" && BlockAudio != null)
                 {
                     Blocked.TrySetResult();

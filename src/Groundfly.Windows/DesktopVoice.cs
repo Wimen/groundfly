@@ -294,7 +294,8 @@ public partial class DesktopBar
         bool automatic, CancellationToken ct, Action<DesktopMatch>? preview = null, Action<Applied>? applied = null,
         bool subtitles = false, IDecider? decider = null, bool guidance = false, Action<string>? trace = null,
         Func<IMossWire,Action<string>?,MossTurn>? mossFactory = null, Action<FrameTiming>? frameSent = null,
-        Action<QwenReply>? replyCompleted = null, QwenVad detection = QwenVad.Semantic)
+        Action<QwenReply>? replyCompleted = null, QwenVad? detection = null,
+        Func<CancellationToken, Task<byte[]>>? scopedSource = null)
     {
         // Consent can stay open for seconds. Capture the first live frame
         // again after the connection is ready, even for a single-window share.
@@ -305,6 +306,9 @@ public partial class DesktopBar
         async Task<byte[]> Snapshot(CancellationToken token)
         {
             if (!FrameCurrent(frame)) throw new InvalidOperationException("Source changed");
+            // An isolated integration session can supply a narrower source.
+            // Never fall back to a desktop image if its capture fails.
+            if (scopedSource != null) return await scopedSource(token);
             var changed = await Task.Run(() => frame.Screen != null ? DesktopScreen.Capture(frame) :
                 WindowFrame.Capture(target), token).WaitAsync(token);
             if (!frame.SameSource(changed)) throw new InvalidOperationException();

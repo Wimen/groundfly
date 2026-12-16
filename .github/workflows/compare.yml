@@ -3,9 +3,9 @@ on:
   workflow_dispatch:
     inputs:
       scenario:
-        description: Direct, Notepad and both board cases use Qwen. Board cases send two phrases and a blank board crop. Dual adds up to 4 reviews.
+        description: Qwen only for direct, Notepad and board tasks. Handoff sends four clips, game crops and an empty Notepad client. Dual adds up to 4 reviews.
         type: choice
-        options: [guide, meeting, direct, notepad, redirect, dual, vision, move, repeat, switch, gomoku, board-conversation]
+        options: [guide, meeting, direct, notepad, redirect, dual, vision, move, repeat, switch, gomoku, board-conversation, handoff]
       provider:
         description: One connection per provider, or two short Qwen requests for Gomoku
         type: choice
@@ -14,7 +14,7 @@ on:
       qwen_vad:
         description: Optional Qwen 3.8 speech detector experiment for meeting and correction tests
         type: choice
-        options: [shipping, semantic_ec, server]
+        options: [shipping, semantic, semantic_ec, server]
         default: shipping
       moss_study:
         description: MOSS synthetic meeting tests only. Normal and sync both use the concise prompt.
@@ -22,7 +22,7 @@ on:
         options: [shipping, concise, normal, sync]
         default: shipping
       record_fixture:
-        description: Save only the new meeting or Notepad client area with its Groundfly overlays
+        description: Record verified meeting, Notepad or Edge-to-Notepad test surfaces with Groundfly overlays
         type: boolean
         required: false
         default: false
@@ -35,7 +35,7 @@ permissions:
   contents: read
 jobs:
   compare:
-    if: github.ref == 'refs/heads/main' && inputs.allow_billing && inputs.scenario != 'gomoku' && inputs.scenario != 'board-conversation'
+    if: github.ref == 'refs/heads/main' && inputs.allow_billing && inputs.scenario != 'gomoku' && inputs.scenario != 'board-conversation' && inputs.scenario != 'handoff'
     # Paired runs stay on one host. Only jobs that use MOSS share the account slot.
     concurrency:
       group: groundfly-compare-${{ inputs.provider == 'qwen' && github.run_id || 'moss' }}
@@ -122,7 +122,7 @@ jobs:
           if-no-files-found: error
           retention-days: 3
   gomoku:
-    if: github.ref == 'refs/heads/main' && inputs.allow_billing && (inputs.scenario == 'gomoku' || inputs.scenario == 'board-conversation')
+    if: github.ref == 'refs/heads/main' && inputs.allow_billing && (inputs.scenario == 'gomoku' || inputs.scenario == 'board-conversation' || inputs.scenario == 'handoff')
     runs-on: windows-latest
     timeout-minutes: 8
     steps:
@@ -141,19 +141,31 @@ jobs:
         env:
           CASE: ${{ inputs.scenario }}
         run: |
-          if ($env:CASE -eq 'board-conversation') { ./scripts/browser-test.ps1 -Conversation }
+          if ($env:CASE -eq 'handoff') { ./scripts/browser-test.ps1 -Handoff }
+          elseif ($env:CASE -eq 'board-conversation') { ./scripts/browser-test.ps1 -Conversation }
           else { ./scripts/browser-test.ps1 -Short }
-      - name: Ask Qwen to point out the center, then play one verified move
+      - name: Verify the board task and any requested Notepad handoff with Qwen
         env:
+          GROUNDFLY_RECORD_HANDOFF: ${{ inputs.record_fixture && inputs.scenario == 'handoff' && 'true' || 'false' }}
           DASHSCOPE_API_KEY: ${{ secrets.DASHSCOPE_API_KEY }}
           DASHSCOPE_BASE_URL: ${{ vars.DASHSCOPE_BASE_URL }}
           GROUNDFLY_REGION: cn
           GROUNDFLY_MODEL: qwen3.8-omni-flash-realtime
           CASE: ${{ inputs.scenario }}
         run: |
-          if ($env:CASE -eq 'board-conversation') { ./scripts/browser-test.ps1 -Conversation -Qwen }
+          if ($env:CASE -eq 'handoff') { ./scripts/browser-test.ps1 -Handoff -Qwen }
+          elseif ($env:CASE -eq 'board-conversation') { ./scripts/browser-test.ps1 -Conversation -Qwen }
           else { ./scripts/browser-test.ps1 -Qwen }
-      - name: Keep the final verified public board only
+      - name: Save the verified Edge and Notepad windows and audio offsets
+        if: inputs.scenario == 'handoff' && inputs.record_fixture
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: verified-handoff
+          path: artifacts/verified-meeting/handoff/
+          if-no-files-found: error
+          compression-level: 1
+          retention-days: 3
+      - name: Keep the final verified public board
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: verified-board

@@ -1,6 +1,6 @@
 # What happened on a live Windows desktop
 
-[Watch the three voice clips](Groundfly-Qwen-Windows.mp4) · [Windows validation](validation.md) · [Provider comparison](voice-trials.md) · [中文使用说明](../README.zh-CN.md)
+[Watch the three voice clips](Groundfly-Qwen-Windows.mp4) · [Twenty later trials](qwen-corrections.md) · [Windows validation](validation.md) · [Provider comparison](voice-trials.md) · [中文使用说明](../README.zh-CN.md)
 
 Eight runs at [c6a2d27](https://github.com/Wimen/groundfly/commit/c6a2d277397c0a80ebf0ce7a1495b30d0e99dd0b) connected to Qwen3.8-Omni-Flash-Realtime on hosted Windows. The recordings show a blank system Notepad document and a separate meeting form. Each test sent synthetic Mandarin and images of its designated surface. Decision review was off. The timings below start at the end of the relevant utterance, excluding silence added to the last audio packet.
 

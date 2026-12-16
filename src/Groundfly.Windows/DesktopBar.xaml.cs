@@ -46,11 +46,13 @@ public partial class DesktopBar : Window
     internal bool Ready => !demoRunning && pending != null && Confirm.IsEnabled;
     internal DesktopCommand? CurrentCommand => pending?.Command;
 
-    internal DesktopBar(DesktopTarget target, Point? anchor = null, DesktopDispatch? dispatch = null)
+    internal DesktopBar(DesktopTarget initialTarget, Point? anchor = null, DesktopDispatch? dispatch = null)
     {
         this.dispatch = dispatch ?? new();
         this.anchor = anchor;
-        this.target = target;
+        // Event handlers below outlive the first application. Read the
+        // current target field on every tick, including after a switch.
+        target = initialTarget;
         InitializeComponent();
         Confirm.IsEnabled = false;
         DescribeTarget();
@@ -200,18 +202,21 @@ public partial class DesktopBar : Window
 
     // A live session can follow the user's app after the bar yields focus.
     // Keep it there. A new key or pointer gesture withdraws that preview.
-    bool ArmPreview(bool barOnly = false)
+    bool ArmPreview(bool switchingWindow = false)
     {
         DisarmPreview();
-        if (RequireFreshReview || !OwnsFocus() || !WindowNavigation.GetCursorPos(out var cursor)) return false;
-        if (GetForegroundWindow() != new WindowInteropHelper(this).Handle)
+        var owner = GetForegroundWindow();
+        if (RequireFreshReview || !OwnsFocus(owner) || !WindowNavigation.GetCursorPos(out var cursor)) return false;
+        var input = LastInputTick();
+        if (switchingWindow && Following && (owner != speechFocus.Owner || input == null || input != speechFocus.Tick))
+            throw new OperationCanceledException();
+        if (owner != new WindowInteropHelper(this).Handle)
         {
-            if (barOnly || target.Background || GetForegroundWindow() != target.Handle ||
-                LastInputTick() is not { } stamp) return false;
+            if (target.Background || owner != target.Handle || input is not { } stamp) return false;
             // A UI Automation provider can keep the native foreground after
             // a write. WPF may still own keyboard focus. Use that exact input
             // epoch through CommitAsync, including in a window-only session.
-            if (IsActive && providerTick == stamp) { guard = cursor; return true; }
+            if (!switchingWindow && IsActive && providerTick == stamp) { guard = cursor; return true; }
             if (!Following) return false;
             foregroundInput = stamp;
         }
@@ -662,7 +667,7 @@ public partial class DesktopBar : Window
         if (submitting || (!IsActive && retained == null) || !ReferenceEquals(pending,match) ||
             MouseTakenOver()) throw new InvalidOperationException();
         DisarmPreview();
-        if (match.Destination is { } next) return await ActivateWindow(match,next,ct);
+        if (match.Destination is { } next) return await ActivateWindow(match,next,retained,ct);
         int generation = version;
         var hwnd = new WindowInteropHelper(this).Handle;
         Confirm.IsEnabled = false;

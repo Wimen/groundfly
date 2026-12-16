@@ -83,6 +83,16 @@ internal static class DesktopFollowTests
                     await Task.Delay(300);
                     await Follow(bar, note, meeting);
                     await DirectInForeground(bar,note,meeting);
+                    // The first check deliberately uses matching window bounds.
+                    // Now force a difference so a callback retaining the first
+                    // app cannot pass the later foreground geometry check.
+                    if (!Native.SetWindowPos(note.Handle,0,(int)area.Left,(int)area.Top,
+                        (int)area.Width-76,(int)area.Height-50,0x14))
+                        throw new InvalidOperationException("Cannot resize the original editor");
+                    await Task.Delay(180);
+                    if (note.Frame==meeting.Frame || note.Frame.IsEmpty || meeting.Frame.IsEmpty)
+                        throw new InvalidOperationException("Expected different window bounds before switching");
+                    await SwitchFromForeground(bar,note,meeting);
                 }
                 finally { if (bar.IsVisible) bar.Close(); }
             }
@@ -276,6 +286,74 @@ internal static class DesktopFollowTests
         }
     }
 
+    // Simulate the user returning to the meeting, then speaking twice while
+    // the real app owns the keyboard. Never activate the bar for either turn.
+    static async Task SwitchFromForeground(DesktopBar bar, DesktopTarget note, DesktopTarget meeting)
+    {
+        if (!DesktopScreen.Exclude(bar)) throw new InvalidOperationException("Cannot exclude assistant");
+        var frame = await Task.Run(DesktopScreen.Capture);
+        var replay = new Replay(firstTurn:2);
+        var wire = new SessionWire(replay,_=>{});
+        int prompts=0, previews=0, claims=0;
+        var receipts = new List<Applied>();
+        bar.ConfirmationAvailable += _ => prompts++;
+        bar.DispatchStarted += _ => Interlocked.Increment(ref claims);
+        using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(16));
+        var session = bar.RunDesktopSessionAsync(wire,replay.Audio(),frame,true,stop.Token,match =>
+        {
+            if (match.Destination?.Handle != note.Handle || match.Scope?.Handle != meeting.Handle ||
+                Native.GetForegroundWindow() != meeting.Handle || bar.IsActive || bar.Ready)
+                throw new InvalidOperationException("Voice switch did not retain the speaking application");
+            previews++;
+        }, receipts.Add);
+        async Task Wait(Func<bool> done, string stage)
+        {
+            var clock = Stopwatch.StartNew();
+            while (!session.IsCompleted && !done() && !bar.Ready && prompts == 0 &&
+                clock.ElapsedMilliseconds < 5000) await Task.Delay(20);
+            if (session.IsCompleted) await session;
+            if (!done() || !bar.Following || bar.IsActive || bar.Ready || prompts != 0 || session.IsCompleted)
+                throw new InvalidOperationException($"Automatic switch failed at {stage}, previews {previews}, prompts {prompts}, claims {claims}");
+        }
+        try
+        {
+            await Wait(() => wire.Images > 0, "starting");
+            Native.SetForegroundWindow(meeting.Handle); // User focus change before speech.
+            await Wait(() => bar.CurrentTarget.Handle == meeting.Handle &&
+                Native.GetForegroundWindow() == meeting.Handle, "meeting focus");
+            replay.Start(2);
+            await Wait(() => previews == 1 && bar.CanSkip, "cancelable preview");
+            bar.CancelLivePlan();
+            await Wait(() => wire.Outcomes.SequenceEqual(["Stopped"]) && !bar.CanSkip, "stopped receipt");
+            if (claims != 0 || receipts.Count != 0 || Native.GetForegroundWindow() != meeting.Handle)
+                throw new InvalidOperationException("Canceled automatic switch changed focus");
+
+            replay.Start(3);
+            await Wait(() => wire.Outcomes.Count == 2, "verified destination or explicit Windows refusal");
+            if (previews != 2 || claims != 1 || receipts.Count != 1 || replay.Configurations != 1 ||
+                !replay.Receipts.SequenceEqual(["change-2","change-3"]) ||
+                wire.Outcomes[1] != receipts[0].Outcome.ToString() ||
+                !await Task.Run(() => Read(note) == "项目复盘" && Read(meeting) == "测试会议"))
+                throw new InvalidOperationException("Automatic switch changed data or crossed turns");
+            if (receipts[0].Outcome == Outcome.Unverified && receipts[0].Message.Contains("任务栏") &&
+                bar.Hint.Text == receipts[0].Message && bar.CurrentTarget.Handle == meeting.Handle &&
+                Native.GetForegroundWindow() == meeting.Handle)
+            {
+                Console.WriteLine("SKIP / Windows refused foreground transfer; verified one request and manual taskbar recovery hint");
+                return;
+            }
+            if (receipts[0].Outcome != Outcome.Done || bar.CurrentTarget.Handle != note.Handle ||
+                Native.GetForegroundWindow() != note.Handle)
+                throw new InvalidOperationException("Automatic switch failed to verify actual foreground");
+            Console.WriteLine("PASS / different window bounds, meeting held focus during spoken replay, F8 stopped one turn, then a single switch to Notepad without bar focus");
+        }
+        finally
+        {
+            stop.Cancel();
+            try { await session; } catch (OperationCanceledException) when (stop.IsCancellationRequested) { }
+        }
+    }
+
     // Two pinned speech fixtures, then two switch turns with simulated Qwen
     // transcript and tool events over silent PCM. No network or speech recognition.
     sealed class Replay : IRealtimeWire
@@ -284,7 +362,12 @@ internal static class DesktopFollowTests
         int next = -1;
         internal int Configurations { get; private set; }
         internal List<string> Receipts { get; } = [];
-        internal Replay() => Emit(new { type = "session.created" });
+        readonly int firstTurn;
+        internal Replay(int firstTurn = 0)
+        {
+            this.firstTurn = firstTurn;
+            Emit(new { type = "session.created" });
+        }
         void Emit(object message) => events.Writer.TryWrite(JsonSerializer.Serialize(message));
         internal void Start(int index) => next = index;
 
@@ -292,7 +375,7 @@ internal static class DesktopFollowTests
         {
             const int block = 1280;
             var quiet = new byte[block];
-            for (int i = 0; i < 4; i++)
+            for (int i = firstTurn; i < 4; i++)
             {
                 var pcm = i < 2 ? Program.FollowSpeech(i) : new byte[block * 15];
                 while (next != i) { yield return quiet; await Task.Delay(40, ct); }

@@ -107,10 +107,18 @@ public sealed partial class QwenTurn
         }
     };
 
+    // Only continuous desktop sessions need the more responsive interruption
+    // detector. Resolve against the actual connection, including saved profiles.
     public Task ConverseDesktopAsync(LiveCapture input, Func<DesktopPlan, CancellationToken, Task<Outcome>> execute,
-        CancellationToken ct, bool guideOnly = false, QwenVad vad = QwenVad.Semantic) =>
-        new LiveConversation<DesktopPlan>(wire, input, PlanConfig(true, input.Caption != null, guideOnly, vad),
+        CancellationToken ct, bool guideOnly = false, QwenVad? vad = null)
+    {
+        bool supportsEc = (wire.QwenModel ?? DashScopeWire.DefaultModel) == DashScopeWire.DefaultModel;
+        if (!supportsEc && vad == QwenVad.SemanticEc)
+            throw new ArgumentException("Semantic EC requires Qwen 3.8 Omni", nameof(vad));
+        var detector = vad ?? (supportsEc ? QwenVad.SemanticEc : QwenVad.Semantic);
+        return new LiveConversation<DesktopPlan>(wire, input, PlanConfig(true, input.Caption != null, guideOnly, detector),
             PlanTool, json => DesktopPlan.DecodeForSession(json, guideOnly), execute, input.ToolHint).RunAsync(ct);
+    }
 
     public async Task<DesktopPlan?> ListenPlanAsync(IAsyncEnumerable<byte[]> audio, byte[] jpeg,
         Action<string> status, CancellationToken ct, bool guideOnly = false)

@@ -69,31 +69,12 @@ static partial class Program
     static async Task RunNote(bool live)
     {
         var pcm = FollowSpeech(0); // Hash-pinned initial-title.wav, “请输入项目复盘”.
-        var existing = Process.GetProcessesByName("notepad");
-        foreach (var p in existing) p.Dispose();
-        if (existing.Length != 0 || !DesktopScreen.CanInteract()) throw new PracticeFailure("expected a fresh hosted desktop");
-        var start = new ProcessStartInfo(NotepadPath) { UseShellExecute = false, WorkingDirectory = Environment.SystemDirectory };
-        start.Environment.Clear();
-        foreach (var key in new[] { "SystemRoot","SystemDrive","WINDIR","TEMP","TMP","USERPROFILE","APPDATA","LOCALAPPDATA" })
-            if (Environment.GetEnvironmentVariable(key) is { } value) start.Environment[key] = value;
-        using var child = Process.Start(start) ?? throw new PracticeFailure("no editor");
+        using var child = FreshNote();
         noteFixture = child;
         DesktopBar? bar = null;
         try
         {
-            for (int i=0; i<100 && !child.HasExited && child.MainWindowHandle == 0; i++)
-            {
-                await Task.Delay(100);
-                child.Refresh();
-            }
-            if (child.HasExited || child.MainWindowHandle == 0) throw new PracticeFailure("editor unavailable");
-            var target = new DesktopTarget(child.MainWindowHandle);
-            if (!BlankNote(child,target)) throw new PracticeFailure("expected a new blank system Notepad");
-            var area = Native.WorkArea(target.Handle);
-            int w = (int)Math.Min(900,area.Width-32), h = (int)Math.Min(520,area.Height-32);
-            if (w < 600 || h < 360 || !Native.SetWindowPos(target.Handle,0,(int)(area.Left+(area.Width-w)/2),
-                (int)(area.Top+(area.Height-h)/2),w,h,0x10)) throw new PracticeFailure("editor placement");
-            await Task.Delay(250);
+            var target = await PlaceNote(child);
             bar = new DesktopBar(target,MeetingFilm.Anchor(target));
             bar.Show();
             bar.Activate();
@@ -118,6 +99,36 @@ static partial class Program
             if (!child.HasExited) child.Kill();
             await child.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(4));
         }
+    }
+
+    static Process FreshNote()
+    {
+        var existing = Process.GetProcessesByName("notepad");
+        foreach (var p in existing) p.Dispose();
+        if (existing.Length != 0 || !DesktopScreen.CanInteract()) throw new PracticeFailure("expected a fresh hosted desktop");
+        var start = new ProcessStartInfo(NotepadPath) { UseShellExecute = false, WorkingDirectory = Environment.SystemDirectory };
+        start.Environment.Clear();
+        foreach (var key in new[] { "SystemRoot","SystemDrive","WINDIR","TEMP","TMP","USERPROFILE","APPDATA","LOCALAPPDATA" })
+            if (Environment.GetEnvironmentVariable(key) is { } value) start.Environment[key] = value;
+        return Process.Start(start) ?? throw new PracticeFailure("no editor");
+    }
+
+    static async Task<DesktopTarget> PlaceNote(Process child)
+    {
+        for (int i=0; i<100 && !child.HasExited && child.MainWindowHandle == 0; i++)
+        {
+            await Task.Delay(100);
+            child.Refresh();
+        }
+        if (child.HasExited || child.MainWindowHandle == 0) throw new PracticeFailure("editor unavailable");
+        var target = new DesktopTarget(child.MainWindowHandle);
+        if (!BlankNote(child,target)) throw new PracticeFailure("expected a new blank system Notepad");
+        var area = Native.WorkArea(target.Handle);
+        int w = (int)Math.Min(900,area.Width-32), h = (int)Math.Min(520,area.Height-32);
+        if (w < 600 || h < 360 || !Native.SetWindowPos(target.Handle,0,(int)(area.Left+(area.Width-w)/2),
+            (int)(area.Top+(area.Height-h)/2),w,h,0x10)) throw new PracticeFailure("editor placement");
+        await Task.Delay(250);
+        return target;
     }
 
     static bool NoteMatches(DesktopTarget target, DesktopMatch expected, string text)
@@ -271,6 +282,7 @@ static partial class Program
     // it. Never rewrite a tool argument or approve a fallback on its behalf.
     sealed class NoteWire(IRealtimeWire? live, Func<CancellationToken,Task> checkImage, byte[] pcm) : IRealtimeWire
     {
+        public string? QwenModel => live?.QwenModel;
         readonly Channel<string> events = Channel.CreateUnbounded<string>();
         int blocks;
         bool created;

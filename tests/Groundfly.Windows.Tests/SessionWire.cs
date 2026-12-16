@@ -5,6 +5,7 @@ using Groundfly.Core;
 // credentials, URLs and raw provider errors are never written to CI.
 sealed class SessionWire(IRealtimeWire inner, Action<string> log) : IRealtimeWire
 {
+    public string? QwenModel => inner.QwenModel;
     internal int Captions { get; private set; }
     bool identified;
     string? speech;
@@ -43,6 +44,17 @@ sealed class SessionWire(IRealtimeWire inner, Action<string> log) : IRealtimeWir
         await inner.SendAsync(json, token);
         switch (e.GetProperty("type").GetString())
         {
+            case "session.update" when e.GetProperty("session").TryGetProperty("turn_detection",out var vad):
+                // Log the detector actually sent, separately from the server echo.
+                var detector = RealtimeResponse.Str(vad,"type") switch
+                {
+                    "semantic_vad" => nameof(QwenVad.Semantic),
+                    "semantic_vad_ec" => nameof(QwenVad.SemanticEc),
+                    "server_vad" => nameof(QwenVad.Server),
+                    _ => null
+                };
+                if (detector != null) log($"Qwen voice activity detection {detector}");
+                break;
             case "input_image_buffer.append":
                 ImageSent?.Invoke(e.GetProperty("image").GetBytesFromBase64());
                 log($"frame {++Images}");

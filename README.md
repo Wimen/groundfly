@@ -19,7 +19,7 @@ Open a blank note, ask Groundfly to type a sentence, then move to your browser. 
 
 ## Get started
 
-1. Sign in to GitHub. Open the latest successful **push** in [Windows validation](https://github.com/Wimen/groundfly/actions/workflows/windows.yml?query=branch%3Amain+event%3Apush+is%3Asuccess) and download **Groundfly-win-x64** from **Artifacts**. Writers can also use the private **0.4.0-preview.2** [release draft](https://github.com/Wimen/groundfly/releases).
+1. Sign in to GitHub. Open the latest successful **push** in [Windows validation](https://github.com/Wimen/groundfly/actions/workflows/windows.yml?query=branch%3Amain+event%3Apush+is%3Asuccess) and download **Groundfly-win-x64** from **Artifacts**. Writers can also use the private **0.4.0-preview.3** [release draft](https://github.com/Wimen/groundfly/releases).
 2. Extract the ZIP. Check `SHA256SUMS.txt` and run **Groundfly.exe** as a standard user. The unsigned x64 build includes .NET. Follow your device policy.
 3. Click the wing or press **Ctrl+Alt+G**. The interface is in Chinese. Type `输入 项目复盘` over a blank Notepad document and press **Enter**. The assistant outlines the editor, writes the four characters and reads back the result. This command needs no key.
 
@@ -45,11 +45,11 @@ Open a blank note, ask Groundfly to type a sentence, then move to your browser. 
 
 ## Start a conversation
 
-Click **配置** to [set up a model](docs/dock-setup.png). Once configured, the wing collapses. Hover to reveal settings and the microphone. Click the microphone, check the [desktop preview](docs/share-desktop.png) and click **开始语音**. You can switch apps while the session stays open. Say “会议主题输入项目复盘，然后勾选显示议程” over the meeting form. Enable live captions to see an outline while you speak. With captions off, Qwen may still [outline a named control](docs/open-skydive.md) as the first complete step arrives.
+Click **配置** to [set up a model](docs/dock-setup.png). Once configured, the wing collapses. Hover to reveal settings and the microphone. Click the microphone, check the [desktop preview](docs/share-desktop.png) and click **开始语音**. You can switch apps while the session stays open. With Notepad open behind Edge, say “请帮我切换到记事本”. Wait for the editor to come forward and say “请输入开局记录”. Leave the keyboard focus in the app. If Windows refuses activation, use the taskbar to select it. Say “会议主题输入项目复盘，然后勾选显示议程” over the meeting form. Enable live captions to see an outline while you speak. With captions off, Qwen may still [outline a named control](docs/open-skydive.md) as the first complete step arrives.
 
 | Model | Setup | When to choose it |
 | --- | --- | --- |
-| **Qwen 3.8 Omni** · default | A DashScope API key. A matching dedicated Base URL is optional. No workspace ID. | The faster edit previews in the [paired tests](docs/voice-trials.md). Optional ASR enables early captions and can cost extra. |
+| **Qwen 3.8 Omni** · default | A DashScope API key. A matching dedicated Base URL is optional. No workspace ID. | Quick edit previews in the [paired tests](docs/voice-trials.md). [Correction tests](docs/qwen-corrections.md) informed the new speech detector. Optional ASR enables early captions and can cost extra. |
 | **MOSS-Live 1.1** · experimental | A MOSS API key. | Built-in transcripts, corrections and a faster video feed. Each change needs confirmation. |
 
 Both models understand the screen and audio and can propose actions. **Bailian decision-model** is a separate, optional review for either model. It is off by default and needs a DashScope key and a dedicated Base URL. Enabling it also shares requests, steps and selected app images with Bailian. There is no automatic provider fallback.

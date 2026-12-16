@@ -9,6 +9,8 @@ namespace Groundfly.Core;
 // can only propose chart settings or validated desktop steps. No shell access.
 public interface IRealtimeWire
 {
+    // Wrappers forward the connected model. Offline Qwen fixtures use the default.
+    string? QwenModel => null;
     Task SendAsync(string json, CancellationToken token);
     Task<string> ReceiveAsync(CancellationToken token);
 }
@@ -19,6 +21,7 @@ public sealed class DashScopeWire : IRealtimeWire, IDisposable
 
     public const string DefaultModel = "qwen3.8-omni-flash-realtime";
     public const string EarlierModel = "qwen3.5-omni-flash-realtime";
+    public string? QwenModel { get; private set; }
 
     public static Uri Endpoint(string? region = null, string model = DefaultModel, string? baseUrl = null) =>
         new DashScopeOptions(region, model, baseUrl).Endpoint;
@@ -28,7 +31,12 @@ public sealed class DashScopeWire : IRealtimeWire, IDisposable
         if (!DashScopeOptions.UsableKey(key)) throw new ArgumentException("Invalid DashScope key");
         socket.Options.SetRequestHeader("Authorization", "Bearer " + key);
         socket.Options.CollectHttpResponseDetails = true;
-        try { await socket.ConnectAsync((options ?? new DashScopeOptions()).Endpoint, token); }
+        options ??= new DashScopeOptions();
+        try
+        {
+            await socket.ConnectAsync(options.Endpoint, token);
+            QwenModel = options.Model;
+        }
         catch (WebSocketException) when ((int?)socket.HttpStatusCode is 402 or 429)
         {
             throw ProviderErrors.Reject(FailureKind.BillingOrLimit);

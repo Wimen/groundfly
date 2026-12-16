@@ -19,7 +19,7 @@
 
 ## 第一次使用
 
-1. 登录 GitHub。在[通过测试的 Windows 构建](https://github.com/Wimen/groundfly/actions/workflows/windows.yml?query=branch%3Amain+event%3Apush+is%3Asuccess)里打开最近一次提交，在 **Artifacts** 下下载 **Groundfly-win-x64**。有写入权限的账号也可以从[私有发布草稿](https://github.com/Wimen/groundfly/releases)下载 **0.4.0-preview.2**。
+1. 登录 GitHub。在[通过测试的 Windows 构建](https://github.com/Wimen/groundfly/actions/workflows/windows.yml?query=branch%3Amain+event%3Apush+is%3Asuccess)里打开最近一次提交，在 **Artifacts** 下下载 **Groundfly-win-x64**。有写入权限的账号也可以从[私有发布草稿](https://github.com/Wimen/groundfly/releases)下载 **0.4.0-preview.3**。
 2. 解压 ZIP，核对 `SHA256SUMS.txt`，用普通账户运行 **Groundfly.exe**。Windows x64 版本已包含 .NET，预览版尚未签名，请遵循设备管理要求。
 3. 打开一个空白记事本，点桌面上的翼标，或按 **Ctrl+Alt+G**。在浮条里输入 `输入 项目复盘`，按 **Enter**。蓝框会标出编辑区，随后写入“项目复盘”并核对结果。这条指令不需要密钥。
 
@@ -45,11 +45,13 @@
 
 ## 开启实时语音
 
-点翼标旁的 **配置**，进入[模型设置](docs/dock-setup.png)。配置完成后，待机只显示翼标。把鼠标移上去，点麦克风，查看[桌面共享预览](docs/share-desktop.png)，再点 **开始语音**。会话中可以自由切换应用。打开会议便笺时试着说“会议主题输入项目复盘，然后勾选显示议程”。打开 **实时字幕与提前定位**，说话时就可能看到蓝框。关闭字幕后，Qwen 在返回第一个完整步骤时仍能尝试[标出目标](docs/open-skydive.md)。
+点翼标旁的 **配置**，进入[模型设置](docs/dock-setup.png)。配置完成后，待机只显示翼标。把鼠标移上去，点麦克风，查看[桌面共享预览](docs/share-desktop.png)，再点 **开始语音**。会话中可以自由切换应用。比如，先打开空白记事本，再切到 Edge。说“请帮我切换到记事本”，等编辑器回到前台，再说“请输入开局记录”。两句话之间不用点浮条。如果 Windows 拒绝切换，从任务栏选择记事本即可。
+
+打开会议便笺时试着说“会议主题输入项目复盘，然后勾选显示议程”。打开 **实时字幕与提前定位**，说话时就可能看到蓝框。关闭字幕后，Qwen 在返回第一个完整步骤时仍能尝试[标出目标](docs/open-skydive.md)。
 
 | 模型 | 需要配置 | 适合什么场景 |
 | --- | --- | --- |
-| **Qwen 3.8 Omni**，默认 | 百炼 API Key 即可。可选填专属 Base URL，无需工作空间 ID。 | [同机对照](docs/voice-trials.md)中，操作预览出现得更快。开启实时字幕会另用转写服务，可能额外收费。 |
+| **Qwen 3.8 Omni**，默认 | 百炼 API Key 即可。可选填专属 Base URL，无需工作空间 ID。 | [同机对照](docs/voice-trials.md)中，操作预览出现得更快。新版根据[改口测试](docs/qwen-corrections.md)调整了语音检测。开启实时字幕会另用转写服务，可能额外收费。 |
 | **MOSS-Live 1.1**，实验性 | MOSS API Key | 内置字幕、连续改口和更高频的视频输入。每次修改仍需确认。 |
 
 两者都可以理解音视频、生成操作步骤。**百炼 decision-model** 是两者共用的可选复核服务，默认关闭。开启后需要百炼密钥和专属 Base URL，也会将请求、步骤和当前应用画面发给百炼。某个平台不可用时，Groundfly 不会自动换到另一个平台。

@@ -1,0 +1,107 @@
+using Groundfly.Core;
+
+namespace Groundfly.Windows;
+
+internal readonly record struct Applied(Outcome Outcome, string Message)
+{
+    // Only a normally returned gesture can be checked against a new screen.
+    internal bool CanReview { get; init; }
+    internal static Applied Unknown => new(Outcome.Unverified, "操作已发出，结果未知。请核对窗口，不会自动重试。");
+}
+
+// A bar owns at most one issued operation. Cancelling the UI's wait cannot
+// recall a COM call, so the worker owns the slot until the provider returns.
+internal sealed class DesktopDispatch
+{
+    readonly Lock gate = new();
+    Ticket? active;
+
+    internal bool Busy { get { lock (gate) return active != null; } }
+
+    internal void Revoke() => Revoke(null);
+
+    void Revoke(Ticket? expected)
+    {
+        lock (gate)
+        {
+            if (expected == null || active == expected) active?.RevokeLocked();
+        }
+    }
+
+    internal Task<Applied> RunAsync(Func<Ticket,Applied> work, CancellationToken request)
+    {
+        request.ThrowIfCancellationRequested();
+        Ticket ticket;
+        lock (gate)
+        {
+            if (active != null) throw new InvalidOperationException("A desktop operation is still in progress.");
+            active = ticket = new(this,request);
+        }
+        return ticket.RunAsync(work);
+    }
+
+    internal sealed class Ticket(DesktopDispatch owner, CancellationToken request)
+    {
+        readonly TaskCompletionSource<Applied> result = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        // The caller can dispose its timeout while the provider is still using
+        // this token's wait handle. Only the worker disposes this source.
+        readonly CancellationTokenSource stop = new();
+        Task notification = Task.CompletedTask;
+        internal CancellationToken Token => stop.Token;
+        bool issued;
+
+        // Called after the final identity, permission and foreground checks,
+        // immediately before the sole irreversible native operation.
+        internal void Claim()
+        {
+            lock (owner.gate)
+            {
+                if (owner.active != this || request.IsCancellationRequested || result.Task.IsCompleted)
+                    throw new OperationCanceledException(request);
+                if (issued) throw new InvalidOperationException("Desktop operation was already issued.");
+                issued = true;
+            }
+        }
+
+        internal void RevokeLocked()
+        {
+            if (result.Task.IsCompleted) return;
+            // Set IsCancellationRequested now. Callbacks, if any, run outside the lock.
+            notification = stop.CancelAsync();
+            if (issued) result.TrySetResult(Applied.Unknown);
+            else
+            {
+                // A detached lookup can finish, but can never claim this slot.
+                owner.active = null;
+                result.TrySetCanceled(request);
+            }
+        }
+
+        internal async Task<Applied> RunAsync(Func<Ticket,Applied> work)
+        {
+            using var cancel = request.Register(() => owner.Revoke(this));
+            _ = Task.Run(async () =>
+            {
+                Applied receipt = default;
+                Exception? failure = null;
+                try
+                {
+                    Token.ThrowIfCancellationRequested();
+                    receipt = work(this);
+                }
+                catch (Exception ex) { failure = ex; }
+
+                lock (owner.gate)
+                {
+                    if (owner.active == this) owner.active = null;
+                    if (issued) result.TrySetResult(failure == null ? receipt : Applied.Unknown);
+                    else if (failure is OperationCanceledException) result.TrySetCanceled(request);
+                    else result.TrySetException(failure ?? new InvalidOperationException("Missing dispatch claim."));
+                }
+                try { await notification.ConfigureAwait(false); }
+                finally { stop.Dispose(); }
+            });
+            return await result.Task.ConfigureAwait(false);
+        }
+    }
+}

@@ -38,8 +38,9 @@ internal static class WindowNavigation
         return new System.Windows.Rect(origin.X + x - 17, origin.Y + y - 17, 34, 34);
     }
 
-    public static void Navigate(DesktopTarget target, DesktopMatch match, nint bar, CancellationToken ct)
+    public static void Navigate(DesktopTarget target, DesktopMatch match, nint bar, DesktopDispatch.Ticket dispatch)
     {
+        var ct = dispatch.Token;
         var key = match.Command.Action == DesktopAction.Scroll
             ? match.Command.Value == "up" ? "pageup" : "pagedown" : match.Command.Value;
         if (!DesktopCommand.AllowedKey(key) || !Environment.Is64BitProcess) throw new InvalidOperationException();
@@ -71,7 +72,7 @@ internal static class WindowNavigation
             }
             if (new[] { 0x10, 0x11, 0x12, 0x5b, 0x5c }.Any(k => GetAsyncKeyState(k) < 0) ||
                 target.Frame != match.Frame || GetForegroundWindow() != target.Handle) throw new InvalidOperationException();
-            ct.ThrowIfCancellationRequested();
+            dispatch.Claim();
             if (SendInput((uint)sequence.Length, sequence, Marshal.SizeOf<Input>()) != sequence.Length)
                 throw new InvalidOperationException();
             // Let the selected app consume the gesture before returning focus.

@@ -73,8 +73,6 @@ internal sealed record DesktopMatch(DesktopCommand Command, Rect Frame, Rect Bou
     };
 }
 
-internal readonly record struct Applied(Outcome Outcome, string Message);
-
 internal sealed class DesktopTarget
 {
     public readonly nint Handle;
@@ -278,8 +276,9 @@ internal sealed class DesktopTarget
 
     public DesktopMatch Locate(DesktopCommand command, CancellationToken ct) => Find(command, ct).Match;
 
-    public Applied Commit(DesktopMatch expected, nint bar, uint? providerTick, CancellationToken ct)
+    public Applied Commit(DesktopMatch expected, nint bar, uint? providerTick, DesktopDispatch.Ticket dispatch)
     {
+        var ct = dispatch.Token;
         if (expected.ReadOnly || expected.AlreadySet) throw new InvalidOperationException();
         var (current, element) = Find(expected.Command, ct);
         if (!current.Id.SequenceEqual(expected.Id)) throw new InvalidOperationException("Control identity changed");
@@ -289,8 +288,8 @@ internal sealed class DesktopTarget
             current.ScrollPercent != expected.ScrollPercent) throw new InvalidOperationException("Control state changed");
         if (expected.Method == Mechanism.Navigate)
         {
-            WindowNavigation.Navigate(this, expected, bar, ct);
-            return new(Outcome.Unverified, "按键已发送，请核对结果");
+            WindowNavigation.Navigate(this, expected, bar, dispatch);
+            return new(Outcome.Unverified, "按键已发送，请核对结果") { CanReview = true };
         }
         if (element == null) throw new InvalidOperationException();
         void Check()
@@ -321,41 +320,47 @@ internal sealed class DesktopTarget
         switch (expected.Method)
         {
             case Mechanism.StandardEdit:
-                return ClassicEdit.Fill(this, element, expected.Command.Value, Check, ct)
+                return ClassicEdit.Fill(this, element, expected.Command.Value, Check, dispatch)
                     ? new(Outcome.Done, "已核对输入内容") : new(Outcome.Unverified, "已请求输入，请核对结果");
             case Mechanism.Fill:
                 var edit = (ValuePattern)element.GetCurrentPattern(ValuePattern.Pattern);
                 if (edit.Current.IsReadOnly || edit.Current.Value.Length != 0) throw new InvalidOperationException();
                 Check();
+                dispatch.Claim();
                 edit.SetValue(expected.Command.Value);
                 return Result(() => edit.Current.Value == expected.Command.Value, "已核对输入内容");
             case Mechanism.Toggle:
                 var toggle = (TogglePattern)element.GetCurrentPattern(TogglePattern.Pattern);
                 if (toggle.Current.ToggleState != expected.Checked) throw new InvalidOperationException();
                 Check();
+                dispatch.Claim();
                 toggle.Toggle();
                 var desired = expected.Checked == ToggleState.Off ? ToggleState.On : ToggleState.Off;
                 return Result(() => toggle.Current.ToggleState == desired, "已核对勾选状态");
             case Mechanism.Select:
                 var select = (SelectionItemPattern)element.GetCurrentPattern(SelectionItemPattern.Pattern);
                 Check();
+                dispatch.Claim();
                 select.Select();
                 return Result(() => select.Current.IsSelected, "已核对选中状态");
             case Mechanism.Expand:
                 var expand = (ExpandCollapsePattern)element.GetCurrentPattern(ExpandCollapsePattern.Pattern);
                 Check();
+                dispatch.Claim();
                 expand.Expand();
                 return Result(() => expand.Current.ExpandCollapseState == ExpandCollapseState.Expanded, "已核对展开状态");
             case Mechanism.Scroll:
                 var scroll = (ScrollPattern)element.GetCurrentPattern(ScrollPattern.Pattern);
                 Check();
+                dispatch.Claim();
                 scroll.Scroll(ScrollAmount.NoAmount, expected.Command.Value == "up" ? ScrollAmount.LargeDecrement : ScrollAmount.LargeIncrement);
                 return Result(() => scroll.Current.VerticalScrollPercent != expected.ScrollPercent, "已核对滚动位置");
             case Mechanism.Invoke:
                 var button = (InvokePattern)element.GetCurrentPattern(InvokePattern.Pattern);
                 Check();
+                dispatch.Claim();
                 button.Invoke();
-                return new(Outcome.Unverified, "已请求点击，请核对应用中的结果");
+                return new(Outcome.Unverified, "已请求点击，请核对应用中的结果") { CanReview = true };
             default: throw new InvalidOperationException();
         }
     }

@@ -13,6 +13,9 @@ namespace Groundfly.Windows;
 public partial class DesktopBar : Window
 {
     readonly DesktopTarget target;
+    readonly DesktopDispatch dispatch = new();
+    const string ProviderBusy = "上一步仍在等待应用响应。请核对窗口，暂不执行新操作。";
+    bool requireFreshReview;
     readonly DispatcherTimer watch = new() { Interval = TimeSpan.FromMilliseconds(100) };
     readonly string app;
     Window? ring;
@@ -318,6 +321,7 @@ public partial class DesktopBar : Window
 
     void InterruptPlan()
     {
+        dispatch.Revoke();
         version++;
         RetireCue();
         approval?.TrySetCanceled();
@@ -361,6 +365,11 @@ public partial class DesktopBar : Window
         }
         var day = DayCommand(literal);
         var command = DesktopCommand.Parse(Command.Text);
+        if (dispatch.Busy && guide == null && command?.Action != DesktopAction.Point)
+        {
+            Hint.Text = ProviderBusy;
+            return;
+        }
         if (command == null && !day && guide == null) { Hint.Text = "请用「指出 名称」「点击 名称」「输入 内容」「向下滚动」或「按键 tab」"; return; }
         using var source = new CancellationTokenSource(TimeSpan.FromSeconds(5));
         request = source;
@@ -435,7 +444,8 @@ public partial class DesktopBar : Window
     async Task<Applied> CommitAsync(DesktopMatch match, CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
-        if (submitting || !IsActive || pending != match || MouseTakenOver()) throw new InvalidOperationException();
+        if (submitting || !IsActive || !ReferenceEquals(pending,match) || MouseTakenOver()) throw new InvalidOperationException();
+        int generation = version;
         var hwnd = new WindowInteropHelper(this).Handle;
         Confirm.IsEnabled = false;
         guard = null;
@@ -451,30 +461,20 @@ public partial class DesktopBar : Window
             // an overlay can change foreground ownership on some desktops.
             await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
             token.ThrowIfCancellationRequested();
+            if (generation != version || !ReferenceEquals(pending,match)) throw new OperationCanceledException();
             if (!OwnsFocus()) throw new InvalidOperationException($"Review window lost focus ({FocusOwner()})");
             var inherited = GetForegroundWindow() == target.Handle ? providerTick : null;
             var before = LastInputTick();
-            var result = await Task.Run(() => target.Commit(match, hwnd, inherited, token), token).WaitAsync(token);
-            // Wait for a provider's posted focus transfer before restoring
-            // the bar. Never take focus back from a third application.
-            await Task.Delay(100, token);
-            for (int i=0; IsVisible && i<8 && before.HasValue && LastInputTick() == before; i++)
+            var result = await dispatch.RunAsync(step => target.Commit(match, hwnd, inherited, step), token);
+            requireFreshReview = result.Outcome != Outcome.Done;
+            // Cancellation may stop foreground recovery but cannot change a
+            // completed readback into a report that nothing was dispatched.
+            if (generation != version || token.IsCancellationRequested) return result;
+            try
             {
-                token.ThrowIfCancellationRequested();
-                var owner = GetForegroundWindow();
-                if (owner == hwnd && IsActive) break;
-                if (owner != 0 && owner != hwnd && owner != target.Handle) break;
-                if (owner == target.Handle && target.Frame == match.Frame)
-                {
-                    SetForegroundWindow(hwnd);
-                    if (GetForegroundWindow() == hwnd && !IsActive) Activate();
-                }
-                // Posted activation can arrive one dispatcher tick after
-                // the native ownership change. Never replay an edit here.
-                await Task.Delay(40, token);
+                await RestoreFocusAsync(match, hwnd, before, generation, token);
             }
-            providerTick = IsActive && GetForegroundWindow() == target.Handle && before == LastInputTick() &&
-                match.Method != Mechanism.Navigate ? before : null;
+            catch (OperationCanceledException) when (token.IsCancellationRequested) { }
             return result;
         }
         finally
@@ -483,5 +483,30 @@ public partial class DesktopBar : Window
             submitting = false;
             if (IsVisible && !IsActive) Close();
         }
+    }
+
+    async Task RestoreFocusAsync(DesktopMatch match, nint hwnd, uint? before, int generation, CancellationToken token)
+    {
+        // Wait for a provider's posted focus transfer before restoring
+        // the bar. Never take focus back from a third application.
+        await Task.Delay(100, token);
+        for (int i=0; IsVisible && generation == version && i<8 && before.HasValue && LastInputTick() == before; i++)
+        {
+            token.ThrowIfCancellationRequested();
+            var owner = GetForegroundWindow();
+            if (owner == hwnd && IsActive) break;
+            if (owner != 0 && owner != hwnd && owner != target.Handle) break;
+            if (owner == target.Handle && target.Frame == match.Frame)
+            {
+                SetForegroundWindow(hwnd);
+                if (GetForegroundWindow() == hwnd && !IsActive) Activate();
+            }
+            // Posted activation can arrive one dispatcher tick after
+            // the native ownership change. Never replay an edit here.
+            await Task.Delay(40, token);
+        }
+        if (generation == version)
+            providerTick = IsActive && GetForegroundWindow() == target.Handle && before == LastInputTick() &&
+                match.Method != Mechanism.Navigate ? before : null;
     }
 }

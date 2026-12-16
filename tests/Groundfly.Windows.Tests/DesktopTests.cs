@@ -17,6 +17,7 @@ static class DesktopTests
         {
             try
             {
+                if (!live && !vision && !spokenVision) await DesktopDispatchTests.Run();
                 var start = new ProcessStartInfo("powershell.exe")
                 {
                     UseShellExecute = false, RedirectStandardOutput = true, CreateNoWindow = true,
@@ -163,13 +164,17 @@ static class DesktopTests
         Mark("PASS / model plan and two verified external edits");
         if (!live)
         {
-            if (!bar.IsVisible)
+            async Task EnsureBar()
             {
+                if (bar.IsVisible) return;
                 bar = new DesktopBar(target);
                 bar.Show();
                 bar.Activate();
                 await Task.Delay(200);
             }
+            await EnsureBar();
+            await CancelAfterFirstEdit(bar,child);
+            await EnsureBar();
             bar.Command.Text = "click Reset";
             await bar.PreviewAsync();
             if (!bar.Ready) throw new Exception("Missing reset");
@@ -177,6 +182,29 @@ static class DesktopTests
             await Task.Delay(200);
         }
         if (bar.IsVisible) bar.Close();
+    }
+
+    static async Task CancelAfterFirstEdit(DesktopBar bar, Process child)
+    {
+        using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(8));
+        var plan = new DesktopPlan([new(DesktopAction.Uncheck,"Gridlines"), new(DesktopAction.Click,"Preview")]);
+        var receipts = new List<Applied>();
+        int previews = 0;
+        var run = bar.ExecutePlanAsync(plan,false,stop.Token,_ => previews++,result =>
+        {
+            receipts.Add(result);
+            stop.Cancel();
+        });
+        while (!run.IsCompleted && !bar.Ready) await Task.Delay(20,stop.Token);
+        if (!bar.Ready || bar.CurrentCommand != plan.Steps[0]) throw new InvalidOperationException("Missing first approval");
+        await bar.ConfirmAsync();
+        var outcome = await run;
+        await bar.ConfirmAsync(); // a late click must not authorize another step
+        child.Refresh();
+        if (outcome != Outcome.Unverified || receipts is not [{ Outcome: Outcome.Done }] ||
+            previews != 1 || bar.Ready || child.MainWindowTitle != "Gridlines disabled")
+            throw new InvalidOperationException("An interrupted plan lost the first edit or issued a second one");
+        Console.WriteLine("PASS / verified first step retained when cancellation stops the second step");
     }
 
     static async Task SaveWindow(Window window, string name)

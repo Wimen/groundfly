@@ -27,9 +27,14 @@ public partial class DesktopBar
             Hint.Text = "本次仅作指引，未执行操作。";
             return Outcome.Rejected;
         }
+        if (!plan.ReadOnly && dispatch.Busy)
+        {
+            Hint.Text = ProviderBusy;
+            return Outcome.Unverified;
+        }
         int ticket = version;
         var frame = target.Frame;
-        bool touched = false;
+        bool touched = false, issued = false;
         int refreshed = -1;
         string? explanation = null;
         void Check()
@@ -96,7 +101,7 @@ public partial class DesktopBar
                     Hint.Text = prefix + "已是所需状态，无需切换。";
                     continue;
                 }
-                var automatic = !mismatch && allowSimple && refreshed != i && match.CanRunWithConsent;
+                var automatic = !requireFreshReview && !mismatch && allowSimple && refreshed != i && match.CanRunWithConsent;
                 if (automatic && WindowNavigation.GetCursorPos(out var cursor)) guard = cursor;
                 else automatic = false;
                 ShowMatch(match, prefix, manual: false);
@@ -120,7 +125,8 @@ public partial class DesktopBar
                     {
                         InterruptPlan();
                         Hint.Text = "画面已变化，旧计划已停止。请按当前画面重新指示。";
-                        return touched ? Outcome.Unverified : Outcome.Stale;
+                        if (issued) requireFreshReview = true;
+                        return issued ? Outcome.Unverified : Outcome.Stale;
                     }
                     if (!review.CanAutomate(result))
                     {
@@ -140,6 +146,7 @@ public partial class DesktopBar
                     Hint.Text = demoRunning ? "正在预览，尚未写入" :
                         mismatch ? $"未找到「{step.Target}」。蓝框标出唯一的空白输入框，请核对后确认。" :
                         refreshed == i ? "窗口内容变化，已重新定位。请核对新位置，再次确认。" :
+                        requireFreshReview ? "此前的操作可能已生效。请核对当前窗口，再确认这一步。" :
                         manualReason ?? (LivePanel.IsVisible ? "F8 跳过本轮" : "");
                     if (LivePanel.IsVisible) LiveState.Text = "等你确认";
                     Confirm.IsEnabled = !demoRunning;
@@ -165,14 +172,18 @@ public partial class DesktopBar
                     before = latest;
                 }
                 var receipt = await CommitAsync(match, ct);
-                touched = true;
-                if (review != null && before != null && receipt.Outcome == Outcome.Unverified &&
-                    match.Method is Mechanism.Invoke or Mechanism.Navigate)
+                touched = issued = true;
+                if (receipt.CanReview && review != null && before != null && !ct.IsCancellationRequested &&
+                    ticket == version && match.Method is Mechanism.Invoke or Mechanism.Navigate)
                 {
                     // The provider already received the gesture. Losing focus
                     // during verification must not report a clean cancellation
                     // or invite the caller to repeat it.
-                    try { receipt = await CheckEffect(review, match, before, Check, ct); }
+                    try
+                    {
+                        receipt = await CheckEffect(review, match, before, Check, ct);
+                        requireFreshReview = receipt.Outcome != Outcome.Done;
+                    }
                     catch (Exception ex) when (ProviderErrors.Explain(ex) == null)
                     {
                         if (ticket == version)
@@ -201,11 +212,17 @@ public partial class DesktopBar
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested || ticket != version)
         {
-            if (ticket == version) InterruptPlan();
-            return Outcome.Stopped;
+            if (issued) requireFreshReview = true;
+            if (ticket == version)
+            {
+                InterruptPlan();
+                if (issued) Hint.Text = "已完成部分操作，后续步骤已停止。请核对窗口。";
+            }
+            return issued ? Outcome.Unverified : Outcome.Stopped;
         }
         catch (Exception failure)
         {
+            if (issued) requireFreshReview = true;
             if (ProviderErrors.Explain(failure) != null)
             {
                 if (ticket == version) InterruptPlan();
@@ -217,7 +234,7 @@ public partial class DesktopBar
                 InterruptPlan();
                 Hint.Text = "窗口或控件已变化，或找不到唯一目标。已停止后续操作，请核对结果。";
             }
-            return touched ? Outcome.Unverified : Outcome.Rejected;
+            return issued ? Outcome.Unverified : Outcome.Rejected;
         }
     }
 }

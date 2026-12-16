@@ -33,12 +33,12 @@ internal static class ClassicEdit
     internal static bool Empty(DesktopTarget target, nint hwnd) => Eligible(target, hwnd) &&
         Query(hwnd, TextLength, 0, null, AbortIfHung, 500, out var length) != 0 && length == 0;
 
-    internal static bool Fill(DesktopTarget target, AutomationElement item, string value, Action check, CancellationToken ct)
+    internal static bool Fill(DesktopTarget target, AutomationElement item, string value, Action check, DesktopDispatch.Ticket dispatch)
     {
         nint hwnd = item.Current.NativeWindowHandle;
         if (item.Current.IsPassword || !Empty(target, hwnd)) throw new InvalidOperationException();
         check();
-        ct.ThrowIfCancellationRequested();
+        dispatch.Claim();
         if (Replace(hwnd, ReplaceSelection, 1, value, AbortIfHung, 650, out _) == 0) return false;
         if (!Eligible(target, hwnd) || item.Current.IsPassword) return false;
         var text = new StringBuilder(value.Length + 2);

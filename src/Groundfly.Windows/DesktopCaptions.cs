@@ -7,11 +7,32 @@ public partial class DesktopBar
 {
     CancellationTokenSource? cueLookup;
     DesktopCommand? earlyPoint;
+    string[] vocabulary = [];
+    CancellationTokenSource? learning;
+
+    async Task LearnControlsAsync(CancellationToken ct)
+    {
+        learning?.Cancel();
+        using var local = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        learning = local;
+        local.CancelAfter(TimeSpan.FromSeconds(2));
+        try
+        {
+            var token = local.Token;
+            var names = await Task.Run(() => target.CueNames(token), token).WaitAsync(token);
+            if (!token.IsCancellationRequested && learning == local && IsVisible) vocabulary = names;
+        }
+        catch (Exception) { /* Named-verb matching is still available. */ }
+        finally { if (learning == local) learning = null; }
+    }
     internal bool ShowingCue => earlyPoint != null && pending?.ReadOnly == true && Highlighted;
 
     void HideMedia()
     {
         RetireCue();
+        learning?.Cancel();
+        learning = null;
+        vocabulary = [];
         Heard.Text = ScreenCount.Text = "";
         LivePanel.Visibility = Visibility.Collapsed;
         MicLevel.Value = 0;
@@ -29,7 +50,7 @@ public partial class DesktopBar
     internal void UpdateCue(string? text, CancellationToken ct)
     {
         Heard.Text = text == null ? "正在听" : "听到  " + text;
-        var point = text == null ? null : SpeechCue.Point(text);
+        var point = text == null ? null : SpeechCue.Point(text,vocabulary);
         if (point == earlyPoint) return;
         RetireCue();
         if (point == null || ct.IsCancellationRequested || pending != null || submitting || !OwnsFocus()) return;

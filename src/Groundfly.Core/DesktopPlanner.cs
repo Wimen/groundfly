@@ -16,7 +16,7 @@ public sealed partial class QwenTurn
         用户要求指引、对比或标注多个位置时，只给出 point，可在最后加一句 explain。所有 point 会同时显示，由客户端编号。
         只有 point 可选填 note，为贴近目标的简短注释，最多 36 个字符。不加编号，不抄写敏感信息，不要把注释当执行授权。
         勾选复选框用 check，取消勾选用 uncheck，value 是复选框的完整名称。不要重复切换已满足的状态。
-        type 的 value 只包含用户要输入的内容，不附加引号或回车。明确指定输入框时，可用 target 填写该控件名，否则省略。
+        type 的 value 只包含用户要输入的内容，不附加引号或回车。明确指定输入框时，target 逐字照抄框上方或左侧的标签，不要补“输入框”“文本框”等字样。没有标签时省略。
         scroll 的 value 只能是 up 或 down。key 只能为 tab、shift+tab、pageup、pagedown、home、end、left、right、up、down、ctrl+f、ctrl+z、ctrl+b、ctrl+i。
         explain 的 value 用一句话解释画面、步骤或需用户确认的内容。只问如何操作时用 point 和 explain，不要点击。
         steps 必须是 JSON 数组。不要填写多余字段，只有 type 可以有 target，只有 point 和 click 可以有 x、y，坐标必须是整数。

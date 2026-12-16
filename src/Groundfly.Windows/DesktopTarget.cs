@@ -120,6 +120,40 @@ internal sealed class DesktopTarget
         return null;
     }
 
+    // Optional local matching while partial speech is arriving. Never read
+    // an edit's value or send this vocabulary to a cloud service. The match
+    // must still resolve to a unique, visible control at display time.
+    internal string[] CueNames(CancellationToken ct)
+    {
+        var frame = Frame;
+        if (frame.IsEmpty) return [];
+        var root = AutomationElement.FromHandle(Handle);
+        var types = new[] { ControlType.Edit, ControlType.CheckBox, ControlType.Button, ControlType.Group,
+            ControlType.ComboBox, ControlType.MenuItem, ControlType.TabItem, ControlType.RadioButton };
+        var query = new OrCondition(types.Select(type =>
+            new PropertyCondition(AutomationElement.ControlTypeProperty,type)).ToArray());
+        var names = new List<string>();
+        var request = new CacheRequest { AutomationElementMode = AutomationElementMode.None, TreeScope = TreeScope.Element };
+        request.Add(AutomationElement.ProcessIdProperty);
+        request.Add(AutomationElement.IsPasswordProperty);
+        request.Add(AutomationElement.IsEnabledProperty);
+        request.Add(AutomationElement.IsOffscreenProperty);
+        request.Add(AutomationElement.BoundingRectangleProperty);
+        request.Add(AutomationElement.NameProperty);
+        using var cache = request.Activate();
+        var items = root.FindAll(TreeScope.Descendants,query);
+        if (items.Count > 120) return [];
+        foreach (AutomationElement item in items)
+        {
+            ct.ThrowIfCancellationRequested();
+            var info = item.Cached;
+            if (info.ProcessId == Pid && !info.IsPassword && info.IsEnabled && !info.IsOffscreen &&
+                !info.BoundingRectangle.IsEmpty && frame.Contains(info.BoundingRectangle) &&
+                info.Name?.Trim() is { Length: >= 2 and <= 64 } name) names.Add(name);
+        }
+        return frame == Frame ? names.ToArray() : [];
+    }
+
     // Only read-only highlights may expose a list of ambiguous matches. A
     // numbered selection does not weaken Find's unique-target rule for writes.
     internal DesktopMatch[] PointCandidates(DesktopCommand command, CancellationToken ct)

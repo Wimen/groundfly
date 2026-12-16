@@ -68,6 +68,13 @@ static partial class Program
         var frame = await Task.Run(() => WindowFrame.Capture(target));
         if (!bar.IsActive || frame.Jpeg.Length < 2500 || child.HasExited || target.Pid != child.Id)
             throw new InvalidOperationException("No selected practice window");
+        if (!redirect)
+        {
+            using var lookup = new CancellationTokenSource(TimeSpan.FromSeconds(2));
+            var names = await Task.Run(() => target.CueNames(lookup.Token)).WaitAsync(lookup.Token);
+            if (!names.Contains("会议主题") || !names.Contains("显示议程"))
+                throw new InvalidDataException("Selected window did not expose the expected control labels.");
+        }
         var decisions = dual ? new FixtureDecider(live, Mark) : null;
         Clock.Restart();
         using var client = live ? new DashScopeWire() : null;
@@ -227,7 +234,7 @@ sealed class MeetingWire : IRealtimeWire
     {
         Emit(new { type = "input_audio_buffer.speech_started", item_id = Turn(correction) });
         if (captions) Emit(new { type = "conversation.item.input_audio_transcription.delta",
-            item_id = Turn(correction), text = "会议主题", stash = "输入项目" });
+            item_id = Turn(correction), text = "请在会议主题，", stash = "" });
     }
     public void Finish(bool redirect, bool correction)
     {

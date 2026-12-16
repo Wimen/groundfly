@@ -4,12 +4,36 @@ namespace Groundfly.Core;
 // be negated. It cannot produce an executable desktop command or coordinates.
 public static class SpeechCue
 {
-    public static DesktopCommand? Point(string text)
+    static string Compact(string text) => string.Concat(text.Where(c =>
+        !char.IsWhiteSpace(c) && "“”「」『』‘’'\"".IndexOf(c) < 0));
+
+    // Exact visible labels only. A pause between a field and its verb is
+    // common in dictated Mandarin. Match an earlier noun phrase even when
+    // the verb has not arrived yet, but never point at a dictated value.
+    static string? Visible(string clause, IReadOnlyList<string>? labels)
+    {
+        if (labels is not { Count: > 0 }) return null;
+        var text = Compact(clause);
+        foreach (var prefix in new[] { "请", "帮我", "麻烦", "先", "把", "将", "在", "给", "点击", "勾选", "打开", "找到", "请点", "这里的" })
+            if (text.StartsWith(prefix,StringComparison.Ordinal)) text = text[prefix.Length..];
+        if (text.StartsWith("输入",StringComparison.Ordinal) || text.StartsWith("填写",StringComparison.Ordinal)) return null;
+        var matches = labels.Where(s => DesktopCommand.Literal(s,64)).Select(s => (name:s, key:Compact(s)))
+            .Where(s => s.key.Length >= 2 && text.StartsWith(s.key,StringComparison.OrdinalIgnoreCase) &&
+                (text.Length == s.key.Length || "，。？！、,.:：!?里的中处框栏填输改移挪项选设文位按点打勾然并再".Contains(text[s.key.Length])))
+            .OrderByDescending(s => s.key.Length).ToArray();
+        if (matches.Length == 0 || matches.Length > 1 && matches[0].key.Length == matches[1].key.Length)
+            return null;
+        return matches[0].name;
+    }
+
+    public static DesktopCommand? Point(string text, IReadOnlyList<string>? visibleNames = null)
     {
         if (!DesktopCommand.Literal(text, 256)) return null;
         var clause = text.Trim();
-        if (new[] { "不要", "不用", "别", "算了", "不对", "取消", "等等", "停止", "先停" }
-            .Any(clause.Contains)) return null;
+        var compact = Compact(clause);
+        if (new[] { "不要", "不用", "别", "算了", "不对", "取消", "等等", "停止", "先停", "先不", "不是", "撤销", "打住" }
+            .Any(compact.Contains)) return null;
+        if (Visible(clause,visibleNames) is { } known) return new(DesktopAction.Point,known);
         var split = clause.IndexOfAny(['，', '。', '、', '！', '？', ',', '.', '!', '?']);
         if (split > 0) clause = clause[..split];
         foreach (var word in new[] { "然后", "并且", "再把", "接着" })

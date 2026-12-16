@@ -262,6 +262,7 @@ public partial class DesktopBar
         EntryPanel.Visibility = Visibility.Collapsed;
         LivePanel.Visibility = Visibility.Visible;
         EndLive.IsEnabled = sharing;
+        if (subtitles) _ = LearnControlsAsync(ct);
         Heard.Text = subtitles ? "等待实时字幕" : "麦克风已启用";
         var capture = new LiveCapture(audio, Snapshot, CanShare,
             () => { if (!ct.IsCancellationRequested) InterruptPlan(); },

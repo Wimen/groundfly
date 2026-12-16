@@ -6,6 +6,7 @@ using Groundfly.Core;
 sealed class SessionWire(IRealtimeWire inner, Action<string> log) : IRealtimeWire
 {
     internal int Captions { get; private set; }
+    bool identified;
     internal int Images { get; private set; }
     internal bool LastWasTool { get; private set; }
     internal int Responses { get; private set; }
@@ -37,6 +38,16 @@ sealed class SessionWire(IRealtimeWire inner, Action<string> log) : IRealtimeWir
         {
             case "conversation.item.input_audio_transcription.delta":
                 if (++Captions == 1) log("first partial caption received");
+                if (!identified)
+                {
+                    var heard = (packet.TryGetProperty("text", out var text) ? text.GetString() : "") +
+                        (packet.TryGetProperty("stash", out var stash) ? stash.GetString() : "");
+                    if (SpeechCue.Point(heard, ["会议主题", "显示议程"])?.Value == "会议主题")
+                    {
+                        identified = true;
+                        log("first caption match for synthetic field");
+                    }
+                }
                 break;
             case "conversation.item.input_audio_transcription.failed": log("no partial captions"); break;
             case "session.updated": log("session ready"); break;

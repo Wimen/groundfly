@@ -33,6 +33,14 @@ static class PlanTests
                 "partial speech can only name a read-only control");
         foreach (var text in new[] { "点击预览，不要", "输入正文", "按键 tab", "不要勾选", "等等", "点击\n发送", "点击预览，算了" })
             check(SpeechCue.Point(text) == null, "no speculative hint on ambiguous, negated or unnamed speech");
+        string[] controls = ["会议主题","显示议程","New note","确认","确认删除"];
+        foreach (var (text,expected) in new[] { ("会议主题，", "会议主题"), ("请在 会议 主题 输入框里", "会议主题"),
+            ("请帮我把「会议主题」","会议主题"), ("勾选 显示议程","显示议程"), ("请将 New note 填写","New note") })
+            check(SpeechCue.Point(text, controls) == new DesktopCommand(DesktopAction.Point, expected),
+                "match complete visible field labels in spaced and punctuated partial speech");
+        foreach (var text in new[] { "会议主", "输入会议主题", "会议主题，等 等", "确认删除掉", "在会议主题，先不改" })
+            check(SpeechCue.Point(text, controls) == null, "a dictated value, correction or short prefix cannot select a field");
+        check(SpeechCue.Point("确认", ["确认","确认"]) == null, "ambiguous labels do not produce speculative hints");
         var guide = DesktopPlan.ParseGuide("指引 圈出 创意评审：确认时间；指向 移到明天：改期；采购清单");
         check(guide is { IsGuide: true, Steps.Count: 3 } && guide.Steps[0].Note == "确认时间" &&
             guide.Steps[1].Shape == MarkerShape.Arrow && guide.Steps[2].Note == null, "numbered local guide");

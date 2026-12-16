@@ -79,7 +79,7 @@ public partial class DesktopBar
             LiveState.Text = firstSamples ? "正在听" : "准备中";
         if (phase == VoicePhase.Thinking) LiveState.Text = "思考中";
         if (phase == VoicePhase.Reviewing) LiveState.Text = "核对中";
-        if (phase == VoicePhase.Interrupted) Hint.Text = "已停下，正在听";
+        if (phase == VoicePhase.Interrupted) Hint.Text = InterruptedHint;
         if (phase is VoicePhase.Starting or VoicePhase.Hearing) Hint.Text = "";
     }
 
@@ -93,13 +93,17 @@ public partial class DesktopBar
         Orb.Level(value);
     }
 
+    string InterruptedHint => dispatch.Busy || RequireFreshReview
+        ? "后续已停止，之前的操作可能已生效。请核对窗口。"
+        : "本轮已停止，仍在听";
+
     internal void CancelLivePlan()
     {
         if (!CanSkip) return;
         if (livePlan != null) livePlan.Cancel();
         else skipRequests?.Writer.TryWrite(true);
         InterruptPlan();
-        Hint.Text = "本轮已停止，仍在听";
+        Hint.Text = InterruptedHint;
     }
     long sharedUntil;
     string sharedMode = "";

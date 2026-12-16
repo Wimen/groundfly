@@ -80,6 +80,8 @@ static class PlanTests
             is { ReadOnly:true,IsGuide:true }, "keep multi-step guidance and a spoken-language explanation");
         var fake = new PlanWire();
         var result = await new QwenTurn(fake).PlanTextAsync("Hello", [255,216,255,217], CancellationToken.None);
+        check(!restricted.HasEditorTarget && fake.HasEditorTarget,
+            "guide schema excludes the target field reserved for editing");
         check(result?.Steps.Count == 2 && fake.Sent.SequenceEqual(["session.update","input_audio_buffer.append",
             "input_image_buffer.append", "input_audio_buffer.commit", "conversation.item.create", "response.create"]),
             "manual text sends a silent lead, JPEG and typed message without a microphone");
@@ -90,6 +92,7 @@ sealed class PlanWire(string args = PlanTests.Good) : IRealtimeWire
 {
     internal readonly List<string> Sent = [];
     internal string?[] Actions = [];
+    internal bool HasEditorTarget;
     int stage;
     public Task SendAsync(string json, CancellationToken token)
     {
@@ -101,9 +104,10 @@ sealed class PlanWire(string args = PlanTests.Good) : IRealtimeWire
         {
             case "session.update":
                 var config = e.GetProperty("session");
-                Actions = config.GetProperty("tools")[0].GetProperty("function").GetProperty("parameters")
-                    .GetProperty("properties").GetProperty("steps").GetProperty("items").GetProperty("properties")
-                    .GetProperty("action").GetProperty("enum").EnumerateArray().Select(v => v.GetString()).ToArray();
+                var fields = config.GetProperty("tools")[0].GetProperty("function").GetProperty("parameters")
+                    .GetProperty("properties").GetProperty("steps").GetProperty("items").GetProperty("properties");
+                HasEditorTarget = fields.TryGetProperty("target",out _);
+                Actions = fields.GetProperty("action").GetProperty("enum").EnumerateArray().Select(v => v.GetString()).ToArray();
                 if (config.GetProperty("turn_detection").ValueKind != JsonValueKind.Null ||
                     config.GetProperty("tools")[0].GetProperty("function").GetProperty("name").GetString() != "propose_steps")
                     throw new Exception("Unexpected manual session config");

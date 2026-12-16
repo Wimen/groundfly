@@ -152,7 +152,7 @@ static partial class Program
         var limit = trial?.Token ?? deadline!.Token;
         using var stop = CancellationTokenSource.CreateLinkedTokenSource(limit);
         using var hardStop = limit.Register(() => client?.Dispose());
-        if (trial != null) await trial.Open();
+        if (trial != null) await trial.Open(correction: redirect, dual: decisions != null);
         if (client != null)
         {
             Mark("checking Qwen connection configuration");

@@ -101,7 +101,7 @@ public partial class DesktopBar
                     Hint.Text = prefix + "已是所需状态，无需切换。";
                     continue;
                 }
-                var automatic = !requireFreshReview && !mismatch && allowSimple && refreshed != i && match.CanRunWithConsent;
+                var automatic = !RequireFreshReview && !mismatch && allowSimple && refreshed != i && match.CanRunWithConsent;
                 if (automatic && WindowNavigation.GetCursorPos(out var cursor)) guard = cursor;
                 else automatic = false;
                 ShowMatch(match, prefix, manual: false);
@@ -125,7 +125,7 @@ public partial class DesktopBar
                     {
                         InterruptPlan();
                         Hint.Text = "画面已变化，旧计划已停止。请按当前画面重新指示。";
-                        if (issued) requireFreshReview = true;
+                        if (issued) RequireFreshReview = true;
                         return issued ? Outcome.Unverified : Outcome.Stale;
                     }
                     if (!review.CanAutomate(result))
@@ -146,8 +146,8 @@ public partial class DesktopBar
                     Hint.Text = demoRunning ? "正在预览，尚未写入" :
                         mismatch ? $"未找到「{step.Target}」。蓝框标出唯一的空白输入框，请核对后确认。" :
                         refreshed == i ? "窗口内容变化，已重新定位。请核对新位置，再次确认。" :
-                        requireFreshReview ? "此前的操作可能已生效。请核对当前窗口，再确认这一步。" :
-                        manualReason ?? (LivePanel.IsVisible ? "F8 跳过本轮" : "");
+                        RequireFreshReview ? "此前的操作可能已生效。请核对当前窗口，再确认这一步。" :
+                        manualReason ?? (CanSkip ? "F8 跳过本轮" : "");
                     if (LivePanel.IsVisible) LiveState.Text = "等你确认";
                     Confirm.IsEnabled = !demoRunning;
                     var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -182,7 +182,7 @@ public partial class DesktopBar
                     try
                     {
                         receipt = await CheckEffect(review, match, before, Check, ct);
-                        requireFreshReview = receipt.Outcome != Outcome.Done;
+                        RequireFreshReview = receipt.Outcome != Outcome.Done;
                     }
                     catch (Exception ex) when (ProviderErrors.Explain(ex) == null)
                     {
@@ -205,14 +205,23 @@ public partial class DesktopBar
                 // Only subsequent steps require a still-active session.
                 if (i + 1 < plan.Steps.Count) Check();
                 if (ticket == version) Hint.Text = prefix + receipt.Message;
-                if (i + 1 < plan.Steps.Count) await Task.Delay(240, ct);
+                if (i + 1 < plan.Steps.Count)
+                {
+                    // A native value or checkbox readback and the focus check
+                    // already fenced this edit. Drain posted UI work, then
+                    // resolve the next control from scratch. Navigating and
+                    // layout-changing gestures still need time to settle.
+                    if (match.Method is Mechanism.Fill or Mechanism.Toggle)
+                        await System.Windows.Threading.Dispatcher.Yield(System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+                    else await Task.Delay(240, ct);
+                }
             }
             if (explanation != null) Hint.Text = explanation;
             return touched ? Outcome.Done : Outcome.Pointed;
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested || ticket != version)
         {
-            if (issued) requireFreshReview = true;
+            if (issued) RequireFreshReview = true;
             if (ticket == version)
             {
                 InterruptPlan();
@@ -222,7 +231,7 @@ public partial class DesktopBar
         }
         catch (Exception failure)
         {
-            if (issued) requireFreshReview = true;
+            if (issued) RequireFreshReview = true;
             if (ProviderErrors.Explain(failure) != null)
             {
                 if (ticket == version) InterruptPlan();

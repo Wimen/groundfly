@@ -40,16 +40,20 @@ static class DesktopDispatchTests
         var sent = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         using var release = new ManualResetEventSlim();
         using var cancel = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        var newBar = new object();
         var issued = dispatch.RunAsync(step =>
         {
             var result = Write(step);
             sent.SetResult();
             release.Wait(ct);
             return result;
-        },cancel.Token);
+        },cancel.Token,newBar);
         try
         {
             await sent.Task.WaitAsync(ct);
+            dispatch.Revoke(new object());
+            if (issued.IsCompleted || !dispatch.Busy)
+                throw new InvalidOperationException("Closing a former bar cancelled the current one");
             resume.Set();
             await retired.Task.WaitAsync(ct);
             cancel.Cancel();

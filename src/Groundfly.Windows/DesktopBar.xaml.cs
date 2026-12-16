@@ -13,9 +13,14 @@ namespace Groundfly.Windows;
 public partial class DesktopBar : Window
 {
     readonly DesktopTarget target;
-    readonly DesktopDispatch dispatch = new();
+    readonly DesktopDispatch dispatch;
+    readonly object dispatchSession = new();
     const string ProviderBusy = "上一步仍在等待应用响应。请核对窗口，暂不执行新操作。";
-    bool requireFreshReview;
+    bool RequireFreshReview
+    {
+        get => dispatch.RequireFreshReview;
+        set => dispatch.RequireFreshReview = value;
+    }
     readonly DispatcherTimer watch = new() { Interval = TimeSpan.FromMilliseconds(100) };
     readonly string app;
     Window? ring;
@@ -38,8 +43,9 @@ public partial class DesktopBar : Window
     internal bool Ready => !demoRunning && pending != null && Confirm.IsEnabled;
     internal DesktopCommand? CurrentCommand => pending?.Command;
 
-    internal DesktopBar(DesktopTarget target, Point? anchor = null)
+    internal DesktopBar(DesktopTarget target, Point? anchor = null, DesktopDispatch? dispatch = null)
     {
+        this.dispatch = dispatch ?? new();
         this.anchor = anchor;
         this.target = target;
         InitializeComponent();
@@ -321,7 +327,7 @@ public partial class DesktopBar : Window
 
     void InterruptPlan()
     {
-        dispatch.Revoke();
+        dispatch.Revoke(dispatchSession);
         version++;
         RetireCue();
         approval?.TrySetCanceled();
@@ -465,8 +471,8 @@ public partial class DesktopBar : Window
             if (!OwnsFocus()) throw new InvalidOperationException($"Review window lost focus ({FocusOwner()})");
             var inherited = GetForegroundWindow() == target.Handle ? providerTick : null;
             var before = LastInputTick();
-            var result = await dispatch.RunAsync(step => target.Commit(match, hwnd, inherited, step), token);
-            requireFreshReview = result.Outcome != Outcome.Done;
+            var result = await dispatch.RunAsync(step => target.Commit(match, hwnd, inherited, step), token, dispatchSession);
+            RequireFreshReview = result.Outcome != Outcome.Done;
             // Cancellation may stop foreground recovery but cannot change a
             // completed readback into a report that nothing was dispatched.
             if (generation != version || token.IsCancellationRequested) return result;

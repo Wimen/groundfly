@@ -14,6 +14,7 @@ public partial class HomeWindow : Window
     const int DesktopKey = 0x4746;
     const string IdleNotice = "本地指令可离线使用。共享前可先检查窗口画面。";
     const string NoWindows = "没有可选窗口。打开其他应用后刷新，或试试下方的离线练习。";
+    readonly DesktopDispatch dispatch = new();
     DesktopBar? bar;
     FloatingDock? dock;
     bool floating;
@@ -142,7 +143,7 @@ public partial class HomeWindow : Window
             var target = new DesktopTarget(selected);
             if (pid != null && (target.Pid != pid || (GetForegroundWindow() != selected && !SetForegroundWindow(selected))))
                 throw new InvalidOperationException();
-            bar = new DesktopBar(target, floating ? dock?.Anchor : null);
+            bar = new DesktopBar(target, floating ? dock?.Anchor : null, dispatch);
             bar.Closed += (_, _) =>
             {
                 bar = null;

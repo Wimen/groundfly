@@ -30,7 +30,26 @@ public sealed partial class QwenTurn
         如果用户按颜色或位置指认目标，把控件上完整的原文（包括英文、空格和数字）抄到 value。不要把颜色、位置或“按钮”等泛称当名称。无法读清时用 explain 说明。
         point 可用 shape 指定 circle、arrow、box，note 只写不超过 36 个字的说明，不加编号。避免抄录敏感信息。
         多个 point 会同时出现。需要时可用一句 explain 收尾，收到工具结果后不要再次调用。
+        严格使用给定字段。圈出「导出报告」的格式示例：{"steps":[{"action":"point","value":"导出报告","shape":"circle","x":650,"y":400}]}。
         """;
+
+    // Only editors need a distinct label. Advertising target for guidance
+    // makes some models duplicate it alongside value and fail validation.
+    static Dictionary<string, object> StepFields(bool guide)
+    {
+        var fields = new Dictionary<string, object>
+        {
+            ["action"] = guide ? Choices("point", "explain") :
+                Choices("point", "click", "check", "uncheck", "type", "scroll", "key", "explain"),
+            ["value"] = new { type = "string" },
+            ["shape"] = Choices("box", "circle", "arrow"),
+            ["note"] = new { type = "string", maxLength = 36 },
+            ["x"] = new { type = "integer", minimum = 0, maximum = 1000 },
+            ["y"] = new { type = "integer", minimum = 0, maximum = 1000 }
+        };
+        if (!guide) fields["target"] = new { type = "string" };
+        return fields;
+    }
 
     internal static object PlanConfig(bool live, bool captions = false, bool guideOnly = false) => new
     {
@@ -59,15 +78,7 @@ public sealed partial class QwenTurn
                                 items = new
                                 {
                                     type = "object",
-                                    properties = new
-                                    {
-                                        action = guideOnly ? Choices("point", "explain") : Choices("point", "click", "check", "uncheck", "type", "scroll", "key", "explain"),
-                                        value = new { type = "string" }, target = new { type = "string" },
-                                        shape = Choices("box", "circle", "arrow"),
-                                        note = new { type = "string", maxLength = 36 },
-                                        x = new { type = "integer", minimum = 0, maximum = 1000 },
-                                        y = new { type = "integer", minimum = 0, maximum = 1000 }
-                                    },
+                                    properties = StepFields(guideOnly),
                                     required = new[] { "action", "value" }, additionalProperties = false
                                 }
                             }

@@ -9,7 +9,7 @@ internal readonly record struct Applied(Outcome Outcome, string Message)
     internal static Applied Unknown => new(Outcome.Unverified, "操作已发出，结果未知。请核对窗口，不会自动重试。");
 }
 
-// A bar owns at most one issued operation. Cancelling the UI's wait cannot
+// One workspace shares this gate across consecutive bars. Cancelling a wait cannot
 // recall a COM call, so the worker owns the slot until the provider returns.
 internal sealed class DesktopDispatch
 {
@@ -18,30 +18,39 @@ internal sealed class DesktopDispatch
 
     internal bool Busy { get { lock (gate) return active != null; } }
 
-    internal void Revoke() => Revoke(null);
+    // UI-thread policy persists if the user closes and reopens the bar
+    // while Windows is completing an already dispatched operation.
+    internal bool RequireFreshReview { get; set; }
 
-    void Revoke(Ticket? expected)
+    internal void Revoke(object? session = null)
     {
         lock (gate)
         {
-            if (expected == null || active == expected) active?.RevokeLocked();
+            if (active != null && ReferenceEquals(active.Session, session))
+                active.RevokeLocked();
         }
     }
 
-    internal Task<Applied> RunAsync(Func<Ticket,Applied> work, CancellationToken request)
+    void RevokeTicket(Ticket ticket)
+    {
+        lock (gate) if (active == ticket) ticket.RevokeLocked();
+    }
+
+    internal Task<Applied> RunAsync(Func<Ticket,Applied> work, CancellationToken request, object? session = null)
     {
         request.ThrowIfCancellationRequested();
         Ticket ticket;
         lock (gate)
         {
             if (active != null) throw new InvalidOperationException("A desktop operation is still in progress.");
-            active = ticket = new(this,request);
+            active = ticket = new(this,request,session);
         }
         return ticket.RunAsync(work);
     }
 
-    internal sealed class Ticket(DesktopDispatch owner, CancellationToken request)
+    internal sealed class Ticket(DesktopDispatch owner, CancellationToken request, object? session)
     {
+        internal object? Session { get; } = session;
         readonly TaskCompletionSource<Applied> result = new(TaskCreationOptions.RunContinuationsAsynchronously);
         // The caller can dispose its timeout while the provider is still using
         // this token's wait handle. Only the worker disposes this source.
@@ -79,7 +88,7 @@ internal sealed class DesktopDispatch
 
         internal async Task<Applied> RunAsync(Func<Ticket,Applied> work)
         {
-            using var cancel = request.Register(() => owner.Revoke(this));
+            using var cancel = request.Register(() => owner.RevokeTicket(this));
             _ = Task.Run(async () =>
             {
                 Applied receipt = default;

@@ -67,7 +67,8 @@ public partial class MainWindow
                 Voice.Content = "结束会话";
                 return await Apply(ticket, goal, token);
             }, timeout.Token);
-            if (loop.Current(ticket) && result == null) Log("未识别到明确图表操作，未执行");
+            if (loop.Current(ticket) && result == null)
+                Log(attempted ? "本轮被打断，请核对图表中的实际结果" : "未识别到明确图表操作，未执行");
         }
         catch (Exception ex)
         {

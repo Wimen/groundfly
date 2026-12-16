@@ -47,17 +47,23 @@ public partial class DesktopBar
         if (sharing)
         {
             Cancel("已停止共享");
-            if (LivePanel.IsVisible) LiveState.Text = "正在结束";
+            if (LivePanel.IsVisible) ShowPhase("正在结束");
             return;
         }
         await ShareAsync(ShareMode.Live);
+    }
+
+    void ShowPhase(string label, bool working = false)
+    {
+        LiveState.Text = label;
+        Orb.Working(working);
     }
 
     void ShowSession(string text, ShareMode? mode)
     {
         EntryPanel.Visibility = Visibility.Collapsed;
         LivePanel.Visibility = Visibility.Visible;
-        LiveState.Text = text;
+        ShowPhase(text, working: true);
         LiveState.ToolTip = guideOnly ? "只做指引" : allowSimple ? "简单操作预览后执行" : "每一步都问我";
         Voice.IsChecked = true;
         Voice.ToolTip = mode switch
@@ -81,11 +87,11 @@ public partial class DesktopBar
     void SetPhase(VoicePhase phase)
     {
         this.phase = phase;
-        if (phase == VoicePhase.Starting) LiveState.Text = "准备中";
+        if (phase == VoicePhase.Starting) ShowPhase("准备中", working: true);
         if (phase is VoicePhase.Hearing or VoicePhase.Interrupted or VoicePhase.Listening)
-            LiveState.Text = firstSamples ? "正在听" : "准备中";
-        if (phase == VoicePhase.Thinking) LiveState.Text = "思考中";
-        if (phase == VoicePhase.Reviewing) LiveState.Text = "核对中";
+            ShowPhase(firstSamples ? "正在听" : "准备中", working: !firstSamples);
+        if (phase == VoicePhase.Thinking) ShowPhase("思考中", working: true);
+        if (phase == VoicePhase.Reviewing) ShowPhase("核对中", working: true);
         if (phase == VoicePhase.Interrupted) Hint.Text = InterruptedHint;
         if (phase is VoicePhase.Starting or VoicePhase.Hearing) Hint.Text = "";
     }
@@ -95,7 +101,7 @@ public partial class DesktopBar
         if (!firstSamples)
         {
             firstSamples = true;
-            LiveState.Text = "正在听";
+            ShowPhase("正在听");
         }
         Orb.Level(value);
     }
@@ -179,7 +185,7 @@ public partial class DesktopBar
                     if (!firstSamples && request == source)
                     {
                         firstSamples = true;
-                        LiveState.Text = "正在听";
+                        ShowPhase("正在听");
                     }
                     yield return pcm;
                 }
@@ -188,7 +194,7 @@ public partial class DesktopBar
             {
                 if (request == source && !ct.IsCancellationRequested)
                 {
-                    LiveState.Text = "思考中";
+                    ShowPhase("思考中", working: true);
                     sharedMode = "单句语音 · 麦克风已关";
                     Voice.ToolTip = "停止本次共享 · Esc 退出";
                     System.Windows.Automation.AutomationProperties.SetName(Voice, "结束本次共享");

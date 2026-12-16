@@ -79,7 +79,10 @@ public partial class DesktopBar
                     continue;
                 }
                 if (!carry) Clear();
-                Hint.Text = prefix + "正在找目标…";
+                // Keep the last verified result visible during a fresh lookup.
+                // A fleeting "locating" message between two edits just flashes.
+                if (i == 0 || refreshed == i || !issued) Hint.Text = "正在定位…";
+                if (LivePanel.IsVisible) ShowPhase("核对中", working: true);
                 DesktopMatch match;
                 bool mismatch = false;
                 try
@@ -123,7 +126,7 @@ public partial class DesktopBar
                 var previewDelay = automatic ? Task.Delay(PreviewMs, ct) : Task.CompletedTask;
                 if (review != null)
                 {
-                    Hint.Text = prefix + "正在复核当前操作，尚未执行…";
+                    Hint.Text = "正在复核，尚未执行";
                     before = await ReviewFrame(Check, ct);
                     var result = await review.Ask(DecisionStage.Before, step, [before.Jpeg], Check, ct);
                     if (result?.NeedsNewPlan == true)
@@ -142,6 +145,7 @@ public partial class DesktopBar
                 }
                 if (automatic)
                 {
+                    if (LivePanel.IsVisible) ShowPhase("预览中");
                     Hint.Text = "即将执行，移动鼠标或按 Esc 可停止。";
                     await previewDelay;
                 }
@@ -153,7 +157,7 @@ public partial class DesktopBar
                         refreshed == i ? "窗口内容变化，已重新定位。请核对新位置，再次确认。" :
                         RequireFreshReview ? "此前的操作可能已生效。请核对当前窗口，再确认这一步。" :
                         manualReason ?? (CanSkip ? "F8 跳过本轮" : "");
-                    if (LivePanel.IsVisible) LiveState.Text = "等你确认";
+                    if (LivePanel.IsVisible) ShowPhase("等你确认");
                     Confirm.IsEnabled = !demoRunning;
                     var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
                     approval = gate;
@@ -176,6 +180,7 @@ public partial class DesktopBar
                     }
                     before = latest;
                 }
+                if (LivePanel.IsVisible) ShowPhase("核对中", working: true);
                 var receipt = await CommitAsync(match, ct);
                 touched = issued = true;
                 if (receipt.CanReview && review != null && before != null && !ct.IsCancellationRequested &&

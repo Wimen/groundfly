@@ -34,8 +34,12 @@ internal sealed class PointerTrail : FrameworkElement
         stops = targets;
         ClipToBounds = true;
         IsHitTestVisible = false;
+        // A first render may precede Loaded on a layered window. Keep that
+        // first frame at the origin to avoid briefly flashing the destination.
+        if (Animated) SetValue(TravelProperty, 0d);
         Loaded += (_, _) =>
         {
+            SetValue(TravelProperty, 1d);
             if (!Animated) return;
             var duration = TimeSpan.FromMilliseconds(targets.Count == 1 ? 455 : targets.Count * 500);
             var path = new DoubleAnimation(0,1,duration) { FillBehavior = FillBehavior.Stop };
@@ -59,12 +63,30 @@ internal sealed class PointerTrail : FrameworkElement
 
     internal static Point Curve(Point from, Point to, double t)
     {
-        t = Math.Clamp(t,0,1);
+        if (t <= 0) return from;
+        if (t >= 1) return to;
         var d = to - from;
         var control = new Vector(d.Y,-d.X);
         var bend = Math.Min(.22,62 / Math.Max(1, d.Length));
         var u = t * t * (3 - 2 * t);
         return from + d * u + control * (bend * 4 * u * (1 - u));
+    }
+
+    (int Index, double Phase, Point From, Point To) Segment()
+    {
+        var t = (double)GetValue(TravelProperty) * stops.Count;
+        int index = Math.Min((int)t,stops.Count-1);
+        return (index, t-index, index == 0 ? start : Anchor(stops[index-1]), Anchor(stops[index]));
+    }
+
+    internal Point Tip
+    {
+        get
+        {
+            if (stops.Count == 0) return start;
+            var (_, phase, from, to) = Segment();
+            return Curve(from, to, phase / .68);
+        }
     }
 
     protected override void OnRender(DrawingContext dc)
@@ -73,20 +95,17 @@ internal sealed class PointerTrail : FrameworkElement
         var screen = stops[0].Frame;
         Point Local(Point p) => new((p.X - screen.Left) * RenderSize.Width / screen.Width,
                                     (p.Y - screen.Top) * RenderSize.Height / screen.Height);
-        var t = (double)GetValue(TravelProperty) * stops.Count;
-        int index = Math.Min((int)t,stops.Count-1);
-        double phase = t - index;
-        var from = Local(index == 0 ? start : Anchor(stops[index-1]));
-        var to = Local(Anchor(stops[index]));
+        var (index, phase, from, target) = Segment();
+        var to = Local(target);
         var progress = phase / .68;
-        var p = Curve(from,to,progress);
+        var p = Local(Curve(from,target,progress));
         if (phase is > 0 and < .81)
         {
             // Sample the same curve as the tip, tapering continuously behind it.
             var tip = p;
             for (int i = 0; i < Tail.Length; i++)
             {
-                var previous = Curve(from, to, progress - (i + 1) * .016);
+                var previous = Local(Curve(from, target, progress - (i + 1) * .016));
                 if (previous != tip) dc.DrawLine(Tail[i], tip, previous);
                 tip = previous;
             }

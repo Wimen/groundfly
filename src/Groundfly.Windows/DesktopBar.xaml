@@ -51,8 +51,10 @@
    </Style>
   </ResourceDictionary>
  </Window.Resources>
- <Border Padding="16,8,16,16">
- <StackPanel>
+ <!-- A transparent backing keeps the layered HWND still as captions and
+      review buttons change. Only the actual cards draw or hit-test. -->
+ <Border x:Name="Backing" Padding="16,8,16,16" Width="482" MinHeight="166">
+ <StackPanel x:Name="Cards" HorizontalAlignment="Center" VerticalAlignment="Top">
   <Grid HorizontalAlignment="Center">
    <Border x:Name="Capsule" Padding="6,6,7,6">
     <Border.Style>
@@ -89,7 +91,20 @@
       </TextBlock>
      </StackPanel>
      <TextBlock x:Name="DemoState" FontSize="14" FontWeight="SemiBold" Margin="44,7,10,7" Visibility="Collapsed" VerticalAlignment="Center"/>
-     <local:VoiceSwitch x:Name="Voice" Requested="ToggleVoice" VerticalAlignment="Center"/>
+     <Grid x:Name="EntryAction" VerticalAlignment="Center">
+      <Grid.Style>
+       <Style TargetType="Grid">
+        <Style.Triggers>
+         <DataTrigger Binding="{Binding Visibility,ElementName=EntryPanel}" Value="Visible">
+          <Setter Property="Width" Value="64"/>
+         </DataTrigger>
+        </Style.Triggers>
+       </Style>
+      </Grid.Style>
+      <local:VoiceSwitch x:Name="Voice" Requested="ToggleVoice" VerticalAlignment="Center" HorizontalAlignment="Right"/>
+      <TextBlock x:Name="Verifying" Visibility="Collapsed" VerticalAlignment="Center" HorizontalAlignment="Center"
+        Text="核对中" FontSize="13" Foreground="{StaticResource Muted}" AutomationProperties.LiveSetting="Polite"/>
+     </Grid>
     </StackPanel>
    </Border>
    <local:PresenceOrb x:Name="Orb" Height="40" Width="40" Cursor="SizeAll" MouseLeftButtonDown="MoveBar"
@@ -121,16 +136,16 @@
      </Style.Triggers>
     </Style>
    </Border.Style>
-   <StackPanel x:Name="ReviewRow" Orientation="Horizontal">
+   <DockPanel x:Name="ReviewRow" LastChildFill="True">
+    <Button DockPanel.Dock="Right" Name="Confirm" Style="{StaticResource Manual}" Click="Apply" Content="确认" Margin="12,0,-6,0"
+      AutomationProperties.Name="确认执行" AutomationProperties.HelpText="仅确认当前这一步，Esc 退出协作"/>
     <StackPanel VerticalAlignment="Center">
      <TextBlock x:Name="ActionLabel" Style="{StaticResource EmptyHides}" FontWeight="SemiBold"
       AutomationProperties.LiveSetting="Assertive"/>
      <TextBlock x:Name="Hint" Style="{StaticResource EmptyHides}" FontSize="13" Foreground="{StaticResource Muted}"
        AutomationProperties.LiveSetting="Polite"/>
     </StackPanel>
-    <Button Name="Confirm" Style="{StaticResource Manual}" Click="Apply" Content="确认" Margin="16,0,-6,0"
-      AutomationProperties.Name="确认执行" AutomationProperties.HelpText="仅确认当前这一步，Esc 退出协作"/>
-   </StackPanel>
+   </DockPanel>
   </Border>
  </StackPanel>
  </Border>

@@ -15,6 +15,7 @@ public sealed class PresenceOrb : FrameworkElement
     static readonly DependencyProperty LiftProperty = VisualValue("Lift", 0);
     static readonly DependencyProperty EnergyProperty = VisualValue("Energy", 0);
     static readonly DependencyProperty MeterProperty = VisualValue("Meter", 0);
+    static readonly DependencyProperty SweepProperty = VisualValue("Sweep", -1);
 
     // The two folded surfaces are the same mark used in the Windows icon.
     static readonly Geometry Upper = Geometry.Parse("M8.1 10.4 H24 L16 16.3 8.1 14.1 Z");
@@ -31,6 +32,10 @@ public sealed class PresenceOrb : FrameworkElement
         Color.FromArgb(66,171,209,255), 74),.65);
     static readonly Brush Fold = new SolidColorBrush(Color.FromRgb(203,237,255));
     static readonly Brush Surface = new SolidColorBrush(Color.FromArgb(1,255,255,255));
+    static readonly Geometry Arc = Geometry.Parse("M16 4.1 A11.9 11.9 0 0 1 26.8 21");
+    static readonly Pen Highlight = new(new SolidColorBrush(Color.FromArgb(225, 218, 255, 255)), 1.3)
+        { StartLineCap = PenLineCap.Round, EndLineCap = PenLineCap.Round };
+    bool working;
     bool listening;
     double previousLevel;
 
@@ -40,6 +45,7 @@ public sealed class PresenceOrb : FrameworkElement
         MouseEnter += (_, _) => Lift();
         MouseLeave += (_, _) => Lift();
         IsMouseCapturedChanged += (_, _) => Lift();
+        Unloaded += (_, _) => Working(false);
     }
 
     void Lift() => Transition(LiftProperty, !PointerTrail.Animated ? 0 : IsMouseCaptured ? -1 : IsMouseOver ? 1 : 0, 125);
@@ -61,8 +67,25 @@ public sealed class PresenceOrb : FrameworkElement
                 { FillBehavior = FillBehavior.Stop });
     }
 
+    // A single orbit means an outstanding request. It never estimates
+    // completion or drives the reactive microphone bars.
+    internal void Working(bool active)
+    {
+        active &= PointerTrail.Animated;
+        if (working == active) return;
+        working = active;
+        BeginAnimation(SweepProperty, active
+            ? new DoubleAnimation(0, 360, TimeSpan.FromMilliseconds(1250))
+            {
+                RepeatBehavior = new RepeatBehavior(TimeSpan.FromSeconds(60)),
+                FillBehavior = FillBehavior.Stop
+            }
+            : null);
+    }
+
     internal void Level(double? level)
     {
+        if (!level.HasValue) Working(false);
         if (listening != level.HasValue)
         {
             listening = level.HasValue;
@@ -89,6 +112,13 @@ public sealed class PresenceOrb : FrameworkElement
         c.PushTransform(new ScaleTransform(scale + .09 * sweep, scale - .06 * sweep + .035 * energy,16,16));
         c.DrawGeometry(contrast ? SystemColors.WindowTextBrush : Fill, contrast ? null : Rim, Body);
 
+        var angle = (double)GetValue(SweepProperty);
+        if (angle >= 0 && !contrast)
+        {
+            c.PushTransform(new RotateTransform(angle, 16, 16));
+            c.DrawGeometry(null, Highlight, Arc);
+            c.Pop();
+        }
         if (meter < 1)
         {
             c.PushOpacity(1 - meter);

@@ -15,6 +15,7 @@ public partial class DesktopBar : Window
     readonly DesktopTarget target;
     readonly DesktopDispatch dispatch;
     readonly object dispatchSession = new();
+    const string CheckingWindow = "正在核对窗口与控件…";
     const string ProviderBusy = "上一步仍在等待应用响应。请核对窗口，暂不执行新操作。";
     bool RequireFreshReview
     {
@@ -55,18 +56,29 @@ public partial class DesktopBar : Window
         Voice.ToolTip = $"打开 Voice · 先预览 {app} 的共享范围";
         Loaded += (_, _) =>
         {
+            FitDisplay(VisualTreeHelper.GetDpi(this).DpiScaleX);
             Position();
             Activate();
             Command.Focus();
             watch.Start();
         };
-        SizeChanged += (_, _) =>
+        DpiChanged += (_, args) => FitDisplay(args.NewDpi.DpiScaleX);
+        LivePanel.IsVisibleChanged += (_, _) => SizeReview();
+        bool scheduled = false;
+        void Reposition(object sender, SizeChangedEventArgs args)
         {
-            // SizeToContent changes the HWND after WPF has raised SizeChanged.
-            // Anchor using the final physical size on the selected display.
-            if (IsLoaded) Dispatcher.BeginInvoke(DispatcherPriority.Loaded,
-                () => { if (IsVisible) Position(pending?.Bounds); });
-        };
+            // WPF can resize both the cards and the backing in one layout pass.
+            // Position once, using the final physical pixels for this display.
+            if (!IsLoaded || scheduled) return;
+            scheduled = true;
+            Dispatcher.BeginInvoke(DispatcherPriority.Loaded, () =>
+            {
+                scheduled = false;
+                if (IsVisible) Position(pending?.Bounds);
+            });
+        }
+        Cards.SizeChanged += Reposition;
+        SizeChanged += Reposition;
         LocationChanged += (_, _) => UpdateGuideExclusion();
         watch.Tick += (_, _) =>
         {
@@ -180,6 +192,34 @@ public partial class DesktopBar : Window
         Trace.Play();
     }
 
+    void FitDisplay(double scale)
+    {
+        var work = Native.WorkArea(target.Handle);
+        if (!work.IsEmpty) FitWidth(work.Width / scale);
+    }
+
+    internal void FitWidth(double available)
+    {
+        Backing.Width = Math.Clamp(Math.Floor(available) - 8, 256, 482);
+        // Outer shadows, shell padding, optional contrast border and action slot.
+        EntryPanel.MaxWidth = Backing.Width - 32 - 13 - 4 - 64;
+        SizeReview();
+    }
+
+    void SizeReview() => Detail.MinWidth = LivePanel.IsVisible ? Math.Min(320, Backing.Width - 32) : 0;
+
+    // Exclude the visible cards and their shadows, not the transparent
+    // backing. In particular, a compact voice pill must not push a guide
+    // label away from a nearby control.
+    Rect CardBounds(Rect host)
+    {
+        if (Cards.ActualWidth <= 0 || Cards.ActualHeight <= 0) return host;
+        var dpi = VisualTreeHelper.GetDpi(Cards);
+        var width = Math.Min(host.Width, Math.Ceiling((Cards.ActualWidth + 32) * dpi.DpiScaleX));
+        var height = Math.Min(host.Height, Math.Ceiling((Cards.ActualHeight + 24) * dpi.DpiScaleY));
+        return new(host.X + (host.Width - width) / 2, host.Y, width, height);
+    }
+
     void Position(Rect? avoid = null)
     {
         var frame = target.Frame;
@@ -193,15 +233,16 @@ public partial class DesktopBar : Window
         // window. Otherwise keep the same centre as the resting launcher.
         var area = demoRunning ? Rect.Intersect(frame,work) : work;
         if (area.IsEmpty) area = work;
+        var footprint = CardBounds(new Rect(0, 0, width, height));
         var x = (anchor?.X ?? area.Left + area.Width / 2) - width / 2d;
         var y = anchor?.Y ?? area.Top + 2;
-        if (demoRunning) y = area.Bottom - height - 24;
-        x = Math.Clamp(x, work.Left, Math.Max(work.Left, work.Right - width));
-        y = Math.Clamp(y, work.Top, Math.Max(work.Top, work.Bottom - height));
+        if (demoRunning) y = area.Bottom - footprint.Height - 24;
+        x = Math.Clamp(x, work.Left - footprint.X, Math.Max(work.Left - footprint.X, work.Right - width + footprint.X));
+        y = Math.Clamp(y, work.Top, Math.Max(work.Top, work.Bottom - footprint.Height));
         var obstacles = guideBounds ?? (avoid is { } rect ? [rect] : Array.Empty<Rect>());
         double Overlap(double top)
         {
-            var bar = new Rect(x, top, width, height);
+            var bar = new Rect(x + footprint.X, top, footprint.Width, footprint.Height);
             return obstacles.Sum(item =>
             {
                 // A full editor is not a small control. Keep its first lines clear.
@@ -213,10 +254,11 @@ public partial class DesktopBar : Window
         }
         if (anchor == null && Overlap(y) > 0)
         {
-            var opposite = demoRunning ? area.Top + 32 : area.Bottom - height - 2;
-            if (opposite >= work.Top && opposite+height <= work.Bottom && Overlap(opposite) < Overlap(y)) y = opposite;
+            var opposite = demoRunning ? area.Top + 32 : area.Bottom - footprint.Height - 2;
+            if (opposite >= work.Top && opposite + footprint.Height <= work.Bottom && Overlap(opposite) < Overlap(y)) y = opposite;
         }
-        SetWindowPos(hwnd, -1, (int)x, (int)y, 0, 0, 0x0011);
+        if (b.Left != (int)x || b.Top != (int)y)
+            SetWindowPos(hwnd, -1, (int)x, (int)y, 0, 0, 0x0011);
         UpdateGuideExclusion();
     }
 
@@ -224,12 +266,12 @@ public partial class DesktopBar : Window
     void UpdateGuideExclusion()
     {
         if (VisibleGuide is { } guide && GetWindowRect(new WindowInteropHelper(this).Handle, out var b))
-            guide.Avoid(b.Rect);
+            guide.Avoid(CardBounds(b.Rect));
     }
 
     void DrawOverlay(Rect bounds, FrameworkElement layer, IReadOnlyList<DesktopMatch>? targets = null)
     {
-        ring?.Close();
+        CloseOverlay();
         FrameworkElement content = layer;
         if (targets != null)
         {
@@ -241,9 +283,7 @@ public partial class DesktopBar : Window
                 var center = Orb.PointToScreen(new Point(Orb.ActualWidth/2, Orb.ActualHeight/2));
                 origin = new Point(Math.Clamp(center.X,bounds.Left,bounds.Right), Math.Clamp(center.Y,bounds.Top,bounds.Bottom));
             }
-            lastStop = PointerTrail.Anchor(targets[^1]);
             lastWindow = bounds;
-            lastPointed = Environment.TickCount64;
             content = new Grid { ClipToBounds = true, IsHitTestVisible = false,
                 Children = { layer, new PointerTrail(origin,targets) } };
         }
@@ -264,6 +304,19 @@ public partial class DesktopBar : Window
             throw new InvalidOperationException("Could not place overlay");
         }
         UpdateGuideExclusion();
+    }
+
+    void CloseOverlay()
+    {
+        if (ring?.Content is Grid panel && panel.Children.OfType<PointerTrail>().FirstOrDefault() is { } trail)
+        {
+            // Start the next motion at the last visible tip, even if a slow
+            // model held this marker in place for several seconds.
+            lastStop = trail.Tip;
+            lastPointed = Environment.TickCount64;
+        }
+        ring?.Close();
+        ring = null;
     }
 
     void ShowMatch(DesktopMatch match, string prefix = "", bool manual = true, bool showLabel = true,
@@ -298,12 +351,21 @@ public partial class DesktopBar : Window
     // its own complete review. There is only one approval control.
     void InlineApproval(bool inline)
     {
-        if (InputRow.Children.Contains(Confirm) == inline) return;
-        (inline ? ReviewRow : InputRow).Children.Remove(Confirm);
-        (inline ? InputRow : ReviewRow).Children.Add(Confirm);
-        Confirm.Margin = inline ? new Thickness(2,0,0,0) : new Thickness(16,0,-6,0);
+        if (EntryAction.Children.Contains(Confirm) == inline) return;
+        if (inline)
+        {
+            ReviewRow.Children.Remove(Confirm);
+            EntryAction.Children.Add(Confirm);
+            ActionLabel.Text = "";
+        }
+        else
+        {
+            EntryAction.Children.Remove(Confirm);
+            ReviewRow.Children.Insert(0, Confirm);
+        }
+        Verifying.Visibility = Visibility.Collapsed;
+        Confirm.Margin = inline ? new Thickness(2,0,0,0) : new Thickness(12,0,-6,0);
         Voice.Visibility = inline ? Visibility.Collapsed : Visibility.Visible;
-        if (inline) ActionLabel.Text = "";
     }
 
     bool resetting;
@@ -325,8 +387,7 @@ public partial class DesktopBar : Window
         Confirm.IsEnabled = false;
         InlineApproval(false);
         ActionLabel.Text = "";
-        ring?.Close();
-        ring = null;
+        CloseOverlay();
     }
 
     internal event Action? PreviewRevoked;
@@ -431,6 +492,8 @@ public partial class DesktopBar : Window
         if (submitting || !Ready || !IsActive || pending == null) return;
         if (approval != null)
         {
+            if (LivePanel.IsVisible) ShowPhase("核对中", working: true);
+            Hint.Text = CheckingWindow;
             Confirm.IsEnabled = false;
             approval.TrySetResult();
             return;
@@ -464,7 +527,8 @@ public partial class DesktopBar : Window
         guard = null;
         submitting = true;
         Pulse();
-        if (!InputRow.Children.Contains(Confirm)) Hint.Text = "正在复核窗口和控件…";
+        if (EntryAction.Children.Contains(Confirm)) Verifying.Visibility = Visibility.Visible;
+        else Hint.Text = CheckingWindow;
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
         timeout.CancelAfter(TimeSpan.FromSeconds(5));
         var token = timeout.Token;

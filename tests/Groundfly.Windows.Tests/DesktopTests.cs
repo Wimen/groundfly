@@ -253,6 +253,50 @@ static class DesktopTests
         encoder.Save(file);
     }
 
+    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    static extern nint WindowFromPoint(WindowNavigation.Point point);
+
+    static async Task CheckCompactBar(DesktopBar bar)
+    {
+        var previousWidth = bar.Backing.Width;
+        bar.FitWidth(328);
+        bar.Command.Text = "输入 项目复盘";
+        await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+        Rect Bounds(FrameworkElement child) =>
+            child.TransformToAncestor(bar.Backing).TransformBounds(new Rect(child.RenderSize));
+        var before = Bounds(bar.Capsule);
+        var origin = Bounds(bar.Orb);
+        // A layered window is transparent outside the card. Check Win32 hit
+        // testing too, since a null WPF background alone doesn't prove it.
+        var corner = bar.Backing.PointToScreen(new Point(4, bar.Backing.ActualHeight - 4));
+        if (WindowFromPoint(new() { X = (int)corner.X, Y = (int)corner.Y }) ==
+            new System.Windows.Interop.WindowInteropHelper(bar).Handle)
+            throw new InvalidOperationException("Transparent backing blocked the target window");
+        await bar.PreviewAsync();
+        await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+        if (!bar.Ready || !bar.Confirm.IsVisible || bar.Voice.IsVisible ||
+            Math.Abs(bar.Backing.ActualWidth - 320) > 1 || Bounds(bar.Capsule) != before ||
+            Bounds(bar.Orb) != origin || !before.Contains(Bounds(bar.Confirm)))
+            throw new InvalidOperationException($"Inline confirmation shifted or clipped the command bar: {before} → {Bounds(bar.Capsule)}");
+        bar.Command.Clear();
+
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(8));
+        var plan = bar.ExecutePlanAsync(new([new(DesktopAction.Fill, "设计评审改到周五下午三点，请带上最新的原型。")]),
+            false, deadline.Token);
+        while (!plan.IsCompleted && !bar.Ready) await Task.Delay(20, deadline.Token);
+        await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+        var label = Bounds(bar.ActionLabel);
+        var button = Bounds(bar.Confirm);
+        if (!bar.Ready || !bar.Confirm.IsVisible || label.Height <= 21 || label.Right >= button.Left ||
+            !new Rect(bar.Backing.RenderSize).Contains(Rect.Union(label, button)))
+            throw new InvalidOperationException($"Review and confirmation must both fit: {label}, {button}");
+        await SaveWindow(bar, "compact-review");
+        bar.Command.Text = "point Preview";
+        if (await plan != Outcome.Stopped) throw new InvalidOperationException("Unexpected compact review result");
+        bar.FitWidth(previousWidth + 8);
+        Console.WriteLine("PASS / desktop: compact inline and wrapped review, click-through backing");
+    }
+
     static async Task Exercise(Process child, DesktopTarget target)
     {
         var home = new HomeWindow();
@@ -304,6 +348,7 @@ static class DesktopTests
             await bar.PreviewAsync();
         }
         Check(bar.IsActive && target.Visible, "active command bar over a separate process");
+        await CheckCompactBar(bar);
         await Preview("point Preview");
         Check(bar.Highlighted && bar.HasVirtualPointer && !bar.Ready, "point without invoking");
         var a = new System.Windows.Point(34,460);
@@ -311,6 +356,11 @@ static class DesktopTests
         Check(PointerTrail.Curve(a,b,0) == a && PointerTrail.Curve(a,b,1) == b &&
             (PointerTrail.Curve(a,b,.5)-(a+(b-a)*.5)).Length is > 1 and <= 63,
             "virtual pointer runs a bounded curve and reaches the exact target");
+        var marker = new DesktopMatch(new(DesktopAction.Point,"Preview"), target.Frame,
+            new Rect(200,50,62,28), [], Mechanism.Highlight);
+        var firstTip = new PointerTrail(a, [marker]).Tip;
+        Check(firstTip == (PointerTrail.Animated ? a : PointerTrail.Anchor(marker)),
+            "pointer starts at its origin before the first animated frame, or settles immediately with reduced motion");
         Console.WriteLine($"Pointer motion enabled by Windows: {PointerTrail.Animated}");
         await Preview("圈出 Preview");
         Check(bar.Highlighted && !bar.Ready && bar.CurrentCommand?.Shape == MarkerShape.Circle, "circle annotation");

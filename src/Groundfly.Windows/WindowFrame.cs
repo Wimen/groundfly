@@ -38,7 +38,9 @@ internal sealed record WindowFrame(byte[] Jpeg, BitmapSource Preview, Rect Bound
             var opaque = new FormatConvertedBitmap(source, PixelFormats.Bgr24, null, 0);
             var scale = Math.Min(1, Math.Min(1280d / box.Right, 900d / box.Bottom));
             var resized = new TransformedBitmap(opaque, new ScaleTransform(scale, scale));
-            foreach (var quality in new[] { 76, 55, 36 })
+            // Small labels and digits can be lost in an early JPEG pass,
+            // especially when the selected transport also encodes VP8.
+            foreach (var quality in new[] { 88, 74, 55, 36 })
             {
                 using var bytes = new MemoryStream();
                 var encoder = new JpegBitmapEncoder { QualityLevel = quality };

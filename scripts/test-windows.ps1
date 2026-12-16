@@ -15,6 +15,8 @@ try {
     if ($LASTEXITCODE -ne 0) { $failed.Add("Desktop integration") }
     dotnet run --project tests/Groundfly.Windows.Tests -c Release --no-build -- --speech-vision
     if ($LASTEXITCODE -ne 0) { $failed.Add("Spoken visual guidance and stale-button swap") }
+    dotnet run --project tests/Groundfly.Windows.Tests -c Release --no-build -- --speech-move
+    if ($LASTEXITCODE -ne 0) { $failed.Add("Window changes during continuous speech") }
     $out = Join-Path $repo "artifacts/smoke"
     New-Item -Path $out -ItemType Directory -Force | Out-Null
     dotnet run --project tests/Groundfly.Windows.Tests -c Release --no-build -- --chart-workspace

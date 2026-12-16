@@ -325,9 +325,12 @@ public partial class DesktopBar : Window
         ring = null;
     }
 
+    internal event Action? PreviewRevoked;
+
     void InterruptPlan()
     {
         dispatch.Revoke(dispatchSession);
+        if (pending is { ReadOnly: false }) PreviewRevoked?.Invoke();
         version++;
         RetireCue();
         approval?.TrySetCanceled();

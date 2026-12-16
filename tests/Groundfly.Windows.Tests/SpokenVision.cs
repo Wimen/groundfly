@@ -78,12 +78,18 @@ static partial class Program
             if (wanted == expected || wanted == decoy || other.Bounds != blue.Bounds || !other.Id.SequenceEqual(gray.Id))
                 throw new PracticeFailure("fixture did not exchange the controls and refresh the target name");
         }
+        var raw = mark.Command.Point is { } point ?
+            current.Bounds.Contains(Center(WindowNavigation.Mark(target.Handle, point))) ? "inside" : "outside" : "absent";
+        var name = mark.Command.Value == wanted ? "exact" : mark.Command.Value == decoy ? "other row" :
+            moving && mark.Command.Value == expected ? "previous" :
+            string.Equals(mark.Command.Value.Replace(" ", ""), wanted.Replace(" ", ""), StringComparison.OrdinalIgnoreCase) ?
+                "format only" : "different";
+        Mark($"visual evidence: label {name}, provider center {raw}, " +
+            $"matched by UIA {mark.Id.Length != 0}, final center on blue {current.Bounds.Contains(Center(mark.Bounds))}");
         if (current.Bounds != (moving ? gray.Bounds : blue.Bounds) || !current.Id.SequenceEqual(blue.Id) ||
             mark.Command.Value != wanted || mark.Id.Length == 0 || !mark.Id.SequenceEqual(current.Id) ||
             !current.Bounds.Contains(Center(mark.Bounds)) || (moving ? blue.Bounds : gray.Bounds).Contains(Center(mark.Bounds)))
             throw new PracticeFailure("annotation did not match the current blue button by name and center");
-        var raw = mark.Command.Point is { } point ?
-            current.Bounds.Contains(Center(WindowNavigation.Mark(target.Handle, point))) ? "inside" : "outside" : "absent";
         if (moving)
         {
             Mark($"provider coordinates relative to current button {raw}");

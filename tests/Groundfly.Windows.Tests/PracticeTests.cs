@@ -167,6 +167,11 @@ static partial class Program
         bool early = false;
         long revisedAt = 0, stoppedAt = 0, speechEnd = 0, previewAt = 0;
         long cueEnd = -1, cueStart = -1;
+        long revokedAt = -1, firstSignalAt = -1;
+        if (redirect) bar.PreviewRevoked += () =>
+        {
+            if (revisedAt > 0 && seen == 1 && revokedAt < 0) revokedAt = Clock.ElapsedMilliseconds;
+        };
         if (live && !redirect) bar.CueChanged += state =>
         {
             if (state == CuePhase.Removed)
@@ -213,6 +218,19 @@ static partial class Program
                 {
                     var part = new byte[FrameSize];
                     Array.Copy(pcm, offset, part, 0, Math.Min(FrameSize, pcm.Length - offset));
+                    // Measure the leading quiet part separately. The full-clip
+                    // metric is still recorded unconditionally for comparison.
+                    if (correction && !stopStep && firstSignalAt < 0)
+                    {
+                        double energy = 0;
+                        for (int j = 0; j < part.Length; j += 2)
+                        {
+                            double sample = BitConverter.ToInt16(part, j) / 32768d;
+                            energy += sample * sample;
+                        }
+                        if (energy >= .012 * .012 * (part.Length / 2))
+                            firstSignalAt = Clock.ElapsedMilliseconds;
+                    }
                     yield return part;
                     if (offset == FrameSize * 4) mock?.Start(correction, !redirect);
                     if (bar.ShowingCue && !early && (!live ||
@@ -284,6 +302,10 @@ static partial class Program
                 {
                     stoppedAt = Clock.ElapsedMilliseconds;
                     Mark($"old field preview revoked after {stoppedAt - revisedAt} ms");
+                    if (revokedAt < revisedAt) throw new PracticeFailure("missing local revocation");
+                    Mark($"dispatch revoked {revokedAt-revisedAt} ms from correction start");
+                    if (firstSignalAt >= revisedAt)
+                        Mark($"dispatch revoked {revokedAt-firstSignalAt} ms from first audible PCM block");
                     if (verified != 0 || !await Task.Run(() => TitleStillBlank(target)).WaitAsync(limit))
                         throw new PracticeFailure("superseded title changed the field");
                     Mark("blank field verified after interruption");

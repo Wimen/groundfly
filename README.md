@@ -36,13 +36,15 @@ The floating bar shows the verified result as soon as Windows confirms it. “�
 
 ## Get started
 
-**For the recorded demo**, use [preview 4](docs/validation.md#040-preview4). It passed Windows startup and live Qwen checks.
+Sign in to GitHub and choose a Windows x64 ZIP.
 
-**For testing corrections and F8**, try [preview 5](docs/validation.md#040-preview5). Its core checks passed. Windows startup and live voice checks on this exact build are pending.
+| Download | Use it for | Verification |
+| --- | --- | --- |
+| [Preview 4 · Demo](https://github.com/Wimen/groundfly/releases/download/untagged-8724dacc52ed160da087/Groundfly-0.4.0-preview.4-win-x64.zip) | Reproduce the recordings. Requires write access. | [Windows startup and live Qwen checks passed](docs/validation.md#040-preview4) |
+| [0.4.0-preview.5 · Test](https://github.com/Wimen/groundfly/raw/4107d89bb08bd13e7a0f04e4ecb6b35d5f9cc2ba/Groundfly-0.4.0-preview.5-win-x64.zip) | Try corrections over noise and the F8 fix. Requires read access. | [Core checks passed. Windows run pending for this build](docs/validation.md#040-preview5) |
 
-1. Sign in with repository access. [Download the Windows x64 ZIP for 0.4.0-preview.5](https://github.com/Wimen/groundfly/raw/4107d89bb08bd13e7a0f04e4ecb6b35d5f9cc2ba/Groundfly-0.4.0-preview.5-win-x64.zip) or use the download icon on the [GitHub file page](https://github.com/Wimen/groundfly/blob/4107d89bb08bd13e7a0f04e4ecb6b35d5f9cc2ba/Groundfly-0.4.0-preview.5-win-x64.zip). The [private draft](https://github.com/Wimen/groundfly/releases/tag/untagged-6d4784f9009a2aa67887) needs write access. The **Groundfly-win-x64** artifact in a [recent build](https://github.com/Wimen/groundfly/actions/workflows/windows.yml?query=branch%3Amain+event%3Apush+is%3Asuccess) may come from another commit.
-2. Extract the ZIP. Check `SHA256SUMS.txt` and run **Groundfly.exe** as a standard user. The unsigned x64 build includes .NET. Follow your device policy.
-3. Click the wing or press **Ctrl+Alt+G**. The interface is in Chinese. Type `输入 项目复盘` over a blank Notepad document and press **Enter**. The assistant outlines the editor, writes the four characters and reads back the result. This command needs no key.
+1. Extract the ZIP, compare the files with the [matching hashes](docs/validation.md) and run **Groundfly.exe** as a standard user. Both unsigned builds include .NET. Follow your device policy.
+2. Open a blank Notepad document. Click the wing or press **Ctrl+Alt+G**. The interface is in Chinese. Type `输入 项目复盘` in the bar and press **Enter**. Groundfly outlines the editor, writes the four characters and reads back the result. This command needs no key.
 
 <p align="center">
   <img src="docs/dock-new.png" height="70" alt="First launch with a configuration button">
@@ -127,5 +129,7 @@ The realtime model receives the shared pixels and microphone audio, then propose
 ## Build and inspect
 
 Use .NET 10 and PowerShell 7 on Windows x64. Run `./scripts/test-windows.ps1` to build, test and publish to `artifacts/app`. Run `dotnet run --project tests/Groundfly.Tests -c Release` for cross-platform checks. Push builds need no model credentials.
+
+The **Groundfly-win-x64** artifact in a [successful Windows build](https://github.com/Wimen/groundfly/actions/workflows/windows.yml?query=branch%3Amain+event%3Apush+is%3Asuccess) may come from another commit. Check its revision and digest in that job.
 
 [Windows evidence](docs/validation.md) · [Skydive reports](docs/skydive-notes.md) · [Automation references](docs/windows-automation.md) · [Mermaid source](docs/flow.mmd) · [Notices](docs/THIRD-PARTY-NOTICES.txt)

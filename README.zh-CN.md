@@ -36,13 +36,15 @@
 
 ## 第一次使用
 
-**演示用**　[第 4 个预览版](docs/validation.md#040-preview4)通过了云端 Windows 启动和真实 Qwen 联调，适合复现上面的录像。
+登录 GitHub 后，按用途选择 Windows x64 压缩包。
 
-**测试用**　[第 5 个预览版](docs/validation.md#040-preview5)改善了底噪下的改口和 F8 取消。最终包已通过核心检查，Windows 启动和新版语音联调待验证。
+| 下载 | 适合做什么 | 验证情况 |
+| --- | --- | --- |
+| [第 4 版 · 演示](https://github.com/Wimen/groundfly/releases/download/untagged-8724dacc52ed160da087/Groundfly-0.4.0-preview.4-win-x64.zip) | 复现上面的录像。需要仓库写入权限。 | [已通过 Windows 启动和真实 Qwen 联调](docs/validation.md#040-preview4) |
+| [0.4.0-preview.5 · 测试](https://github.com/Wimen/groundfly/raw/4107d89bb08bd13e7a0f04e4ecb6b35d5f9cc2ba/Groundfly-0.4.0-preview.5-win-x64.zip) | 试试底噪下改口和 F8 取消。需要仓库读取权限。 | [核心检查通过，最终包的 Windows 测试待完成](docs/validation.md#040-preview5) |
 
-1. 登录有仓库权限的 GitHub 账号。[下载 0.4.0-preview.5 的 Windows x64 压缩包](https://github.com/Wimen/groundfly/raw/4107d89bb08bd13e7a0f04e4ecb6b35d5f9cc2ba/Groundfly-0.4.0-preview.5-win-x64.zip)，或在 [GitHub 文件页](https://github.com/Wimen/groundfly/blob/4107d89bb08bd13e7a0f04e4ecb6b35d5f9cc2ba/Groundfly-0.4.0-preview.5-win-x64.zip)点击下载图标。[私有草稿](https://github.com/Wimen/groundfly/releases/tag/untagged-6d4784f9009a2aa67887)需要仓库写入权限。[近期构建](https://github.com/Wimen/groundfly/actions/workflows/windows.yml?query=branch%3Amain+event%3Apush+is%3Asuccess)里的 **Groundfly-win-x64** 可能来自其他提交。
-2. 解压 ZIP，核对 `SHA256SUMS.txt`，用普通账户运行 **Groundfly.exe**。Windows x64 版本已包含 .NET，预览版尚未签名，请遵循设备管理要求。
-3. 打开一个空白记事本，点桌面上的翼标，或按 **Ctrl+Alt+G**。在浮条里输入 `输入 项目复盘`，按 **Enter**。蓝框会标出编辑区，随后写入“项目复盘”并核对结果。这条指令不需要密钥。
+1. 解压 ZIP，按[对应版本的校验值](docs/validation.md)核对文件。用普通账户运行 **Groundfly.exe**。两版均包含 .NET，尚未签名，请遵循设备管理要求。
+2. 打开空白记事本，点桌面上的翼标或按 **Ctrl+Alt+G**。在浮条中输入 `输入 项目复盘`，按 **Enter**。蓝框会标出编辑区，随后写入“项目复盘”并核对结果。这条指令无需密钥。
 
 <p align="center">
   <img src="docs/dock-new.png" height="70" alt="首次启动，翼标旁有配置按钮">
@@ -131,5 +133,7 @@ Groundfly 使用 Windows 辅助功能接口和有限的原生操作。管理员�
 ## 构建与验证
 
 Windows x64 需要 .NET 10 和 PowerShell 7。运行 `./scripts/test-windows.ps1` 完成构建和测试，输出位于 `artifacts/app`。跨平台核心测试用 `dotnet run --project tests/Groundfly.Tests -c Release`。常规提交测试不使用模型密钥。
+
+也可以从[成功的 Windows 构建](https://github.com/Wimen/groundfly/actions/workflows/windows.yml?query=branch%3Amain+event%3Apush+is%3Asuccess)下载 **Groundfly-win-x64**。构建产物可能来自其他提交，请按对应任务里的版本和哈希核对。
 
 [Windows 验收记录](docs/validation.md) · [Skydive 技术报告核对](docs/skydive-notes.md) · [Windows 自动化参考](docs/windows-automation.md) · [Mermaid 源码](docs/flow.mmd) · [第三方许可](docs/THIRD-PARTY-NOTICES.txt)

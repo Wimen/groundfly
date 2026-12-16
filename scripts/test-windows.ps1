@@ -64,6 +64,11 @@ try {
             if ($LASTEXITCODE -ne 0) { $failed.Add("Packaged one-click demonstration") }
             dotnet run --project tests/Groundfly.Windows.Tests -c Release --no-build -- --floating
             if ($LASTEXITCODE -ne 0) { $failed.Add("Floating companion and Notepad") }
+            if ($env:RUNNER_ENVIRONMENT -eq "github-hosted" -and $env:GITHUB_WORKFLOW -eq "Windows validation" -and
+                !$env:GROUNDFLY_PROVIDER -and !$env:DASHSCOPE_API_KEY -and !$env:MOSS_API_KEY) {
+                dotnet run --project tests/Groundfly.Windows.Tests -c Release --no-build -- --spoken-tour
+                if ($LASTEXITCODE -ne 0) { $failed.Add("Offline spoken meeting demonstration") }
+            }
         }
         dotnet run --project tests/Groundfly.Windows.Tests -c Release --no-build -- --practice
         if ($LASTEXITCODE -ne 0) { $failed.Add("Practice voice replay") }

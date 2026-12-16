@@ -8,7 +8,7 @@ using Groundfly.Core;
 using Groundfly.Windows;
 using NAudio.Wave;
 
-// Windows test executable only. No microphone, desktop capture, external input or automatic retries.
+// Windows test executable only. Desktop recording is restricted to hosted offline fixtures.
 static partial class Program
 {
     const string FixtureHash = "EC9BEA4FBBFD877D06D1C4ADC826410C4CECA245169779CC631A46E9D011EC1D";
@@ -29,6 +29,7 @@ static partial class Program
         if (args is ["--guide"] or ["--guide-live"]) return DayTests.Run(args[0] == "--guide-live",true);
         if (args is ["--day"] or ["--day-live"]) return DayTests.Run(args[0] == "--day-live");
         if (args is ["--floating"]) return FloatingTests.Run().GetAwaiter().GetResult();
+        if (args is ["--spoken-tour"]) return SpokenTour();
         if (args is ["--tour"]) return DayTests.Tour().GetAwaiter().GetResult();
         if (args is ["--cancel-plan"]) return Practice(false, true, true);
         if (args is ["--notepad"]) return NotepadTests.Run();

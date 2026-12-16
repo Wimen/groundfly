@@ -17,7 +17,7 @@ static class FloatingTests
     [DllImport("user32.dll")] static extern nint GetShellWindow();
     [DllImport("dwmapi.dll")] static extern int DwmGetWindowAttribute(nint window, int flag, out int value, int length);
 
-    [DllImport("user32.dll")] static extern bool ShowWindowAsync(nint hwnd, int mode);
+    [DllImport("user32.dll")] internal static extern bool ShowWindowAsync(nint hwnd, int mode);
     [DllImport("user32.dll")] static extern bool SetCursorPos(int x, int y);
     [DllImport("user32.dll")] static extern nint WindowFromPoint(WindowNavigation.Point p);
     [DllImport("user32.dll")] static extern uint SendInput(uint count, MouseInput[] data, int size);
@@ -55,10 +55,7 @@ static class FloatingTests
         [FieldOffset(20)] public uint Flags;
     }
 
-    // InvokePattern alone is not a foreground input event. Exercise the
-    // non-activating dock with a real mouse click, limited to the two
-    // controls under test on a disposable offline runner.
-    static async Task ClickAt(int owner, int x, int y, Stopwatch? click = null)
+    internal static async Task MoveTo(int owner, int x, int y)
     {
         if (!DayRecorder.Allowed || !Environment.Is64BitProcess) throw new InvalidOperationException();
         var point = new WindowNavigation.Point { X=x, Y=y };
@@ -73,8 +70,15 @@ static class FloatingTests
                 throw new InvalidOperationException("No cursor movement");
             await Task.Delay(16);
         }
+    }
+
+    // InvokePattern alone is not a foreground input event. Restrict each
+    // click to the expected test process on a disposable offline runner.
+    internal static async Task ClickAt(int owner, int x, int y, Stopwatch? click = null)
+    {
+        await MoveTo(owner, x, y);
         await Task.Delay(125);
-        GetWindowThreadProcessId(WindowFromPoint(point), out pid);
+        GetWindowThreadProcessId(WindowFromPoint(new() { X=x, Y=y }), out int pid);
         click?.Restart();
         if (pid != owner || !WindowNavigation.GetCursorPos(out var actual) || actual.X != x || actual.Y != y ||
             SendInput(2,[new() { Flags=2 }, new() { Flags=4 }],Marshal.SizeOf<MouseInput>()) != 2)
@@ -96,7 +100,7 @@ static class FloatingTests
 
     // Minimize runner terminals and startup dialogs, never record their
     // contents. Clean() still refuses every unrelated window.
-    static List<nint> ParkRunnerWindows(int[] owners)
+    internal static List<nint> ParkRunnerWindows(int[] owners)
     {
         var parked = new List<nint>();
         if (!DayRecorder.Allowed) return parked;
@@ -115,7 +119,7 @@ static class FloatingTests
         return parked;
     }
 
-    static async Task<Process> Launch(string path, params string[] args)
+    internal static async Task<Process> Launch(string path, params string[] args)
     {
         var start = new ProcessStartInfo(path) { UseShellExecute = false };
         foreach (var arg in args) start.ArgumentList.Add(arg);
@@ -207,13 +211,14 @@ static class FloatingTests
         if (GetForegroundWindow() != h) throw new InvalidOperationException("Focus not on the expected test app");
     }
 
-    static async Task Record(int[] owners, CancellationToken token)
+    internal static async Task Record(int[] owners, CancellationToken token, string folder = "desktop", Stopwatch? elapsed = null)
     {
+        if (!DayRecorder.Allowed || Environment.GetEnvironmentVariable("GITHUB_ACTIONS") != "true") return;
         int width = GetSystemMetrics(0), height = GetSystemMetrics(1);
         Console.WriteLine($"Hosted desktop dimensions {width} x {height}");
         if (width is < 700 or > 2560 || height is < 520 or > 1600) return;
         GetWindowThreadProcessId(GetShellWindow(), out var shell);
-        var clock = Stopwatch.StartNew();
+        var clock = elapsed ?? Stopwatch.StartNew();
         var skipped = new HashSet<string>();
         bool Clean()
         {
@@ -240,7 +245,7 @@ static class FloatingTests
         var box = new Box { Right=width, Bottom=height };
         while (!token.IsCancellationRequested && clock.ElapsedMilliseconds < 29000)
         {
-            DayRecorder.Save(new(),box,Clean,"desktop",clock);
+            DayRecorder.Save(new(),box,Clean,folder,clock);
             await Task.Delay(20);
         }
     }

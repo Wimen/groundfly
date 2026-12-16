@@ -25,6 +25,17 @@ sealed class DayRecorder(DesktopTarget day, int home)
     [DllImport("gdi32.dll")] static extern bool DeleteDC(nint dc);
     [DllImport("gdi32.dll")] static extern bool BitBlt(nint dc, int u, int v, int w, int h, nint src, int x, int y, uint mode);
 
+    [StructLayout(LayoutKind.Sequential)]
+    struct CursorInfo
+    {
+        public uint Size, Flags;
+        public nint Handle;
+        public WindowNavigation.Point Position;
+    }
+    [DllImport("user32.dll")] static extern bool GetCursorInfo(ref CursorInfo info);
+    [DllImport("user32.dll")] static extern bool DrawIconEx(nint dc, int x, int y, nint icon, int width, int height,
+        uint step, nint brush, uint flags);
+
     bool Clear(Rect crop)
     {
         if (!day.Visible || !day.Frame.Contains(crop)) return false;
@@ -71,6 +82,14 @@ sealed class DayRecorder(DesktopTarget day, int home)
         {
             if (dc == 0 || bmp == 0 || (old = SelectObject(dc, bmp)) == 0) return;
             if (!BitBlt(dc, 0, 0, box.Right, box.Bottom, screen, top.X, top.Y, 0x40CC0020) || !clean()) return;
+            if (folder == "desktop")
+            {
+                // BitBlt omits the hardware pointer. Include the Windows cursor
+                // at its live screen position, as in a normal screen recorder.
+                var cursor = new CursorInfo { Size = (uint)Marshal.SizeOf<CursorInfo>() };
+                if (GetCursorInfo(ref cursor) && cursor.Flags == 1)
+                    DrawIconEx(dc,cursor.Position.X-top.X,cursor.Position.Y-top.Y,cursor.Handle,0,0,0,0,3);
+            }
             var source = Imaging.CreateBitmapSourceFromHBitmap(bmp, 0, Int32Rect.Empty, BitmapSizeOptions.FromEmptyOptions());
             var rgb = new FormatConvertedBitmap(source, PixelFormats.Bgr24, null, 0);
             var encoder = new PngBitmapEncoder();

@@ -67,7 +67,11 @@ internal sealed class GuideLayer(IReadOnlyList<DesktopMatch> marks) : FrameworkE
             var target = targets[i];
             var mark = marks[i];
             if (mark.Command.Shape == MarkerShape.Circle) target.Inflate(5, 5);
-            if (mark.Command.Shape == MarkerShape.Arrow) target.Inflate(22, 22);
+            if (mark.Command.Shape == MarkerShape.Arrow)
+            {
+                if (mark.IsCheckbox) target.X += Math.Min(target.Width/2,(target.Height-10)*.46+5)-target.Width/2;
+                target.Inflate(22,22);
+            }
             DesktopMarker.Draw(c, target, mark.Command.Shape);
         }
         for (int i = 0; i < marks.Count; i++)

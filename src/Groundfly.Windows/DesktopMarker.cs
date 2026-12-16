@@ -6,12 +6,25 @@ namespace Groundfly.Windows;
 
 // A small click-through overlay. Its window is positioned in physical pixels,
 // while WPF scales pen widths and the arrow head for the selected monitor.
-internal sealed class DesktopMarker(MarkerShape shape) : FrameworkElement
+internal sealed class DesktopMarker(MarkerShape shape, DesktopMatch? match = null) : FrameworkElement
 {
     protected override void OnRender(DrawingContext c)
     {
         base.OnRender(c);
-        Draw(c, new Rect(RenderSize), shape);
+        var view = new Rect(RenderSize);
+        if (match != null)
+        {
+            var b = match.Bounds;
+            var f = match.Frame;
+            var x = RenderSize.Width / f.Width;
+            var y = RenderSize.Height / f.Height;
+            view = new((b.Left-f.Left)*x,(b.Top-f.Top)*y,b.Width*x,b.Height*y);
+            var inset = shape == MarkerShape.Circle ? 11 : shape == MarkerShape.Arrow ? 30 : 6;
+            view.Inflate(inset,inset);
+            if (shape == MarkerShape.Arrow && match.IsCheckbox)
+                view.X += Math.Min(b.Width/2,b.Height*.46)*x-b.Width*x/2;
+        }
+        Draw(c, view, shape);
     }
 
     internal static void Draw(DrawingContext c, Rect view, MarkerShape shape)

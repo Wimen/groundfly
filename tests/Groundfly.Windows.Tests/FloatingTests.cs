@@ -37,8 +37,17 @@ static class FloatingTests
         if (!DayRecorder.Allowed || !Environment.Is64BitProcess) throw new InvalidOperationException();
         var point = new WindowNavigation.Point { X=x, Y=y };
         GetWindowThreadProcessId(WindowFromPoint(point), out int pid);
-        if (pid != owner || !SetCursorPos(x,y)) throw new InvalidOperationException("Unexpected mouse target");
-        await Task.Delay(120);
+        if (pid != owner || !WindowNavigation.GetCursorPos(out var from))
+            throw new InvalidOperationException("Unexpected mouse target");
+        for (int i = 1; i <= 12; i++)
+        {
+            var t = i / 12d;
+            var fraction = t*t*(3-2*t);
+            if (!SetCursorPos(from.X + (int)Math.Round((x-from.X)*fraction),from.Y+(int)Math.Round((y-from.Y)*fraction)))
+                throw new InvalidOperationException("No cursor movement");
+            await Task.Delay(16);
+        }
+        await Task.Delay(125);
         GetWindowThreadProcessId(WindowFromPoint(point), out pid);
         if (pid != owner || !WindowNavigation.GetCursorPos(out var actual) || actual.X != x || actual.Y != y ||
             SendInput(2,[new() { Flags=2 }, new() { Flags=4 }],Marshal.SizeOf<MouseInput>()) != 2)
@@ -54,19 +63,20 @@ static class FloatingTests
         await Wait(pid,"Command");
     }
 
-    // A hosted Windows Terminal may show unrelated job logs. Minimize it
-    // during the capture. Clean() still refuses every unrelated window.
-    static List<nint> MinimizeConsole()
+    // Minimize runner terminals and startup dialogs, never record their
+    // contents. Clean() still refuses every unrelated window.
+    static List<nint> ParkRunnerWindows(int[] owners)
     {
         var parked = new List<nint>();
         if (!DayRecorder.Allowed) return parked;
         EnumWindows((h,_) =>
         {
-            if (IsWindowVisible(h) && !IsIconic(h))
+            GetWindowThreadProcessId(h,out int pid);
+            if (!owners.Contains(pid) && IsWindowVisible(h) && !IsIconic(h))
             {
                 var name = new StringBuilder(100);
                 GetClassName(h,name,name.Capacity);
-                if (name.ToString() is "CASCADIA_HOSTING_WINDOW_CLASS" or "ConsoleWindowClass")
+                if (name.ToString() is "CASCADIA_HOSTING_WINDOW_CLASS" or "ConsoleWindowClass" or "#32770")
                     if (ShowWindowAsync(h,6)) parked.Add(h);
             }
             return true;
@@ -126,7 +136,12 @@ static class FloatingTests
     static async Task Click(int pid, string id)
     {
         var el = await Wait(pid, id);
-        ((InvokePattern)el.GetCurrentPattern(InvokePattern.Pattern)).Invoke();
+        if (id is "Confirm" or "LocalButton" or "StopBar")
+        {
+            var bounds = el.Current.BoundingRectangle;
+            await ClickAt(pid,(int)(bounds.Left+bounds.Width/2),(int)(bounds.Top+bounds.Height/2));
+        }
+        else ((InvokePattern)el.GetCurrentPattern(InvokePattern.Pattern)).Invoke();
     }
 
     static async Task Enter(int pid, string value)
@@ -185,15 +200,16 @@ static class FloatingTests
                 GetClassName(h,buf,buf.Capacity);
                 string name = buf.ToString();
                 if (pid == shell && name is "Progman" or "WorkerW" or "Shell_TrayWnd" or "Shell_SecondaryTrayWnd") return true;
-                if (skipped.Add(name)) Console.WriteLine($"Skipped frame with unrelated window class {name}");
+                if (skipped.Add(name))
+                    Console.WriteLine($"Skipped frame with unrelated window class {name}, area {rect.Right - rect.Left} x {rect.Bottom - rect.Top}, shell {pid == shell}");
                 return false;
             },0);
         }
         var box = new Box { Right=width, Bottom=height };
-        while (!token.IsCancellationRequested && clock.ElapsedMilliseconds < 23000)
+        while (!token.IsCancellationRequested && clock.ElapsedMilliseconds < 29000)
         {
             DayRecorder.Save(new(),box,Clean,"desktop",clock);
-            await Task.Delay(28);
+            await Task.Delay(20);
         }
     }
 
@@ -206,7 +222,8 @@ static class FloatingTests
         using var home = await Launch(path);
         using var finish = new CancellationTokenSource();
         Task record = Task.CompletedTask;
-        var parked = MinimizeConsole();
+        var owners = new[] { home.Id, note.Id, practice.Id };
+        var parked = ParkRunnerWindows(owners);
         try
         {
             var editor = note.MainWindowHandle;
@@ -221,7 +238,9 @@ static class FloatingTests
             await Click(home.Id,"FloatingMode");
             await Wait(home.Id,"OpenBar");
             await Front(editor);
-            record = Task.Run(() => Record([home.Id, note.Id, practice.Id], finish.Token));
+            parked.AddRange(ParkRunnerWindows(owners));
+            await Task.Delay(400);
+            record = Task.Run(() => Record(owners, finish.Token));
             await Task.Delay(1000);
             var clock = Stopwatch.StartNew();
             await OpenBar(home.Id,editor);

@@ -22,7 +22,7 @@
     <StackPanel>
      <TextBlock Text="会议主题" FontWeight="SemiBold"/>
      <TextBox Margin="0,9,0,18" Padding="8" MaxLength="256" x:Name="Subject" AutomationProperties.Name="会议主题" BorderBrush="#AAC1D6"/>
-     <CheckBox x:Name="Plan" Content="显示议程" Margin="0,0,0,12"/>
+     <CheckBox x:Name="Plan" HorizontalAlignment="Left" Content="显示议程" Margin="0,0,0,12"/>
      <StackPanel Orientation="Horizontal" Margin="0,13,0,0">
       <Button Background="#2362D0" Foreground="White" Click="Preview" Content="预览"/>
       <Button Click="Reset" Content="重置" Margin="10,0,0,0"/>

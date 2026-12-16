@@ -25,7 +25,11 @@ public partial class DesktopBar : Window
     int version, pace;
     int PreviewMs => pace switch { 1 => 1500, 2 => 430, _ => 850 };
     internal bool Highlighted => ring?.IsVisible == true;
-    internal GuideLayer? VisibleGuide => ring?.Content as GuideLayer;
+    internal GuideLayer? VisibleGuide => ring?.Tag as GuideLayer;
+    internal bool HasVirtualPointer => ring?.Content is Grid panel && panel.Children.OfType<PointerTrail>().Any();
+    Point? lastStop;
+    Rect lastWindow;
+    long lastPointed;
     internal bool Ready => pending != null && Confirm.IsEnabled;
     internal DesktopCommand? CurrentCommand => pending?.Command;
 
@@ -138,6 +142,12 @@ public partial class DesktopBar : Window
         Pace.Content = pace switch { 1 => "慢速预览", 2 => "快速预览", _ => "标准速度" };
     }
 
+    void Pulse()
+    {
+        Orb.Submit();
+        Trace.Play();
+    }
+
     void StopClick(object sender, RoutedEventArgs e) => Close();
 
     void Position(Rect? avoid = null)
@@ -177,15 +187,29 @@ public partial class DesktopBar : Window
             guide.Avoid(b.Rect);
     }
 
-    void DrawOverlay(Rect bounds, FrameworkElement layer)
+    void DrawOverlay(Rect bounds, FrameworkElement layer, IReadOnlyList<DesktopMatch>? targets = null)
     {
         ring?.Close();
+        FrameworkElement content = layer;
+        if (targets != null)
+        {
+            var origin = new Point(bounds.Left + bounds.Width / 2,bounds.Bottom - 30);
+            if (lastStop is { } prior && lastWindow == bounds && Environment.TickCount64 - lastPointed < 6000)
+                origin = prior;
+            else if (GetWindowRect(new WindowInteropHelper(this).Handle, out var box))
+                origin = new Point(Math.Clamp(box.Left + 32, bounds.Left, bounds.Right),Math.Clamp(box.Top + 22,bounds.Top,bounds.Bottom));
+            lastStop = PointerTrail.Anchor(targets[^1]);
+            lastWindow = bounds;
+            lastPointed = Environment.TickCount64;
+            content = new Grid { ClipToBounds = true, IsHitTestVisible = false,
+                Children = { layer, new PointerTrail(origin,targets) } };
+        }
         ring = new Window
         {
             WindowStyle = WindowStyle.None, AllowsTransparency = true, Topmost = true, ShowActivated = false,
             ResizeMode = ResizeMode.NoResize, ShowInTaskbar = false, IsHitTestVisible = false,
             Width = 20, Height = 20, Background = Brushes.Transparent,
-            Content = layer
+            Content = content, Tag = layer
         };
         var h = new WindowInteropHelper(ring).EnsureHandle();
         SetStyle(h, -20, GetStyle(h, -20) | 0x08000020);
@@ -205,9 +229,10 @@ public partial class DesktopBar : Window
         ActionLabel.Text = prefix + match.Label;
         ActionLabel.Visibility = Visibility.Visible;
         Position(match.Bounds);
-        var shape = match.Command.Shape;
-        var inset = shape == MarkerShape.Arrow ? 34 : shape == MarkerShape.Circle ? 12 : 7;
-        DrawOverlay(Rect.Inflate(match.Bounds, inset, inset), new DesktopMarker(shape));
+        if (match.Method is Mechanism.Navigate or Mechanism.Scroll)
+            DrawOverlay(match.Frame, new DesktopMarker(MarkerShape.Box));
+        else
+            DrawOverlay(match.Frame, new DesktopMarker(match.Command.Shape,match), [match]);
         Confirm.IsEnabled = manual && !match.ReadOnly;
     }
 
@@ -220,7 +245,7 @@ public partial class DesktopBar : Window
         ActionLabel.Visibility = Visibility.Visible;
         Hint.Text = explanation ?? "仅标注，未执行操作。修改指令可清除。";
         Position();
-        DrawOverlay(marks[0].Frame, new GuideLayer(marks));
+        DrawOverlay(marks[0].Frame, new GuideLayer(marks), marks);
     }
 
     void Clear()
@@ -265,7 +290,7 @@ public partial class DesktopBar : Window
     internal async Task PreviewAsync()
     {
         if (submitting || !IsVisible) return;
-        Orb.Submit();
+        Pulse();
         Cancel("正在查找当前窗口中的控件…");
         var literal = Command.Text.Trim();
         var guide = DesktopPlan.ParseGuide(Command.Text);
@@ -345,7 +370,7 @@ public partial class DesktopBar : Window
         Confirm.IsEnabled = false;
         guard = null;
         submitting = true;
-        Orb.Submit();
+        Pulse();
         Hint.Text = "正在复核窗口和控件…";
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
         timeout.CancelAfter(TimeSpan.FromSeconds(5));

@@ -57,7 +57,7 @@ internal static class Native
 internal enum Mechanism { Highlight, Fill, StandardEdit, Toggle, Invoke, Select, Expand, Scroll, Navigate }
 
 internal sealed record DesktopMatch(DesktopCommand Command, Rect Frame, Rect Bounds, int[] Id,
-    Mechanism Method, ToggleState? Checked = null, double? ScrollPercent = null)
+    Mechanism Method, ToggleState? Checked = null, double? ScrollPercent = null, bool IsCheckbox = false)
 {
     internal bool ReadOnly => Method == Mechanism.Highlight;
     internal bool AlreadySet => Method == Mechanism.Toggle && (Command.Action, Checked) is
@@ -199,7 +199,7 @@ internal sealed class DesktopTarget
             }
             if (found != null && points == null) throw new InvalidOperationException();
             found = item;
-            match = new DesktopMatch(command, frame, bounds, item.GetRuntimeId(), method, state, percent);
+            match = new DesktopMatch(command, frame, bounds, item.GetRuntimeId(), method, state, percent, type == ControlType.CheckBox);
             points?.Add(match);
         }
         if (Frame != frame) throw new InvalidOperationException();

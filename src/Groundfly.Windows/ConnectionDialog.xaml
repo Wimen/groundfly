@@ -16,7 +16,7 @@
   <TextBlock x:Name="KeyHelp" Margin="0,5,0,15" FontSize="13" Foreground="#50657A" Text="请粘贴完整的 sk- 密钥。控制台列表中带星号的内容不可用。"/>
   <TextBlock Text="按量付费 Base URL（可选）" FontWeight="SemiBold"/>
   <TextBox x:Name="Base" Margin="0,6,0,0" MaxLength="200" AutomationProperties.Name="DashScope Base URL"/>
-  <TextBlock Margin="0,5,0,15" TextWrapping="Wrap" FontSize="13" Foreground="#50657A" Text="从百炼「API Key」页复制左侧以 /compatible-mode/v1 结尾的地址。使用 3.8 时建议填写专属地址，留空将使用公共地址。"/>
+  <TextBlock Margin="0,5,0,15" TextWrapping="Wrap" FontSize="13" Foreground="#50657A" Text="从百炼「API Key」页复制左侧以 /compatible-mode/v1 结尾的地址。建议填写专属地址。启用决策复核时必填，留空仅使用公共地址。"/>
   <Grid>
    <Grid.ColumnDefinitions><ColumnDefinition Width="160"/><ColumnDefinition/></Grid.ColumnDefinitions>
    <StackPanel Margin="0,0,12,0">

@@ -26,6 +26,12 @@ public partial class DesktopBar
         };
     CancellationTokenSource? livePlan;
 
+    void FinishLive(object sender, RoutedEventArgs e)
+    {
+        if (!sharing || request == null) return;
+        Cancel("已结束共享并关闭麦克风。已完成的修改会保留。");
+    }
+
     void DismissCurrent(object sender, RoutedEventArgs e) => CancelLivePlan();
 
     internal void CancelLivePlan()
@@ -169,7 +175,7 @@ public partial class DesktopBar
             sharedMode = mode switch { ShareMode.Text => "仅图文", ShareMode.Once => "单句语音", _ => "窗口与麦克风共享中" };
             AppName.Foreground = Brushes.LightGreen;
             LiveButton.Content = "结束共享";
-            Orb.Submit();
+            Pulse();
             Hint.Text = "正在连接 Qwen…";
             DesktopPlan? plan;
             using (var wire = new DashScopeWire())
@@ -253,7 +259,9 @@ public partial class DesktopBar
         }
         int observed = 0, sent = 0;
         long usage = 0;
+        EntryPanel.Visibility = Visibility.Collapsed;
         LivePanel.Visibility = Visibility.Visible;
+        EndLive.IsEnabled = sharing;
         Heard.Text = subtitles ? "等待实时字幕" : "麦克风已启用";
         var capture = new LiveCapture(audio, Snapshot, CanShare,
             () => { if (!ct.IsCancellationRequested) InterruptPlan(); },
@@ -274,6 +282,11 @@ public partial class DesktopBar
         {
             await new QwenTurn(wire).ConverseDesktopAsync(capture, RunPlan, ct);
         }
-        finally { HideMedia(); }
+        finally
+        {
+            HideMedia();
+            EntryPanel.Visibility = Visibility.Visible;
+            if (IsVisible && IsActive) Command.Focus();
+        }
     }
 }

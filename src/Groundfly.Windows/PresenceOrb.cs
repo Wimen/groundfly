@@ -18,13 +18,13 @@ public sealed class PresenceOrb : FrameworkElement
         GradientStops = [new(Color.FromRgb(145,244,243),0), new(Color.FromRgb(42,151,245),.53),
             new(Color.FromRgb(66,76,217),1)]
     };
-    static readonly Geometry Wing = Geometry.Parse("M 7,14 L 25,8 19,25 15.8,18.2 22,11.5 13.9,16.7 Z");
+    static readonly Geometry Wing = Geometry.Parse("M 8,11 L 24,11 16,16 8,14 Z M 8,16 L 16,18 24,13 24,17 16,22 8,20 Z");
     static readonly Pen Shine = new(new SolidColorBrush(Color.FromArgb(130,216,242,255)),1);
     bool listening;
 
     internal void Submit()
     {
-        if (SystemParameters.ClientAreaAnimation)
+        if (PointerTrail.Animated)
             BeginAnimation(PulseProperty, new DoubleAnimation(0,1,TimeSpan.FromMilliseconds(560)));
     }
 
@@ -32,7 +32,7 @@ public sealed class PresenceOrb : FrameworkElement
     {
         listening = level.HasValue;
         var value = Math.Clamp(level ?? 0, 0, 1);
-        if (listening && SystemParameters.ClientAreaAnimation)
+        if (listening && PointerTrail.Animated)
             BeginAnimation(EnergyProperty, new DoubleAnimation(value,TimeSpan.FromMilliseconds(90)));
         else
         {
@@ -56,7 +56,7 @@ public sealed class PresenceOrb : FrameworkElement
         }
         var rx = 12.4 + energy * 1.6 + Math.Sin(pulse * Math.PI);
         var ry = 12.4 + energy * 2.8 - Math.Sin(pulse * Math.PI);
-        c.DrawEllipse(Fill, Shine, center, rx, ry);
+        c.DrawEllipse(SystemParameters.HighContrast ? Brushes.Black : Fill, Shine, center, rx, ry);
         if (!listening) c.DrawGeometry(Brushes.White, null, Wing);
         else
         {
@@ -67,5 +67,32 @@ public sealed class PresenceOrb : FrameworkElement
             }
         }
         c.Pop();
+    }
+}
+
+// A one-shot submission accent, drawn behind the title. It indicates a
+// request in progress, never an approval or success.
+public sealed class SubmissionTrace : FrameworkElement
+{
+    static readonly DependencyProperty PhaseProperty = DependencyProperty.Register("Phase",
+        typeof(double), typeof(SubmissionTrace), new FrameworkPropertyMetadata(1d, FrameworkPropertyMetadataOptions.AffectsRender));
+    static readonly Brush Tint = new LinearGradientBrush(
+        Color.FromRgb(57,154,237), Color.FromRgb(104,239,225), 0);
+    internal void Play()
+    {
+        if (!PointerTrail.Animated) return;
+        BeginAnimation(PhaseProperty,new DoubleAnimation(0,1,TimeSpan.FromMilliseconds(600))
+            { FillBehavior=FillBehavior.Stop });
+    }
+    protected override void OnRender(DrawingContext dc)
+    {
+        double phase = (double)GetValue(PhaseProperty);
+        if (phase >= 1) return;
+        var t = 1-Math.Pow(1-phase,3);
+        var extent = ActualWidth*t;
+        var tail = extent * phase * phase;
+        dc.PushOpacity(Math.Sin(phase*Math.PI)*.9);
+        dc.DrawRoundedRectangle(Tint,null,new Rect(tail,0,Math.Max(1,extent-tail),2.5),1.25,1.25);
+        dc.Pop();
     }
 }

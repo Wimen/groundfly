@@ -120,7 +120,7 @@ public partial class DesktopBar
                 else
                 {
                     guard = null;
-                    Hint.Text = EntryPanel.Visibility == Visibility.Collapsed ? "正在预览，尚未写入。" :
+                    Hint.Text = EntryPanel.Visibility == Visibility.Collapsed && !LivePanel.IsVisible ? "正在预览，尚未写入。" :
                         mismatch ? $"未找到「{step.Target}」。蓝框标出唯一的空白输入框，请核对后确认。" :
                         refreshed == i ? "窗口内容变化，已重新定位。请核对新位置，再次确认。" :
                         manualReason ?? "请核对本步操作与蓝框。修改指令或按 Esc 可以取消。";

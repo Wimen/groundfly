@@ -22,7 +22,9 @@
   </Style>
  </Window.Resources>
  <Border Background="#142338" CornerRadius="17" Padding="16,10,16,12" BorderBrush="#48617D" BorderThickness="1">
-  <StackPanel>
+  <Grid>
+   <local:SubmissionTrace x:Name="Trace" Height="3" Margin="4,-10,4,0" VerticalAlignment="Top" IsHitTestVisible="False"/>
+   <StackPanel>
    <DockPanel>
     <local:PresenceOrb x:Name="Orb" Width="30" Height="30" Margin="0,0,6,0" Cursor="SizeAll" MouseLeftButtonDown="MoveBar"/>
     <Button DockPanel.Dock="Right" Padding="10,5" FontSize="13" AutomationProperties.AutomationId="StopBar" Click="StopClick" Content="停止  Esc" Background="#603B42" Foreground="#FFEBE5"/>
@@ -32,6 +34,7 @@
     <TextBlock x:Name="AppName" Foreground="White" Margin="10,0,4,0" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
    </DockPanel>
    <DockPanel x:Name="LivePanel" Visibility="Collapsed" Margin="2,8,2,0" Height="23">
+    <Button DockPanel.Dock="Right" x:Name="EndLive" Click="FinishLive" Content="结束共享" Padding="8,2" FontSize="12" Background="#205C65" ToolTip="关麦并停止看屏，返回键盘输入"/>
     <Button x:Name="SkipPlan" DockPanel.Dock="Right" Content="取消本轮  F8" Padding="8,1" FontSize="12" Visibility="Collapsed" Click="DismissCurrent" ToolTip="取消尚未执行的步骤，保持收音。Esc 结束共享。"/>
     <TextBlock x:Name="ScreenCount" DockPanel.Dock="Right" ToolTip="当前会话的本地采集次数、已上传图片数、百炼已返回的各次响应 token 合计。实际计费以控制台为准。" Foreground="#AED1EB" VerticalAlignment="Center" FontSize="12"/>
     <ProgressBar Name="MicLevel" Maximum="1" Width="46" Height="6" BorderThickness="0" Background="#455F79" Foreground="#57D2BD" VerticalAlignment="Center" AutomationProperties.Name="麦克风音量"/>
@@ -41,12 +44,12 @@
     <Button DockPanel.Dock="Right" x:Name="LiveButton" Click="ContinuousClick" Content="连续语音" Background="#2969DB"/>
     <Button DockPanel.Dock="Right" x:Name="VoiceButton" Click="VoiceClick" Content="说一句"/>
     <Button DockPanel.Dock="Right" x:Name="TextButton" Click="TextClick" Content="看屏发送" ToolTip="发送文字和一张窗口截图，不打开麦克风"/>
-    <Button DockPanel.Dock="Right" x:Name="LocalButton" Click="Locate" Content="本地" ToolTip="离线语法，例：指出 预览"/>
+    <Button DockPanel.Dock="Right" x:Name="LocalButton" Click="Locate" Content="预览" ToolTip="本地预览，不联网。可输入「指出 预览」"/>
     <Border CornerRadius="7" Background="#FAFCFF">
      <Grid>
       <TextBox Name="Command" AutomationProperties.Name="桌面指令" TextChanged="Changed" VerticalContentAlignment="Center"
         MaxLength="800" Padding="8,3" BorderThickness="0" FontSize="15" Background="Transparent" Foreground="#162434"/>
-      <TextBlock x:Name="Placeholder" Text="输入你想做的事" Foreground="#60778D" Margin="11,0" IsHitTestVisible="False" VerticalAlignment="Center"/>
+      <TextBlock x:Name="Placeholder" Text="输入指令，如「指出 预览」" Foreground="#60778D" Margin="11,0" IsHitTestVisible="False" VerticalAlignment="Center"/>
      </Grid>
     </Border>
    </DockPanel>
@@ -55,9 +58,10 @@
       Background="#E0EDFF" Foreground="#104783" Padding="13,8" VerticalAlignment="Center" FontWeight="SemiBold"/>
     <StackPanel VerticalAlignment="Center">
      <TextBlock Name="ActionLabel" TextWrapping="Wrap" FontWeight="SemiBold" Foreground="White" Visibility="Collapsed" Margin="0,0,0,3"/>
-     <TextBlock Name="Hint" TextWrapping="Wrap" FontSize="13" Foreground="#D5E4F4" Text="按 Enter 执行本地指令。Ctrl+Enter 看屏，发送前可预览。"/>
+     <TextBlock Name="Hint" TextWrapping="Wrap" FontSize="13" Foreground="#D5E4F4" Text="Enter 预览本地指令。Ctrl+Enter 先检查共享画面，再发送。"/>
     </StackPanel>
    </DockPanel>
   </StackPanel>
+  </Grid>
  </Border>
 </Window>

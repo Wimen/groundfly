@@ -225,7 +225,13 @@ static class DesktopTests
         }
         Check(bar.IsActive && target.Visible, "active command bar over a separate process");
         await Preview("point Preview");
-        Check(bar.Highlighted && !bar.Ready, "point without invoking");
+        Check(bar.Highlighted && bar.HasVirtualPointer && !bar.Ready, "point without invoking");
+        var a = new System.Windows.Point(34,460);
+        var b = new System.Windows.Point(256,64);
+        Check(PointerTrail.Curve(a,b,0) == a && PointerTrail.Curve(a,b,1) == b &&
+            (PointerTrail.Curve(a,b,.5)-(a+(b-a)*.5)).Length is > 1 and <= 63,
+            "virtual pointer runs a bounded curve and reaches the exact target");
+        Console.WriteLine($"Pointer motion enabled by Windows: {PointerTrail.Animated}");
         await Preview("圈出 Preview");
         Check(bar.Highlighted && !bar.Ready && bar.CurrentCommand?.Shape == MarkerShape.Circle, "circle annotation");
         await Preview("arrow Preview");

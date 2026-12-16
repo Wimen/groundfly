@@ -157,7 +157,7 @@ static class DayTests
                     bar.Command.Text = DesktopBar.DayGuide;
                     await bar.PreviewAsync();
                     await Task.Delay(280, limit.Token);
-                    if (!bar.Highlighted || bar.Ready || bar.VisibleGuide is not { Count: 3, Labels.Count: 3 } guide ||
+                    if (!bar.Highlighted || bar.Ready || !bar.HasVirtualPointer || bar.VisibleGuide is not { Count: 3, Labels.Count: 3 } guide ||
                         guide.Labels.SelectMany((r, i) => guide.Labels.Skip(i + 1).Where(r.IntersectsWith)).Any() ||
                         !bar.IsActive || await Task.Run(() => Edit(h).Length != 0 ||
                             !Field(h, "DayLabel").Current.Name.StartsWith("今天")))

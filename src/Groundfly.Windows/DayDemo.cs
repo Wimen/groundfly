@@ -36,7 +36,7 @@ public partial class DesktopBar
         void Cue(int step, string text)
         {
             Check();
-            Orb.Submit();
+            Pulse();
             stage = step;
             AppName.Text = $"离线演示    {step} / 4     ·     模拟指令    /    未开麦";
             Hint.Text = text;

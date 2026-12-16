@@ -180,7 +180,7 @@ public sealed partial class MossTurn
             if (drainBeforeSpeech != null && !hearing && !authorized &&
                 ticket is { Revision:1, HashVerified:true } &&
                 MossCalls.Agrees(e.Data,"run_id",drainBeforeSpeech) &&
-                ticket.Mode == (guidance ? "async_query" : "async_effect"))
+                MatchesLiveMode(ticket))
             {
                 drainBeforeSpeech = null;
                 ambiguous = false;
@@ -512,6 +512,12 @@ public sealed partial class MossTurn
             finished = single;
         }
 
+        // A synchronous call has no task ticket. It can be submitted only by
+        // the response.done path after MossCalls.Finish matched both packets.
+        bool MatchesLiveMode(MossCall call) => owner.Study.Sync
+            ? call is { TaskId: null, Mode: null or "sync" }
+            : call.TaskId != null && call.Mode == (guidance ? "async_query" : "async_effect");
+
         async Task Submit(MossCall call)
         {
             awaitingTicket = false;
@@ -527,7 +533,7 @@ public sealed partial class MossTurn
                 foreach (var step in plan.Steps) Trace($"proposal step {step.Action}");
             }
             if (proposed == null || guidance && proposed is not DesktopPlan {ReadOnly:true} ||
-                !single && (call.TaskId == null || call.Mode != (guidance ? "async_query" : "async_effect")))
+                !single && !MatchesLiveMode(call))
             {
                 proposed = null;
                 Trace("invalid proposal or mode");

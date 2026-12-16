@@ -26,6 +26,7 @@ static partial class MossLiveTests
         internal readonly ConcurrentQueue<string?> Requests = [];
         internal readonly TaskCompletionSource Picture = new(TaskCreationOptions.RunContinuationsAsynchronously);
         internal TaskCompletionSource? AllowPicture;
+        internal JsonElement Configuration;
         internal volatile bool Stopped;
         internal bool Closed, Overlap;
         internal volatile bool Allowed = true;
@@ -78,7 +79,8 @@ static partial class MossLiveTests
                 {
                     case "attach_session": Emit("session_attached",new { memory_scope="session",delegation="none" }); break;
                     case "session.update":
-                        var name = root.GetProperty("session").GetProperty("tools")[0].GetProperty("name").GetString();
+                        Configuration = root.GetProperty("session").Clone();
+                        var name = Configuration.GetProperty("tools")[0].GetProperty("name").GetString();
                         Emit("session.updated",new {tools=new[]{name}});
                         break;
                     case "media.configure":
@@ -136,8 +138,9 @@ static partial class MossLiveTests
             NextSkip=token=>Skips.Reader.ReadAsync(token).AsTask()
         };
 
-        internal Task Run(CancellationToken token,Func<DesktopPlan,CancellationToken,Task<Outcome>>? act=null,bool guide=false) =>
-            new MossTurn(this,Trace.Enqueue).ConverseDesktopAsync(Input,(plan,ct)=>
+        internal Task Run(CancellationToken token,Func<DesktopPlan,CancellationToken,Task<Outcome>>? act=null,
+            bool guide=false,MossStudy study=default) =>
+            new MossTurn(this,Trace.Enqueue) { Study=study }.ConverseDesktopAsync(Input,(plan,ct)=>
             {
                 Interlocked.Increment(ref Turns);
                 return act?.Invoke(plan,ct) ?? Task.FromResult(Outcome.Done);
@@ -166,6 +169,7 @@ static partial class MossLiveTests
     internal static async Task Run(Action<bool,string> check)
     {
         await BindingOrders(check);
+        await StudyContracts(check);
         check(MossTurn.Screen(16000,Frame,100).AsSpan(0,10).SequenceEqual(new byte[]{6,128,62,0,0,0,0,0,0,1}),
             "MOSS screen header uses 16 kHz samples and little-endian flags");
         check(BinaryPrimitives.ReadInt64LittleEndian(MossTurn.Screen(16640,Frame,100).AsSpan(1)) == 16640,

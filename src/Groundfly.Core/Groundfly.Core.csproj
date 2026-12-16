@@ -4,5 +4,6 @@
   </PropertyGroup>
   <ItemGroup>
     <InternalsVisibleTo Include="Groundfly.Tests" />
+    <InternalsVisibleTo Include="Groundfly.Windows.Tests" />
   </ItemGroup>
 </Project>

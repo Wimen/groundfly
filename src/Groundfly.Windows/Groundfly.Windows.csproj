@@ -12,6 +12,7 @@
     <ApplicationManifest>app.manifest</ApplicationManifest>
   </PropertyGroup>
   <ItemGroup>
+    <Resource Include="Assets/Wing.png" />
     <InternalsVisibleTo Include="Groundfly.Windows.Tests" />
     <ProjectReference Include="../Groundfly.Core/Groundfly.Core.csproj"/>
     <PackageReference Include="NAudio.WinMM" Version="2.2.1" />

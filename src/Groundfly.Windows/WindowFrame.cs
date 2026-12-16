@@ -7,8 +7,6 @@ using System.Windows.Media.Imaging;
 
 namespace Groundfly.Windows;
 
-// Ask only the selected window to paint its client area. Never fall back to
-// screen coordinates, which could include an unrelated window on top.
 internal sealed record WindowFrame(byte[] Jpeg, BitmapSource Preview, Rect Bounds)
 {
     [DllImport("user32.dll")] static extern bool GetClientRect(nint hwnd, out Native.Box rect);
@@ -19,6 +17,10 @@ internal sealed record WindowFrame(byte[] Jpeg, BitmapSource Preview, Rect Bound
     [DllImport("gdi32.dll")] static extern bool DeleteObject(nint obj);
     [DllImport("gdi32.dll")] static extern bool DeleteDC(nint dc);
 
+    internal DesktopScreen.Layout? Screen { get; init; }
+
+    // Ask only the selected window to paint its client area. Never fall back to
+    // screen coordinates, which could include an unrelated window on top.
     public static WindowFrame Capture(DesktopTarget target)
     {
         var bounds = target.Frame;
@@ -34,9 +36,25 @@ internal sealed record WindowFrame(byte[] Jpeg, BitmapSource Preview, Rect Bound
             if (bmp == 0 || (old = SelectObject(dc, bmp)) == 0 || !target.Visible ||
                 !PrintWindow(target.Handle, dc, 3) || bounds != target.Frame)
                 throw new InvalidOperationException();
-            var source = Imaging.CreateBitmapSourceFromHBitmap(bmp, 0, Int32Rect.Empty, BitmapSizeOptions.FromEmptyOptions());
-            var opaque = new FormatConvertedBitmap(source, PixelFormats.Bgr24, null, 0);
-            var scale = Math.Min(1, Math.Min(1280d / box.Right, 900d / box.Bottom));
+            return Encode(bmp, bounds);
+        }
+        finally
+        {
+            if (old != 0) SelectObject(dc, old);
+            if (bmp != 0) DeleteObject(bmp);
+            DeleteDC(dc);
+        }
+    }
+
+    internal static WindowFrame Encode(nint bitmap, Rect bounds, DesktopScreen.Layout? screen = null)
+    {
+        var source = Imaging.CreateBitmapSourceFromHBitmap(bitmap, 0, Int32Rect.Empty, BitmapSizeOptions.FromEmptyOptions());
+        var opaque = new FormatConvertedBitmap(source, PixelFormats.Bgr24, null, 0);
+        var scale = Math.Min(1, Math.Min(1280d / source.PixelWidth, 900d / source.PixelHeight));
+        // For dense desktops only, allow a second, smaller pass instead of
+        // silently dropping a busy scene or sending an over-budget frame.
+        for (int pass = 0; pass < (screen == null ? 1 : 2); pass++, scale *= .5)
+        {
             var resized = new TransformedBitmap(opaque, new ScaleTransform(scale, scale));
             // Small labels and digits can be lost in an early JPEG pass,
             // especially when the selected transport also encodes VP8.
@@ -50,15 +68,9 @@ internal sealed record WindowFrame(byte[] Jpeg, BitmapSource Preview, Rect Bound
                 bytes.Position = 0;
                 var preview = BitmapFrame.Create(bytes, BitmapCreateOptions.None, BitmapCacheOption.OnLoad);
                 preview.Freeze();
-                return new WindowFrame(bytes.ToArray(), preview, bounds);
+                return new WindowFrame(bytes.ToArray(), preview, bounds) { Screen = screen };
             }
-            throw new InvalidDataException("Image too large");
         }
-        finally
-        {
-            if (old != 0) SelectObject(dc, old);
-            if (bmp != 0) DeleteObject(bmp);
-            DeleteDC(dc);
-        }
+        throw new InvalidDataException("Image too large");
     }
 }

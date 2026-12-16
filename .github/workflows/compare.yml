@@ -58,7 +58,7 @@ jobs:
       - name: Qwen 3.8 control
         if: inputs.provider == 'qwen' || inputs.provider == 'both'
         env:
-          GROUNDFLY_RECORD_PRACTICE: ${{ inputs.record_fixture && inputs.scenario != 'guide' && 'true' || 'false' }}
+          GROUNDFLY_RECORD_PRACTICE: ${{ inputs.record_fixture && (inputs.scenario == 'meeting' || inputs.scenario == 'redirect' || inputs.scenario == 'dual') && 'true' || 'false' }}
           FIXTURE: ${{ steps.fixture.outputs.flag }}-live
           DASHSCOPE_API_KEY: ${{ secrets.DASHSCOPE_API_KEY }}
           DASHSCOPE_BASE_URL: ${{ vars.DASHSCOPE_BASE_URL }}
@@ -69,7 +69,7 @@ jobs:
         # Report both independent results even if the Qwen control failed.
         if: ${{ !cancelled() && steps.fixture.outcome == 'success' && (inputs.provider == 'moss' || inputs.provider == 'both') }}
         env:
-          GROUNDFLY_RECORD_PRACTICE: ${{ inputs.record_fixture && inputs.scenario != 'guide' && 'true' || 'false' }}
+          GROUNDFLY_RECORD_PRACTICE: ${{ inputs.record_fixture && (inputs.scenario == 'meeting' || inputs.scenario == 'redirect' || inputs.scenario == 'dual') && 'true' || 'false' }}
           FIXTURE: ${{ steps.fixture.outputs.flag }}-moss
           MOSS_API_KEY: ${{ secrets.MOSS_API_KEY }}
           DASHSCOPE_API_KEY: ${{ inputs.scenario == 'dual' && secrets.DASHSCOPE_API_KEY || '' }}

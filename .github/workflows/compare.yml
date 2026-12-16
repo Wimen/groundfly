@@ -5,7 +5,7 @@ on:
       scenario:
         description: Synthetic fixture. Dual adds up to 4 DashScope decision reviews per provider.
         type: choice
-        options: [guide, meeting, redirect, dual]
+        options: [guide, meeting, redirect, dual, vision]
       provider:
         description: One connection per selected provider, no retries
         type: choice
@@ -49,6 +49,7 @@ jobs:
             "meeting"  { "--practice" }
             "redirect" { "--redirect" }
             "dual"     { "--dual" }
+            "vision"   { "--speech-vision" }
             default    { throw "Unknown fixture" }
           }
           dotnet tests/Groundfly.Windows.Tests/bin/Release/net10.0-windows/Groundfly.Windows.Tests.dll $flag

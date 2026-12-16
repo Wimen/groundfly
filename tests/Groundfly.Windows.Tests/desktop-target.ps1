@@ -1,4 +1,5 @@
 # Isolated WinForms process for the Windows UI Automation test. No network or user files.
+param([switch]$SpeechVision, [string]$SwapEvent)
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.Windows.Forms
 $form = New-Object System.Windows.Forms.Form
@@ -40,6 +41,40 @@ $blue.Height = 66
 $blue.BackColor = [System.Drawing.Color]::FromArgb(22, 84, 202)
 $blue.ForeColor = [System.Drawing.Color]::White
 $blue.Add_Click({ $form.Text = 'Blue button selected' })
+if ($SpeechVision) {
+    # Same typography and label format. Only the picture identifies which
+    # value is blue. Vary the row so neither location can be memorized.
+    do { $other = "NOTE " + (Get-Random -Minimum 1100 -Maximum 9900) } while ($other -eq $expected)
+    $blue.Top = Get-Random -InputObject @(110, 280)
+    $gray = Add-TestControl 'Button' $other 500 (390 - $blue.Top)
+    $gray.UseVisualStyleBackColor = $false
+    $gray.FlatStyle = 'Flat'
+    $gray.Font = $blue.Font
+    $gray.Height = $blue.Height
+    $gray.BackColor = [System.Drawing.Color]::FromArgb(70, 70, 70)
+    $gray.ForeColor = [System.Drawing.Color]::White
+    foreach ($control in $form.Controls) {
+        $control.Add_Click({ $form.Text = 'Unexpected activation' })
+    }
+    # Only the offline test gets a one-shot signal. The window itself stays
+    # fixed so a stale preview must be rejected by rechecking control bounds.
+    if ($SwapEvent) {
+        $swap = [System.Threading.EventWaitHandle]::OpenExisting($SwapEvent)
+        $timer = New-Object System.Windows.Forms.Timer
+        $timer.Interval = 25
+        $timer.Add_Tick({
+            if (!$swap.WaitOne(0)) { return }
+            $timer.Stop()
+            $old = $blue.Location
+            $blue.Location = $gray.Location
+            $gray.Location = $old
+            $form.Refresh()
+            [Console]::WriteLine('Swapped')
+            [Console]::Out.Flush()
+        })
+        $timer.Start()
+    }
+}
 $form.KeyPreview = $true
 $form.Add_KeyDown({
     if ($_.KeyCode -eq [System.Windows.Forms.Keys]::End) { $form.Text = 'End key received' }
@@ -53,6 +88,7 @@ foreach ($control in $form.Controls) {
 $form.Add_Shown({
     [Console]::WriteLine($form.Handle.ToInt64())
     [Console]::WriteLine($expected)
+    if ($SpeechVision) { [Console]::WriteLine($other) }
     [Console]::Out.Flush()
 })
 [System.Windows.Forms.Application]::Run($form)

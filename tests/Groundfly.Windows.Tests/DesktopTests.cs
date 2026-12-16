@@ -9,8 +9,9 @@ using Groundfly.Core;
 
 static class DesktopTests
 {
-    public static int Run(bool live, bool vision = false)
+    public static int Run(bool live, bool vision = false, bool spokenVision = false, bool moss = false)
     {
+        if (moss && (!live || !spokenVision)) return 2;
         var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
         app.Startup += async (_, _) =>
         {
@@ -21,6 +22,15 @@ static class DesktopTests
                     UseShellExecute = false, RedirectStandardOutput = true, CreateNoWindow = true,
                     ArgumentList = { "-NoProfile", "-STA", "-File", Path.Combine(AppContext.BaseDirectory, "desktop-target.ps1") }
                 };
+                var swapName = $"Groundfly-Swap-{Guid.NewGuid():N}";
+                using var swap = spokenVision && !live ? new EventWaitHandle(false, EventResetMode.AutoReset, swapName) : null;
+                if (spokenVision) start.ArgumentList.Add("-SpeechVision");
+                if (swap != null)
+                {
+                    start.ArgumentList.Add("-SwapEvent");
+                    start.ArgumentList.Add(swapName);
+                }
+                start.Environment.Remove("GROUNDFLY_PROVIDER");
                 start.Environment.Remove("MOSS_API_KEY");
                 start.Environment.Remove("DASHSCOPE_API_KEY");
                 start.Environment.Remove("DASHSCOPE_BASE_URL");
@@ -32,7 +42,14 @@ static class DesktopTests
                     if (target.Pid != child.Id) throw new InvalidOperationException("Test window identity");
                     var expected = await child.StandardOutput.ReadLineAsync().WaitAsync(TimeSpan.FromSeconds(5));
                     if (expected == null || expected.Length != 9 || !expected.StartsWith("NOTE ")) throw new InvalidDataException();
-                    if (vision) await TestVision(child, target, expected, live);
+                    if (spokenVision)
+                    {
+                        var decoy = await child.StandardOutput.ReadLineAsync().WaitAsync(TimeSpan.FromSeconds(5));
+                        if (decoy == null || decoy == expected || decoy.Length != 9 || !decoy.StartsWith("NOTE "))
+                            throw new InvalidDataException("Missing independent decoy");
+                        await Program.SpokenVision(child, target, expected, decoy, swap, live, moss);
+                    }
+                    else if (vision) await TestVision(child, target, expected, live);
                     else if (live) await TestPlan(child, target, true);
                     else
                     {
@@ -45,7 +62,9 @@ static class DesktopTests
             }
             catch (Exception ex)
             {
-                if (live) Console.Error.WriteLine($"FAIL at desktop test ({ex.GetType().Name})");
+                if (live && spokenVision)
+                    Console.Error.WriteLine($"FAIL / spoken vision ({(ex is PracticeFailure issue ? issue.Message : MossTrial.Category(ex))})");
+                else if (live) Console.Error.WriteLine($"FAIL at desktop test ({ex.GetType().Name})");
                 else Console.Error.WriteLine(ex);
                 app.Shutdown(1);
             }

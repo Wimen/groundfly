@@ -7,6 +7,8 @@ sealed class SessionWire(IRealtimeWire inner, Action<string> log) : IRealtimeWir
 {
     public string? QwenModel => inner.QwenModel;
     internal int Captions { get; private set; }
+    internal int SpeechStarts { get; private set; }
+    internal int SpeechCommits { get; private set; }
     bool identified;
     string? speech;
     bool argumentStarted;
@@ -53,6 +55,8 @@ sealed class SessionWire(IRealtimeWire inner, Action<string> log) : IRealtimeWir
                 var detector = RealtimeResponse.Str(vad,"type") switch
                 {
                     "semantic_vad" => nameof(QwenVad.Semantic),
+                    "semantic_vad_ec" when Count(vad,"silence_duration_ms")==QwenTurn.DesktopSilenceMs
+                        => nameof(QwenVad.SemanticEcShort),
                     "semantic_vad_ec" => nameof(QwenVad.SemanticEc),
                     "server_vad" => nameof(QwenVad.Server),
                     _ => null
@@ -107,10 +111,12 @@ sealed class SessionWire(IRealtimeWire inner, Action<string> log) : IRealtimeWir
                 break;
             case "input_audio_buffer.speech_started":
                 speech = packet.GetProperty("item_id").GetString();
+                SpeechStarts++;
                 log("server speech start");
                 break;
             case "input_audio_buffer.committed":
                 speech = null;
+                SpeechCommits++;
                 log("server input committed");
                 break;
             case "response.created":

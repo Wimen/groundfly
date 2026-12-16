@@ -13,6 +13,8 @@ try {
     if ($LASTEXITCODE -ne 0) { throw "Usage checks failed" }
     dotnet run --project tests/Groundfly.Windows.Tests -c Release --no-build -- --offline
     if ($LASTEXITCODE -ne 0) { $failed.Add("Offline desktop checks") }
+    dotnet run --project tests/Groundfly.Windows.Tests -c Release --no-build -- --pause
+    if ($LASTEXITCODE -ne 0) { $failed.Add("Two-step meeting across a mid-sentence pause") }
     dotnet run --project tests/Groundfly.Windows.Tests -c Release --no-build -- --correction
     if ($LASTEXITCODE -ne 0) { $failed.Add("Multi-turn correction") }
     dotnet run --project tests/Groundfly.Windows.Tests -c Release --no-build -- --desktop

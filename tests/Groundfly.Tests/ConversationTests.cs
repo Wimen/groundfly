@@ -62,6 +62,7 @@ static partial class ConversationTests
             (earlier, null, "semantic_vad"),
             (current, QwenVad.Semantic, "semantic_vad"),
             (current, QwenVad.SemanticEc, "semantic_vad_ec"),
+            (current, QwenVad.SemanticEcShort, "semantic_vad_ec"),
             (current, QwenVad.Server, "server_vad")
         ];
         foreach (var (model, option, expected) in cases)
@@ -74,7 +75,8 @@ static partial class ConversationTests
             {
                 wire.Open();
                 await wire.WaitFor("session.update",1,ct);
-                check(wire.Detector == expected && !wire.AskedForCaptions,
+                bool shorter = model != earlier && option is null or QwenVad.SemanticEcShort;
+                check(wire.Detector == expected && wire.SilenceMs == (shorter ? 520 : null) && !wire.AskedForCaptions,
                     $"continuous desktop {model ?? "offline"} sends {expected} for {option?.ToString() ?? "shipping"}");
             }
             finally
@@ -83,15 +85,25 @@ static partial class ConversationTests
                 try { await run; } catch (OperationCanceledException) when (stop.IsCancellationRequested) { }
             }
         }
-        var old = new Script { QwenModel = earlier };
-        bool rejected = false;
-        try
+        var currentConfig = JsonSerializer.SerializeToElement(QwenTurn.PlanConfig(true,vad:QwenVad.SemanticEcShort));
+        var control = JsonSerializer.SerializeToElement(QwenTurn.PlanConfig(true,vad:QwenVad.SemanticEc));
+        var settings = currentConfig.GetProperty("turn_detection");
+        check(settings.EnumerateObject().Count()==2 && settings.GetProperty("silence_duration_ms").GetInt32()==520 &&
+            currentConfig.EnumerateObject().All(p => p.Name=="turn_detection" || p.Value.GetRawText()==control.GetProperty(p.Name).GetRawText()) &&
+            JsonSerializer.SerializeToElement(QwenTurn.PlanConfig(false,vad:QwenVad.SemanticEcShort)).GetProperty("turn_detection").ValueKind==JsonValueKind.Null,
+            "shorter EC silence changes no other tool, caption, sampling or manual-mode setting");
+        foreach (var ec in new[] { QwenVad.SemanticEc, QwenVad.SemanticEcShort })
         {
-            await new QwenTurn(old).ConverseDesktopAsync(Source(old,_=>{}),
-                (_,_)=>Task.FromResult(Outcome.Done),ct,vad:QwenVad.SemanticEc);
+            var old = new Script { QwenModel = earlier };
+            bool rejected = false;
+            try
+            {
+                await new QwenTurn(old).ConverseDesktopAsync(Source(old,_=>{}),
+                    (_,_)=>Task.FromResult(Outcome.Done),ct,vad:ec);
+            }
+            catch (ArgumentException e) when (e.ParamName == "vad") { rejected = true; }
+            check(rejected && old.Sent.IsEmpty, $"Qwen 3.5 rejects an unsupported {ec} override before sending a session update");
         }
-        catch (ArgumentException e) when (e.ParamName == "vad") { rejected = true; }
-        check(rejected && old.Sent.IsEmpty, "Qwen 3.5 rejects an unsupported EC override before sending a session update");
     }
 
     static async Task SkipWaiting(Action<bool,string> check,CancellationToken timeout)
@@ -465,6 +477,7 @@ static partial class ConversationTests
     {
         public string? QwenModel { get; init; }
         internal string? Detector;
+        internal int? SilenceMs;
         internal string? Instructions;
         internal readonly ConcurrentQueue<bool> LocalResults = new();
         readonly Channel<string> packets = Channel.CreateUnbounded<string>();
@@ -503,7 +516,10 @@ static partial class ConversationTests
                 {
                     var config = doc.RootElement.GetProperty("session");
                     Instructions = RealtimeResponse.Str(config,"instructions");
-                    Detector = RealtimeResponse.Str(config.GetProperty("turn_detection"),"type");
+                    var vad = config.GetProperty("turn_detection");
+                    Detector = RealtimeResponse.Str(vad,"type");
+                    SilenceMs = vad.ValueKind == JsonValueKind.Object && vad.TryGetProperty("silence_duration_ms",out var duration)
+                        ? duration.GetInt32() : null;
                     AskedForCaptions = config.TryGetProperty("input_audio_transcription", out var a) &&
                         a.ValueKind == JsonValueKind.Object && a.GetProperty("model").GetString() == "qwen3-asr-flash-realtime";
                 }

@@ -3,9 +3,9 @@ on:
   workflow_dispatch:
     inputs:
       scenario:
-        description: Qwen only for direct, Notepad and board tasks. Draft edits one note over four turns. Handoff moves from a game to Notepad. Dual can add 4 reviews.
+        description: Use Qwen for direct, pause, Notepad and board tasks. Pause adds 280 ms mid-sentence. Dual can add 4 reviews.
         type: choice
-        options: [guide, meeting, direct, notepad, draft, redirect, dual, vision, move, repeat, switch, gomoku, board-conversation, handoff]
+        options: [guide, meeting, direct, pause, notepad, draft, redirect, dual, vision, move, repeat, switch, gomoku, board-conversation, handoff]
       provider:
         description: One connection per provider, or two short Qwen requests for Gomoku
         type: choice
@@ -51,11 +51,11 @@ jobs:
         with:
           dotnet-version: '10.0.x'
       - name: Check detector experiment scope
-        if: inputs.qwen_vad != 'shipping' && (inputs.provider != 'qwen' || !(inputs.scenario == 'meeting' || inputs.scenario == 'direct' || inputs.scenario == 'redirect' || inputs.scenario == 'repeat'))
+        if: inputs.qwen_vad != 'shipping' && (inputs.provider != 'qwen' || !(inputs.scenario == 'meeting' || inputs.scenario == 'direct' || inputs.scenario == 'pause' || inputs.scenario == 'redirect' || inputs.scenario == 'repeat'))
         run: throw "Use a Qwen meeting or correction with this detector. No sessions started."
       - name: Require Qwen for direct voice cases
-        if: (inputs.scenario == 'direct' || inputs.scenario == 'notepad' || inputs.scenario == 'draft') && inputs.provider != 'qwen'
-        run: throw "Select Qwen for this scenario. No sessions started."
+        if: ((inputs.scenario == 'direct' || inputs.scenario == 'pause' || inputs.scenario == 'notepad' || inputs.scenario == 'draft') && inputs.provider != 'qwen') || (inputs.scenario == 'pause' && inputs.record_fixture)
+        run: throw "Select Qwen. Keep recording off for pause. No sessions started."
       - name: Build and validate offline before using any provider key
         id: fixture
         shell: pwsh
@@ -72,6 +72,7 @@ jobs:
             "notepad"  { "--notepad-voice" }
             "draft"    { "--notepad-draft" }
             "direct"   { "--direct" }
+            "pause"    { "--pause" }
             "redirect" { "--redirect" }
             "dual"     { "--dual" }
             "vision"   { "--speech-vision" }

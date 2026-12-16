@@ -17,9 +17,9 @@ from pathlib import Path
 from statistics import median
 
 
-FLAGS = {"practice": "meeting", "direct": "direct", "notepad-voice": "notepad", "dual": "dual", "redirect": "redirect", "redirect-twice": "repeat",
+FLAGS = {"practice": "meeting", "direct": "direct", "pause": "pause", "notepad-voice": "notepad", "dual": "dual", "redirect": "redirect", "redirect-twice": "repeat",
          "guide": "guide", "speech-vision": "vision", "speech-move": "move", "speech-switch": "switch"}
-EDITS = {"meeting": 2, "direct": 2, "notepad": 1, "dual": 2, "redirect": 1, "repeat": 1}
+EDITS = {"meeting": 2, "direct": 2, "pause": 2, "notepad": 1, "dual": 2, "redirect": 1, "repeat": 1}
 CORRECTIONS = {"redirect": 1, "repeat": 2}
 TERMINAL = {
     "notepad": r"Notepad, 1 proposal, 0 approvals, 1 dispatch, 1 verified edit, 1 Done receipt, [1-9]\d* frames",
@@ -30,15 +30,17 @@ TERMINAL = {
     "switch": r"updated blue button selected over the original gray decoy, zero actions",
     "guide": r"three correct guide positions, [0-3] exact names, [0-3] captions, no writes",
 }
-TERMINAL.update(direct=TERMINAL["meeting"], dual=TERMINAL["meeting"], repeat=TERMINAL["redirect"])
+TERMINAL.update(direct=TERMINAL["meeting"], pause=TERMINAL["meeting"], dual=TERMINAL["meeting"],
+                repeat=TERMINAL["redirect"])
 PROFILE = {"False False False": "shipping", "True False False": "concise",
            "True True False": "normal", "True False True": "sync"}
-QWEN_VAD = {"Semantic": "semantic_vad", "SemanticEc": "semantic_vad_ec", "Server": "server_vad"}
+QWEN_VAD = {"Semantic": "semantic_vad", "SemanticEc": "semantic_vad_ec",
+            "SemanticEcShort": "semantic_vad_ec_520ms", "Server": "server_vad"}
 TIMINGS = ("first_annotation", "first_preview", "first_ready", "first_dispatch", "final_readback")
 REVISIONS = ("revoke", "revoke_from_audible", "preview_gone", "recovery")
 INCIDENTS = ("no_tool_reply", "empty_reply", "text_only_reply", "invalid_reply", "timeout",
              "wrong_annotation", "wrong_proposal", "wrong_write", "unverified_write",
-             "stale_dispatch", "unbound_tool", "billing_or_limit", "ambiguous_timing", "replay_timing")
+             "stale_dispatch", "unbound_tool", "billing_or_limit", "ambiguous_timing", "replay_timing", "split_request")
 
 
 def split_job(text):
@@ -177,6 +179,7 @@ def trial(source, scenario, provider, events, markers, sequenced):
             ("Timeout", "timeout"), ("BillingOrLimit", "billing_or_limit"),
             ("annotation did not match the current blue button by name and center", "wrong_annotation"),
             ("unexpected practice proposal or target", "wrong_proposal"),
+            ("premature or split meeting request", "split_request"),
             ("superseded title changed the field", "wrong_write"),
             ("edit readback failed", "unverified_write"), ("superseded edit was dispatched", "stale_dispatch"),
         ):
@@ -191,7 +194,12 @@ def trial(source, scenario, provider, events, markers, sequenced):
         complete = (complete and [n for n, _ in reads] == list(range(1, expected + 1))
                     and terminal > reads[-1][1] and len(revisions) == CORRECTIONS.get(scenario, 0)
                     and previews == list(range(1, expected + len(revisions) + 1)))
-    if scenario in ("direct", "notepad"):
+    if scenario == "pause":
+        complete = (complete and provider == "qwen" and
+                    events.count("meeting pause, 280 ms of inserted silence after 2040 ms") == 1 and
+                    events.count("meeting pause verified, one speech start, one commit, one receipt") == 1 and
+                    events.count("server speech start") == events.count("server input committed") == 1)
+    if scenario in ("direct", "pause", "notepad"):
         complete = complete and times["first_ready"] is None and times["first_dispatch"] is not None
     status = "failed" if failed else "skipped" if skipped else "verified" if complete else "incomplete"
     return dict(source=source, scenario=scenario, provider=provider, study=profile, vad=vad,
@@ -284,6 +292,8 @@ def four_turn(source, text):
                 issues.add("billing_or_limit")
             if "unexpected edit" in line or "unexpected application" in line:
                 issues.add("wrong_proposal")
+            if "ended (no tool)" in line and ("missing action" in line or "missing proposal" in line):
+                issues.add("no_tool_reply")
     failed = any(s.startswith(("FAIL / ", "##[error]")) or s == "Qwen task failed" for s in lines)
     terminal = ("PASS / four editing turns, title retained, new line corrected and extended, zero approvals" in lines
                 and "Qwen task verified" in lines) if draft else (

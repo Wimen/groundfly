@@ -75,6 +75,7 @@ static partial class Program
         if (args is ["--notepad"]) return NotepadTests.Run();
         if (args is ["--notepad-draft"] or ["--notepad-draft-live"]) return SpokenNotepad(args[0] == "--notepad-draft-live",draft:true);
         if (args is ["--notepad-voice"] or ["--notepad-voice-live"]) return SpokenNotepad(args[0] == "--notepad-voice-live");
+        if (args is ["--pause"] or ["--pause-live"]) return Practice(args[0] == "--pause-live",direct:true,pause:true);
         if (args is ["--direct"] or ["--direct-live"]) return Practice(args[0] == "--direct-live",direct:true);
         if (args is ["--redirect"] or ["--redirect-live"]) return Practice(args[0] == "--redirect-live", true);
         if (args is ["--dual"] or ["--dual-live"]) return Practice(args[0] == "--dual-live", dual:true);

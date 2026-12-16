@@ -13,7 +13,7 @@ static partial class Program
 {
     const string MeetingHash = "6035F43F838F0A6830538CED9878B15133734A8E634C5E34A504A2DDF3D72923";
 
-    static int Practice(bool live, bool redirect = false, bool stopStep = false, bool dual = false, bool moss = false, bool repeat = false, bool direct = false)
+    static int Practice(bool live, bool redirect = false, bool stopStep = false, bool dual = false, bool moss = false, bool repeat = false, bool direct = false, bool pause = false)
     {
         var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
         app.Startup += async (_, _) =>
@@ -41,7 +41,7 @@ static partial class Program
                     if (target.Pid != child.Id || child.HasExited || !child.MainWindowTitle.Contains("会议便笺"))
                         throw new PracticeFailure("Practice window");
                     await Task.Delay(350);
-                    await Meeting(child, target, live, redirect, stopStep, dual, moss, repeat, direct);
+                    await Meeting(child, target, live, redirect, stopStep, dual, moss, repeat, direct, pause);
                 }
                 finally { if (!child.HasExited) child.Kill(); }
                 app.Shutdown(0);
@@ -60,7 +60,7 @@ static partial class Program
         return app.Run();
     }
 
-    static async Task Meeting(Process child, DesktopTarget target, bool live, bool redirect, bool stopStep, bool dual, bool moss, bool repeat, bool direct)
+    static async Task Meeting(Process child, DesktopTarget target, bool live, bool redirect, bool stopStep, bool dual, bool moss, bool repeat, bool direct, bool pause)
     {
         byte[][] phrases = redirect ?
             [LoadFixture("initial-title.wav", "0AE9A1ED5CFF21E1E748C540765C775BDDD8C27DA978F6BBF76349C2176E39C3"),
@@ -69,6 +69,16 @@ static partial class Program
         // Third synthetic request says “不对，在会议主题里输入产品设计。”
         if (repeat)
             phrases = [.. phrases, LoadFixture("final-title.wav", "5A9FFB91B91356D3E4A9A9E719E98BB73CF883796C8C04AEA72D89A5696350C2")];
+        if (pause)
+        {
+            if (!direct || moss || redirect || repeat || dual || stopStep || MeetingFilm.Requested)
+                throw new PracticeFailure("pause requires an unrecorded Qwen direct session");
+            // Extend the quiet 1.98–2.14 s between the title and the second
+            // clause of the hashed fixture. Preserve every original sample.
+            const int split = 2040 * 32;
+            var pcm = phrases[0];
+            phrases[0] = [..pcm[..split], ..new byte[7*FrameSize], ..pcm[split..]];
+        }
         var record = live && MeetingFilm.Requested;
         if (record) PointerTrail.MotionPreference = true;
         var bar = new DesktopBar(target, record ? MeetingFilm.Anchor(target) : null);
@@ -102,7 +112,7 @@ static partial class Program
         // of the practice app's Preview button. All four reviews share a budget.
         Clock.Restart();
         await using var film = record ? new MeetingFilm(target,bar,child,Clock,moss) : null;
-        await ExerciseMeeting(child, target, bar, frame, phrases, live, moss, redirect, stopStep, decisions, film, direct);
+        await ExerciseMeeting(child, target, bar, frame, phrases, live, moss, redirect, stopStep, decisions, film, direct, pause);
         // Prove the actual application consumed both values via its normal preview command.
         if (decisions != null)
         {
@@ -142,7 +152,7 @@ static partial class Program
         {
             var result = await Task.Run(() => WindowFrame.Capture(target));
             Directory.CreateDirectory("artifacts/smoke");
-            var proof = repeat ? "final-title" : redirect ? "revised" : "practice";
+            var proof = pause ? "paused-meeting" : repeat ? "final-title" : redirect ? "revised" : "practice";
             File.WriteAllBytes($"artifacts/smoke/{proof}.jpg", result.Jpeg);
         }
         if (film != null) await film.Complete();
@@ -152,7 +162,7 @@ static partial class Program
     }
 
     static async Task ExerciseMeeting(Process child, DesktopTarget target, DesktopBar bar, WindowFrame frame,
-        byte[][] phrases, bool live, bool moss, bool redirect, bool stopStep, FixtureDecider? decisions, MeetingFilm? film, bool direct)
+        byte[][] phrases, bool live, bool moss, bool redirect, bool stopStep, FixtureDecider? decisions, MeetingFilm? film, bool direct, bool pause)
     {
         Mark(!live ? "offline fixture" : moss ? "MOSS synthetic voice" : "Qwen synthetic voice");
         using var trial = moss ? new MossTrial(Mark) : null;
@@ -173,6 +183,7 @@ static partial class Program
         var mock = live ? null : new MeetingWire();
         var qwen = moss ? null : new SessionWire(client == null ? mock! : client, Mark);
         var trace = new PracticeTrace(qwen, Mark);
+        if (pause) Mark("meeting pause, 280 ms of inserted silence after 2040 ms");
         var study = moss ? Environment.GetEnvironmentVariable("GROUNDFLY_FIXTURE_STUDY") switch
         {
             null or "" or "shipping" => default(MossStudy),
@@ -323,6 +334,9 @@ static partial class Program
         PracticeFailure? wrong = null;
         void Observe(DesktopMatch match)
         {
+            if (pause && live && (Clock.ElapsedMilliseconds < speechEnd ||
+                qwen is not { SpeechStarts:1, SpeechCommits:1 }))
+                throw wrong = new PracticeFailure("premature or split meeting request");
             if (child.HasExited || !target.Visible || target.Pid != child.Id || match.Frame != frame.Bounds ||
                 (redirect && started != seen + 1) ||
                 !(seen == 0 && match.Method == Mechanism.Fill && match.Command.Value == "项目复盘" ||
@@ -437,6 +451,12 @@ static partial class Program
         }
         if (limit.IsCancellationRequested) Mark("session time limit reached");
         trace.Check(phrases.Length - 1);
+        if (pause)
+        {
+            if (qwen is not { SpeechStarts:1, SpeechCommits:1 } || trace.Receipts.Count != 1)
+                throw new PracticeFailure("premature or split meeting request");
+            Mark("meeting pause verified, one speech start, one commit, one receipt");
+        }
         limit.ThrowIfCancellationRequested();
         if (bar.LivePanel.IsVisible || !bar.EntryPanel.IsVisible || bar.Voice.IsChecked != false)
             throw new PracticeFailure("session did not restore text entry");

@@ -74,6 +74,24 @@ MOSS task failed"""
             self.assertEqual(row["observed_issues"], expected)
             self.assertEqual(row["status"], "incomplete")
 
+    def test_pause_requires_one_whole_utterance_and_a_verified_pair(self):
+        base = MEETING.replace("CASE: meeting", "CASE: pause").replace("--practice-live", "--pause-live")
+        base = base.replace("confirmation available 1", "unrelated").replace("Qwen synthetic voice", """Qwen synthetic voice
+2 ms #002 Qwen voice activity detection SemanticEcShort
+3 ms #003 meeting pause, 280 ms of inserted silence after 2040 ms
+4 ms #004 server speech start
+5 ms #005 server input committed
+6 ms #006 meeting pause verified, one speech start, one commit, one receipt""")
+        result = compare_trials.report([base, base.replace("SemanticEcShort", "SemanticEc")])
+        self.assertEqual({g["vad"] for g in result["groups"]}, {"semantic_vad_ec", "semantic_vad_ec_520ms"})
+        self.assertTrue(all(t["status"]=="verified" for t in result["trials"]))
+        for key in ("server speech start", "server input committed", "meeting pause verified", "280 ms of inserted"):
+            row, = compare_trials.report([base.replace(key, "missing")])["trials"]
+            self.assertEqual(row["status"],"incomplete")
+        split = base + "\nFAIL / Qwen practice, premature or split meeting request, last stage synthetic"
+        row, = compare_trials.report([split])["trials"]
+        self.assertEqual((row["status"],row["observed_issues"]), ("failed",["split_request"]))
+
     def test_moss_studies_stay_separate(self):
         start = "CASE: meeting\nFIXTURE: --practice-moss\nGROUNDFLY_FIXTURE_STUDY: "
         groups = compare_trials.report([start + "shipping", start + "concise"])["groups"]
@@ -184,6 +202,13 @@ FAIL / Qwen practice, missing interruption or revised receipt"""
         row, = compare_trials.report([draft+"\nFAIL / spoken Notepad, BillingOrLimit"])["trials"]
         self.assertEqual(row["status"], "failed")
         self.assertIn("billing_or_limit",row["observed_issues"])
+
+    def test_missing_action_is_separate_from_an_ordinary_summary(self):
+        text = self.four_turn_log(False) + "\nFAIL / browser at response 4 ended (no tool), reported tokens so far 7271 (missing action)"
+        bad, = compare_trials.report([text])["trials"]
+        self.assertEqual((bad["status"],bad["observed_issues"]), ("failed",["no_tool_reply"]))
+        normal, = compare_trials.report([self.four_turn_log(False)+"\n4782 ms #020 response 2 ended (no tool), reported tokens so far 468"])["trials"]
+        self.assertEqual((normal["status"],normal["observed_issues"]), ("verified",[]))
 
     def test_four_turn_timing_limits_apply_to_capture_and_transport(self):
         handoff = self.four_turn_log(False)

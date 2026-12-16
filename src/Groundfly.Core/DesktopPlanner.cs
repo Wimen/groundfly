@@ -5,7 +5,7 @@ namespace Groundfly.Core;
 
 // SemanticEc is available on Qwen 3.8 Omni only. Comparison runs can change
 // the detector without changing prompts, tool policy or the audio fixture.
-public enum QwenVad { Semantic, SemanticEc, Server }
+public enum QwenVad { Semantic, SemanticEc, Server, SemanticEcShort }
 
 public sealed partial class QwenTurn
 {
@@ -72,18 +72,24 @@ public sealed partial class QwenTurn
         return fields;
     }
 
+    // Use 13 PCM blocks at the end of a live Qwen 3.8 desktop request.
+    // Keep the provider's original EC default available for comparisons.
+    internal const int DesktopSilenceMs = 520;
+    static object Detection(QwenVad vad) => vad switch
+    {
+        QwenVad.Semantic => new { type = "semantic_vad" },
+        QwenVad.SemanticEc => new { type = "semantic_vad_ec" },
+        QwenVad.SemanticEcShort => new { type = "semantic_vad_ec", silence_duration_ms = DesktopSilenceMs },
+        QwenVad.Server => new { type = "server_vad" },
+        _ => throw new ArgumentOutOfRangeException(nameof(vad))
+    };
+
     internal static object PlanConfig(bool live, bool captions = false, bool guideOnly = false,
         QwenVad vad = QwenVad.Semantic, bool localResult = false) => new
     {
         modalities = new[] { "text" },
         audio = new { input = new { format = new { type = "pcm", sample_rate = 16000 } } },
-        turn_detection = !live ? null : new { type = vad switch
-        {
-            QwenVad.Semantic => "semantic_vad",
-            QwenVad.SemanticEc => "semantic_vad_ec",
-            QwenVad.Server => "server_vad",
-            _ => throw new ArgumentOutOfRangeException(nameof(vad))
-        } },
+        turn_detection = live ? Detection(vad) : null,
         input_audio_transcription = captions ? new { model = "qwen3-asr-flash-realtime" } : null,
         // Realtime offers temperature but no forced tool selection. Use low
         // variance for literal text, names and coordinates. Leave top_p unset.
@@ -127,9 +133,9 @@ public sealed partial class QwenTurn
         CancellationToken ct, bool guideOnly = false, QwenVad? vad = null)
     {
         bool supportsEc = (wire.QwenModel ?? DashScopeWire.DefaultModel) == DashScopeWire.DefaultModel;
-        if (!supportsEc && vad == QwenVad.SemanticEc)
+        if (!supportsEc && vad is QwenVad.SemanticEc or QwenVad.SemanticEcShort)
             throw new ArgumentException("Semantic EC requires Qwen 3.8 Omni", nameof(vad));
-        var detector = vad ?? (supportsEc ? QwenVad.SemanticEc : QwenVad.Semantic);
+        var detector = vad ?? (supportsEc ? QwenVad.SemanticEcShort : QwenVad.Semantic);
         return new LiveConversation<DesktopPlan>(wire, input, PlanConfig(true, input.Caption != null, guideOnly, detector, input.CompleteEditsLocally),
             PlanTool, json => DesktopPlan.DecodeForSession(json, guideOnly), execute, input.ToolHint).RunAsync(ct);
     }

@@ -102,8 +102,9 @@ static class FloatingTests
             throw new InvalidOperationException("Idle keyboard layout or focus failed");
     }
 
-    // Minimize runner terminals and startup dialogs, never record their
-    // contents. Clean() still refuses every unrelated window.
+    // Minimize runner terminals. A minimized startup dialog leaves its
+    // title on the desktop, so hide it until the same finally block restores
+    // both kinds of windows. Clean() still checks every frame.
     internal static List<nint> ParkRunnerWindows(int[] owners)
     {
         var parked = new List<nint>();
@@ -115,8 +116,9 @@ static class FloatingTests
             {
                 var name = new StringBuilder(100);
                 GetClassName(h,name,name.Capacity);
-                if (name.ToString() is "CASCADIA_HOSTING_WINDOW_CLASS" or "ConsoleWindowClass" or "#32770")
-                    if (ShowWindowAsync(h,6)) parked.Add(h);
+                var windowClass = name.ToString();
+                if (windowClass is "CASCADIA_HOSTING_WINDOW_CLASS" or "ConsoleWindowClass" or "#32770")
+                    if (ShowWindowAsync(h, windowClass == "#32770" ? 0 : 6)) parked.Add(h);
             }
             return true;
         },0);
@@ -232,14 +234,18 @@ static class FloatingTests
         if (GetForegroundWindow() != h) throw new InvalidOperationException("Focus not on the expected test app");
     }
 
-    internal static async Task Record(int[] owners, CancellationToken token, string folder = "desktop", Stopwatch? elapsed = null)
+    // Keep sampling off the dispatcher and the thread pool that encodes PNGs.
+    internal static Task Record(int[] owners, CancellationToken token, Stopwatch clock, string folder = "desktop") =>
+        Task.Factory.StartNew(() => RecordDesktop(owners, token, clock, folder), CancellationToken.None,
+            TaskCreationOptions.LongRunning, TaskScheduler.Default).Unwrap();
+
+    static async Task RecordDesktop(int[] owners, CancellationToken token, Stopwatch clock, string folder)
     {
         if (!DayRecorder.Allowed || Environment.GetEnvironmentVariable("GITHUB_ACTIONS") != "true") return;
         int width = GetSystemMetrics(0), height = GetSystemMetrics(1);
         Console.WriteLine($"Hosted desktop dimensions {width} x {height}");
         if (width is < 700 or > 2560 || height is < 520 or > 1600) return;
         GetWindowThreadProcessId(GetShellWindow(), out var shell);
-        var clock = elapsed ?? Stopwatch.StartNew();
         var skipped = new HashSet<string>();
         bool Clean()
         {
@@ -266,18 +272,18 @@ static class FloatingTests
         if (folder is not ("desktop" or "spoken-tour")) throw new ArgumentOutOfRangeException(nameof(folder));
         var box = new Box { Right=width, Bottom=height };
         await using var frames = new RecordingFrames(Path.Combine("artifacts", "smoke", folder));
-        // Follow a wall-clock 30 Hz schedule, independent of the cost of
-        // compressing a frame. A late sample never causes a burst of copies.
-        const int fps = 30;
-        long origin = clock.ElapsedMilliseconds;
-        long tick = 0;
+        // Work in thousandths of a frame. Start the next read immediately
+        // after an overrun. Allow up to half a frame of timer jitter to
+        // recover on the next tick without accumulating a catch-up backlog.
+        const int fps = 30, frame = 1000;
+        long due = clock.ElapsedMilliseconds * fps;
         while (!token.IsCancellationRequested && clock.ElapsedMilliseconds < 29000)
         {
             DayRecorder.Save(new(), box, Clean, folder, clock, frames);
             long now = clock.ElapsedMilliseconds;
-            tick = Math.Max(tick + 1, (now - origin) * fps / 1000 + 1);
-            long wait = origin + tick * 1000 / fps - now;
-            if (wait > 0) await Task.Delay((int)wait);
+            due = Math.Max(due + frame, now * fps - frame / 2);
+            int wait = (int)(due / fps - now);
+            if (wait > 0 && token.WaitHandle.WaitOne(wait)) break;
         }
     }
 
@@ -325,7 +331,7 @@ static class FloatingTests
             await Task.Delay(300);
             var clock = Stopwatch.StartNew();
             void Mark(string stage) => Console.WriteLine($"Desktop {clock.ElapsedMilliseconds} ms  {stage}");
-            record = Task.Run(() => Record(owners, finish.Token, elapsed: clock));
+            record = Record(owners, finish.Token, clock);
             await Task.Delay(500);
             await OpenBar(home.Id,editor);
             Mark("Notepad command bar ready");

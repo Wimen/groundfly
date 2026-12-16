@@ -72,7 +72,7 @@ static partial class Program
 
             using var finish = new CancellationTokenSource();
             Clock.Restart();
-            var recording = Task.Run(() => FloatingTests.Record(owners, finish.Token, "spoken-tour", Clock));
+            var recording = FloatingTests.Record(owners, finish.Token, Clock, "spoken-tour");
             long audioStart;
             long result;
             try

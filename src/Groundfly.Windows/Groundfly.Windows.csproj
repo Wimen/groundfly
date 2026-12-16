@@ -15,5 +15,13 @@
     <InternalsVisibleTo Include="Groundfly.Windows.Tests" />
     <ProjectReference Include="../Groundfly.Core/Groundfly.Core.csproj"/>
     <PackageReference Include="NAudio.WinMM" Version="2.2.1" />
+    <PackageReference Include="SkiaSharp" Version="4.159.0" />
   </ItemGroup>
+  <!-- The Win32 runtime pack also labels its native debug symbols as a runtime asset. -->
+  <Target Name="ExcludeSkiaDebugSymbols" AfterTargets="ComputeResolvedFilesToPublishList" Condition="'$(DebugType)' == 'None'">
+    <ItemGroup>
+      <ResolvedFileToPublish Remove="@(ResolvedFileToPublish)"
+                             Condition="'%(ResolvedFileToPublish.RelativePath)' == 'libSkiaSharp.pdb'" />
+    </ItemGroup>
+  </Target>
 </Project>

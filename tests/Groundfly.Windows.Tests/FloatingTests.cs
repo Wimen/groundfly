@@ -17,6 +17,63 @@ static class FloatingTests
     [DllImport("user32.dll")] static extern nint GetShellWindow();
     [DllImport("dwmapi.dll")] static extern int DwmGetWindowAttribute(nint window, int flag, out int value, int length);
 
+    [DllImport("user32.dll")] static extern bool ShowWindowAsync(nint hwnd, int mode);
+    [DllImport("user32.dll")] static extern bool SetCursorPos(int x, int y);
+    [DllImport("user32.dll")] static extern nint WindowFromPoint(WindowNavigation.Point p);
+    [DllImport("user32.dll")] static extern uint SendInput(uint count, MouseInput[] data, int size);
+
+    [StructLayout(LayoutKind.Explicit, Size = 40)]
+    struct MouseInput
+    {
+        [FieldOffset(0)] public uint Type;
+        [FieldOffset(20)] public uint Flags;
+    }
+
+    // InvokePattern alone is not a foreground input event. Exercise the
+    // non-activating dock with a real mouse click, limited to the two
+    // controls under test on a disposable offline runner.
+    static async Task ClickAt(int owner, int x, int y)
+    {
+        if (!DayRecorder.Allowed || !Environment.Is64BitProcess) throw new InvalidOperationException();
+        var point = new WindowNavigation.Point { X=x, Y=y };
+        GetWindowThreadProcessId(WindowFromPoint(point), out int pid);
+        if (pid != owner || !SetCursorPos(x,y)) throw new InvalidOperationException("Unexpected mouse target");
+        await Task.Delay(120);
+        GetWindowThreadProcessId(WindowFromPoint(point), out pid);
+        if (pid != owner || !WindowNavigation.GetCursorPos(out var actual) || actual.X != x || actual.Y != y ||
+            SendInput(2,[new() { Flags=2 }, new() { Flags=4 }],Marshal.SizeOf<MouseInput>()) != 2)
+            throw new InvalidOperationException("No controlled mouse click");
+    }
+
+    static async Task OpenBar(int pid, nint target)
+    {
+        var button = await Wait(pid,"OpenBar");
+        var bounds = button.Current.BoundingRectangle;
+        if (GetForegroundWindow()!=target || bounds.IsEmpty) throw new InvalidOperationException("Missing foreground app");
+        await ClickAt(pid,(int)(bounds.Left+bounds.Width/2),(int)(bounds.Top+bounds.Height/2));
+        await Wait(pid,"Command");
+    }
+
+    // A hosted Windows Terminal may show unrelated job logs. Minimize it
+    // during the capture. Clean() still refuses every unrelated window.
+    static List<nint> MinimizeConsole()
+    {
+        var parked = new List<nint>();
+        if (!DayRecorder.Allowed) return parked;
+        EnumWindows((h,_) =>
+        {
+            if (IsWindowVisible(h) && !IsIconic(h))
+            {
+                var name = new StringBuilder(100);
+                GetClassName(h,name,name.Capacity);
+                if (name.ToString() is "CASCADIA_HOSTING_WINDOW_CLASS" or "ConsoleWindowClass")
+                    if (ShowWindowAsync(h,6)) parked.Add(h);
+            }
+            return true;
+        },0);
+        return parked;
+    }
+
     static async Task<Process> Launch(string path, params string[] args)
     {
         var start = new ProcessStartInfo(path) { UseShellExecute = false };
@@ -75,7 +132,13 @@ static class FloatingTests
     static async Task Enter(int pid, string value)
     {
         var field = await Wait(pid,"Command");
-        ((ValuePattern)field.GetCurrentPattern(ValuePattern.Pattern)).SetValue(value);
+        var edit = (ValuePattern)field.GetCurrentPattern(ValuePattern.Pattern);
+        for (int index = 1; index < value.Length; index += 2)
+        {
+            edit.SetValue(value[..index]);
+            await Task.Delay(88);
+        }
+        edit.SetValue(value);
         await Task.Delay(320);
         await Click(pid,"LocalButton");
     }
@@ -143,6 +206,7 @@ static class FloatingTests
         using var home = await Launch(path);
         using var finish = new CancellationTokenSource();
         Task record = Task.CompletedTask;
+        var parked = MinimizeConsole();
         try
         {
             var editor = note.MainWindowHandle;
@@ -160,8 +224,7 @@ static class FloatingTests
             record = Task.Run(() => Record([home.Id, note.Id, practice.Id], finish.Token));
             await Task.Delay(1000);
             var clock = Stopwatch.StartNew();
-            await Click(home.Id,"OpenBar");
-            await Wait(home.Id,"Command");
+            await OpenBar(home.Id,editor);
             Console.WriteLine($"Dock to controls observed {clock.ElapsedMilliseconds} ms (includes UIA polling)");
             await Task.Delay(530);
             await Enter(home.Id,"输入 周四上午 10 点开设计评审");
@@ -176,11 +239,13 @@ static class FloatingTests
             await Click(home.Id,"Confirm");
             await Task.Delay(1100);
             if (Text(editor) != revised) throw new InvalidOperationException("Notepad readback failed");
-            await Front(other);
+            if (!GetWindowRect(other,out var bounds)) throw new InvalidOperationException("Lost practice window");
+            await ClickAt(practice.Id,bounds.Left+132,bounds.Top+15);
+            await Task.Delay(400);
+            if (GetForegroundWindow() != other) throw new InvalidOperationException("Failed to switch apps");
             await Wait(home.Id,"OpenBar");
             await Task.Delay(730);
-            await Click(home.Id,"OpenBar");
-            await Wait(home.Id,"Command");
+            await OpenBar(home.Id,other);
             await Enter(home.Id,"指引 会议主题：先填写会议名称；显示议程：按需勾选；指向 预览：最后查看效果");
             await Task.Delay(2600);
             if ((await Wait(home.Id,"Confirm",false)).Current.IsEnabled ||
@@ -197,6 +262,7 @@ static class FloatingTests
         finally
         {
             finish.Cancel();
+            foreach (var h in parked) ShowWindowAsync(h,9);
             await record;
             foreach (var p in new[] { home, practice, note }) if (!p.HasExited) p.Kill();
         }

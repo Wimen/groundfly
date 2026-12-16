@@ -7,6 +7,7 @@
  Background="Transparent" FontFamily="Segoe UI, Microsoft YaHei UI" UseLayoutRounding="True">
  <Window.Resources>
   <Style TargetType="Button">
+   <Setter Property="Focusable" Value="False"/>
    <Setter Property="Cursor" Value="Hand"/><Setter Property="Foreground" Value="White"/>
    <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="Button">
     <Border x:Name="Tile" CornerRadius="19" Padding="5,2" Background="Transparent">

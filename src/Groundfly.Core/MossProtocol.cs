@@ -196,6 +196,12 @@ public sealed partial class MossTurn(IMossWire wire, Action<string>? trace = nul
         }
     }
 
+    static string EndStatus(MossEvent next) => next.Field("status") switch
+    {
+        "completed" => "reply completed", "aborted" => "reply aborted",
+        "failed" => "reply failed", _ => "unknown reply status"
+    };
+
     public async Task<DesktopPlan?> PlanTextAsync(string text, byte[] jpeg, CancellationToken ct, bool guidance = false)
     {
         if (!DesktopCommand.Literal(text,800)) throw new ArgumentException("Invalid request");
@@ -210,8 +216,11 @@ public sealed partial class MossTurn(IMossWire wire, Action<string>? trace = nul
             await Send(new {action="conversation.item.create",item=new {type="message",role="user",content}},ct);
             trace?.Invoke("frame 1");
             await WaitFor("conversation.item.created",ct);
-            await Send(new {action="response.create",response=new {instructions="按照用户刚提交的截图和文字调用 propose_steps。"}},ct);
+            await Send(new {action="response.create",response=new {
+                instructions="请立即针对刚刚用户提供的图片调用 propose_steps 工具，严格按参数定义传入 steps 数组。用户的请求是：" + text
+            }},ct);
             var calls = new MossCalls("propose_steps");
+            string? reply = null;
             while (!closed)
             {
                 var next = await Read(ct);
@@ -229,7 +238,17 @@ public sealed partial class MossTurn(IMossWire wire, Action<string>? trace = nul
                         trace?.Invoke(call == null ? "tool pair rejected" : "tool pair verified");
                         ct.ThrowIfCancellationRequested();
                         return call == null ? null : DesktopPlan.DecodeForSession(call.Arguments,guidance);
-                    case "response.ended": trace?.Invoke("reply ended"); break;
+                    case "output.transcript.done":
+                        reply = next.Field("text");
+                        trace?.Invoke($"text reply received ({reply?.Length ?? 0} characters)");
+                        break;
+                    case "response.ended":
+                        // A spoken answer without a tool has no response.done.
+                        // Never interpret generated prose as a proposed write.
+                        trace?.Invoke(EndStatus(next));
+                        ct.ThrowIfCancellationRequested();
+                        return next.Field("status") == "completed" && DesktopCommand.Literal(reply,256)
+                            ? new DesktopPlan([new(DesktopAction.Explain, reply!)]) : null;
                 }
             }
             return null;

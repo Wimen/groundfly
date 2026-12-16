@@ -25,6 +25,7 @@ static partial class Program
     [STAThread]
     static int Main(string[] args)
     {
+        if (args is ["--guide"] or ["--offline"]) MossVideoTests.Run();
         if (args is ["--guide-moss"]) return DayTests.Run(true,true,true);
         if (args is ["--guide"] or ["--guide-live"]) return DayTests.Run(args[0] == "--guide-live",true);
         if (args is ["--day"] or ["--day-live"]) return DayTests.Run(args[0] == "--day-live");

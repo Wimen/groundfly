@@ -51,6 +51,15 @@ static class MossTests
         check(plan?.IsGuide == true && events.Events.SequenceEqual(["attach_session","session.update","media.configure",
             "conversation.item.create","response.create","session.close"]) && events.Binary.Count == 0,
             "MOSS text guidance transmits no microphone samples and explicitly closes");
+        var spoken = new MossTestWire();
+        spoken.Setup();
+        spoken.Emit("conversation.item.created",new { });
+        spoken.Emit("output.transcript.done",new {text=args});
+        spoken.Emit("response.ended",new {status="completed"});
+        spoken.End();
+        var explained = await new MossTurn(spoken).PlanTextAsync("Guide me",[255,216,255,217],CancellationToken.None,true);
+        check(explained?.Steps is [{ Action: DesktopAction.Explain }] && spoken.Events.Last() == "session.close",
+            "MOSS spoken replies end the wait and never become actions even with embedded JSON");
         var ledger = new MossCalls("propose_steps");
         ledger.Announce(JsonSerializer.SerializeToElement(call));
         ledger.Retire("c");

@@ -77,13 +77,41 @@ internal sealed class SpeechOnset
     }
 }
 
+// Use the same local speech onset, interruption queue and backpressure
+// for both transports. Count samples at capture, not after network delay.
+internal sealed class PcmStream(LiveCapture input)
+{
+    readonly Channel<bool> onsets = Channel.CreateBounded<bool>(1);
+    readonly Channel<byte[]> samples = Channel.CreateBounded<byte[]>(25);
+    long total;
+    public long Captured => Interlocked.Read(ref total);
+    public Task<bool> NextOnset(CancellationToken ct) => onsets.Reader.ReadAsync(ct).AsTask();
+    public IAsyncEnumerable<byte[]> ReadAll(CancellationToken ct) => samples.Reader.ReadAllAsync(ct);
+    // Keep local interruption independent of a slow WebSocket or JPEG upload.
+    // A backlog of one second of normal 40 ms blocks ends the session.
+    public async Task ListenAsync(CancellationToken ct)
+    {
+        var detector = new SpeechOnset();
+        await foreach (var pcm in input.Audio.WithCancellation(ct))
+        {
+            ct.ThrowIfCancellationRequested();
+            QwenTurn.CheckAudio(pcm);
+            Interlocked.Add(ref total,pcm.Length / 2);
+            if (detector.Push(pcm)) onsets.Writer.TryWrite(true);
+            input.Level?.Invoke(detector.Level);
+            if (!samples.Writer.TryWrite(pcm)) throw new InvalidDataException("Audio sender fell behind");
+        }
+        ct.ThrowIfCancellationRequested();
+        throw new InvalidDataException("Microphone stream stopped");
+    }
+}
+
 // ClientWebSocket supports one sender and one receiver. Screen capture must
 // neither block microphone reads nor overlap a tool receipt on the wire.
 internal sealed class LiveMedia(IRealtimeWire wire, LiveCapture input) : IDisposable
 {
     readonly SemaphoreSlim sender = new(1, 1);
-    readonly Channel<bool> onsets = Channel.CreateBounded<bool>(1);
-    readonly Channel<byte[]> samples = Channel.CreateBounded<byte[]>(25);
+    readonly PcmStream mic = new(input);
     readonly TaskCompletionSource firstAudio = new(TaskCreationOptions.RunContinuationsAsynchronously);
     int bufferVersion, audioVersion = -1;
 
@@ -98,7 +126,7 @@ internal sealed class LiveMedia(IRealtimeWire wire, LiveCapture input) : IDispos
     public void AcceptScreens() => Volatile.Write(ref responsePending, 0);
     bool ReadyForImage(int version) => Volatile.Read(ref responsePending) == 0 &&
         version == Volatile.Read(ref bufferVersion) && version == Volatile.Read(ref audioVersion);
-    public Task<bool> NextOnset(CancellationToken ct) => onsets.Reader.ReadAsync(ct).AsTask();
+    public Task<bool> NextOnset(CancellationToken ct) => mic.NextOnset(ct);
 
     public async Task<bool> SendAsync(string json, CancellationToken ct, int? frameVersion = null)
     {
@@ -114,26 +142,11 @@ internal sealed class LiveMedia(IRealtimeWire wire, LiveCapture input) : IDispos
         finally { sender.Release(); }
     }
 
-    // Keep local interruption independent of a slow WebSocket or JPEG upload.
-    // A backlog of one second of normal 40 ms blocks ends the session.
-    public async Task ListenAsync(CancellationToken ct)
-    {
-        var detector = new SpeechOnset();
-        await foreach (var pcm in input.Audio.WithCancellation(ct))
-        {
-            ct.ThrowIfCancellationRequested();
-            QwenTurn.CheckAudio(pcm);
-            if (detector.Push(pcm)) onsets.Writer.TryWrite(true);
-            input.Level?.Invoke(detector.Level);
-            if (!samples.Writer.TryWrite(pcm)) throw new InvalidDataException("Audio sender fell behind");
-        }
-        ct.ThrowIfCancellationRequested();
-        throw new InvalidDataException("Microphone stream stopped");
-    }
+    public Task ListenAsync(CancellationToken ct) => mic.ListenAsync(ct);
 
     public async Task AudioAsync(CancellationToken ct)
     {
-        await foreach (var pcm in samples.Reader.ReadAllAsync(ct))
+        await foreach (var pcm in mic.ReadAll(ct))
         {
             int version = Volatile.Read(ref bufferVersion);
             await SendAsync(QwenTurn.Packet("input_audio_buffer.append", "audio", Convert.ToBase64String(pcm)), ct);

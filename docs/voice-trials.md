@@ -4,6 +4,8 @@
 
 [The Windows voice recording](Groundfly-Qwen-Windows.mp4) and [its eight Qwen tests](qwen-desktop.md) include the short automatic preview and a real Windows text editor. See [twenty additional Qwen trials](qwen-corrections.md) for changes to speech detection and corrections. The historical paired trials below use a different approval policy.
 
+[Fourth preview results](qwen-continuation.md) use the current Qwen desktop path and include the unsuccessful runs. The MOSS results here describe earlier sessions.
+
 ## What the clocks measure
 
 A Windows runner played synthetic Mandarin speech to Groundfly. In the meeting task the harness approved each edit after at least 850 ms of preview. It verified a title and checkbox in a separate application, then opened that application's preview to check the rendered result.

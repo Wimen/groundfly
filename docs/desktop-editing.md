@@ -2,6 +2,8 @@
 
 [Setup](../README.md#get-started) · [中文说明](../README.zh-CN.md) · [Windows checks](validation.md) · [Design references](windows-automation.md#december-16-review)
 
+[Watch the continuous session](Groundfly-Notepad-Native.mp4) · [1080p with Mandarin captions](Groundfly-Notepad.mp4) · [Per-turn results and limits](qwen-continuation.md)
+
 ## Try one document
 
 Open an empty classic Notepad window. Click the wing and enter one instruction at a time. Keep the same bar open. The text commands run locally. For a voice session, start with the microphone and approve the desktop preview before speaking. Wait for the previous line to appear before asking for the next change.
@@ -28,6 +30,16 @@ A missing Windows reply does not trigger a second write. If the native control m
 **Scope.** A writable UI Automation `ValuePattern` field can support appending and correcting the last segment by setting the full verified value. It cannot guarantee native undo or selection behavior. New lines require a compatible native multiline editor. The system Rich Edit fixture runs in explicit plain-text mode. Installed versions of Windows 11 Notepad may expose different controls or rich-text modes. Each must pass its own capability checks. This feature has no Word object model integration.
 
 **Limits.** A user edit that happens and is undone between observations may be invisible. Applications can also reuse an automation peer. A new input timestamp during a live request can trigger review even if the pointer only moved slightly. Stop sharing before doing unrelated work.
+
+## What moves on screen
+
+The blue pointer can move to a verified insertion point. The red stop control should stay under the user's pointer as the next edit appears. On a short left-aligned draft, [the bar](../src/Groundfly.Windows/BarPlacement.cs) protects the existing lines, the proposed suffix and the nearby pointer. For an uncertain caret, a complex layout or overlapping text, it takes more space to keep the edit visible. These bounds are used only for presentation.
+
+<p><img src="layout-preview.png" alt="A short edit proposal in the wide bar." width="460"> &nbsp; <img src="layout-preview-narrow.png" alt="The same proposal wraps beside a stable stop control." width="305"></p>
+
+A live session ends if microphone callbacks stop. A quiet room is fine. A missing device callback brings the user back to the wing with an input-device hint. The command bar still accepts local text.
+
+<p><img src="dock-retry.png" alt="Voice session ended. Use the microphone to retry." width="192"> &nbsp; <img src="dock-microphone.png" alt="Check the microphone input device." width="192"> &nbsp; <img src="compact-review.png" alt="Review the text in the compact composer." width="320"></p>
 
 ## Reproduce the check
 

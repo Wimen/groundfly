@@ -4,6 +4,8 @@
 
 Groundfly showed an arrow over an empty intersection, placed one black stone, switched to a separate application and wrote four characters. A single Qwen3.8-Omni-Flash-Realtime connection stayed open across all four requests. Both the [recorded session](https://github.com/Wimen/groundfly/actions/runs/49802043928/job/153436475140) and a [second session without recording](https://github.com/Wimen/groundfly/actions/runs/49802692962/job/153438691056) finished with four tool receipts, three actions and zero approvals after setup.
 
+This page records preview 3. [Compare the fourth preview and see both new recordings](qwen-continuation.md).
+
 ## Try it on Windows
 
 Open just one blank Notepad window. In Edge, open [Play Gomoku Online](https://playgomokuonline.com/zh-hans/play/), choose **与朋友对战** and keep the complete 15×15 board visible. Use the Qwen microphone session with **预览后执行**. Check what will be shared before starting. Keep Edge in front for the first request. Wait for the bar to respond between sentences.

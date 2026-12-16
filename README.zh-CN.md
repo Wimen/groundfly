@@ -4,21 +4,29 @@
 <p align="center">
   <a href="README.md">English</a> ·
   <a href="#第一次使用">下载 Windows x64 版</a> ·
-  <a href="docs/Groundfly-Handoff-Native.mp4">26 秒语音实录</a> ·
-  <a href="docs/Groundfly-Handoff.mp4">1080p 中文指令版</a> ·
+  <a href="docs/Groundfly-Edge-Notepad-Native.mp4">跨应用实录</a> ·
+  <a href="docs/Groundfly-Edge-Notepad.mp4">1080p 中文指令版</a> ·
   <a href="docs/windows-flow.zh-CN.png">技术架构图</a>
 </p>
 
 “先别下，指一下棋盘正中心。”看清位置，再让它落子。接着说“切到记事本”，等窗口切过来，再说“请输入开局记录”。同一条悬浮条跟着你切换应用，启动时不用选窗口。
 
-<p align="center"><a href="docs/Groundfly-Handoff-Native.mp4"><img src="docs/Groundfly-Handoff-Native.gif" width="780" alt="Edge 上的蓝色箭头指出 H8，接着落一颗黑子。浮条留在桌面上，切到记事本后输入开局记录。"></a></p>
+<p align="center"><a href="docs/Groundfly-Edge-Notepad-Native.mp4"><img src="docs/Groundfly-Edge-Notepad-Native.gif" width="780" alt="Edge 上的蓝色箭头指出 H8，接着落一颗黑子。浮条留在桌面上，切到记事本后输入开局记录。"></a></p>
 
-[**看 26 秒带声音的实录**](docs/Groundfly-Handoff-Native.mp4) · [1080p 中文指令版](docs/Groundfly-Handoff.mp4) · [实测耗时与复现步骤](docs/qwen-handoff.md)
+[**看带声音的原速实录**](docs/Groundfly-Edge-Notepad-Native.mp4) · [1080p 中文指令版](docs/Groundfly-Edge-Notepad.mp4) · [实测耗时与失败记录](docs/qwen-continuation.md)
 
-云端 Windows 上的一次真实 Qwen 3.8 会话。四句合成中文语音，保留全部等待时间。开始后没有手动确认。测试只给模型发送核对过的棋盘画面和空白编辑区。日常使用时，开启桌面共享会发送整个桌面。
+还可以在同一份记事本里连续改稿。先写“项目复盘”，另起一行写“周五下午开会”，把时间改成“周四上午”，最后追加“请准时参加”。[看四轮改稿实录](docs/Groundfly-Notepad-Native.mp4) · [中文指令版](docs/Groundfly-Notepad.mp4) · [自己试一遍](docs/desktop-editing.md#try-one-document) · [体验复查与当前限制](docs/review.zh-CN.md)
+
+两段录像都在云端 Windows 上使用真实 Qwen 3.8。每段保持一次连接，四句合成中文语音，保留等待时间，无需逐步点击确认。测试只发送核对过的应用画面。日常使用时，开启桌面共享会发送整个桌面。
+
+两段实录加上两次不录屏的对照，共 16 轮。从说完到出现箭头或预览，中位数 **1.62 秒**。其中 14 次实际操作，从说完到核对完成的中位数 **2.13 秒**。[查看分段计时](docs/review.zh-CN.md#说完后时间花在哪里)
+
+浮条会显示 Windows 核对过的结果。“仅回答，未操作”表示模型只回了文字。等应用完成变化，再说下一句。说话期间按 **F8** 可跳过本轮，按 **Esc** 结束共享。
 
 <details>
 <summary>更多演示</summary>
+
+[上一版跨应用演示](docs/Groundfly-Handoff-Native.mp4) · [上一版动图](docs/Groundfly-Handoff-Native.gif) · [当时的六次测试](docs/qwen-handoff.md)
 
 [记事本、连续操作与改口](docs/Groundfly-Qwen-Windows.mp4)使用真实 Qwen。改口一段由测试脚本确认新标题。[查看八次测试记录](docs/qwen-desktop.md)。
 
@@ -28,7 +36,7 @@
 
 ## 第一次使用
 
-1. 登录 GitHub。有仓库写入权限可[直接下载 0.4.0-preview.3 的 Windows x64 压缩包](https://github.com/Wimen/groundfly/releases/download/untagged-475b7f5f928d505feced/Groundfly-0.4.0-preview.3-win-x64.zip)，或查看[发布草稿与校验值](https://github.com/Wimen/groundfly/releases/tag/untagged-475b7f5f928d505feced)。其他仓库成员可在[近期构建](https://github.com/Wimen/groundfly/actions/workflows/windows.yml?query=branch%3Amain+event%3Apush+is%3Asuccess)的 **Artifacts** 下下载 **Groundfly-win-x64**。
+1. 登录 GitHub。有仓库写入权限可[直接下载 0.4.0-preview.4 的 Windows x64 压缩包](https://github.com/Wimen/groundfly/releases/download/untagged-8724dacc52ed160da087/Groundfly-0.4.0-preview.4-win-x64.zip)，或查看[发布草稿与校验值](https://github.com/Wimen/groundfly/releases/tag/untagged-8724dacc52ed160da087)。其他仓库成员可在[近期构建](https://github.com/Wimen/groundfly/actions/workflows/windows.yml?query=branch%3Amain+event%3Apush+is%3Asuccess)的 **Artifacts** 下下载 **Groundfly-win-x64**。
 2. 解压 ZIP，核对 `SHA256SUMS.txt`，用普通账户运行 **Groundfly.exe**。Windows x64 版本已包含 .NET，预览版尚未签名，请遵循设备管理要求。
 3. 打开一个空白记事本，点桌面上的翼标，或按 **Ctrl+Alt+G**。在浮条里输入 `输入 项目复盘`，按 **Enter**。蓝框会标出编辑区，随后写入“项目复盘”并核对结果。这条指令不需要密钥。
 
@@ -59,12 +67,14 @@
 
 打开会议便笺时试着说“会议主题输入项目复盘，然后勾选显示议程”。打开 **实时字幕与提前定位**，说话时就可能看到蓝框。关闭字幕后，Qwen 在返回第一个完整步骤时仍能尝试[标出目标](docs/open-skydive.md)。
 
-如果翼标提示 **没收到麦克风数据**，请检查 Windows 默认输入设备和麦克风权限。连续约 3 秒没有收到音频包时，Groundfly 会停止共享。安静不说话也有音频包，可以正常等待。错过提示时，把鼠标停在翼标上即可再看。
+想多留一点时间检查操作，可以在[模型与偏好](docs/settings-qwen.png)里把预览从默认 0.43 秒调到 0.85 秒或 1.5 秒。如果翼标提示[语音已中断](docs/dock-retry.png)，点麦克风重新开始。
+
+如果翼标提示 [**没收到麦克风数据**](docs/dock-microphone.png)，请检查 Windows 默认输入设备和麦克风权限。连续约 3 秒没有收到音频包时，Groundfly 会停止共享。安静不说话也有音频包，可以正常等待。错过提示时，把鼠标停在翼标上即可再看。
 
 | 模型 | 需要配置 | 适合什么场景 |
 | --- | --- | --- |
 | **Qwen 3.8 Omni**，默认 | 百炼 API Key 即可。可选填专属 Base URL，无需工作空间 ID。 | [同机对照](docs/voice-trials.md)中，操作预览出现得更快。新版根据[改口测试](docs/qwen-corrections.md)调整了语音检测。开启实时字幕会另用转写服务，可能额外收费。 |
-| **MOSS-Live 1.1**，实验性 | MOSS API Key | 内置字幕、连续改口和更高频的视频输入。每次修改仍需确认。 |
+| **MOSS-Live 1.1**，实验性 | [MOSS API Key](docs/dock-setup-moss.png) | 内置字幕、连续改口和更高频的视频输入。每次修改仍需确认。 |
 
 两者都可以理解音视频、生成操作步骤。**百炼 decision-model** 是两者共用的可选复核服务，默认关闭。开启后需要百炼密钥和专属 Base URL，也会将请求、步骤和当前应用画面发给百炼。某个平台不可用时，Groundfly 不会自动换到另一个平台。
 
@@ -96,7 +106,7 @@
 | **Ctrl+Enter** / **Ctrl+Shift+Space** | 预览一张桌面画面和文字 / 预览一张画面并说一句，最长 25 秒 |
 | **F8** / **Esc** | 跳过本轮并继续听 / 停止共享并收起浮条 |
 
-需要打断时，直接说下一句或按 **F8**。如果快捷键被占用，浮条会提示用哪个按钮跳过或停止。开启实时字幕的 Qwen 和带原生转写的 MOSS 收到单独一句“先停一下”时，可以撤下本轮待执行操作。转写可能迟到，已发出的操作仍需在应用里核对。改口有时只能停下旧动作，收不到新动作时请再说一次。
+需要打断时，直接说下一句或按 **F8**。如果快捷键被占用，浮条会提示用哪个按钮跳过或停止。开启实时字幕的 Qwen 和带原生转写的 MOSS 收到单独一句“先停一下”时，可以撤下本轮待执行操作。如果一句话停在“点击收藏，改成……”这类改口上，也会尝试暂停，等你重新说完整指令。转写可能迟到，已发出的操作仍需在应用里核对。改口有时只能停下旧动作，收不到新动作时请再说一次。
 
 待机时不采集屏幕和声音。**实时共享包括所有显示器和通知**，单次最长 60 秒。请先关闭敏感内容，云服务可能按量计费。Qwen 每秒最多接收一张 JPEG，MOSS 最高接收每秒五帧的 VP8 视频。回复用文字和屏幕标记呈现，目前没有语音播报。
 

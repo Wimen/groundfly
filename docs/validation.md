@@ -4,7 +4,7 @@
 
 ## 0.4.0-preview.4
 
-Download **Groundfly-win-x64** from a successful push build on `main`. The [private release drafts](https://github.com/Wimen/groundfly/releases) also list the exact source run and SHA-256 values for the archived builds. Each ZIP contains `Groundfly.exe`, `START.txt`, `SHA256SUMS.txt` and `NOTICES.txt`. The build is self-contained for Windows x64 and unsigned. Check the executable from the extracted directory in PowerShell.
+[Download the verified Windows x64 archive](https://github.com/Wimen/groundfly/releases/download/untagged-8724dacc52ed160da087/Groundfly-0.4.0-preview.4-win-x64.zip) from the [private draft](https://github.com/Wimen/groundfly/releases/tag/untagged-8724dacc52ed160da087) with repository write access. This archive was built from [`84e5d60`](https://github.com/Wimen/groundfly/commit/84e5d60e4c1a1b18a2edfd5f2247de7692090932). A later build of `main` may contain the same source files with a different revision embedded in the binary. Use the hashes for the build you downloaded. The [private release drafts](https://github.com/Wimen/groundfly/releases) also list the exact source run and SHA-256 values for the archived builds. Each ZIP contains `Groundfly.exe`, `START.txt`, `SHA256SUMS.txt` and `NOTICES.txt`. The build is self-contained for Windows x64 and unsigned. Check the executable from the extracted directory in PowerShell.
 
 ```powershell
 $expected = ((Get-Content -LiteralPath .\SHA256SUMS.txt -Raw) -split '\s+')[0]
@@ -17,12 +17,26 @@ if ((Get-FileHash -LiteralPath .\Groundfly.exe -Algorithm SHA256).Hash -ne $expe
 To compare the executable against an independent release entry, run the [verification script](../scripts/verify-windows.ps1) from a trusted checkout in PowerShell 7 on Windows. Use the **executable** hash from the release entry or the Windows build log. The ZIP has a different hash.
 
 ```powershell
-./scripts/verify-windows.ps1 -Folder "C:\Groundfly" -ExpectedSha256 $publishedExeHash -AllowUnsignedPreview
+# For the archive linked above
+$publishedExeHash = "59b0c43562980cb6d0174804d2fc9c83aa501fa38ccb665dfed6105e4c4eabbd"
+./scripts/verify-windows.ps1 -Folder "C:\Groundfly" -ExpectedSha256 $publishedExeHash -Commit "84e5d60" -AllowUnsignedPreview
 ```
 
 The script checks the x64 header, product, version, package manifest and Authenticode status. CI also checks the source revision. Preview builds are unsigned. A matching digest establishes byte equality with the supplied reference. It cannot certify a publisher.
 
+### Fourth preview
+
+[Source 84e5d60](https://github.com/Wimen/groundfly/commit/84e5d60e4c1a1b18a2edfd5f2247de7692090932) · [Windows build](https://github.com/Wimen/groundfly/actions/runs/49874517322) · [Private draft and hashes](https://github.com/Wimen/groundfly/releases/tag/untagged-8724dacc52ed160da087) · [Four-turn performance and failures](qwen-continuation.md)
+
+The [Windows candidate](https://github.com/Wimen/groundfly/actions/runs/49872311419/job/153685553834) exercised the foreground input path, offline corrections, native controls, WPF layout and a packaged launch. The [browser job](https://github.com/Wimen/groundfly/actions/runs/49872311419/job/153685554316) verified a local game on the live website and voice-event replays in Edge and Notepad. These jobs use no model keys. The separate live model runs use synthetic Mandarin speech and only the verified test windows.
+
+The main build completed 691 core checks, 14 measurement tests and the MOSS usage examples. The mixed-DPI hardware transition requires physical displays with different scaling and was skipped. Simulated placement checks include negative screen coordinates and different scale factors. The run does not prove microphone quality on a laptop, consumer Windows 11 Notepad compatibility or operation in desktop Word or Excel.
+
 ### What the recordings establish
+
+[Four edits](Groundfly-Notepad-Native.mp4) use one previously blank Notepad document. [A second session](Groundfly-Edge-Notepad-Native.mp4) crosses from a public Gomoku board to Notepad. Both use real Qwen tool proposals in the desktop test harness. [The report](qwen-continuation.md) separates unrecorded controls, failed attempts and results on the earlier builds.
+
+### Earlier recordings
 
 [The 26-second handoff](Groundfly-Handoff-Native.mp4) follows one Qwen connection from a real website into classic Notepad. The [captioned version](Groundfly-Handoff.mp4) uses the same timeline. The [six-session report](qwen-handoff.md) gives per-turn measurements, the scope of the synthetic media and a second run without recording.
 
@@ -93,6 +107,8 @@ The [Qwen workflow](../.github/workflows/voice.yml) and the [comparison workflow
 | Comparison scenario | Live input and required result |
 | --- | --- |
 | `notepad` | One Qwen utterance and an isolated blank Notepad client. One verified insertion and receipt, without a manual confirmation or additional caption service. |
+| `draft` | Dictate a title and a new line, replace the last segment, then append a suffix. Require one verified dispatch per turn, four receipts, no approvals and a stable stop position in this fixture. |
+| `pause` | Add 280 ms of quiet at a clause boundary in the meeting request. Require one server start and commit, two edits, one receipt and no premature preview. |
 | `direct` | Qwen hears the meeting instruction. Require both edits to verify with the normal short previews, no manual approvals and no decision review. |
 | `gomoku` | Two Qwen requests using a cropped empty board and two synthetic phrases. First point to the center without clicking. Then place a single stone and verify the page history. A local game check runs before using the key. |
 | `board-conversation` | The same two Qwen phrases in one connection. Verify an arrow, an empty page history, then one black stone, one dispatch and the Pointed and Done receipts. An offline two-turn rehearsal runs before using the provider. |
@@ -102,11 +118,11 @@ The [Qwen workflow](../.github/workflows/voice.yml) and the [comparison workflow
 | `vision`, `move`, `switch` | Read a randomized visual label, follow a moving target or find a new blue control while speech is in progress. Check the visible marker and zero edits. |
 | `guide` | A typed request and an image. Require three labels and zero writes. |
 
-The first five scenarios require Qwen. For `meeting`, `direct`, `redirect` and `repeat`, an optional `qwen_vad` experiment compares [speech detection](https://help.aliyun.com/zh/model-studio/client-events) on the same synthetic fixture. Each dispatch uses just one detector. The shipping detector in continuous Qwen 3.8 desktop sessions is `semantic_vad_ec`. Choose `semantic` for the [earlier default](qwen-corrections.md), `semantic_ec` to pin the new setting or `server` to try `server_vad`. This setting only affects the requested comparison.
+The first seven scenarios require Qwen. For `meeting`, `direct`, `pause`, `redirect` and `repeat`, an optional `qwen_vad` experiment compares [speech detection](https://help.aliyun.com/zh/model-studio/client-events) on the same synthetic fixture. Each dispatch uses just one detector. The shipping detector in continuous Qwen 3.8 desktop sessions requests `semantic_vad_ec` with 680 ms of end silence. Choose `semantic` for the [earlier default](qwen-corrections.md), `semantic_ec` for the same detector without an explicit silence duration or `server` to try `server_vad`. This setting only affects the requested comparison.
 
 A paired run uses the providers in sequence. It can still attempt the second service after a first-service failure. Check [provider availability and earlier failures](voice-trials.md) before choosing it. The browser job saves a screenshot of the verified public board. With `record_fixture`, supported tasks can additionally save frames of the designated meeting or Notepad client, or the two test windows for `handoff`. The recorder adds the test bar and markers at their measured positions. The recording contains no full-desktop capture. The `verified-handoff` artifact contains timestamped PNGs and audio offsets for the four fixed WAVs. It is retained for three days. Text logs report fixed event names, counters, per-response token usage where available, timing and error categories. Negative token counts indicate that the service omitted the field. A socket write time cannot establish which image a model saw.
 
-Eleven [WAV fixtures](../tests/Groundfly.Windows.Tests) use offline [MeloTTS](https://huggingface.co/csukuangfj/vits-melo-tts-zh_en) synthesis through sherpa-onnx and 16 kHz mono PCM. The fixture loader checks hashes before playback. The files stay outside the distributed app.
+Fifteen [WAV fixtures](../tests/Groundfly.Windows.Tests) use offline [MeloTTS](https://huggingface.co/csukuangfj/vits-melo-tts-zh_en) synthesis through sherpa-onnx and 16 kHz mono PCM. The fixture loader checks hashes before playback. The files stay outside the distributed app.
 
 ## Manual acceptance on a Windows PC
 

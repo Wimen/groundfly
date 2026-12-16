@@ -4,21 +4,29 @@
 <p align="center">
   <a href="README.zh-CN.md">简体中文</a> ·
   <a href="#get-started">Download for Windows x64</a> ·
-  <a href="docs/Groundfly-Handoff-Native.mp4">26-second recording</a> ·
-  <a href="docs/Groundfly-Handoff.mp4">Captioned version</a> ·
+  <a href="docs/Groundfly-Edge-Notepad-Native.mp4">Edge to Notepad</a> ·
+  <a href="docs/Groundfly-Edge-Notepad.mp4">Captioned version</a> ·
   <a href="docs/architecture.md">Architecture</a>
 </p>
 
 Ask Groundfly to point to the center of a Gomoku board in Edge. Check the arrow before asking it to play. Then ask it to switch to Notepad and dictate a title. The same floating control follows the active app. There is no window picker at startup.
 
-<p align="center"><a href="docs/Groundfly-Handoff-Native.mp4"><img src="docs/Groundfly-Handoff-Native.gif" width="780" alt="An arrow points to H8 in Edge. A black stone appears. The bar stays on screen as Notepad opens in front and receives the dictated title."></a></p>
+<p align="center"><a href="docs/Groundfly-Edge-Notepad-Native.mp4"><img src="docs/Groundfly-Edge-Notepad-Native.gif" width="780" alt="An arrow points to H8 in Edge. A black stone appears. The bar stays on screen as Notepad opens in front and receives the dictated title."></a></p>
 
-[**Watch with sound**](docs/Groundfly-Handoff-Native.mp4) · [1080p with Mandarin captions](docs/Groundfly-Handoff.mp4) · [Timing and reproduction steps](docs/qwen-handoff.md)
+[**Watch with sound**](docs/Groundfly-Edge-Notepad-Native.mp4) · [1080p with Mandarin captions](docs/Groundfly-Edge-Notepad.mp4) · [Measurements and failed runs](docs/qwen-continuation.md)
 
-One live Qwen 3.8 session on hosted Windows. Four synthetic Mandarin requests, all pauses intact and no manual approvals after setup. The test sends only verified board images and the blank editor to the model. Desktop sharing in the app covers the entire desktop.
+In Notepad, dictate a heading, add a line and change Friday afternoon to Thursday morning. Append a reminder without retyping the note. [Watch the four edits](docs/Groundfly-Notepad-Native.mp4) · [With Mandarin captions](docs/Groundfly-Notepad.mp4) · [Try the same phrases](docs/desktop-editing.md#try-one-document)
+
+Each recording uses one live Qwen 3.8 connection on hosted Windows. You hear four synthetic Mandarin requests at their original pace, with all wait time preserved. No step needs a manual approval after setup in these sessions. The tests send only verified app images. Desktop sharing in the app covers the entire desktop.
+
+Across these recordings and two repeats, the [median time from speech end to a preview](docs/qwen-continuation.md#what-a-user-can-expect) was **1.62 seconds** for 16 requests. For the 14 desktop changes, the median from speech end to verified readback was **2.13 seconds**. This small sample excludes connection time.
+
+The floating bar shows the verified result as soon as Windows confirms it. “仅回答，未操作” means the model replied without taking action. Wait for the app to update before the next request. Press **F8** to skip the current request or **Esc** to stop sharing.
 
 <details>
 <summary>More recordings</summary>
+
+[Previous handoff recording](docs/Groundfly-Handoff-Native.mp4) · [Previous animation](docs/Groundfly-Handoff-Native.gif) · [Six earlier sessions](docs/qwen-handoff.md)
 
 [Notepad, two form edits and a correction](docs/Groundfly-Qwen-Windows.mp4) use live Qwen responses. The correction includes one scripted approval. [See all eight runs.](docs/qwen-desktop.md)
 
@@ -28,7 +36,7 @@ One live Qwen 3.8 session on hosted Windows. Four synthetic Mandarin requests, a
 
 ## Get started
 
-1. Sign in to GitHub. With write access, [download the Windows x64 ZIP for 0.4.0-preview.3](https://github.com/Wimen/groundfly/releases/download/untagged-475b7f5f928d505feced/Groundfly-0.4.0-preview.3-win-x64.zip) and check the [release draft and hashes](https://github.com/Wimen/groundfly/releases/tag/untagged-475b7f5f928d505feced). Other members can find **Groundfly-win-x64** under **Artifacts** in a [recent build](https://github.com/Wimen/groundfly/actions/workflows/windows.yml?query=branch%3Amain+event%3Apush+is%3Asuccess).
+1. Sign in to GitHub. With write access, [download the Windows x64 ZIP for 0.4.0-preview.4](https://github.com/Wimen/groundfly/releases/download/untagged-8724dacc52ed160da087/Groundfly-0.4.0-preview.4-win-x64.zip) and check the [release draft and hashes](https://github.com/Wimen/groundfly/releases/tag/untagged-8724dacc52ed160da087). Other members can find **Groundfly-win-x64** under **Artifacts** in a [recent build](https://github.com/Wimen/groundfly/actions/workflows/windows.yml?query=branch%3Amain+event%3Apush+is%3Asuccess).
 2. Extract the ZIP. Check `SHA256SUMS.txt` and run **Groundfly.exe** as a standard user. The unsigned x64 build includes .NET. Follow your device policy.
 3. Click the wing or press **Ctrl+Alt+G**. The interface is in Chinese. Type `输入 项目复盘` over a blank Notepad document and press **Enter**. The assistant outlines the editor, writes the four characters and reads back the result. This command needs no key.
 
@@ -57,12 +65,14 @@ One live Qwen 3.8 session on hosted Windows. Four synthetic Mandarin requests, a
 
 Click **配置** to [set up a model](docs/dock-setup.png). Once configured, the wing collapses. Hover to reveal settings and the microphone. Click the microphone, check the [desktop preview](docs/share-desktop.png) and click **开始语音**. You can switch apps while the session stays open. With Notepad open behind Edge, say “请帮我切换到记事本”. Wait for the editor to come forward and say “请输入开局记录”. Leave the keyboard focus in the app. If Windows refuses activation, use the taskbar to select it. Say “会议主题输入项目复盘，然后勾选显示议程” over the meeting form. Enable live captions to see an outline while you speak. With captions off, Qwen may still [outline a named control](docs/open-skydive.md) as the first complete step arrives.
 
-If the wing shows **没收到麦克风数据**, check the Windows input device and microphone permissions. Groundfly stops sharing after about three seconds without audio packets. A quiet room still produces packets. Hover over the wing to read a recent failure again.
+For more time to intervene, open [settings](docs/settings-qwen.png) and change the default preview from 0.43 s to 0.85 s or 1.5 s. If the wing shows [语音已中断](docs/dock-retry.png), click the microphone to start again.
+
+If the wing shows [**没收到麦克风数据**](docs/dock-microphone.png), check the Windows input device and microphone permissions. Groundfly stops sharing after about three seconds without audio packets. A quiet room still produces packets. Hover over the wing to read a recent failure again.
 
 | Model | Setup | When to choose it |
 | --- | --- | --- |
 | **Qwen 3.8 Omni** · default | A DashScope API key. A matching dedicated Base URL is optional. No workspace ID. | Quick edit previews in the [paired tests](docs/voice-trials.md). [Correction tests](docs/qwen-corrections.md) informed the new speech detector. Optional ASR enables early captions and can cost extra. |
-| **MOSS-Live 1.1** · experimental | A MOSS API key. | Built-in transcripts, corrections and a faster video feed. Each change needs confirmation. |
+| **MOSS-Live 1.1** · experimental | A [MOSS API key](docs/dock-setup-moss.png). | Built-in transcripts, corrections and a faster video feed. Each change needs confirmation. |
 
 Both models understand the screen and audio and can propose actions. **Bailian decision-model** is a separate, optional review for either model. It is off by default and needs a DashScope key and a dedicated Base URL. Enabling it also shares requests, steps and selected app images with Bailian. There is no automatic provider fallback.
 

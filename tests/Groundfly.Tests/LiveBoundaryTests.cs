@@ -231,15 +231,77 @@ static partial class ConversationTests
         }
     }
 
+    static async Task OutOfOrderSpeech(Action<bool,string> check, CancellationToken ct)
+    {
+        foreach (var test in new[] { "crossed", "orphan", "duplicate" })
+        {
+            var wire = new Script();
+            var phases = new ConcurrentQueue<VoicePhase>();
+            var messages = new ConcurrentQueue<string>();
+            var source = Source(wire,messages.Enqueue) with { Phase=phases.Enqueue, CompleteEditsLocally=true };
+            int actions = 0;
+            using var stop = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            var run = new QwenTurn(wire).ConverseDesktopAsync(source,(_,_) =>
+            {
+                Interlocked.Increment(ref actions);
+                return Task.FromResult(Outcome.Done);
+            },stop.Token);
+            try
+            {
+                wire.Open();
+                wire.Pcm.Writer.TryWrite(Quiet);
+                await wire.WaitFor("input_image_buffer.append",1,ct);
+                if (test == "crossed")
+                {
+                    wire.Begin("a");
+                    wire.Reply("""{"type":"input_audio_buffer.speech_stopped","item_id":"a"}""");
+                    wire.Begin("b");
+                    wire.Reply("""{"type":"input_audio_buffer.committed","item_id":"a"}""");
+                }
+                else
+                {
+                    wire.Begin("b");
+                    if (test == "orphan")
+                        wire.Reply("""{"type":"input_audio_buffer.committed","item_id":"unknown"}""");
+                    else wire.Begin("b");
+                }
+                wire.End("b");
+                if (test == "duplicate") wire.End("b");
+                Proposal(wire,test == "duplicate" ? "current" : "stale");
+                if (test == "duplicate")
+                {
+                    await wire.WaitFor("conversation.item.create",1,ct);
+                    check(actions==1 && wire.Receipts.SequenceEqual(["Done"]) && !run.IsCompleted &&
+                        !phases.Contains(VoicePhase.RestartRequired),
+                        "duplicate start and commit for one audio item keep its only valid response");
+                }
+                else
+                {
+                    await run.WaitAsync(ct);
+                    check(actions==0 && wire.Receipts.IsEmpty && wire.MicClosed &&
+                        phases.Last()==VoicePhase.RestartRequired && messages.Last().Contains("重新开启语音"),
+                        $"unattributable audio ({test}) closes the microphone before any tool can be rebound");
+                }
+            }
+            finally
+            {
+                stop.Cancel();
+                try { await run; } catch (OperationCanceledException) when (stop.IsCancellationRequested) { }
+            }
+        }
+    }
+
     static async Task OverlappingReplies(Action<bool,string> check, CancellationToken ct)
     {
         foreach (bool missing in new[]{false,true})
         {
             var wire = new Script();
             var status = new ConcurrentQueue<string>();
+            var phases = new ConcurrentQueue<VoicePhase>();
             using var stop = CancellationTokenSource.CreateLinkedTokenSource(ct);
             int actions = 0;
-            var run = new QwenTurn(wire).ConverseDesktopAsync(Source(wire,status.Enqueue),(_,_) =>
+            var input = Source(wire,status.Enqueue) with { Phase=phases.Enqueue };
+            var run = new QwenTurn(wire).ConverseDesktopAsync(input,(_,_) =>
             {
                 Interlocked.Increment(ref actions);
                 return Task.FromResult(Outcome.Done);
@@ -259,7 +321,7 @@ static partial class ConversationTests
                 {
                     await run.WaitAsync(ct);
                     check(actions==0 && wire.Receipts.IsEmpty && wire.MicClosed &&
-                        status.Any(s=>s.Contains("重新开启语音")),
+                        phases.Last()==VoicePhase.RestartRequired && status.Any(s=>s.Contains("重新开启语音")),
                         "a missing response ends an ambiguous share and explicitly invites a clean retry");
                     continue;
                 }

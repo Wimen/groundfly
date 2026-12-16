@@ -253,13 +253,21 @@ static partial class Program
             if (type == "session.update") Emit(new { type="session.updated" });
             if (type == "response.create")
             {
-                var summary = new { id="summary"+Calls,status="completed",output=Array.Empty<object>() };
+                // Exercise the visible explanation that used to wrap under
+                // the new waveform between a local onset and remote VAD.
+                object[] explanation = trial==Trial.Handoff && Calls==1
+                    ? [new { type="message", content=new[] { new { type="text", text="已标出棋盘中心，先不下子。" } } }]
+                    : [];
+                var summary = new { id="summary"+Calls,status="completed",output=explanation };
                 Emit(new { type="response.created",response=summary });
                 Emit(new { type="response.done",response=summary });
             }
             if (type != "input_audio_buffer.append" || Volatile.Read(ref start[i]) < 0) return;
             string item_id = "speech"+i, id = "answer"+i, call_id = "call"+i, name = "propose_steps";
-            if (blocks == start[i]+5) Emit(new { type="input_audio_buffer.speech_started",item_id });
+            // Delay just the simulated second start so the real local
+            // detector must remove the guide before the server speaks.
+            var onset = trial==Trial.Handoff && i==1 ? Math.Min(25,Length(i)) : 5;
+            if (blocks == start[i]+onset) Emit(new { type="input_audio_buffer.speech_started",item_id });
             if (blocks != start[i]+Length(i)+4) return;
             Emit(new { type="input_audio_buffer.speech_stopped",item_id });
             Emit(new { type="input_audio_buffer.committed",item_id });

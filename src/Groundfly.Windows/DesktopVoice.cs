@@ -13,6 +13,7 @@ internal enum ShareMode { Text, Once, Live }
 public partial class DesktopBar
 {
     Window? consent;
+    internal const string RestartNotice = "语音已中断\n点麦克风重试";
     internal string? DockNotice { get; private set; }
     bool sharing, allowSimple, captions, useDecision, guideOnly;
     int decisions;
@@ -129,6 +130,8 @@ public partial class DesktopBar
         if (phase == VoicePhase.Thinking) ShowPhase("思考中", working: true);
         if (phase == VoicePhase.Reviewing) ShowPhase("核对中", working: true);
         if (phase == VoicePhase.Interrupted) Hint.Text = InterruptedHint;
+        if (phase == VoicePhase.RestartRequired && Following && IsVisible && !IsActive)
+            DockNotice = RestartNotice;
         if (phase is VoicePhase.Starting or VoicePhase.Hearing) Hint.Text = "";
     }
 
@@ -350,6 +353,7 @@ public partial class DesktopBar
         // Consent can stay open for seconds. Capture the first live frame
         // again after the connection is ready, even for a single-window share.
         string? speech = null;
+        string? guideHint = null;
         DesktopTarget? spokenOver = null;
         bool CanShare() => !ct.IsCancellationRequested && IsVisible && FrameCurrent(frame) &&
             (Following || OwnsFocus() || (submitting && GetForegroundWindow() == target.Handle));
@@ -392,16 +396,30 @@ public partial class DesktopBar
                 var review = decider == null ? null : ReviewFor(decider, speech, subtitles);
                 // Only explicit step approval can authorize a MOSS desktop edit.
                 // MOSS run IDs and tool response IDs are separate namespaces.
-                return await ExecutePlanAsync(plan, automatic && wire is not IMossWire,
+                var outcome = await ExecutePlanAsync(plan, automatic && wire is not IMossWire,
                     current.Token, preview, applied, review, guidance);
+                guideHint = outcome == Outcome.Pointed ? Hint.Text : null;
+                return outcome;
             }
             finally
             {
                 livePlan = null;
             }
         }
+        void RetirePlan()
+        {
+            if (ct.IsCancellationRequested) return;
+            // The waveform returns immediately at local speech onset. A
+            // completed guide should leave with its arrow, before the old
+            // explanation can wrap beside the waveform. Keep newer warnings.
+            if (guideHint != null && pending?.ReadOnly == true && Hint.Text == guideHint)
+                Hint.Text = "";
+            guideHint = null;
+            InterruptPlan();
+        }
         int observed = 0, sent = 0;
         long usage = 0;
+        DockNotice = null;
         ShowSession("准备中", ShareMode.Live);
         if (sharedUntil == 0)
         {
@@ -464,7 +482,7 @@ public partial class DesktopBar
             };
         }
         var capture = new LiveCapture(audio, Snapshot, CanShare,
-            () => { if (!ct.IsCancellationRequested) InterruptPlan(); },
+            RetirePlan,
             message => { if (CanShare()) Hint.Text = message; })
         {
             ScreenRevision = () => dispatch.ScreenRevision,
@@ -472,7 +490,11 @@ public partial class DesktopBar
             CanSendAudioOffThread = desktopMic ? CanSendDesktopAudio : null,
             ReadMicrophoneOffThread = desktopMic,
             FrameSent = frameSent,
-            ReplyCompleted = replyCompleted,
+            ReplyCompleted = reply =>
+            {
+                if (reply == QwenReply.Summary && guideHint != null) guideHint = Hint.Text;
+                replyCompleted?.Invoke(reply);
+            },
             CaptureUtteranceStart = CaptureStart,
             UtteranceStarted = () =>
             {

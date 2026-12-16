@@ -55,8 +55,8 @@ sealed class SessionWire(IRealtimeWire inner, Action<string> log) : IRealtimeWir
                 var detector = RealtimeResponse.Str(vad,"type") switch
                 {
                     "semantic_vad" => nameof(QwenVad.Semantic),
-                    "semantic_vad_ec" when Count(vad,"silence_duration_ms")==QwenTurn.DesktopSilenceMs
-                        => nameof(QwenVad.SemanticEcShort),
+                    "semantic_vad_ec" when Count(vad,"silence_duration_ms") is >= 0 and var interval
+                        => $"SemanticEc{interval}",
                     "semantic_vad_ec" => nameof(QwenVad.SemanticEc),
                     "server_vad" => nameof(QwenVad.Server),
                     _ => null

@@ -31,6 +31,7 @@ static partial class ConversationTests
         await LocalStart(check,timeout.Token);
         await SkipBeforeVad(check,timeout.Token);
         await ImageRecovery(check,timeout.Token);
+        await OutOfOrderSpeech(check,timeout.Token);
         await OverlappingReplies(check,timeout.Token);
         await FirstImage(check,timeout.Token);
         await MicrophoneClock(check,timeout.Token);
@@ -76,7 +77,7 @@ static partial class ConversationTests
                 wire.Open();
                 await wire.WaitFor("session.update",1,ct);
                 bool shorter = model != earlier && option is null or QwenVad.SemanticEcShort;
-                check(wire.Detector == expected && wire.SilenceMs == (shorter ? 520 : null) && !wire.AskedForCaptions,
+                check(wire.Detector == expected && wire.SilenceMs == (shorter ? 680 : null) && !wire.AskedForCaptions,
                     $"continuous desktop {model ?? "offline"} sends {expected} for {option?.ToString() ?? "shipping"}");
             }
             finally
@@ -88,7 +89,7 @@ static partial class ConversationTests
         var currentConfig = JsonSerializer.SerializeToElement(QwenTurn.PlanConfig(true,vad:QwenVad.SemanticEcShort));
         var control = JsonSerializer.SerializeToElement(QwenTurn.PlanConfig(true,vad:QwenVad.SemanticEc));
         var settings = currentConfig.GetProperty("turn_detection");
-        check(settings.EnumerateObject().Count()==2 && settings.GetProperty("silence_duration_ms").GetInt32()==520 &&
+        check(settings.EnumerateObject().Count()==2 && settings.GetProperty("silence_duration_ms").GetInt32()==680 &&
             currentConfig.EnumerateObject().All(p => p.Name=="turn_detection" || p.Value.GetRawText()==control.GetProperty(p.Name).GetRawText()) &&
             JsonSerializer.SerializeToElement(QwenTurn.PlanConfig(false,vad:QwenVad.SemanticEcShort)).GetProperty("turn_detection").ValueKind==JsonValueKind.Null,
             "shorter EC silence changes no other tool, caption, sampling or manual-mode setting");

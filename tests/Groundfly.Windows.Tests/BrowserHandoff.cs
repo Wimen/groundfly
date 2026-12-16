@@ -138,10 +138,18 @@ static partial class Program
             // Subsequent focus changes must come exclusively from Groundfly.
             if (!bar.Following || !SetForegroundWindow(browser.Handle))
                 throw new BoardException("initial browser foreground");
+            bool retired = false;
             for (int turn=1;turn<=4;turn++)
             {
                 while (!session.IsCompleted && completed<turn)
                 {
+                    if (!online && turn==2 && wire.SpeechStarts==1 && !bar.Highlighted && !retired)
+                    {
+                        if (bar.Hint.Text.Length != 0 || bar.ActionLabel.Text.Length != 0)
+                            throw new BoardException("guide text outlived its arrow during the follow-up");
+                        retired = true;
+                        Mark("guide and explanation retired together before the second server speech event");
+                    }
                     // A stopped tool has no follow-up summary. Report it at
                     // once instead of waiting for the connection deadline.
                     if (wire.Outcomes.Count>=turn && wire.Outcomes[turn-1]!=(turn==1?"Pointed":"Done"))
@@ -167,6 +175,8 @@ static partial class Program
                 Mark($"turn {turn} verified, foreground {(turn<=2?"Edge":"Notepad")}, {dispatches} dispatches");
                 if (turn==1)
                 {
+                    if (!online && (!bar.Highlighted || !bar.Hint.Text.Contains("先不下子")))
+                        throw new BoardException("missing replay guide explanation");
                     Answer("POINT H8");
                     await Expect("PLAY H8",limit);
                     if (await Task.Run(()=>BoardPage.Read(browser,limit),limit)!=board)
@@ -175,6 +185,7 @@ static partial class Program
                 }
                 else if (turn==2)
                 {
+                    if (!online && !retired) throw new BoardException("guide waited for the server to retire");
                     var played=await Task.Run(()=>BoardPage.Read(browser,limit),limit);
                     if (played!=(board with { Grid=played.Grid }) || !center.Verified(board.Grid,played.Grid))
                         throw new BoardException("unexpected stone");

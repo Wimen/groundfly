@@ -72,9 +72,10 @@ public sealed partial class QwenTurn
         return fields;
     }
 
-    // Use 13 PCM blocks at the end of a live Qwen 3.8 desktop request.
+    // Hold 17 PCM blocks. At 13 blocks Qwen split a single request at a short
+    // clause break and left two commits with no reliable response ownership.
     // Keep the provider's original EC default available for comparisons.
-    internal const int DesktopSilenceMs = 520;
+    internal const int DesktopSilenceMs = 680;
     static object Detection(QwenVad vad) => vad switch
     {
         QwenVad.Semantic => new { type = "semantic_vad" },

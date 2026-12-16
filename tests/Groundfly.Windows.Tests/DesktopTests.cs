@@ -338,6 +338,15 @@ static class DesktopTests
                 System.Windows.Automation.AutomationProperties.GetHelpText(dock.InputButton) != help)
                 throw new InvalidOperationException("Stale dock notice survived the next use");
             Console.WriteLine("PASS / microphone failure returns to the wing without activation, movement or stale help");
+            dock.ShowNotice(DesktopBar.RestartNotice);
+            await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+            if (dock.IsActive || !dock.FirstHint.IsVisible || dock.Voice.IsVisible ||
+                dock.FirstHint.Text != DesktopBar.RestartNotice || dock.Wing.PointToScreen(new Point()) != wing ||
+                dock.FirstHint.ActualHeight is < 31 or > 34 ||
+                !System.Windows.Automation.AutomationProperties.GetHelpText(dock.InputButton).Contains("重试"))
+                throw new InvalidOperationException("Passive overlap hint was missing, clipped or stole focus");
+            await SaveWindow(dock,"dock-retry");
+            Console.WriteLine("PASS / the overlap hint fits the idle wing and explains how to retry");
         }
         finally { dock.Close(); }
     }

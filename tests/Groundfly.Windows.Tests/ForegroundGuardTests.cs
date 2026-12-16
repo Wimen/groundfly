@@ -149,6 +149,17 @@ internal static partial class DesktopFollowTests
                 if (claims != 1 || prompts != 1 || wire.Receipts != 2 || bar.Ready)
                     throw new InvalidOperationException("An early skip leaked into a new proposal");
                 Console.WriteLine("PASS / skip before a server speech event survives delayed delivery");
+                // A real pause trial produced two commits, only one reply.
+                // The passive session has to leave a visible way to retry.
+                if (bar.DockNotice != null || bar.IsActive || GetForegroundWindow() != app.Handle)
+                    throw new InvalidOperationException("Skip incorrectly ended the passive share");
+                replay.Overlap();
+                await session.WaitAsync(TimeSpan.FromSeconds(5),ct);
+                if (bar.DockNotice != DesktopBar.RestartNotice || bar.Following || bar.LivePanel.IsVisible ||
+                    !bar.Hint.Text.Contains("重新开启语音") || claims != 1 || prompts != 1 ||
+                    wire.Receipts != 2 || GetForegroundWindow() != app.Handle || !await Task.Run(()=>Read(app) == "测试会议",ct))
+                    throw new InvalidOperationException("Overlapping replies lost the retry hint or changed the document");
+                Console.WriteLine("PASS / two audio commits and one unbound response end a passive share with a dock retry hint");
             }
             finally
             {

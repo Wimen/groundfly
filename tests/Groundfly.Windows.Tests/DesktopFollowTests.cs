@@ -409,6 +409,17 @@ internal static partial class DesktopFollowTests
             while (true) { yield return quiet; await Task.Delay(40, ct); }
         }
 
+        internal void Overlap()
+        {
+            foreach (var item_id in new[] { "first", "second" })
+            {
+                Emit(new { type = "input_audio_buffer.speech_started", item_id });
+                Emit(new { type = "input_audio_buffer.speech_stopped", item_id });
+                Emit(new { type = "input_audio_buffer.committed", item_id });
+            }
+            Emit(new { type = "response.created", response = new { id = "reply-late" } });
+        }
+
         internal void LatePacket()
         {
             Emit(new { type = "conversation.item.input_audio_transcription.delta", item_id = "input-0", text = "勾选显示议程", stash = "" });

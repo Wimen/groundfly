@@ -450,11 +450,15 @@ static partial class Program
             }
         }
         if (limit.IsCancellationRequested) Mark("session time limit reached");
+        // Two server commits may yield only one response. Surface the split
+        // even when the client correctly refused to bind it to either turn.
+        if (pause && qwen is ({ SpeechStarts: > 1 } or { SpeechCommits: > 1 }))
+            throw new PracticeFailure("premature or split meeting request");
         trace.Check(phrases.Length - 1);
         if (pause)
         {
             if (qwen is not { SpeechStarts:1, SpeechCommits:1 } || trace.Receipts.Count != 1)
-                throw new PracticeFailure("premature or split meeting request");
+                throw new PracticeFailure("missing complete meeting request");
             Mark("meeting pause verified, one speech start, one commit, one receipt");
         }
         limit.ThrowIfCancellationRequested();

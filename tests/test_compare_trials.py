@@ -92,6 +92,22 @@ MOSS task failed"""
         row, = compare_trials.report([split])["trials"]
         self.assertEqual((row["status"],row["observed_issues"]), ("failed",["split_request"]))
 
+    def test_split_turn_without_a_receipt_remains_a_split(self):
+        start = "CASE: pause\nFIXTURE: --pause-live\n1 ms #001 Qwen synthetic voice\n"
+        events = """2 ms #002 Qwen voice activity detection SemanticEc680
+3 ms #003 server speech start
+4 ms #004 server input committed
+5 ms #005 server speech start
+6 ms #006 server input committed
+FAIL / Qwen practice, no action receipt, last stage verified edits 0
+Qwen task failed"""
+        lines = events.splitlines()
+        no_split = "\n".join(lines[:3] + lines[5:])
+        split, single = compare_trials.report([start + events, start + no_split])["trials"]
+        self.assertEqual((split["vad"], split["status"], split["observed_issues"]),
+                         ("semantic_vad_ec_680ms", "failed", ["split_request"]))
+        self.assertEqual((single["status"], single["observed_issues"]), ("failed", []))
+
     def test_moss_studies_stay_separate(self):
         start = "CASE: meeting\nFIXTURE: --practice-moss\nGROUNDFLY_FIXTURE_STUDY: "
         groups = compare_trials.report([start + "shipping", start + "concise"])["groups"]

@@ -35,7 +35,8 @@ TERMINAL.update(direct=TERMINAL["meeting"], pause=TERMINAL["meeting"], dual=TERM
 PROFILE = {"False False False": "shipping", "True False False": "concise",
            "True True False": "normal", "True False True": "sync"}
 QWEN_VAD = {"Semantic": "semantic_vad", "SemanticEc": "semantic_vad_ec",
-            "SemanticEcShort": "semantic_vad_ec_520ms", "Server": "server_vad"}
+            "SemanticEcShort": "semantic_vad_ec_520ms",  # first interval trial
+            "SemanticEc680": "semantic_vad_ec_680ms", "Server": "server_vad"}
 TIMINGS = ("first_annotation", "first_preview", "first_ready", "first_dispatch", "final_readback")
 REVISIONS = ("revoke", "revoke_from_audible", "preview_gone", "recovery")
 INCIDENTS = ("no_tool_reply", "empty_reply", "text_only_reply", "invalid_reply", "timeout",
@@ -195,6 +196,9 @@ def trial(source, scenario, provider, events, markers, sequenced):
                     and terminal > reads[-1][1] and len(revisions) == CORRECTIONS.get(scenario, 0)
                     and previews == list(range(1, expected + len(revisions) + 1)))
     if scenario == "pause":
+        # Early logs failed on the absent receipt before reporting the split.
+        if events.count("server speech start") > 1 or events.count("server input committed") > 1:
+            issues.add("split_request")
         complete = (complete and provider == "qwen" and
                     events.count("meeting pause, 280 ms of inserted silence after 2040 ms") == 1 and
                     events.count("meeting pause verified, one speech start, one commit, one receipt") == 1 and

@@ -5,7 +5,7 @@ using System.Threading.Channels;
 
 namespace Groundfly.Core;
 
-public enum VoicePhase { Starting, Hearing, Interrupted, Thinking, Reviewing, Listening }
+public enum VoicePhase { Starting, Hearing, Interrupted, Thinking, Reviewing, Listening, RestartRequired }
 
 // Emitted only after matching a complete Qwen reply to the active request.
 // An interrupted proposal, an unrelated response and a late summary are silent.

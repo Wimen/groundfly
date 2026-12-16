@@ -59,11 +59,7 @@ internal sealed class LiveConversation<T>(
                 if (audio.IsCompleted) await audio;
                 if (screens.IsCompleted) await screens;
                 if (!input.CanShare()) throw new InvalidOperationException("Capture ended");
-                if (drainDeadline?.IsCompleted == true)
-                {
-                    input.Status("语音回复重叠，已停止共享。请重新开启语音再试。");
-                    return;
-                }
+                if (drainDeadline?.IsCompleted == true) break;
                 if (skip.IsCompleted)
                 {
                     await skip;
@@ -90,10 +86,16 @@ internal sealed class LiveConversation<T>(
                 {
                     using var message = JsonDocument.Parse(await packet);
                     packet = null;
-                    await HandleAsync(message.RootElement, media, ct);
+                    if (!await HandleAsync(message.RootElement, media, ct)) break;
                 }
                 if (running?.IsCompleted == true) await FinishActionAsync(media, false, ct);
             }
+            // A passive bar can close before the explanation is painted.
+            // Tell its owner to retain a local retry hint without forwarding
+            // arbitrary model text or a transcript to the dock.
+            ct.ThrowIfCancellationRequested();
+            input.Update(VoicePhase.RestartRequired);
+            input.Status("未能区分语音请求，已停止共享。请重新开启语音再试。");
         }
         finally
         {
@@ -214,7 +216,8 @@ internal sealed class LiveConversation<T>(
         captionItem = null;
     }
 
-    async Task HandleAsync(JsonElement e, LiveMedia media, CancellationToken ct)
+    // False ends this share when replies can no longer be attributed safely.
+    async Task<bool> HandleAsync(JsonElement e, LiveMedia media, CancellationToken ct)
     {
         switch (Str(e, "type"))
         {
@@ -224,6 +227,9 @@ internal sealed class LiveConversation<T>(
             case "input_audio_buffer.speech_started":
                 var speech = Id(e, "item_id");
                 if (!inputs.Add(speech)) break;
+                // A second start before the first commit would overwrite its
+                // owner. A late response.created has no audio item ID.
+                if (speaking != null) return false;
                 long? startMs = e.TryGetProperty("audio_start_ms",out var start) && start.ValueKind == JsonValueKind.Number &&
                     start.TryGetInt32(out int ms) && ms >= 0 ? ms : null;
                 var local = media.TakeStart(startMs);
@@ -289,7 +295,10 @@ internal sealed class LiveConversation<T>(
                 if (speaking != skipped && Str(e, "item_id") == speaking) input.Update(VoicePhase.Thinking, "正在理解这句话…");
                 break;
             case "input_audio_buffer.committed":
-                if (Id(e, "item_id") != speaking) break;
+                var committed = Id(e, "item_id");
+                // Repeated commits for retired turns are harmless. A commit
+                // with no start can have a future reply we cannot account for.
+                if (committed != speaking) return inputs.Contains(committed);
                 // A response ID carries no originating audio item ID. Once two
                 // starts are outstanding, neither arrival order is trustworthy.
                 // Retire both IDs, or close the session if one never arrives.
@@ -421,6 +430,7 @@ internal sealed class LiveConversation<T>(
                 input.ReplyCompleted?.Invoke(QwenReply.Proposal);
                 break;
         }
+        return true;
     }
 
     internal static string? Reply(JsonElement end)

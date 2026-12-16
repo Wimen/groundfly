@@ -1,5 +1,7 @@
 using System.Windows;
+using System.Windows.Automation;
 using System.Windows.Controls;
+using System.Windows.Input;
 using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Threading;
@@ -10,7 +12,39 @@ namespace Groundfly.Windows;
 public partial class ConnectionDialog : Window
 {
     readonly ConnectionDefaults existing;
+    readonly bool hasStore, remembered, storedDashScope, storedMoss;
+    readonly bool initialMotion;
     bool IsMoss => Model.SelectedIndex == 1;
+
+    public bool FirstRun
+    {
+        get => Welcome.Visibility == Visibility.Visible;
+        init
+        {
+            if (!value) return;
+            WindowStartupLocation = WindowStartupLocation.CenterScreen;
+            ShowInTaskbar = true;
+            Width = 520;
+            TitleBar.Visibility = Preferences.Visibility = ModelHeading.Visibility = ModelHelp.Visibility = Visibility.Collapsed;
+            Welcome.Visibility = Visibility.Visible;
+            ClearButton.Visibility = CancelButton.Visibility = Visibility.Collapsed;
+            CancelButton.IsCancel = false;
+            CloseButton.IsCancel = true;
+            AutomationProperties.SetAutomationId(CloseButton, "CancelSetup");
+            AutomationProperties.SetAutomationId(CancelButton, "FooterCancel");
+            Footer.BorderThickness = new Thickness(0);
+            Footer.Padding = new Thickness(30,0,30,26);
+            Body.Margin = new Thickness(30,22,30,16);
+            Grid.SetColumn(SaveButton, 0);
+            Grid.SetColumnSpan(SaveButton, 3);
+            SaveButton.HorizontalAlignment = HorizontalAlignment.Stretch;
+            SaveButton.Content = "开始使用";
+            SaveButton.FontSize = 16;
+            SaveButton.Height = 48;
+            SaveButton.Margin = new Thickness(0);
+            UpdateReview();
+        }
+    }
 
     public ConnectionDialog() : this(CloudProfile.Defaults()) { }
 
@@ -19,65 +53,117 @@ public partial class ConnectionDialog : Window
         InitializeComponent();
         DialogLayout.Fit(this);
         existing = settings;
-        const string reuse = "已配置密钥。留空沿用，粘贴新密钥可替换。";
-        if (existing.DashScopeKey != null) KeyHelp.Text = reuse;
-        if (existing.MossKey != null) MossHelp.Text = reuse;
+        // An existing file alone says nothing about the source of either
+        // credential. Environment defaults must never opt into persistence.
+        hasStore = ProfileStore.IsSaved;
+        var stored = hasStore && CloudProfile.Override != null ? ProfileStore.Load() : null;
+        storedDashScope = CloudProfile.SameKey(existing.DashScopeKey, stored?.DashScopeKey);
+        storedMoss = CloudProfile.SameKey(existing.MossKey, stored?.MossKey);
+        remembered = stored != null && existing.IsMoss == stored.IsMoss && (stored.IsMoss ? storedMoss : storedDashScope);
+        Remember.IsChecked = remembered;
+        ClearButton.Visibility = hasStore || CloudProfile.Override != null ? Visibility.Visible : Visibility.Collapsed;
+        ClearButton.Content = hasStore ? "删除本机配置" : "清除本次配置";
+
         if (existing.Options?.Model == DashScopeWire.EarlierModel)
-            Qwen.Content = "Qwen3.5-Omni Flash Realtime（环境变量）";
+        {
+            Qwen.Content = "Qwen 3.5 Omni";
+            Qwen.ToolTip = "Qwen3.5-Omni Flash Realtime";
+        }
         Base.Text = existing.Options?.BaseUrl ?? "";
         Region.SelectedIndex = existing.Options?.Region == "sg" ? 1 : 0;
         Model.SelectedIndex = existing.IsMoss switch { true => 1, false => 0, null => -1 };
+        Pace.SelectedIndex = DesktopBar.PreviewMs switch { 1500 => 1, 430 => 2, _ => 0 };
+        PointerMotion.IsChecked = initialMotion = PointerTrail.Animated;
+        PointerMotion.IsEnabled = !SystemParameters.HighContrast;
         ShowProvider();
-        if (existing.ConflictingKeys) Report(CloudProfile.KeyConflict);
-        else if (existing.IsMoss == null) Report("无法识别 GROUNDFLY_PROVIDER，请选择实时模型。");
-        else if (existing.Options == null) Report(IsMoss ? "百炼的环境设置无效，仍可单独使用 MOSS。" :
-            "百炼的环境设置无效，请重新核对地域、Base URL 和模型。");
 
         Model.SelectionChanged += (_, _) => ShowProvider();
         Key.PasswordChanged += (_, _) => UpdateReview();
-        MossKey.PasswordChanged += (_, _) => Error.Visibility = Visibility.Collapsed;
+        MossKey.PasswordChanged += (_, _) => UpdateReview();
+        Remember.Checked += (_, _) => UpdateReview();
+        Remember.Unchecked += (_, _) => UpdateReview();
         Region.SelectionChanged += (_, _) => UpdateReview();
         Base.TextChanged += (_, _) =>
         {
             if (!string.IsNullOrWhiteSpace(Base.Text))
             {
                 try { Region.SelectedIndex = new DashScopeOptions(baseUrl: Base.Text).Region == "sg" ? 1 : 0; }
-                catch (ArgumentException) { /* Wait for the complete address before reporting errors. */ }
+                catch (ArgumentException) { /* Validate the complete address on save. */ }
             }
             UpdateReview();
         };
-        Loaded += (_, _) => Model.Focus();
+        Loaded += (_, _) =>
+        {
+            if (existing.ConflictingKeys) Report(CloudProfile.KeyConflict);
+            else if (existing.IsMoss == null) Report("请选择实时语音模型。", Model);
+            else if (existing.Options == null) Report(IsMoss ? "百炼设置无效，仍可单独使用 MOSS。" :
+                "请在高级设置中检查百炼地域和 Base URL。");
+            if (FirstRun && Model.SelectedIndex >= 0) (IsMoss ? MossKey : Key).Focus();
+        };
+        SizeChanged += (_, _) =>
+        {
+            if (MaxWidth < 424 || Width < 424)
+            {
+                Body.Margin = new Thickness(16,14,16,14);
+                Credentials.Padding = new Thickness(11,12,11,8);
+                Footer.Padding = new Thickness(16,FirstRun ? 0 : 12,16,16);
+            }
+            if (FirstRun && MaxHeight < 620)
+            {
+                Wing.Width = 168;
+                Wing.Height = 101;
+                Welcome.Margin = new Thickness(0,0,0,12);
+            }
+        };
         Closed += (_, _) => { Key.Clear(); MossKey.Clear(); };
     }
 
+    void MoveDialog(object sender, MouseButtonEventArgs e)
+    {
+        if (e.LeftButton == MouseButtonState.Pressed) DragMove();
+    }
+
+    void Dismiss(object sender, RoutedEventArgs e) => DialogResult = false;
+
     void ShowProvider()
     {
-        MossPanel.Visibility = IsMoss ? Visibility.Visible : Visibility.Collapsed;
-        Bailian.Visibility = Model.SelectedIndex >= 0 ? Visibility.Visible : Visibility.Collapsed;
-        Bailian.IsExpanded = !IsMoss;
-        ScopeTitle.Text = IsMoss ? "百炼决策复核（可选）" : "百炼连接";
-        ModelHelp.Text = Model.SelectedIndex < 0 ? "" : IsMoss
-            ? "实时共享时，MOSS 每秒最多接收 5 张窗口截图。字幕由模型提供。"
-            : "实时共享时，百炼每秒最多接收 1 张窗口截图。字幕可单独开启。";
-        BaseLabel.Text = IsMoss ? "百炼专属 Base URL" : "按量付费 Base URL（可选）";
-        AddressHelp.Text = IsMoss ? "复核时使用这组百炼凭据，MOSS 只使用上方的 MOSS 密钥。"
-            : "留空使用公共地址。决策复核需要专属地址。";
+        // The same DashScope password box moves into advanced options for
+        // MOSS. Switching providers never copies a password between fields.
+        var destination = IsMoss ? ReviewKey : ActiveKey;
+        if (KeyPanel.Parent != destination)
+        {
+            ((Panel)KeyPanel.Parent).Children.Remove(KeyPanel);
+            destination.Children.Add(KeyPanel);
+        }
+        MossPanel.Visibility = ReviewKey.Visibility = IsMoss ? Visibility.Visible : Visibility.Collapsed;
+        Bailian.IsExpanded = false;
+        ModelHelp.Text = IsMoss ? "每秒最多 5 帧桌面画面。每项修改都需你确认。"
+            : "每秒最多 1 帧桌面画面，可开启实时字幕和提前定位。";
         UpdateReview();
     }
 
     void UpdateReview()
     {
         Error.Visibility = Visibility.Collapsed;
-        ReviewStatus.Visibility = Model.SelectedIndex < 0 ? Visibility.Collapsed : Visibility.Visible;
+        using var dashScope = Key.SecurePassword;
+        using var moss = MossKey.SecurePassword;
+        var remember = Remember.IsChecked == true;
+        const string reuse = "已配置，留空沿用或粘贴新密钥";
+        KeyHelp.Text = existing.DashScopeKey != null && (!remember || storedDashScope) ? reuse : "粘贴以 sk- 开头的百炼密钥";
+        MossHelp.Text = existing.MossKey != null && (!remember || storedMoss) ? reuse : "粘贴 MOSS 密钥";
+        KeyHelp.Visibility = dashScope.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
+        MossHelp.Visibility = moss.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
+        StorageNote.Text = remember ? "由当前 Windows 账户加密保存。共享时仍需授权。"
+            : remembered ? "保存后将删除本机副本，当前会话仍可使用。"
+            : FirstRun ? "" : "退出后不保留本次填写的密钥。";
+        StorageNote.Visibility = StorageNote.Text.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
         bool dedicated = false;
         try { dedicated = new DashScopeOptions(Region.SelectedIndex == 1 ? "sg" : "cn", baseUrl: Base.Text).Dedicated; }
         catch (ArgumentException) { /* An unfinished address cannot enable review. */ }
-        using var entered = Key.SecurePassword;
-        var hasKey = entered.Length > 0 || existing.DashScopeKey != null;
-        ReviewStatus.Text = dedicated && hasKey
-            ? "每次共享前可勾选百炼决策复核，单独计费。"
-            : IsMoss ? "如需复核，请填写百炼 API Key 和专属地址。每次共享前单独授权。"
-            : "两个实时模型共用这组百炼设置。仅在你勾选后才会复核。";
+        ReviewStatus.Text = dedicated && (dashScope.Length > 0 || existing.DashScopeKey != null)
+            ? "共享前可选择百炼决策复核，需单独授权和计费。"
+            : IsMoss ? "百炼决策复核可选。请填写百炼密钥和专属地址，共享前另行授权。"
+            : "留空使用公共地址。若需百炼决策复核，可粘贴百炼控制台的专属 Base URL。";
     }
 
     void Report(string message, Control? field = null)
@@ -85,19 +171,19 @@ public partial class ConnectionDialog : Window
         Error.Text = message;
         Error.Visibility = Visibility.Visible;
         if (field == null) return;
-        if (field == Key || field == Region || field == Base) Bailian.IsExpanded = true;
+        if (field == Region || field == Base || IsMoss && field == Key) Bailian.IsExpanded = true;
         field.Focus();
         field.BringIntoView();
     }
 
     internal void Save(object sender, RoutedEventArgs e)
     {
+        if (Removal.IsVisible) return;
         if (Model.SelectedIndex < 0)
         {
-            Report("请选择实时模型。", Model);
+            Report("请选择实时语音模型。", Model);
             return;
         }
-
         var dashScope = Key.Password;
         var moss = MossKey.Password;
         var dashScopeKey = dashScope.Length == 0 ? existing.DashScopeKey : dashScope.Trim();
@@ -112,30 +198,79 @@ public partial class ConnectionDialog : Window
             Report("请填写完整的百炼 sk- 密钥，不能含星号或空格。", Key);
             return;
         }
-        if (!IsMoss && !DashScopeOptions.UsableKey(mossKey)) mossKey = existing.MossKey;
+        var enteredMoss = moss.Length > 0 && DashScopeOptions.UsableKey(mossKey);
+        if (!IsMoss && !enteredMoss) mossKey = existing.MossKey;
         if (CloudProfile.SameKey(dashScopeKey, mossKey) || CloudProfile.SameKey(dashScopeKey, existing.MossKey) ||
             CloudProfile.SameKey(mossKey, existing.DashScopeKey))
         {
             Report(CloudProfile.KeyConflict, IsMoss && moss.Length > 0 ? MossKey : Key);
             return;
         }
-        try
-        {
-            var options = new DashScopeOptions(Region.SelectedIndex == 1 ? "sg" : "cn", existing.Options?.Model, Base.Text);
-            CloudProfile.Override = IsMoss
-                ? new CloudProfile(mossKey!, options, true, dashScopeKey)
-                : new CloudProfile(dashScopeKey!, options, mossKey: mossKey);
-            DialogResult = true;
-        }
+        DashScopeOptions options;
+        try { options = new DashScopeOptions(Region.SelectedIndex == 1 ? "sg" : "cn", existing.Options?.Model, Base.Text); }
         catch (ArgumentException ex)
         {
             if (ex.ParamName == "region") Report("所选地域与 Base URL 不匹配，请检查地域。", Region);
-            else Report("请复制百炼左侧的 HTTPS 地址，使用 /compatible-mode/v1 路径。", Base);
+            else Report("请复制百炼的 HTTPS 地址，使用 /compatible-mode/v1 路径。", Base);
+            return;
         }
+
+        CloudProfile Profile(string? qwen, string? live) => IsMoss
+            ? new CloudProfile(live!, options, true, qwen)
+            : new CloudProfile(qwen!, options, mossKey: live);
+        if (Remember.IsChecked == true)
+        {
+            // Do not silently copy another provider's environment key into
+            // this account's saved profile when only one key was entered.
+            var keepDashScope = storedDashScope || dashScope.Length > 0 ? dashScopeKey : null;
+            var keepMoss = storedMoss || enteredMoss ? mossKey : null;
+            if ((IsMoss ? keepMoss : keepDashScope) == null)
+            {
+                Report("要在本机记住配置，请重新粘贴密钥。", IsMoss ? MossKey : Key);
+                return;
+            }
+            if (!ProfileStore.Save(Profile(keepDashScope, keepMoss)))
+            {
+                Report("未能保存到本机。可以取消勾选，仅在本次运行中使用。");
+                return;
+            }
+        }
+        else if (remembered && !ProfileStore.Forget())
+        {
+            Report("未能删除本机配置。原有设置未更改。");
+            return;
+        }
+
+        CloudProfile.Override = Profile(dashScopeKey, mossKey);
+        if (!FirstRun)
+        {
+            DesktopBar.PreviewMs = Pace.SelectedIndex switch { 1 => 1500, 2 => 430, _ => 850 };
+            if (PointerMotion.IsEnabled && PointerMotion.IsChecked != initialMotion)
+                PointerTrail.MotionPreference = PointerMotion.IsChecked;
+        }
+        DialogResult = true;
     }
 
-    void ClearSettings(object sender, RoutedEventArgs e)
+    internal void ClearSettings(object sender, RoutedEventArgs e)
     {
+        if (!hasStore) { CloudProfile.Override = null; DialogResult = true; return; }
+        Error.Visibility = Actions.Visibility = Visibility.Collapsed;
+        Removal.Visibility = Visibility.Visible;
+        Body.IsEnabled = false;
+    }
+
+    internal void KeepSettings(object sender, RoutedEventArgs e)
+    {
+        Error.Visibility = Removal.Visibility = Visibility.Collapsed;
+        Actions.Visibility = Visibility.Visible;
+        Body.IsEnabled = true;
+        ClearButton.Focus();
+    }
+
+    internal void DeleteSettings(object sender, RoutedEventArgs e)
+    {
+        if (!Removal.IsVisible) return;
+        if (!ProfileStore.Forget()) { Report("未能删除本机配置。请检查文件权限。"); return; }
         CloudProfile.Override = null;
         DialogResult = true;
     }
@@ -161,7 +296,7 @@ internal static class DialogLayout
             if (area.IsEmpty || !Native.GetWindowRect(handle, out var bounds)) return;
             var dpi = VisualTreeHelper.GetDpi(window);
             window.MaxHeight = Math.Min(window.MaxHeight, Math.Max(240, area.Height / dpi.DpiScaleY - 24));
-            window.MaxWidth = Math.Min(window.MaxWidth, Math.Max(360, area.Width / dpi.DpiScaleX - 24));
+            window.MaxWidth = Math.Min(window.MaxWidth, Math.Max(window is ConnectionDialog ? 320 : 360, area.Width / dpi.DpiScaleX - 24));
             var x = (int)Math.Clamp(bounds.Left, area.Left, Math.Max(area.Left, area.Right - bounds.Rect.Width));
             var y = (int)Math.Clamp(bounds.Top, area.Top, Math.Max(area.Top, area.Bottom - bounds.Rect.Height));
             if (x != bounds.Left || y != bounds.Top)
@@ -178,8 +313,7 @@ public partial class MainWindow
         if (new ConnectionDialog { Owner = this }.ShowDialog() == true)
         {
             ResetVoiceConsent();
-            Log(CloudProfile.Override == null ? "已清除本次设置，恢复启动时的环境变量。" :
-                "模型设置已保存，仅在本次运行中有效。");
+            Log(CloudProfile.Override == null ? "已清除模型设置。" : "模型设置已更新。");
         }
     }
 }

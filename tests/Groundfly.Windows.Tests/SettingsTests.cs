@@ -6,8 +6,9 @@ static class SettingsTests
 {
     public static async Task Run(MainWindow window)
     {
+        using var storage = ProfileStore.UseTemporaryDirectoryForTests();
         const string sample = "sk-offline-test-only";
-        var dialog = new ConnectionDialog { Owner = window };
+        var dialog = new ConnectionDialog(new ConnectionDefaults(null, _ => null)) { Owner = window };
         var exercise = dialog.Dispatcher.InvokeAsync(() =>
         {
             try

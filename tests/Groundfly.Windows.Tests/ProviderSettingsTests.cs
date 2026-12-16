@@ -76,16 +76,25 @@ static class ProviderSettingsTests
     public static async Task Run(MainWindow owner)
     {
         Defaults();
+        using var storage = ProfileStore.UseTemporaryDirectoryForTests();
         var saved = CloudProfile.Override;
+        var motion = PointerTrail.MotionPreference;
+        var pace = DesktopBar.PreviewMs;
         try
         {
             CloudProfile.Override = null;
+            await Onboarding(owner);
             var first = new ConnectionDialog(Settings()) { Owner = owner };
             await Inspect(first, async () =>
             {
                 Check(first.Model.Items.Count == 2 && first.Model.SelectedIndex == 0 && first.Key.IsVisible,
                     "two realtime models");
-                await DesktopTests.SaveWindow(first, "settings-qwen", first.Bailian);
+                Check(!first.Bailian.IsExpanded && !first.Remember.IsChecked.GetValueOrDefault() &&
+                    !first.MossKey.IsVisible && !first.Base.IsVisible && !first.Region.IsVisible &&
+                    first.SaveButton.Content.Equals("保存"), "only the active credential is visible by default");
+                await DesktopTests.SaveWindow(first, "settings-qwen");
+                first.Bailian.IsExpanded = true;
+                await DesktopTests.SaveWindow(first, "settings-qwen-advanced", first.Bailian);
                 first.Key.Password = DashScope;
                 first.Base.Text = Dedicated;
                 first.Model.SelectedIndex = 1;
@@ -101,7 +110,8 @@ static class ProviderSettingsTests
                 first.Save(first, new RoutedEventArgs());
             });
             Check(CloudProfile.SelectedIsMoss && CloudProfile.Current(out _) is { Key: Moss, DecisionKey: DashScope } &&
-                first.Key.Password.Length == 0 && first.MossKey.Password.Length == 0, "credentials cleared on close");
+                !ProfileStore.IsSaved && first.Key.Password.Length == 0 && first.MossKey.Password.Length == 0,
+                "credentials cleared on close and never persisted by default");
 
             var second = new ConnectionDialog { Owner = owner };
             await Inspect(second, async () =>
@@ -112,7 +122,10 @@ static class ProviderSettingsTests
                 second.Bailian.IsExpanded = true;
                 await DesktopTests.SaveWindow(second, "settings-moss-review", second.Bailian);
                 second.MaxHeight = 340;
-                await CheckCompact(second, second.SaveButton, second.MossKey, second.Key, second.Region, second.Base);
+                second.MaxWidth = 360;
+                await CheckCompact(second, second.SaveButton, second.MossKey, second.Key, second.Region, second.Base,
+                    second.Pace, second.PointerMotion);
+                await DesktopTests.SaveWindow(second, "settings-compact");
                 second.Model.SelectedIndex = 0;
                 var before = CloudProfile.Override;
                 second.Key.Password = Moss;
@@ -135,7 +148,90 @@ static class ProviderSettingsTests
             await Consent(owner);
             Console.WriteLine("PASS / isolated provider keys, offline switching, optional review and compact consent");
         }
-        finally { CloudProfile.Override = saved; }
+        finally
+        {
+            CloudProfile.Override = saved;
+            PointerTrail.MotionPreference = motion;
+            DesktopBar.PreviewMs = pace;
+        }
+    }
+
+    static async Task Onboarding(MainWindow owner)
+    {
+        var first = new ConnectionDialog(Settings()) { Owner = owner, FirstRun = true };
+        await Inspect(first, async () =>
+        {
+            Check(first.Welcome.IsVisible && first.Wing.Source != null && !first.Preferences.IsVisible &&
+                first.SaveButton.Content.Equals("开始使用") && first.Key.IsVisible && !first.MossKey.IsVisible &&
+                !first.ClearButton.IsVisible && !first.Bailian.IsExpanded && first.Remember.IsChecked == false,
+                "first run starts with one field, no storage, no hidden preference changes");
+            await DesktopTests.SaveWindow(first, "first-run");
+            first.Model.SelectedIndex = 1;
+            Check(first.MossKey.IsVisible && !first.Key.IsVisible, "switching models only shows the new service key");
+            await DesktopTests.SaveWindow(first, "first-run-moss");
+            first.MaxHeight = 360;
+            first.MaxWidth = 360;
+            await CheckCompact(first, first.SaveButton, first.Model, first.MossKey, first.Remember);
+            await DesktopTests.SaveWindow(first, "first-run-compact");
+            first.MossKey.Password = Moss;
+            first.Save(first, new RoutedEventArgs());
+        });
+        Check(!ProfileStore.IsSaved && CloudProfile.Override is { IsMoss: true, Key: Moss, DecisionKey: null },
+            "one MOSS key works without an address or disk access");
+
+        CloudProfile.Override = null;
+        var environment = new ConnectionDialog(Settings("qwen", DashScope, Moss)) { Owner = owner };
+        await Inspect(environment, () =>
+        {
+            Check(environment.Remember.IsChecked == false, "environment credentials never opt in");
+            environment.Remember.IsChecked = true;
+            environment.Save(environment, new RoutedEventArgs());
+            Check(environment.IsVisible && environment.Error.IsVisible && !ProfileStore.IsSaved,
+                "saving an environment credential requires explicit re-entry");
+            environment.Key.Password = DashScope;
+            environment.Pace.SelectedIndex = 1;
+            environment.Save(environment, new RoutedEventArgs());
+            return Task.CompletedTask;
+        });
+        Check(DesktopBar.PreviewMs == 1500 && ProfileStore.Load() is { IsMoss: false, Key: DashScope, MossKey: null },
+            "preview pace applied, only the explicitly entered key remembered");
+
+        var edit = new ConnectionDialog { Owner = owner };
+        await Inspect(edit, async () =>
+        {
+            Check(edit.Remember.IsChecked == true && edit.Key.Password.Length == 0 && edit.ClearButton.IsVisible &&
+                edit.Pace.SelectedIndex == 1, "stored settings are recognized without echoing credentials");
+            await DesktopTests.SaveWindow(edit, "settings-remembered");
+            edit.Remember.IsChecked = false;
+            edit.Pace.SelectedIndex = 0;
+            edit.Save(edit, new RoutedEventArgs());
+        });
+        Check(!ProfileStore.IsSaved && CloudProfile.Override?.Key == DashScope && DesktopBar.PreviewMs == 850,
+            "unchecking removes the disk copy and preserves this session");
+
+        CloudProfile.Override = null;
+        var initial = new ConnectionDialog(Settings()) { Owner = owner, FirstRun = true };
+        await Inspect(initial, () =>
+        {
+            initial.Key.Password = DashScope;
+            initial.Remember.IsChecked = true;
+            initial.Save(initial, new RoutedEventArgs());
+            return Task.CompletedTask;
+        });
+        Check(ProfileStore.Load() is { IsMoss: false, Key: DashScope, DecisionKey: null }, "Qwen first run with one key");
+        var remove = new ConnectionDialog { Owner = owner };
+        await Inspect(remove, async () =>
+        {
+            remove.ClearSettings(remove, new RoutedEventArgs());
+            Check(remove.Removal.IsVisible && ProfileStore.IsSaved, "deletion requires a second action");
+            await DesktopTests.SaveWindow(remove, "settings-remove");
+            remove.KeepSettings(remove, new RoutedEventArgs());
+            Check(remove.Body.IsEnabled && ProfileStore.IsSaved, "cancel preserves the saved profile");
+            remove.ClearSettings(remove, new RoutedEventArgs());
+            remove.DeleteSettings(remove, new RoutedEventArgs());
+        });
+        Check(CloudProfile.Override == null && !ProfileStore.IsSaved, "explicit removal clears both copies");
+        Console.WriteLine("PASS / first launch, one-key setup, explicit persistence, environment isolation and removal");
     }
 
     static async Task Consent(MainWindow owner)

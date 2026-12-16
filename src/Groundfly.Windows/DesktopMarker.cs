@@ -11,7 +11,11 @@ internal sealed class DesktopMarker(MarkerShape shape) : FrameworkElement
     protected override void OnRender(DrawingContext c)
     {
         base.OnRender(c);
-        var view = new Rect(RenderSize);
+        Draw(c, new Rect(RenderSize), shape);
+    }
+
+    internal static void Draw(DrawingContext c, Rect view, MarkerShape shape)
+    {
         if (view.Width < 10 || view.Height < 10) return;
         var blue = new SolidColorBrush(Color.FromRgb(24, 112, 239));
         var tint = new SolidColorBrush(Color.FromArgb(26, 24, 112, 239));

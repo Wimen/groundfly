@@ -23,7 +23,7 @@ public partial class DesktopBar
         request = stop;
         var ct = stop.Token;
         AppName.Foreground = Brushes.LightGreen;
-        EntryPanel.Visibility = Confirm.Visibility = Pace.Visibility = Visibility.Collapsed;
+        EntryPanel.Visibility = Confirm.Visibility = Pace.Visibility = GuideButton.Visibility = Visibility.Collapsed;
         bool success = false;
         int stage = 0;
         var frame = target.Frame;
@@ -49,11 +49,12 @@ public partial class DesktopBar
         }
         try
         {
-            Cue(1, "“帮我圈出今天的创意评审。”");
-            await Task.Delay(1150, ct);
-            await RunStep(new(DesktopAction.Point, "创意评审", Shape: MarkerShape.Circle), Outcome.Pointed);
-            Hint.Text = "已找到 11:00 的创意评审。这里只标出位置。";
-            await Task.Delay(1550, ct);
+            Cue(1, "“帮我标出评审时间、改期选项和采购清单。”");
+            await Task.Delay(850, ct);
+            if (await ExecutePlanAsync(DesktopPlan.ParseGuide(DayGuide)!, false, ct) != Outcome.Pointed)
+                throw new InvalidOperationException();
+            Check();
+            await Task.Delay(2450, ct);
             Cue(2, "“把创意评审移到明天。”");
             await Task.Delay(1150, ct);
             await RunStep(new(DesktopAction.Check, "移到明天"), Outcome.Done);
@@ -91,7 +92,7 @@ public partial class DesktopBar
         finally
         {
             if (request == stop) request = null;
-            EntryPanel.Visibility = Confirm.Visibility = Pace.Visibility = Visibility.Visible;
+            EntryPanel.Visibility = Confirm.Visibility = Pace.Visibility = GuideButton.Visibility = Visibility.Visible;
             EndSharing();
             if (success)
             {

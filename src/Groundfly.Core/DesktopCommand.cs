@@ -8,7 +8,7 @@ public enum MarkerShape { Box, Circle, Arrow }
 public readonly record struct ImagePoint(int X, int Y);
 
 public sealed record DesktopCommand(DesktopAction Action, string Value, string? Target = null, ImagePoint? Point = null,
-    MarkerShape Shape = MarkerShape.Box)
+    MarkerShape Shape = MarkerShape.Box, string? Note = null)
 {
     public string Label => Action switch
     {
@@ -68,6 +68,34 @@ public sealed record DesktopPlan(IReadOnlyList<DesktopCommand> Steps)
 {
     public const int Limit = 5;
 
+    public bool IsGuide => Steps.Any(s => s.Action == DesktopAction.Point) &&
+        Steps.All(s => s.Action is DesktopAction.Point or DesktopAction.Explain);
+
+    public static bool GuideRequest(string text) => text.TrimStart().StartsWith("指引", StringComparison.Ordinal) ||
+        text.TrimStart().StartsWith("guide ", StringComparison.OrdinalIgnoreCase);
+
+    // A reserved local grammar. Invalid or incomplete guides stay local too.
+    // Every clause is a target plus an optional short caption, never an action.
+    public static DesktopPlan? ParseGuide(string line)
+    {
+        if (!DesktopCommand.Literal(line, 800) || !GuideRequest(line)) return null;
+        var s = line.TrimStart();
+        var items = s[(s.StartsWith("指引", StringComparison.Ordinal) ? 2 : 6)..].Split(['；', ';']);
+        if (items.Length > Limit) return null;
+        var points = new List<DesktopCommand>();
+        foreach (var item in items)
+        {
+            var parts = item.Split(['：', ':'], 2, StringSplitOptions.TrimEntries);
+            if (!DesktopCommand.Literal(parts[0], 88) ||
+                (parts.Length == 2 && !DesktopCommand.Literal(parts[1], 36))) return null;
+            var point = DesktopCommand.Parse(parts[0]) ?? DesktopCommand.Parse("指出 " + parts[0]);
+            if (point?.Action != DesktopAction.Point ||
+                points.Any(x => x.Value.Equals(point.Value, StringComparison.OrdinalIgnoreCase))) return null;
+            points.Add(point with { Note = parts.ElementAtOrDefault(1) });
+        }
+        return new(points.ToArray());
+    }
+
     public static DesktopPlan? Decode(string json)
     {
         if (json.Length > 4096) return null;
@@ -92,7 +120,7 @@ public sealed record DesktopPlan(IReadOnlyList<DesktopCommand> Steps)
     static DesktopCommand? DecodeStep(JsonElement obj)
     {
         if (obj.ValueKind != JsonValueKind.Object) return null;
-        string? action = null, value = null, target = null;
+        string? action = null, value = null, target = null, note = null;
         int? x = null, y = null;
         MarkerShape? shape = null;
         var seen = new HashSet<string>();
@@ -117,6 +145,7 @@ public sealed record DesktopPlan(IReadOnlyList<DesktopCommand> Steps)
                 case "shape" when literal is "box" or "arrow" or "circle":
                     shape = literal switch { "circle" => MarkerShape.Circle, "arrow" => MarkerShape.Arrow, _ => MarkerShape.Box };
                     break;
+                case "note" when DesktopCommand.Literal(literal, 36): note = literal!.Trim(); break;
                 case "target" when DesktopCommand.Literal(literal, 80): target = literal!.Trim(); break;
                 default: return null;
             }
@@ -124,12 +153,12 @@ public sealed record DesktopPlan(IReadOnlyList<DesktopCommand> Steps)
         if ((x == null) != (y == null) || !DesktopCommand.Literal(value, 256)) return null;
         ImagePoint? point = x is int px && y is int py ? new ImagePoint(px, py) : null;
         var v = value!.Trim();
-        if (shape != null && action != "point") return null;
+        if ((shape != null || note != null) && action != "point") return null;
         if (target != null && action != "type") return null;
         if (point != null && action is not ("point" or "click")) return null;
         return action switch
         {
-            "point" when v.Length <= 80 => new(DesktopAction.Point, v, Point: point, Shape: shape ?? MarkerShape.Box),
+            "point" when v.Length <= 80 => new(DesktopAction.Point, v, Point: point, Shape: shape ?? MarkerShape.Box, Note: note),
             "click" when v.Length <= 80 => new(DesktopAction.Click, v, Point: point),
             "check" when v.Length <= 80 => new(DesktopAction.Check, v),
             "uncheck" when v.Length <= 80 => new(DesktopAction.Uncheck, v),

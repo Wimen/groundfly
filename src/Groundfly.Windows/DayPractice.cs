@@ -9,13 +9,24 @@ namespace Groundfly.Windows;
 public partial class DesktopBar
 {
     internal const string DayRequest = "把创意评审移到明天，再把配方里的食材和用量填入采购清单，用顿号分隔。";
+    internal const string DayGuide = "指引 圈出 创意评审：核对会议时间；指向 移到明天：勾选后改期；采购清单：在这里填写食材";
     bool dayExample;
+
+    async void GuideClick(object sender, System.Windows.RoutedEventArgs e)
+    {
+        if (!dayExample || submitting || request != null) return;
+        Command.Text = DayGuide;
+        await PreviewAsync();
+        Command.Focus();
+        Command.SelectAll();
+    }
 
     internal void AttachDayExample(Process child)
     {
         if (child.HasExited || child.Id != target.Pid || child.MainWindowHandle != target.Handle ||
             !child.MainWindowTitle.StartsWith("日程与食谱", StringComparison.Ordinal)) throw new InvalidOperationException();
         dayExample = true;
+        GuideButton.Visibility = System.Windows.Visibility.Visible;
     }
 
     bool DayCommand(string text) => dayExample &&

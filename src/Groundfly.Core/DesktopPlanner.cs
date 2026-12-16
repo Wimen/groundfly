@@ -13,6 +13,8 @@ public sealed partial class QwenTurn
         一次最多 5 步。不要操作未授权窗口，不要请求密码、支付、删除文件或打开终端。不明确时用 explain 询问。
         point 用于指出位置，click 用于点击，value 采用界面上实际可见的完整控件名，保持原语言。也给出图片归一化中心 x、y，左上为 (0,0)，右下为 (1000,1000)。
         只有 point 允许 shape，可选 circle、arrow、box，表示圈出、箭头指示、方框标注。
+        用户要求指引、对比或标注多个位置时，只给出 point，可在最后加一句 explain。所有 point 会同时显示，由客户端编号。
+        只有 point 可选填 note，为贴近目标的简短注释，最多 36 个字符。不加编号，不抄写敏感信息，不要把注释当执行授权。
         勾选复选框用 check，取消勾选用 uncheck，value 是复选框的完整名称。不要重复切换已满足的状态。
         type 的 value 只包含用户要输入的内容，不附加引号或回车。明确指定输入框时，可用 target 填写该控件名，否则省略。
         scroll 的 value 只能是 up 或 down。key 只能为 tab、shift+tab、pageup、pagedown、home、end、left、right、up、down、ctrl+f、ctrl+z、ctrl+b、ctrl+i。
@@ -53,6 +55,7 @@ public sealed partial class QwenTurn
                                         action = Choices("point", "click", "check", "uncheck", "type", "scroll", "key", "explain"),
                                         value = new { type = "string" }, target = new { type = "string" },
                                         shape = Choices("box", "circle", "arrow"),
+                                        note = new { type = "string", maxLength = 36 },
                                         x = new { type = "integer", minimum = 0, maximum = 1000 },
                                         y = new { type = "integer", minimum = 0, maximum = 1000 }
                                     },

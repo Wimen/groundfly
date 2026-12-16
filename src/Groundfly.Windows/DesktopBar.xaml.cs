@@ -25,6 +25,7 @@ public partial class DesktopBar : Window
     int version, pace;
     int PreviewMs => pace switch { 1 => 1500, 2 => 430, _ => 850 };
     internal bool Highlighted => ring?.IsVisible == true;
+    internal GuideLayer? VisibleGuide => ring?.Content as GuideLayer;
     internal bool Ready => pending != null && Confirm.IsEnabled;
     internal DesktopCommand? CurrentCommand => pending?.Command;
 
@@ -49,6 +50,7 @@ public partial class DesktopBar : Window
             if (IsLoaded) Dispatcher.BeginInvoke(DispatcherPriority.Loaded,
                 () => { if (IsVisible) Position(pending?.Bounds); });
         };
+        LocationChanged += (_, _) => UpdateGuideExclusion();
         watch.Tick += (_, _) =>
         {
             if (!target.Visible) { Close(); return; }
@@ -78,7 +80,8 @@ public partial class DesktopBar : Window
             {
                 e.Handled = true;
                 if (e.IsRepeat || submitting) return;
-                if (!Keyboard.Modifiers.HasFlag(ModifierKeys.Control) && (DayCommand(Command.Text) || DesktopCommand.Parse(Command.Text) != null))
+                if (!Keyboard.Modifiers.HasFlag(ModifierKeys.Control) && (DayCommand(Command.Text) ||
+                    DesktopPlan.GuideRequest(Command.Text) || DesktopCommand.Parse(Command.Text) != null))
                     await PreviewAsync();
                 else await ShareAsync(ShareMode.Text);
             }
@@ -146,7 +149,17 @@ public partial class DesktopBar : Window
         var height = b.Bottom - b.Top;
         var x = frame.Left + (frame.Width - width) / 2;
         var y = frame.Bottom - height - 34;
-        if (avoid != null && avoid.Value.IntersectsWith(new Rect(x, y, width, height))) y = frame.Top + 18;
+        var obstacles = guideBounds ?? (avoid is { } rect ? [rect] : Array.Empty<Rect>());
+        double Overlap(double top)
+        {
+            var bar = new Rect(x, top, width, height);
+            return obstacles.Sum(item =>
+            {
+                var shared = Rect.Intersect(item, bar);
+                return shared.IsEmpty ? 0 : shared.Width * shared.Height;
+            });
+        }
+        if (Overlap(y) > Overlap(frame.Top + 18)) y = frame.Top + 18;
         var work = Native.WorkArea(target.Handle);
         if (!work.IsEmpty)
         {
@@ -154,9 +167,17 @@ public partial class DesktopBar : Window
             y = Math.Clamp(y, work.Top, Math.Max(work.Top, work.Bottom - height));
         }
         SetWindowPos(hwnd, -1, (int)x, (int)y, 0, 0, 0x0011);
+        UpdateGuideExclusion();
     }
 
-    void DrawRing(Rect bounds, MarkerShape shape)
+    Rect[]? guideBounds;
+    void UpdateGuideExclusion()
+    {
+        if (VisibleGuide is { } guide && GetWindowRect(new WindowInteropHelper(this).Handle, out var b))
+            guide.Avoid(b.Rect);
+    }
+
+    void DrawOverlay(Rect bounds, FrameworkElement layer)
     {
         ring?.Close();
         ring = new Window
@@ -164,14 +185,18 @@ public partial class DesktopBar : Window
             WindowStyle = WindowStyle.None, AllowsTransparency = true, Topmost = true, ShowActivated = false,
             ResizeMode = ResizeMode.NoResize, ShowInTaskbar = false, IsHitTestVisible = false,
             Width = 20, Height = 20, Background = Brushes.Transparent,
-            Content = new DesktopMarker(shape)
+            Content = layer
         };
         var h = new WindowInteropHelper(ring).EnsureHandle();
         SetStyle(h, -20, GetStyle(h, -20) | 0x08000020);
         ring.Show();
-        var inset = shape == MarkerShape.Arrow ? 34 : shape == MarkerShape.Circle ? 12 : 7;
-        SetWindowPos(h, -1, (int)bounds.Left - inset, (int)bounds.Top - inset,
-            (int)Math.Ceiling(bounds.Width) + 2 * inset, (int)Math.Ceiling(bounds.Height) + 2 * inset, 0x0010);
+        if (!SetWindowPos(h, -1, (int)bounds.Left, (int)bounds.Top,
+            (int)Math.Ceiling(bounds.Width), (int)Math.Ceiling(bounds.Height), 0x0010))
+        {
+            Clear();
+            throw new InvalidOperationException("Could not place overlay");
+        }
+        UpdateGuideExclusion();
     }
 
     void ShowMatch(DesktopMatch match, string prefix = "", bool manual = true)
@@ -180,12 +205,27 @@ public partial class DesktopBar : Window
         ActionLabel.Text = prefix + match.Label;
         ActionLabel.Visibility = Visibility.Visible;
         Position(match.Bounds);
-        DrawRing(match.Bounds, match.Command.Shape);
+        var shape = match.Command.Shape;
+        var inset = shape == MarkerShape.Arrow ? 34 : shape == MarkerShape.Circle ? 12 : 7;
+        DrawOverlay(Rect.Inflate(match.Bounds, inset, inset), new DesktopMarker(shape));
         Confirm.IsEnabled = manual && !match.ReadOnly;
+    }
+
+    void ShowGuide(IReadOnlyList<DesktopMatch> marks, string? explanation)
+    {
+        Clear();
+        pending = marks[0];
+        guideBounds = marks.Select(m => m.Bounds).ToArray();
+        ActionLabel.Text = marks.Count == 1 ? marks[0].Label : $"屏幕指引   ·   {marks.Count} 个位置";
+        ActionLabel.Visibility = Visibility.Visible;
+        Hint.Text = explanation ?? "仅标注，未执行操作。修改指令可清除。";
+        Position();
+        DrawOverlay(marks[0].Frame, new GuideLayer(marks));
     }
 
     void Clear()
     {
+        guideBounds = null;
         guard = null;
         pending = null;
         Confirm.IsEnabled = false;
@@ -227,13 +267,25 @@ public partial class DesktopBar : Window
         if (submitting || !IsVisible) return;
         Cancel("正在查找当前窗口中的控件…");
         var literal = Command.Text.Trim();
+        var guide = DesktopPlan.ParseGuide(Command.Text);
+        if (DesktopPlan.GuideRequest(Command.Text) && guide == null)
+        {
+            Hint.Text = "用「指引 名称：说明；名称：说明」标出 1 到 5 个位置。";
+            return;
+        }
         var day = DayCommand(literal);
         var command = DesktopCommand.Parse(Command.Text);
-        if (command == null && !day) { Hint.Text = "请用「指出 名称」「点击 名称」「输入 内容」「向下滚动」或「按键 tab」"; return; }
+        if (command == null && !day && guide == null) { Hint.Text = "请用「指出 名称」「点击 名称」「输入 内容」「向下滚动」或「按键 tab」"; return; }
         using var source = new CancellationTokenSource(TimeSpan.FromSeconds(5));
         request = source;
         try
         {
+            if (guide != null)
+            {
+                source.CancelAfter(TimeSpan.FromSeconds(12));
+                await ExecutePlanAsync(guide, false, source.Token);
+                return;
+            }
             if (day)
             {
                 await ReviewDaySteps(literal, source);

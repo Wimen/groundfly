@@ -25,6 +25,7 @@
    <DockPanel>
     <Button DockPanel.Dock="Right" Padding="10,5" FontSize="13" Click="StopClick" Content="停止  Esc" Background="#603B42" Foreground="#FFEBE5"/>
     <Button DockPanel.Dock="Right" Name="Pace" Padding="9,5" FontSize="13" Click="NextPace" Content="标准速度" ToolTip="切换操作前的预览时长"/>
+    <Button DockPanel.Dock="Right" x:Name="GuideButton" Visibility="Collapsed" Click="GuideClick" Content="屏幕指引" Background="#176965" Padding="9,5" FontSize="13" ToolTip="在窗口上同时标出三个位置，仅作讲解"/>
     <TextBlock Text="Groundfly" Foreground="#A2CCFF" FontSize="16" FontWeight="SemiBold" VerticalAlignment="Center" MouseLeftButtonDown="MoveBar" Cursor="SizeAll"/>
     <TextBlock x:Name="AppName" Foreground="White" Margin="14,0,4,0" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
    </DockPanel>

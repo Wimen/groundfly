@@ -33,6 +33,20 @@ static class PlanTests
                 "partial speech can only name a read-only control");
         foreach (var text in new[] { "点击预览，不要", "输入正文", "按键 tab", "不要勾选", "等等", "点击\n发送", "点击预览，算了" })
             check(SpeechCue.Point(text) == null, "no speculative hint on ambiguous, negated or unnamed speech");
+        var guide = DesktopPlan.ParseGuide("指引 圈出 创意评审：确认时间；指向 移到明天：改期；采购清单");
+        check(guide is { IsGuide: true, Steps.Count: 3 } && guide.Steps[0].Note == "确认时间" &&
+            guide.Steps[1].Shape == MarkerShape.Arrow && guide.Steps[2].Note == null, "numbered local guide");
+        check(DesktopPlan.ParseGuide("guide circle Title: start here; arrow Preview") is { IsGuide:true, Steps.Count: 2 },
+            "English local guide");
+        check(DesktopPlan.Decode("""{"steps":[{"action":"point","value":"预约","note":"先看时间"},{"action":"explain","value":"只读"}]}""")
+            is { IsGuide:true } notes && notes.Steps[0].Note == "先看时间" && !p!.IsGuide, "read-only model guide");
+        foreach (var bad in new[] { "指引", "指引 X；", "指引 X；x", "指引 X：", "指引 A;B;C;D;E;F", "指引 点击 预览",
+            "指引 A；输入 B", "指引 X：" + new string('长', 37), "guide A: bad\nline" })
+            check(DesktopPlan.GuideRequest(bad) && DesktopPlan.ParseGuide(bad) == null, "invalid guides stay offline");
+        foreach (var bad in new[] { """{"steps":[{"action":"click","value":"OK","note":"approval"}]}""",
+            """{"steps":[{"action":"point","value":"OK","note":"  "}]}""",
+            """{"steps":[{"action":"point","value":"OK","note":"a","note":"b"}]}""" })
+            check(DesktopPlan.Decode(bad) == null, "caption cannot authorize a change");
         var fake = new PlanWire();
         var result = await new QwenTurn(fake).PlanTextAsync("Hello", [255,216,255,217], CancellationToken.None);
         check(result?.Steps.Count == 2 && fake.Sent.SequenceEqual(["session.update","input_audio_buffer.append",

@@ -154,6 +154,19 @@ static class DayTests
                 if (!live)
                 {
                     bar.AttachDayExample(child);
+                    bar.Command.Text = DesktopBar.DayGuide;
+                    await bar.PreviewAsync();
+                    await Task.Delay(280, limit.Token);
+                    if (!bar.Highlighted || bar.Ready || bar.VisibleGuide is not { Count: 3, Labels.Count: 3 } guide ||
+                        guide.Labels.SelectMany((r, i) => guide.Labels.Skip(i + 1).Where(r.IntersectsWith)).Any() ||
+                        !bar.IsActive || await Task.Run(() => Edit(h).Length != 0 ||
+                            !Field(h, "DayLabel").Current.Name.StartsWith("今天")))
+                        throw new InvalidOperationException("Read-only guide labels missing, overlapping or changed the target");
+                    bar.Command.Text = "指引 创意评审；不存在的目标";
+                    await bar.PreviewAsync();
+                    if (bar.Highlighted || bar.Ready) throw new InvalidOperationException("Partial guide left behind");
+                    bar.Command.Text = "";
+                    Console.WriteLine("PASS / three distinct read-only labels, no writes, missing target clears whole guide");
                     bar.UpdateCue("请把创意评审移到明天", limit.Token);
                     for (int i = 0; i < 60 && !bar.ShowingCue; i++) await Task.Delay(30);
                     if (!bar.ShowingCue || bar.Ready) throw new InvalidOperationException("No safe early point");

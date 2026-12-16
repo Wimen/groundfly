@@ -25,6 +25,24 @@ public partial class DesktopBar
         }
         try
         {
+            // Resolve the entire read-only scene before drawing any of it. A
+            // stale or missing target invalidates all numbers in the guide.
+            if (plan.IsGuide)
+            {
+                var marks = new List<DesktopMatch>();
+                foreach (var point in plan.Steps.Where(s => s.Action == DesktopAction.Point))
+                {
+                    Check();
+                    var match = await LocateAsync(point, ct);
+                    Check();
+                    if (!match.ReadOnly || match.Frame != frame || marks.Any(m => m.Bounds == match.Bounds))
+                        throw new InvalidOperationException("Guide targets must be distinct");
+                    marks.Add(match);
+                }
+                ShowGuide(marks, plan.Steps.LastOrDefault(s => s.Action == DesktopAction.Explain)?.Value);
+                foreach (var mark in marks) preview?.Invoke(mark);
+                return Outcome.Pointed;
+            }
             for (int i = 0; i < plan.Steps.Count; i++)
             {
                 Check();

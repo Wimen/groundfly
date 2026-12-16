@@ -74,6 +74,22 @@ static partial class Program
         var paint = new DispatcherTimer(DispatcherPriority.SystemIdle) { Interval=TimeSpan.FromMilliseconds(8) };
         paint.Tick += (_,_) => Thread.Sleep(++paints % 10 == 0 ? 43 : 29);
         int clip=0, duringPause=0;
+        Task<int>? busy = null;
+        // Three overlapping waits represent blocking background work.
+        // Never stall the capture thread or the dispatcher to start them.
+        static async Task<int> BusyWorkers(VerifiedExchange microphone)
+        {
+            using var gate = new CountdownEvent(3);
+            var counts = await Task.WhenAll(Enumerable.Range(0,3).Select(_ => Task.Run(() =>
+            {
+                gate.Signal();
+                if (!gate.Wait(TimeSpan.FromSeconds(2))) return -1;
+                var before = microphone.SentBlocks;
+                Thread.Sleep(260);
+                return microphone.SentBlocks - before;
+            }))).ConfigureAwait(false);
+            return counts.Min();
+        }
         var dispatcher = bar.Dispatcher;
         var exchange = new VerifiedExchange(client,empty.Jpeg,Trial.Draft,ClipStarted);
         void ClipStarted(VerifiedExchange microphone)
@@ -81,7 +97,8 @@ static partial class Program
             if (online) { film?.Speech(); return; }
             // Deliberately freeze WPF at the start of the second spoken
             // request. Count actual PCM packets accepted during the pause.
-            if (++clip != 2) return;
+            if (++clip == 3) busy = BusyWorkers(microphone);
+            if (clip != 2) return;
             dispatcher.InvokeAsync(() =>
             {
                 var before = microphone.SentBlocks;
@@ -199,6 +216,10 @@ static partial class Program
         {
             if (paints < 20 || duringPause < 4) throw new PracticeFailure($"dispatcher stress, {paints} draws, {duringPause} sends");
             Mark($"replayed with {paints} simulated WPF draws, {duringPause} PCM sends during a 360 ms UI pause");
+            int progress = busy == null ? 0 : await busy;
+            ThreadPool.GetMinThreads(out var workers,out _);
+            Mark($"{progress} PCM sends during three concurrent 260 ms worker waits, minimum workers {workers}, logical CPUs {Environment.ProcessorCount}");
+            if (progress < 3) throw new PracticeFailure("audio starved by background work");
         }
         if (film != null) await film.Complete();
         Console.WriteLine("PASS / four editing turns, title retained, new line corrected and extended, zero approvals");

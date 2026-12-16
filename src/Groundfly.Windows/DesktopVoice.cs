@@ -432,6 +432,7 @@ public partial class DesktopBar
         phase = VoicePhase.Starting;
         bool desktopMic = audio is MicrophoneInput && target.Desktop && frame.Scope == null &&
             frame.Screen?.Bounds == frame.Bounds;
+        if (desktopMic) AudioWorkers.Prepare();
         var ui = Dispatcher;
         double level = 0;
         int queued = 0;

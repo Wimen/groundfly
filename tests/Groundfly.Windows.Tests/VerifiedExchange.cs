@@ -63,6 +63,8 @@ static partial class Program
         readonly long[] captureSlip = new long[4];
         long sendSlip;
         AudioHandoff peak;
+        int peakBlock;
+        long peakCaptureLag;
         ReplayMicrophone? device;
 
         void ReportTiming(int i,long lag)
@@ -70,6 +72,7 @@ static partial class Program
             var drift = End[i] - clipOrigin[i] - (clips[i].Length + 31)/32;
             Mark($"turn {i+1}, unpadded speech end at {End[i]} ms, clip drift {drift} ms, maximum block slip {captureSlip[i]} ms");
             Mark($"turn {i+1}, maximum transport block slip {sendSlip} ms, final block slip {lag} ms");
+            Mark($"turn {i+1}, peak sender block {peakBlock} of {Length(i)}, same block capture lag {peakCaptureLag} ms");
             var p = peak;
             static long Ms(long from,long to) => (long)Math.Round(Stopwatch.GetElapsedTime(from,to).TotalMilliseconds);
             Mark($"turn {i+1}, at peak sender slip in ms, capture to read {Ms(p.Captured,p.Read)}, " +
@@ -243,6 +246,8 @@ static partial class Program
                     {
                         sendSlip = Math.Abs(lag);
                         peak = device!.LastHandoff;
+                        peakBlock = block-first+1;
+                        peakCaptureLag = lag - (long)Math.Round(Stopwatch.GetElapsedTime(peak.Captured).TotalMilliseconds);
                     }
                     if (offset + n == clips[i].Length) finalLag = lag;
                 }

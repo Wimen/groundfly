@@ -21,6 +21,15 @@ static partial class ConversationTests
 
     static async Task MicrophoneClock(Action<bool,string> check,CancellationToken ct)
     {
+        ThreadPool.GetMinThreads(out var workers,out var io);
+        ThreadPool.GetMaxThreads(out var limit,out var ioLimit);
+        Groundfly.Windows.AudioWorkers.Prepare();
+        Groundfly.Windows.AudioWorkers.Prepare();
+        ThreadPool.GetMinThreads(out var ready,out var ioReady);
+        ThreadPool.GetMaxThreads(out var afterLimit,out var afterIoLimit);
+        check(ready == (limit >= 6 ? Math.Max(6,workers) : workers) && io == ioReady &&
+            limit == afterLimit && ioLimit == afterIoLimit,
+            "desktop microphone leaves higher worker minimums, I/O settings and thread limits intact");
         await MissingMicrophone(check,ct);
         await IndependentAudio(check,ct);
         await PausedDesktop(check,ct);

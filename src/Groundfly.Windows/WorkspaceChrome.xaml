@@ -18,6 +18,21 @@
   <Setter Property="LineHeight" Value="22"/>
  </Style>
 
+ <Style x:Key="DialogHeading" TargetType="TextBlock" BasedOn="{StaticResource Heading}">
+  <Setter Property="FontSize" Value="21"/>
+  <Setter Property="TextWrapping" Value="Wrap"/>
+ </Style>
+ <Style x:Key="DialogNote" TargetType="TextBlock" BasedOn="{StaticResource Note}">
+  <Setter Property="FontSize" Value="13"/>
+  <Setter Property="LineHeight" Value="20"/>
+ </Style>
+ <Style x:Key="DialogActions" TargetType="Border">
+  <Setter Property="BorderThickness" Value="0,1,0,0"/>
+  <Setter Property="BorderBrush" Value="{StaticResource Rule}"/>
+  <Setter Property="Background" Value="{StaticResource Paper}"/>
+  <Setter Property="Padding" Value="24,12"/>
+ </Style>
+
  <!-- Keep the system templates for editable controls, lists and check boxes. -->
  <Style TargetType="Button">
   <Setter Property="Foreground" Value="{StaticResource Ink}"/>

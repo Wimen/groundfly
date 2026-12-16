@@ -20,7 +20,8 @@
    </Style>
   </ResourceDictionary>
  </Window.Resources>
- <ScrollViewer VerticalScrollBarVisibility="Auto" Background="White">
+ <Border Background="White">
+ <ScrollViewer VerticalScrollBarVisibility="Auto">
   <Grid>
    <Grid.RowDefinitions><RowDefinition/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
    <StackPanel Margin="32,26,32,22">
@@ -112,4 +113,5 @@
    </Border>
   </Grid>
  </ScrollViewer>
+ </Border>
 </Window>

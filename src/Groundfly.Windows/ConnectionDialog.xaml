@@ -1,105 +1,79 @@
 <Window x:Class="Groundfly.Windows.ConnectionDialog"
  xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
  xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
- Title="Groundfly · 模型设置" Background="White" Foreground="#13293D"
+ Title="Groundfly · 模型设置" ThemeMode="Light" Background="White" Foreground="#192C41"
  FontFamily="Segoe UI, Microsoft YaHei UI" FontSize="14" WindowStartupLocation="CenterOwner"
  Width="576" SizeToContent="Height" ResizeMode="NoResize" ShowInTaskbar="False" UseLayoutRounding="True">
  <Window.Resources>
-  <Style TargetType="Button">
-   <Setter Property="Background" Value="#E7EEF6"/><Setter Property="Foreground" Value="#173A5C"/>
-   <Setter Property="Padding" Value="14,7"/><Setter Property="Cursor" Value="Hand"/>
-   <Setter Property="Template">
-    <Setter.Value>
-     <ControlTemplate TargetType="Button">
-      <Border x:Name="Face" CornerRadius="7" Background="{TemplateBinding Background}"
-       BorderThickness="2" BorderBrush="Transparent" Padding="{TemplateBinding Padding}">
-       <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
-      </Border>
-      <ControlTemplate.Triggers>
-       <Trigger Property="IsKeyboardFocused" Value="True">
-        <Setter TargetName="Face" Property="BorderBrush" Value="#0C2C4C"/>
-       </Trigger>
-       <Trigger Property="IsMouseOver" Value="True"><Setter Property="Opacity" Value=".85"/></Trigger>
-       <Trigger Property="IsPressed" Value="True"><Setter Property="Opacity" Value=".7"/></Trigger>
-       <Trigger Property="IsEnabled" Value="False"><Setter Property="Opacity" Value=".5"/></Trigger>
-      </ControlTemplate.Triggers>
-     </ControlTemplate>
-    </Setter.Value>
-   </Setter>
-  </Style>
-  <Style x:Key="Fine" TargetType="TextBlock">
-   <Setter Property="Foreground" Value="#4C647B"/><Setter Property="FontSize" Value="13"/>
-   <Setter Property="TextWrapping" Value="Wrap"/><Setter Property="LineHeight" Value="20"/>
-  </Style>
-  <Style x:Key="Field" TargetType="Control">
-   <Setter Property="VerticalContentAlignment" Value="Center"/><Setter Property="MinHeight" Value="36"/>
-   <Setter Property="Padding" Value="9,6"/><Setter Property="BorderBrush" Value="#A6B8C9"/>
-   <Setter Property="Margin" Value="0,6,0,0"/>
-  </Style>
-  <Style TargetType="PasswordBox" BasedOn="{StaticResource Field}">
-   <Setter Property="MaxLength" Value="1024"/>
-  </Style>
+  <ResourceDictionary>
+   <ResourceDictionary.MergedDictionaries><ResourceDictionary Source="WorkspaceChrome.xaml"/></ResourceDictionary.MergedDictionaries>
+  </ResourceDictionary>
  </Window.Resources>
  <Grid Background="White">
   <Grid.RowDefinitions><RowDefinition/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
   <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Focusable="False">
-   <StackPanel Margin="28,24,28,20">
-    <TextBlock Text="选择实时模型" FontWeight="SemiBold" FontSize="22"/>
-    <TextBlock Style="{StaticResource Fine}" Margin="0,6,0,12"
+   <StackPanel Margin="24,18,24,14">
+    <TextBlock Text="选择实时模型" Style="{StaticResource DialogHeading}"/>
+    <TextBlock Style="{StaticResource DialogNote}" Margin="0,5,0,12"
      Text="密钥仅保留到退出。保存时不会联网、打开麦克风或产生费用。"/>
-    <ComboBox x:Name="Model" Style="{StaticResource Field}" FontSize="15"
+    <ComboBox x:Name="Model" FontSize="15" MinHeight="36" HorizontalAlignment="Stretch"
+     VerticalContentAlignment="Center" Padding="10,5"
      AutomationProperties.Name="实时模型" AutomationProperties.AutomationId="Model">
      <ComboBoxItem x:Name="Qwen" Content="Qwen3.8-Omni Flash Realtime"/>
      <ComboBoxItem Content="MOSS-Live 1.1"/>
     </ComboBox>
-    <TextBlock x:Name="ModelHelp" Style="{StaticResource Fine}" Margin="0,6,0,0" AutomationProperties.LiveSetting="Polite"/>
-    <StackPanel x:Name="MossPanel" Margin="0,18,0,0">
+    <TextBlock x:Name="ModelHelp" Style="{StaticResource DialogNote}" Margin="0,5,0,0" AutomationProperties.LiveSetting="Polite"/>
+    <StackPanel x:Name="MossPanel" Margin="0,14,0,0">
      <TextBlock Text="MOSS API Key" FontWeight="SemiBold"/>
-     <PasswordBox x:Name="MossKey" AutomationProperties.Name="MOSS API Key" AutomationProperties.AutomationId="MossKey"/>
-     <TextBlock x:Name="MossHelp" Style="{StaticResource Fine}" Margin="0,6,0,0"
+     <PasswordBox x:Name="MossKey" MaxLength="1024" MinHeight="36" Margin="0,5,0,0"
+      VerticalContentAlignment="Center" AutomationProperties.Name="MOSS API Key" AutomationProperties.AutomationId="MossKey"/>
+     <TextBlock x:Name="MossHelp" Style="{StaticResource DialogNote}" Margin="0,5,0,0"
       Text="请粘贴完整的 MOSS 密钥。百炼密钥不能用于 MOSS。"/>
     </StackPanel>
-    <Expander x:Name="Bailian" Margin="0,20,0,0" HorizontalContentAlignment="Stretch"
+    <Expander x:Name="Bailian" Margin="0,14,0,0" Padding="12,6" HorizontalContentAlignment="Stretch"
      AutomationProperties.Name="{Binding Text, ElementName=ScopeTitle}">
-     <Expander.Header><TextBlock x:Name="ScopeTitle" FontWeight="SemiBold" FontSize="16"/></Expander.Header>
-     <StackPanel Margin="0,14,0,0">
+     <Expander.Header><TextBlock x:Name="ScopeTitle" FontWeight="SemiBold" FontSize="15" Foreground="{StaticResource Ink}"/></Expander.Header>
+     <StackPanel Margin="0,6,0,4">
       <Grid>
-       <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="124"/></Grid.ColumnDefinitions>
+       <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="116"/></Grid.ColumnDefinitions>
        <StackPanel Margin="0,0,14,0">
         <TextBlock Text="百炼 API Key" FontWeight="SemiBold"/>
-        <PasswordBox x:Name="Key" AutomationProperties.Name="百炼 DashScope API Key" AutomationProperties.AutomationId="Key"/>
+        <PasswordBox x:Name="Key" MaxLength="1024" MinHeight="36" MinWidth="0" Margin="0,5,0,0"
+         VerticalContentAlignment="Center" AutomationProperties.Name="百炼 DashScope API Key" AutomationProperties.AutomationId="Key"/>
        </StackPanel>
        <StackPanel Grid.Column="1">
         <TextBlock Text="地域" FontWeight="SemiBold"/>
-        <ComboBox x:Name="Region" Style="{StaticResource Field}" AutomationProperties.Name="百炼地域" AutomationProperties.AutomationId="Region">
+        <ComboBox x:Name="Region" HorizontalAlignment="Stretch" MinHeight="36" MinWidth="0" Margin="0,5,0,0"
+         Padding="10,5" VerticalContentAlignment="Center" AutomationProperties.Name="百炼地域" AutomationProperties.AutomationId="Region">
          <ComboBoxItem Content="北京"/><ComboBoxItem Content="新加坡"/>
         </ComboBox>
        </StackPanel>
       </Grid>
-      <TextBlock x:Name="KeyHelp" Style="{StaticResource Fine}" Margin="0,6,0,16"
+      <TextBlock x:Name="KeyHelp" Style="{StaticResource DialogNote}" Margin="0,5,0,12"
        Text="请粘贴完整的 sk- 密钥。控制台中带星号的内容不可用。"/>
       <TextBlock x:Name="BaseLabel" FontWeight="SemiBold"/>
-      <TextBox x:Name="Base" Style="{StaticResource Field}" MaxLength="200"
+      <TextBox x:Name="Base" MaxLength="200" MinHeight="36" Margin="0,5,0,0" FontSize="13"
+       VerticalContentAlignment="Center"
        AutomationProperties.Name="百炼 DashScope Base URL" AutomationProperties.AutomationId="Base"/>
-      <TextBlock Style="{StaticResource Fine}" Margin="0,6,0,0"
+      <TextBlock Style="{StaticResource DialogNote}" Margin="0,5,0,0"
        Text="从百炼 API Key 页左侧复制以 /compatible-mode/v1 结尾的地址，地域会自动匹配。"/>
-      <TextBlock x:Name="AddressHelp" Style="{StaticResource Fine}" Margin="0,4,0,0"/>
+      <TextBlock x:Name="AddressHelp" Style="{StaticResource DialogNote}" Margin="0,2,0,0"/>
      </StackPanel>
     </Expander>
-    <TextBlock x:Name="ReviewStatus" Style="{StaticResource Fine}" Margin="0,6,0,0" AutomationProperties.LiveSetting="Polite"/>
+    <TextBlock x:Name="ReviewStatus" Style="{StaticResource DialogNote}" Margin="0,8,0,0" AutomationProperties.LiveSetting="Polite"/>
    </StackPanel>
   </ScrollViewer>
-  <Border Grid.Row="1" BorderThickness="0,1,0,0" BorderBrush="#E1E8EF" Background="#F6F8FA" Padding="24,14">
+  <Border Grid.Row="1" Style="{StaticResource DialogActions}">
    <StackPanel>
-    <TextBlock x:Name="Error" Style="{StaticResource Fine}" Foreground="#A63725"
+    <TextBlock x:Name="Error" Style="{StaticResource DialogNote}" Foreground="#A63725"
      AutomationProperties.LiveSetting="Assertive" Margin="0,0,0,10" Visibility="Collapsed"/>
     <Grid>
      <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-     <Button Content="清除本次设置" Click="ClearSettings" HorizontalAlignment="Left" Padding="8,9" Background="Transparent"
+     <Button Content="清除本次设置" Click="ClearSettings" HorizontalAlignment="Left" Style="{StaticResource Quiet}" Margin="-9,0,0,0"
       ToolTip="清除本次运行中保存的两组密钥，恢复环境变量中的设置。" AutomationProperties.AutomationId="ClearSetup"/>
-     <Button Grid.Column="1" Content="取消" IsCancel="True" AutomationProperties.AutomationId="CancelSetup"/>
+     <Button Grid.Column="1" Content="取消" MinWidth="68" IsCancel="True" AutomationProperties.AutomationId="CancelSetup"/>
      <Button Grid.Column="2" x:Name="SaveButton" Content="保存设置" Click="Save" IsDefault="True" Margin="10,0,0,0"
-      Background="#205FCC" Foreground="White" AutomationProperties.AutomationId="SaveSetup"/>
+      Style="{StaticResource Primary}" AutomationProperties.AutomationId="SaveSetup"/>
     </Grid>
    </StackPanel>
   </Border>

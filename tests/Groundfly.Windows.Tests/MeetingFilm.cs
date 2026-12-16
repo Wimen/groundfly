@@ -8,6 +8,7 @@ using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using System.Windows.Threading;
 using Groundfly.Windows;
+using Microsoft.Win32.SafeHandles;
 
 // Optional, test-only recording. Read the synthetic child via PrintWindow,
 // never a screen DC. Add only this test's WPF bar and current marker, using
@@ -72,7 +73,10 @@ sealed class MeetingFilm : IAsyncDisposable
         expected = target.Frame;
         client = ClientArea(target);
         folder = Path.Combine("artifacts", "recording-in-progress", moss ? "moss" : "qwen");
-        frames = Task.Run(() => Collect(done.Token));
+        // The timing loop blocks on a private timer and the dispatcher.
+        // Keep it out of the pool serving speech, networking and encoding.
+        frames = Task.Factory.StartNew(() => Collect(done.Token), CancellationToken.None,
+            TaskCreationOptions.LongRunning, TaskScheduler.Default).Unwrap();
     }
 
     internal void Speech() => speech.Add(clock.ElapsedMilliseconds);
@@ -91,10 +95,11 @@ sealed class MeetingFilm : IAsyncDisposable
             bitmap = CreateBitmap(client.Width, client.Height, 1, 32, 0);
             if (bitmap == 0 || (prior = SelectObject(dc, bitmap)) == 0 ||
                 !target.Visible || !PrintWindow(target.Handle, dc, ClientOnly | RenderFullContent) ||
-                target.Frame != expected)
+                target.Frame != expected || ClientArea(target) != client)
                 throw new PracticeFailure("practice client capture failed");
             var raw = Imaging.CreateBitmapSourceFromHBitmap(bitmap, 0, Int32Rect.Empty, BitmapSizeOptions.FromEmptyOptions());
-            var opaque = new FormatConvertedBitmap(raw, PixelFormats.Bgr32, null, 0);
+            BitmapSource opaque = raw.Format == PixelFormats.Bgr32 ? raw :
+                new FormatConvertedBitmap(raw, PixelFormats.Bgr32, null, 0);
             opaque.Freeze();
             return opaque;
         }
@@ -144,25 +149,101 @@ sealed class MeetingFilm : IAsyncDisposable
         return (timestamp, bitmap);
     }
 
+    // The default Windows timer can overshoot a short Task.Delay by nearly
+    // half a frame. A private one-shot timer leaves system resolution alone.
+    sealed class FrameTimer : WaitHandle
+    {
+        [DllImport("kernel32.dll", ExactSpelling = true)]
+        static extern SafeWaitHandle CreateWaitableTimerExW(nint attributes, nint name, uint flags, uint access);
+        [DllImport("kernel32.dll")]
+        static extern bool SetWaitableTimer(SafeWaitHandle timer, ref long due, int period, nint callback, nint arg, bool resume);
+
+        public FrameTimer()
+        {
+            const uint HighResolution = 2, ModifyAndSynchronize = 0x00100002;
+            SafeWaitHandle = CreateWaitableTimerExW(0, 0, HighResolution, ModifyAndSynchronize);
+        }
+
+        public void Delay(long ticks)
+        {
+            if (ticks <= 0) return;
+            long due = -ticks; // Relative time in 100 ns units.
+            if (!SafeWaitHandle.IsInvalid && SetWaitableTimer(SafeWaitHandle, ref due, 0, 0, 0, false))
+                WaitOne();
+            else
+                Thread.Sleep(TimeSpan.FromTicks(ticks));
+        }
+    }
+
+    readonly record struct ClientFrame(BitmapSource Pixels, long Ready, long ReadMs);
+
+    ClientFrame Capture()
+    {
+        var before = clock.ElapsedMilliseconds;
+        var pixels = ReadClient();
+        var ready = clock.ElapsedMilliseconds;
+        return new(pixels, ready, ready - before);
+    }
+
     async Task Collect(CancellationToken ct)
     {
         await using var writer = new RecordingFrames(folder);
-        long next = clock.ElapsedMilliseconds * FramesPerSecond;
-        while (!ct.IsCancellationRequested && clock.ElapsedMilliseconds < 30000)
+        using var timer = new FrameTimer();
+        var current = Capture();
+        var reads = new List<long> { current.ReadMs };
+        var draws = new List<long>();
+        var waits = new List<long>();
+        var ages = new List<long>();
+        Task<ClientFrame>? pending = null;
+        long next = clock.Elapsed.Ticks * FramesPerSecond;
+        try
         {
-            // Track fractional deadlines. Late samples keep their measured
-            // timestamps, and missed intervals are never replayed.
-            var delay = next / FramesPerSecond - clock.ElapsedMilliseconds;
-            if (delay > 0) await Task.Delay((int)delay, ct);
-            ct.ThrowIfCancellationRequested();
-            var pixels = ReadClient();
-            var sample = await bar.Dispatcher.InvokeAsync(() => Composite(pixels), DispatcherPriority.Background, ct);
-            if (writer.TryAdd(sample.Time, sample.Image))
+            while (!ct.IsCancellationRequested && clock.ElapsedMilliseconds < 30000)
             {
-                if (count++ == 0) first = sample.Time;
-                last = sample.Time;
+                timer.Delay(next / FramesPerSecond - clock.Elapsed.Ticks);
+                ct.ThrowIfCancellationRequested();
+
+                // PrintWindow can wait for the child's render thread. Let it
+                // overlap the live WPF sample, keeping just one read in flight.
+                // A slow read can hold only the child layer for two intervals.
+                if (pending != null && (pending.IsCompleted ||
+                    (clock.ElapsedMilliseconds - current.Ready) * FramesPerSecond >= 2000))
+                {
+                    current = pending.GetAwaiter().GetResult();
+                    reads.Add(current.ReadMs);
+                    pending = null;
+                }
+                ct.ThrowIfCancellationRequested();
+                pending ??= Task.Run(Capture);
+                var queued = clock.ElapsedMilliseconds;
+                var sample = bar.Dispatcher.InvokeAsync(() => Composite(current.Pixels), DispatcherPriority.Background, ct)
+                    .Task.GetAwaiter().GetResult();
+                waits.Add(sample.Time - queued);
+                draws.Add(clock.ElapsedMilliseconds - sample.Time);
+                ages.Add(sample.Time - current.Ready);
+                if (writer.TryAdd(sample.Time, sample.Image))
+                {
+                    if (count++ == 0) first = sample.Time;
+                    last = sample.Time;
+                }
+                // Never fabricate frames to make up for a missed deadline.
+                next = Math.Max(next + TimeSpan.TicksPerSecond, clock.Elapsed.Ticks * FramesPerSecond);
             }
-            next = Math.Max(next + 1000, clock.ElapsedMilliseconds * FramesPerSecond);
+        }
+        finally
+        {
+            if (pending != null) await pending;
+            if (draws.Count > 0)
+            {
+                static string Stats(List<long> ms)
+                {
+                    ms.Sort();
+                    return $"{ms[ms.Count / 2]}/{ms[(int)Math.Ceiling(ms.Count * .95) - 1]}";
+                }
+                Console.WriteLine($"Meeting recording: {reads.Count} client reads, {draws.Count} live composites. " +
+                    $"P50/P95 ms: PrintWindow and copy {Stats(reads)}, dispatcher wait {Stats(waits)}, " +
+                    $"WPF draw {Stats(draws)}, child age at composition {Stats(ages)}");
+            }
         }
     }
 

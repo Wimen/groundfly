@@ -64,6 +64,9 @@ public sealed partial class MossTurn
         readonly HashSet<string> retiredTurns = [];
         readonly HashSet<string> seenRuns = [];
         readonly HashSet<string> rejectedRuns = [];
+        // Async tool packets may omit run_id. A cancelled inference with
+        // no ticket can still emit its first call during another reply.
+        readonly HashSet<string> unresolved = [];
         readonly Dictionary<string,Outcome> receipts = [];
         string? turn, run, startedRun, final, singleAnswer;
         bool hearing, completed, authorized, displayed, captionSeen, stableSeen, hasImage;
@@ -165,6 +168,8 @@ public sealed partial class MossTurn
             action?.Cancel();
             calls.Clear();
             if (old != null) calls.Retire(old.Id);
+            if (!remote && old == null && pending == null && (startedRun ?? run) is { } open &&
+                !rejectedRuns.Contains(open)) unresolved.Add(open);
             if (run != null) rejectedRuns.Add(run);
             if (startedRun != null) rejectedRuns.Add(startedRun);
             startedRun = run = singleAnswer = null;
@@ -332,6 +337,14 @@ public sealed partial class MossTurn
                         }
                         break;
                     }
+                    if (authorized && rid == null && unresolved.Count > 0)
+                    {
+                        calls.Retire(e.Field("call_id"));
+                        input.Caption?.Invoke(null);
+                        input.Status("上一轮回复尚未结束，无法确认指令来源。请重新说一次。");
+                        Trace("overlapping unbound proposal ignored");
+                        break;
+                    }
                     if (!authorized || current != null || !hasImage || rid != null && rid != run)
                     {
                         calls.Retire(e.Field("call_id"));
@@ -394,6 +407,7 @@ public sealed partial class MossTurn
                     }
                     break;
                 case "response.interrupted":
+                    if (rid != null) unresolved.Remove(rid);
                     Trace("reply interrupted");
                     // An async task is distinct from the spoken acknowledgement.
                     if (rid != null && rid == run && current == null)
@@ -413,6 +427,7 @@ public sealed partial class MossTurn
                     }
                     break;
                 case "response.ended":
+                    if (rid != null) unresolved.Remove(rid);
                     Trace(EndStatus(e));
                     if (rid == null || rid != run || current != null) break;
                     // Spoken prose is display-only, even when it resembles tool JSON.

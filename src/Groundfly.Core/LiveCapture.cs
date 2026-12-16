@@ -130,7 +130,14 @@ internal sealed class LiveMedia(IRealtimeWire wire, LiveCapture input) : IDispos
         Volatile.Write(ref responsePending, 1);
         Interlocked.Increment(ref bufferVersion);
     }
-    public void AcceptScreens() => Volatile.Write(ref responsePending, 0);
+    public void AcceptScreens(bool newUtterance = false)
+    {
+        // A static screen may have been sent during the quiet lead-in.
+        // Offer one current image with the actual speech, even when its
+        // pixels are unchanged. The one-per-second limit spans turns.
+        if (newUtterance) Interlocked.Increment(ref bufferVersion);
+        Volatile.Write(ref responsePending, 0);
+    }
     bool ReadyForImage(int version) => Volatile.Read(ref responsePending) == 0 &&
         version == Volatile.Read(ref bufferVersion) && version == Volatile.Read(ref audioVersion);
     public Task<bool> NextOnset(CancellationToken ct) => mic.NextOnset(ct);

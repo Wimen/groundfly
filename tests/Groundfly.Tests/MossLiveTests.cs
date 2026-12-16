@@ -268,12 +268,35 @@ static class MossLiveTests
             wire.Skips.Writer.TryWrite(true);
             await Until(()=>wire.Phases.Contains(VoicePhase.Interrupted));
             wire.Tool(1,ticketOnly:true);
+            wire.Emit("response.interrupted",new {run_id="run1"});
             wire.User(2);
             wire.Tool(2,ticketOnly:true);
             await Until(()=>wire.Trace.Contains("receipt confirmed"));
             check(wire.Turns==1 && wire.Receipt.Single().Contains("c2 ") && !wire.Stopped,
                 "MOSS F8 during inference invalidates the old request and leaves the next turn usable");
             await End(session,worker);
+        }
+        using (var session=new CancellationTokenSource(6000))
+        {
+            var wire=new Script();
+            var worker=wire.Run(session.Token);
+            await wire.Ready();
+            wire.User(1);
+            await Until(()=>wire.Trace.Contains("user response bound"));
+            wire.Skips.Writer.TryWrite(true);
+            await Until(()=>wire.Phases.Contains(VoicePhase.Interrupted));
+            wire.User(2);
+            wire.Tool(1,ticketOnly:true); // No run_id, old task during the new reply.
+            await Until(()=>wire.Trace.Contains("overlapping unbound proposal ignored"));
+            check(wire.Turns == 0 && wire.Receipt.IsEmpty,
+                "an unbound late MOSS call cannot borrow the next utterance");
+            wire.Emit("response.ended",new {run_id="run1",status="aborted"});
+            wire.Tool(1,ticketOnly:true);
+            wire.Tool(2,ticketOnly:true);
+            await Until(()=>wire.Trace.Contains("receipt confirmed"));
+            await End(session,worker);
+            check(wire.Turns==1 && wire.Receipt.Single().Contains("c2 "),
+                "an ambiguous MOSS call stays retired after the old inference ends");
         }
         using (var session=new CancellationTokenSource(6000))
         {

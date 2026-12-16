@@ -28,9 +28,11 @@ static class ConversationTests
                 ProviderErrors.Explain(ex) is { Length: > 0 } text && !text.Contains("do not echo"), $"safe error class {expected}");
         }
         await Captions(check, timeout.Token);
+        await RetainedCue(check, timeout.Token);
         await SkipWaiting(check,timeout.Token);
         await UnverifiedSummary(check, timeout.Token);
         await SlowSender(check, timeout.Token);
+        await StaticWindowDuringSpeech(check,timeout.Token);
         await PauseDuringResponse(check, timeout.Token);
         await ManyTurns(check, timeout.Token);
         await SharingEnds(check, timeout.Token);
@@ -112,6 +114,30 @@ static class ConversationTests
             "closed session clears transcript and microphone");
     }
 
+    static async Task RetainedCue(Action<bool,string> check, CancellationToken timeout)
+    {
+        var wire = new Script();
+        using var stop = CancellationTokenSource.CreateLinkedTokenSource(timeout);
+        var state = new ConcurrentQueue<string>();
+        var run = new QwenTurn(wire).ConverseDesktopAsync(Source(wire, _ => { }) with
+        {
+            Caption = text => state.Enqueue(text == null ? "removed" : "hint"),
+            CaptionCommitted = () => state.Enqueue("retained")
+        }, (_, _) => throw new InvalidOperationException("Unexpected proposal"), stop.Token);
+        wire.Open();
+        wire.Pcm.Writer.TryWrite(Quiet);
+        await wire.WaitFor("input_image_buffer.append", 1, timeout);
+        wire.Begin("one");
+        wire.Delta("one","会议主题","输入");
+        wire.End("one");
+        wire.Text("one-reply","请确认具体内容。");
+        await wire.WaitUntil(() => state.Count >= 3,timeout);
+        check(state.SequenceEqual(["hint","retained","removed"]),
+            "an explanation ends the retained cue immediately without a desktop step");
+        stop.Cancel();
+        try { await run; } catch (OperationCanceledException) when (stop.IsCancellationRequested) { }
+    }
+
     static async Task UnverifiedSummary(Action<bool, string> check, CancellationToken timeout)
     {
         var wire = new Script();
@@ -170,6 +196,33 @@ static class ConversationTests
         stop.Cancel();
         try { await run; } catch (OperationCanceledException) when (stop.IsCancellationRequested) { }
         check(wire.MaxWrites == 1 && wire.Receipts.SequenceEqual(["Stopped"]), "no duplicate receipt after recovery");
+    }
+
+    static async Task StaticWindowDuringSpeech(Action<bool,string> check,CancellationToken timeout)
+    {
+        using var stop = CancellationTokenSource.CreateLinkedTokenSource(timeout);
+        var wire = new Script();
+        var phase = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var observed = new ConcurrentQueue<long>();
+        var source = Source(wire,_=>{}) with
+        {
+            Observed = sent => { if (sent) observed.Enqueue(Environment.TickCount64); },
+            Phase = p => { if (p == VoicePhase.Hearing) phase.TrySetResult(); }
+        };
+        var run = new QwenTurn(wire).ConverseDesktopAsync(source,(_,_)=>Task.FromResult(Outcome.Done),stop.Token);
+        wire.Open();
+        wire.Pcm.Writer.TryWrite(Quiet);
+        await wire.WaitUntil(()=>observed.Count == 1,timeout);
+        wire.Begin("spoken-visual");
+        await phase.Task.WaitAsync(timeout);
+        wire.Pcm.Writer.TryWrite(Quiet);
+        await wire.WaitUntil(()=>observed.Count >= 2,timeout);
+        await Task.Delay(1100,timeout);
+        check(observed.Count == 2 && observed.Last()-observed.First() >= 970 &&
+            wire.Sent.Count(t => t == "input_image_buffer.append")==2,
+            "repeat a static image once within speech after a quiet lead-in, still rate limited");
+        stop.Cancel();
+        try { await run; } catch (OperationCanceledException) when (stop.IsCancellationRequested) { }
     }
 
     static async Task PauseDuringResponse(Action<bool,string> check, CancellationToken timeout)

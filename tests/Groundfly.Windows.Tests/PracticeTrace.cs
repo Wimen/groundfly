@@ -28,6 +28,7 @@ sealed class PracticeTrace(SessionWire? qwen, Action<string> log)
                 "receipt sent" or "interrupted" or "session closed" or "closing socket without final usage" or
                 "local onset" or "speech started" or "speech stopped" or "no response" or "input completed" or
                 "response started" or "non-user response" or "user response bound" or "unbound proposal ignored" or
+                "overlapping unbound proposal ignored" or
                 "tool announcement accepted" or "tool announcement rejected" or "unbound tool summary" or
                 "invalid proposal or mode" or "transcript revised" or "reply interrupted" or "spoken reply" or
                 "async digest verified" or "no async digest" or "different tool response namespace" or

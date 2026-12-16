@@ -45,18 +45,25 @@ public static class SpeechCue
             if (clause.StartsWith(word, StringComparison.Ordinal)) clause = clause[word.Length..].Trim();
         var shape = MarkerShape.Box;
         string? label = null;
-        foreach (var verb in new[] { "输入", "填写", "填入", "改成", "改为", "移到", "挪到", "改到" })
-        {
-            var index = clause.IndexOf(verb, StringComparison.Ordinal);
-            if (index <= 0) continue;
-            label = clause[..index].TrimEnd(' ', '里', '中');
-            break;
-        }
-        if (label == null && DesktopCommand.Parse(clause) is { Action: DesktopAction.Point or
+        // A visible label can itself contain a verb (e.g. "Move to
+        // tomorrow"). Prefer an explicit command over splitting its name.
+        if (DesktopCommand.Parse(clause) is { Action: DesktopAction.Point or
             DesktopAction.Click or DesktopAction.Check } named)
         {
             shape = named.Shape;
             label = named.Value;
+        }
+        else if (clause.StartsWith("输入", StringComparison.Ordinal) ||
+            clause.StartsWith("填写", StringComparison.Ordinal)) return null;
+        else
+        {
+            foreach (var verb in new[] { "输入", "填写", "填入", "改成", "改为", "移到", "挪到", "改到" })
+            {
+                var index = clause.IndexOf(verb, StringComparison.Ordinal);
+                if (index <= 0) continue;
+                label = clause[..index].TrimEnd(' ', '里', '中');
+                break;
+            }
         }
         if (label == null) return null;
         label = label.Trim(' ', '“', '”', '「', '」', '"');

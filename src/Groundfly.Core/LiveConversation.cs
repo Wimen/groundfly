@@ -184,7 +184,7 @@ internal sealed class LiveConversation<T>(
                 input.SpokenRequest?.Invoke(null);
                 speaking = speech;
                 captionItem = speech;
-                media.AcceptScreens();
+                media.AcceptScreens(newUtterance: true);
                 input.Update(VoicePhase.Hearing, "听到了 · 正在收音");
                 break;
             case "conversation.item.input_audio_transcription.delta":
@@ -253,6 +253,7 @@ internal sealed class LiveConversation<T>(
                 if (summary || IsTextOnly(end))
                 {
                     if (!IsTextOnly(end)) throw new InvalidDataException("Unexpected continuation");
+                    if (!summary) input.Caption?.Invoke(null);
                     input.Update(VoicePhase.Listening);
                     var text = Reply(end);
                     if (text != null && (!summary || allowSummary)) input.Status(text);
@@ -263,6 +264,7 @@ internal sealed class LiveConversation<T>(
                 if (args == null || completed.CallId == null || !calls.Add(completed.CallId) ||
                     decode(args) is not { } command || running != null)
                 {
+                    input.Caption?.Invoke(null);
                     input.Update(VoicePhase.Listening);
                     input.Status("指令无效或已过期，未执行");
                     break;

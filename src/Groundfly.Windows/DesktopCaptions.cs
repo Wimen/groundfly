@@ -89,7 +89,7 @@ public partial class DesktopBar
         try
         {
             using var total = CancellationTokenSource.CreateLinkedTokenSource(ct);
-            total.CancelAfter(4200);
+            total.CancelAfter(8000);
             if (!recheck || original.Id.Length == 0) await Task.Delay(700,total.Token);
             else while (generation == cueGeneration)
             {

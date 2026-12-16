@@ -7,7 +7,7 @@ internal readonly record struct MossEvent(string Name, JsonElement Data)
 {
     internal static MossEvent Parse(string json)
     {
-        using var doc = JsonDocument.Parse(json, new JsonDocumentOptions { MaxDepth = 32 });
+        using var doc = JsonDocument.Parse(json, new JsonDocumentOptions { MaxDepth = 32, AllowDuplicateProperties = false });
         var root = doc.RootElement;
         var name = Str(root,"action") ?? throw new InvalidDataException("MOSS event name");
         var data = root.TryGetProperty("data",out var d) && d.ValueKind == JsonValueKind.Object ? d : default;
@@ -23,72 +23,6 @@ internal readonly record struct MossEvent(string Name, JsonElement Data)
     }
 
     public string? Field(string key) => Str(Data,key);
-}
-
-internal sealed record MossCall(string Id, string ResponseId, string Arguments, string? TaskId, int Revision);
-
-// A function announcement and its completed response must agree exactly.
-// Task revisions and call IDs are scoped to a single socket. They never
-// authorize actions by themselves, and are invalidated on local takeover.
-internal sealed class MossCalls(string name)
-{
-    readonly HashSet<string> calls = [];
-    readonly HashSet<string> responses = [];
-    readonly Dictionary<string,int> revisions = [];
-    readonly HashSet<string> cancelled = [];
-    MossCall? proposed;
-    RealtimeResponse? response;
-
-    internal static bool Identifier(string? value) => value is { Length: > 0 and <= 256 } &&
-        value.All(c => c is >= '!' and <= '~');
-
-    internal void Clear() { proposed = null; response = null; }
-    internal void Retire(string? call)
-    {
-        if (!Identifier(call)) return;
-        cancelled.Add(call!);
-        if (proposed?.Id == call) Clear();
-    }
-
-    internal void Announce(JsonElement data)
-    {
-        var id = Str(data,"call_id");
-        var rid = Str(data,"response_id");
-        var args = Str(data,"arguments");
-        var task = Str(data,"task_id");
-        int rev = 0;
-        if (!Identifier(id) || !Identifier(rid) || cancelled.Contains(id!) ||
-            calls.Contains(id!) || responses.Contains(rid!)) return;
-        if (proposed != null)
-        {
-            if (proposed.Id != id || proposed.ResponseId != rid || proposed.Arguments != args || Str(data,"name") != name)
-                Clear();
-            return;
-        }
-        if (task != null || Str(data,"execution_mode") is "async_effect" or "async_query")
-        {
-            if (!Identifier(task) || !data.TryGetProperty("revision",out var field) ||
-                field.ValueKind != JsonValueKind.Number || !field.TryGetInt32(out rev) || rev < 1 ||
-                revisions.GetValueOrDefault(task!) >= rev) return;
-        }
-        RealtimeResponse waiting = new(rid!,name);
-        if (!waiting.Record(data)) return;
-        response = waiting;
-        proposed = new(id!,rid!,args!,task,rev);
-        if (task != null) revisions[task] = rev;
-    }
-
-    internal MossCall? Finish(JsonElement data)
-    {
-        if (proposed == null || response == null || !data.TryGetProperty("response",out var end) ||
-            Str(end,"id") != proposed.ResponseId) return null;
-        var call = proposed;
-        var args = response.Finish(end);
-        Clear();
-        if (!responses.Add(call.ResponseId) || !calls.Add(call.Id) || cancelled.Contains(call.Id) ||
-            args == null || args != call.Arguments) return null;
-        return call;
-    }
 }
 
 public sealed partial class MossTurn(IMossWire wire, Action<string>? trace = null)

@@ -180,8 +180,19 @@ static class DayTests
                     bar.UpdateCue("请把创意评审移到明天", limit.Token);
                     for (int i = 0; i < 60 && !bar.ShowingCue; i++) await Task.Delay(30);
                     if (!bar.ShowingCue || bar.Ready) throw new InvalidOperationException("No safe early point");
+                    bar.HoldCue(limit.Token);
+                    await Task.Delay(150);
+                    if (!bar.ShowingCue || bar.Ready || !string.IsNullOrEmpty(bar.Heard.Text))
+                        throw new InvalidDataException("Speech handoff lost its read-only marker");
                     bar.UpdateCue("等等，不要", limit.Token);
                     if (bar.Highlighted) throw new InvalidOperationException("Marker survived a correction");
+                    bar.UpdateCue("请把创意评审移到明天",limit.Token);
+                    for (int i=0; i<60 && !bar.ShowingCue; i++) await Task.Delay(30);
+                    if (!bar.ShowingCue) throw new InvalidDataException("No new early point");
+                    bar.HoldCue(limit.Token);
+                    await Task.Delay(800);
+                    if (bar.Highlighted || bar.Ready) throw new InvalidDataException("Expired marker still present");
+                    Console.WriteLine("PASS / normal handoff retains a cue, correction revokes it immediately, no stale approval");
                     bar.UpdateCue("勾选移到明天", limit.Token);
                     bar.UpdateCue(null, limit.Token);
                     await Task.Delay(250);

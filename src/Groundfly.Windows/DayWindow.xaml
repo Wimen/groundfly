@@ -47,7 +47,7 @@
       </Border>
      </Grid>
      <TextBlock Text="和设计组一起评审最新的视觉稿。" Style="{StaticResource Note}" Margin="0,14,0,9"/>
-     <CheckBox Name="Move" HorizontalAlignment="Left" Content="移到明天" FontWeight="SemiBold" AutomationProperties.AutomationId="Move"
+     <CheckBox Name="Move" HorizontalAlignment="Left" MinWidth="0" Content="移到明天" FontWeight="SemiBold" AutomationProperties.AutomationId="Move"
         VerticalContentAlignment="Center" Checked="Reschedule" Unchecked="Reschedule"/>
     </StackPanel>
     <StackPanel Grid.Column="2">

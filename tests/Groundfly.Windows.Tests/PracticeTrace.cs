@@ -1,0 +1,92 @@
+using Groundfly.Core;
+
+// Only the Qwen transport goes through SessionWire. MOSS reports fixed events
+// from its own protocol implementation, including the server's receipt ACK.
+sealed class PracticeTrace(SessionWire? qwen, Action<string> log)
+{
+    readonly List<string> outcomes = [];
+    int frames, confirmed;
+    bool cancelled, proposed, paired, caption;
+
+    internal int Frames => qwen?.Images ?? frames;
+    internal bool Caption => qwen != null ? qwen.Captions != 0 : caption;
+    internal IReadOnlyList<string> Receipts => qwen?.Outcomes ?? outcomes;
+
+    internal void Moss(string eventName)
+    {
+        switch (eventName)
+        {
+            case "first caption" or "first stable caption": caption = true; break;
+            case "tool proposal received": proposed = true; break;
+            case "tool pair verified": paired = true; break;
+            case "cancel sent" or "cancel received": cancelled = true; break;
+            case "receipt confirmed":
+                if (confirmed < outcomes.Count) confirmed++;
+                break;
+            case "session attached" or "session ready" or "media ready" or "transcript ready" or
+                "tool pair rejected" or "reply completed" or "reply failed" or "reply aborted" or
+                "receipt sent" or "interrupted" or "session closed" or "closing socket without final usage" or
+                "local onset" or "speech started" or "speech stopped" or "no response" or "input completed" or
+                "response started" or "non-user response" or "user response bound" or "unbound proposal ignored" or
+                "tool announcement accepted" or "tool announcement rejected" or "unbound tool summary" or
+                "invalid proposal or mode" or "transcript revised" or "reply interrupted" or "spoken reply" or
+                "async digest verified" or "no async digest" or "different tool response namespace" or
+                "tool response carries run identity" or "missing turn" or "no stable text" or "tool without task" or
+                "too many unresolved responses" or "explicit run binding" or "missing explicit run binding":
+                break;
+            default:
+                const string receipt = "receipt outcome ";
+                if (eventName.StartsWith("frame ", StringComparison.Ordinal) &&
+                    int.TryParse(eventName.AsSpan(6), out int n) && n > 0)
+                {
+                    frames++;
+                    log($"frame {n}");
+                }
+                else if (eventName.StartsWith(receipt, StringComparison.Ordinal) &&
+                    Enum.TryParse<Outcome>(eventName.AsSpan(receipt.Length), out var status) && Enum.IsDefined(status))
+                {
+                    outcomes.Add(status.ToString());
+                    log($"receipt outcome {status}");
+                }
+                return; // Never forward unknown provider text.
+        }
+        log(eventName);
+    }
+
+    internal bool Finished(int turns)
+    {
+        if (qwen != null)
+        {
+            if (qwen.RejectedProposal) throw new PracticeFailure("invalid proposal");
+            return qwen.Responses > 0 && !qwen.LastWasTool ||
+                qwen.Receipts == turns && qwen.Responses > turns;
+        }
+        // An async effect may speak before or after it has been applied.
+        // A completed spoken reply alone is never a successful tool call.
+        return outcomes.Count > 0 && outcomes[^1] != "Stopped" && confirmed >= outcomes.Count;
+    }
+
+    internal void Check(bool redirect)
+    {
+        if (qwen == null)
+        {
+            if (!proposed) throw new PracticeFailure("no tool proposal");
+            if (!paired) throw new PracticeFailure("unverified tool pair");
+            if (confirmed < outcomes.Count) throw new PracticeFailure("missing receipt confirmation");
+        }
+        if (Receipts.Count == 0) throw new PracticeFailure("no action receipt");
+        if (redirect)
+        {
+            // MOSS can cancel a superseded tool instead of sending Stopped.
+            if (!Receipts.SequenceEqual(["Stopped", "Done"]) &&
+                !(cancelled && Receipts.SequenceEqual(["Done"])))
+                throw new PracticeFailure("missing interruption or revised receipt");
+        }
+        else if (!Receipts.SequenceEqual(["Done"])) throw new PracticeFailure("meeting action did not complete");
+        if (Frames < 2) throw new PracticeFailure("missing follow-up frame");
+    }
+}
+
+// Constructed only from fixed fixture diagnostics. Never print a provider
+// exception message, a transcript, a proposed value or a URL in a live job.
+sealed class PracticeFailure(string reason) : Exception(reason);

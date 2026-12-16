@@ -22,7 +22,7 @@
      <TextBlock Text="会议主题" FontWeight="SemiBold" HorizontalAlignment="Left"/>
      <TextBox Margin="0,11,0,20" Padding="10,8" MinHeight="40" MaxLength="256" VerticalContentAlignment="Center"
        x:Name="Subject" AutomationProperties.Name="会议主题"/>
-     <CheckBox x:Name="Plan" HorizontalAlignment="Left" Content="显示议程"/>
+     <CheckBox x:Name="Plan" HorizontalAlignment="Left" MinWidth="0" Content="显示议程"/>
      <DockPanel LastChildFill="False" Margin="0,26,0,0">
       <Button Style="{StaticResource Primary}" Click="Preview" Content="预览"/>
       <Button DockPanel.Dock="Right" Click="Reset" Style="{StaticResource Quiet}" Content="重置"/>

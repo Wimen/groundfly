@@ -3,15 +3,15 @@ on:
   workflow_dispatch:
     inputs:
       scenario:
-        description: Isolated synthetic fixture
+        description: Synthetic fixture. Dual adds up to 4 DashScope decision reviews per provider.
         type: choice
-        options: [guide]
+        options: [guide, meeting, redirect, dual]
       provider:
         description: One connection per selected provider, no retries
         type: choice
         options: [both, moss, qwen]
       allow_billing:
-        description: Send synthetic data to the named providers (may incur charges)
+        description: Send synthetic data to selected providers and, for dual, DashScope (may incur charges)
         type: boolean
         required: true
         default: false
@@ -30,24 +30,41 @@ jobs:
         with:
           dotnet-version: '10.0.x'
       - name: Build and validate offline before using any provider key
+        id: fixture
         shell: pwsh
+        env:
+          CASE: ${{ inputs.scenario }}
         run: |
           dotnet build Groundfly.slnx -c Release
           if ($LASTEXITCODE -ne 0) { throw "Build failed" }
           dotnet tests/Groundfly.Tests/bin/Release/net10.0/Groundfly.Tests.dll
           if ($LASTEXITCODE -ne 0) { throw "Core checks failed" }
-          dotnet tests/Groundfly.Windows.Tests/bin/Release/net10.0-windows/Groundfly.Windows.Tests.dll --guide
+          $flag = switch ($env:CASE) {
+            "guide"    { "--guide" }
+            "meeting"  { "--practice" }
+            "redirect" { "--redirect" }
+            "dual"     { "--dual" }
+            default    { throw "Unknown fixture" }
+          }
+          dotnet tests/Groundfly.Windows.Tests/bin/Release/net10.0-windows/Groundfly.Windows.Tests.dll $flag
           if ($LASTEXITCODE -ne 0) { throw "Offline checks failed" }
+          "flag=$flag" >> $env:GITHUB_OUTPUT
       - name: Qwen 3.8 control
         if: inputs.provider == 'qwen' || inputs.provider == 'both'
         env:
+          FIXTURE: ${{ steps.fixture.outputs.flag }}-live
           DASHSCOPE_API_KEY: ${{ secrets.DASHSCOPE_API_KEY }}
           DASHSCOPE_BASE_URL: ${{ vars.DASHSCOPE_BASE_URL }}
           GROUNDFLY_REGION: cn
           GROUNDFLY_MODEL: qwen3.8-omni-flash-realtime
-        run: dotnet tests/Groundfly.Windows.Tests/bin/Release/net10.0-windows/Groundfly.Windows.Tests.dll --guide-live
+        run: dotnet tests/Groundfly.Windows.Tests/bin/Release/net10.0-windows/Groundfly.Windows.Tests.dll $env:FIXTURE
       - name: MOSS Live 1.1 single bounded session
-        if: inputs.provider == 'moss' || inputs.provider == 'both'
+        # Report both independent results even if the Qwen control failed.
+        if: ${{ !cancelled() && steps.fixture.outcome == 'success' && (inputs.provider == 'moss' || inputs.provider == 'both') }}
         env:
+          FIXTURE: ${{ steps.fixture.outputs.flag }}-moss
           MOSS_API_KEY: ${{ secrets.MOSS_API_KEY }}
-        run: dotnet tests/Groundfly.Windows.Tests/bin/Release/net10.0-windows/Groundfly.Windows.Tests.dll --guide-moss
+          DASHSCOPE_API_KEY: ${{ inputs.scenario == 'dual' && secrets.DASHSCOPE_API_KEY || '' }}
+          DASHSCOPE_BASE_URL: ${{ inputs.scenario == 'dual' && vars.DASHSCOPE_BASE_URL || '' }}
+          GROUNDFLY_REGION: cn
+        run: dotnet tests/Groundfly.Windows.Tests/bin/Release/net10.0-windows/Groundfly.Windows.Tests.dll $env:FIXTURE

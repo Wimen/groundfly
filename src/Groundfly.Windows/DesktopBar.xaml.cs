@@ -227,8 +227,11 @@ public partial class DesktopBar : Window
             var origin = new Point(bounds.Left + bounds.Width / 2,bounds.Bottom - 30);
             if (lastStop is { } prior && lastWindow == bounds && Environment.TickCount64 - lastPointed < 6000)
                 origin = prior;
-            else if (GetWindowRect(new WindowInteropHelper(this).Handle, out var box))
-                origin = new Point(Math.Clamp(box.Left + 32, bounds.Left, bounds.Right),Math.Clamp(box.Top + 22,bounds.Top,bounds.Bottom));
+            else if (Orb.IsVisible && PresentationSource.FromVisual(Orb) != null)
+            {
+                var center = Orb.PointToScreen(new Point(Orb.ActualWidth/2, Orb.ActualHeight/2));
+                origin = new Point(Math.Clamp(center.X,bounds.Left,bounds.Right), Math.Clamp(center.Y,bounds.Top,bounds.Bottom));
+            }
             lastStop = PointerTrail.Anchor(targets[^1]);
             lastWindow = bounds;
             lastPointed = Environment.TickCount64;
@@ -254,10 +257,10 @@ public partial class DesktopBar : Window
         UpdateGuideExclusion();
     }
 
-    void ShowMatch(DesktopMatch match, string prefix = "", bool manual = true)
+    void ShowMatch(DesktopMatch match, string prefix = "", bool manual = true, bool showLabel = true)
     {
         pending = match;
-        ActionLabel.Text = prefix + match.Label;
+        ActionLabel.Text = showLabel ? prefix + match.Label : "";
         Position(match.Bounds);
         if (match.Method is Mechanism.Navigate or Mechanism.Scroll)
             DrawOverlay(match.Frame, new DesktopMarker(MarkerShape.Box));
@@ -378,9 +381,10 @@ public partial class DesktopBar : Window
             var match = await LocateAsync(command!, source.Token);
             if (request != source || source.IsCancellationRequested || !IsActive || target.Frame != match.Frame) return;
             if (match.AlreadySet) { Hint.Text = "已是所需状态，无需切换。"; return; }
-            ShowMatch(match);
+            bool inline = !match.ReadOnly && match.Label == literal && Command.LineCount is >= 1 and <= 3;
+            ShowMatch(match, showLabel: !inline);
             Hint.Text = "";
-            if (Ready && match.Label == literal && Command.LineCount is >= 1 and <= 3)
+            if (Ready && inline)
                 InlineApproval(true);
             else if (match.ReadOnly && match.Id.Length > 0)
                 ReadyForText($"已标出「{match.Command.Value}」");

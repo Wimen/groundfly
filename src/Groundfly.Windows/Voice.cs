@@ -10,6 +10,13 @@ public partial class MainWindow
 {
     CancellationTokenSource? voiceRequest;
     bool informed;
+    Uri? approvedEndpoint;
+
+    internal void ResetVoiceConsent()
+    {
+        informed = false;
+        approvedEndpoint = null;
+    }
 
     void CancelVoice()
     {
@@ -26,15 +33,15 @@ public partial class MainWindow
         Halt();
         var profile = CloudProfile.Current(out var problem);
         if (profile == null) { Log(problem); return; }
-        var options = profile.Options;
-        if (!informed)
+        // Home can switch providers while this chart remains open.
+        if (!informed || approvedEndpoint != profile.RealtimeEndpoint)
         {
-            var location = options.Region == "cn" ? "北京" : "新加坡";
             var result = MessageBox.Show(this,
-                $"每次点击语音指令，将向阿里云百炼（{location}，{options.Model}）发送麦克风音频及一张示例图表。仅收取一句，最长 25 秒。可能产生 API 费用，Esc 可终止。" +
+                $"每次使用语音指令，{profile.Recipient}将收到一张示例图表和一句麦克风语音。最长 25 秒，可能产生费用。按 Esc 可随时停止。" +
                 (excel != null ? "指令还将同步到新建的 Excel 示例。不会上传 Excel 窗口。" : "") + "是否启用语音？",
                 "启用云端语音", MessageBoxButton.YesNo, MessageBoxImage.Information, MessageBoxResult.No);
             if (result != MessageBoxResult.Yes) return;
+            approvedEndpoint = profile.RealtimeEndpoint;
             informed = true;
         }
 
@@ -42,16 +49,16 @@ public partial class MainWindow
         voiceRequest = timeout;
         var ticket = loop.Interrupt();
         running = true;
-        Log("正在连接 Qwen · 连接后再说话");
+        Log($"正在连接 {profile.ModelName}，请在连接后说话。");
         Voice.Content = "结束收音";
         bool attempted = false;
         try
         {
-            using var wire = new DashScopeWire();
-            await wire.ConnectAsync(profile.Key, timeout.Token, options);
+            using var session = new ProviderSession(profile);
+            await session.ConnectAsync(timeout.Token);
             if (!loop.Current(ticket)) return;
-            var turn = new QwenTurn(wire);
-            var result = await turn.ListenAsync(Record(), CaptureBoard(), text =>
+            timeout.Token.ThrowIfCancellationRequested();
+            var result = await session.ListenAsync(Record(), CaptureBoard(), text =>
             {
                 if (loop.Current(ticket)) Log(text);
             }, async (goal, token) =>

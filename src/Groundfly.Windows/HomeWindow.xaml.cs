@@ -70,15 +70,26 @@ public partial class HomeWindow : Window
 
     void UpdateConnection()
     {
-        var options = CloudProfile.Current(out _)?.Options;
-        Connection.Text = options == null ? "离线可用" :
-            $"已配置 · {(options.Region == "cn" ? "北京" : "新加坡")} · {(options.Dedicated ? "专属地址" : "公共地址")}";
+        var profile = CloudProfile.Current(out _);
+        if (profile == null)
+        {
+            Connection.Text = CloudProfile.Defaults().IsMoss switch
+            {
+                true => "离线可用，MOSS-Live 1.1 待配置",
+                false => "离线可用，Qwen 待配置",
+                null => "离线可用，请先选择实时模型"
+            };
+            return;
+        }
+        var model = profile.IsMoss ? profile.ModelName : $"{profile.ModelName}（{profile.RegionName}）";
+        Connection.Text = $"{model} 已配置，" + (profile.DecisionKey != null ? "可选百炼复核" : "复核未配置");
     }
 
     void Settings(object sender, RoutedEventArgs e)
     {
         if (new ConnectionDialog { Owner = this }.ShowDialog() == true)
         {
+            chart?.ResetVoiceConsent();
             UpdateConnection();
             Notice.Text = "模型设置仅在本次运行中生效。";
         }

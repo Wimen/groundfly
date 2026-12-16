@@ -34,6 +34,13 @@
      <Trigger Property="IsEnabled" Value="False"><Setter Property="Visibility" Value="Collapsed"/></Trigger>
     </Style.Triggers>
    </Style>
+   <Style x:Key="Caption" TargetType="Border" BasedOn="{StaticResource Shell}">
+    <Setter Property="CornerRadius" Value="13"/>
+    <Setter Property="Background" Value="#F8FFFFFF"/>
+    <Setter Property="Effect">
+     <Setter.Value><DropShadowEffect Color="#092342" BlurRadius="10" ShadowDepth="2" Direction="270" Opacity=".16"/></Setter.Value>
+    </Setter>
+   </Style>
    <Style x:Key="EmptyHides" TargetType="TextBlock">
     <Setter Property="TextWrapping" Value="Wrap"/>
     <Setter Property="MaxWidth" Value="340"/>
@@ -69,10 +76,10 @@
         Margin="3,0,0,0" IsHitTestVisible="False" VerticalAlignment="Center"/>
       </Grid>
      </Grid>
-     <StackPanel x:Name="LivePanel" Visibility="Collapsed" Orientation="Horizontal" VerticalAlignment="Center" Margin="7,0,4,0">
+     <StackPanel x:Name="LivePanel" Visibility="Collapsed" Orientation="Horizontal" VerticalAlignment="Center" Margin="4,0,2,0">
       <TextBlock x:Name="LiveState" Text="连接中" FontSize="13" MinWidth="52" TextAlignment="Center" VerticalAlignment="Center"
         ToolTipService.InitialShowDelay="1400" ToolTipService.ShowDuration="2500" AutomationProperties.LiveSetting="Polite"/>
-      <TextBlock x:Name="Seconds" FontSize="12" Foreground="{StaticResource Muted}" VerticalAlignment="Center" Margin="0,0,2,0"
+      <TextBlock x:Name="Seconds" FontSize="12" Foreground="{StaticResource Muted}" VerticalAlignment="Center" Margin="2,0,0,0"
         Typography.NumeralAlignment="Tabular" MinWidth="22" TextAlignment="Center">
        <TextBlock.Style>
         <Style TargetType="TextBlock">
@@ -89,10 +96,9 @@
      HorizontalAlignment="Left" VerticalAlignment="Center" Margin="5,0,0,0" ToolTip="拖动调整位置"/>
    <local:SubmissionTrace x:Name="Trace" Height="3" Margin="26,0,26,1" VerticalAlignment="Bottom" IsHitTestVisible="False"/>
   </Grid>
-  <Border Padding="14,7" Margin="0,6,0,0">
+  <Border Padding="12,5" Margin="0,6,0,0">
    <Border.Style>
-    <Style TargetType="Border" BasedOn="{StaticResource Shell}">
-     <Setter Property="CornerRadius" Value="16"/>
+    <Style TargetType="Border" BasedOn="{StaticResource Caption}">
      <Style.Triggers>
       <DataTrigger Binding="{Binding Text,ElementName=Heard}" Value=""><Setter Property="Visibility" Value="Collapsed"/></DataTrigger>
      </Style.Triggers>
@@ -101,10 +107,9 @@
    <TextBlock x:Name="Heard" MaxWidth="390" MaxHeight="42" LineHeight="21" TextWrapping="Wrap" TextTrimming="CharacterEllipsis"
     AutomationProperties.Name="临时字幕" AutomationProperties.LiveSetting="Polite"/>
   </Border>
-  <Border x:Name="Detail" Margin="0,6,0,0" Padding="15,9,15,9">
+  <Border x:Name="Detail" Margin="0,6,0,0" Padding="14,7">
    <Border.Style>
-    <Style TargetType="Border" BasedOn="{StaticResource Shell}">
-     <Setter Property="CornerRadius" Value="18"/>
+    <Style TargetType="Border" BasedOn="{StaticResource Caption}">
      <Style.Triggers>
       <MultiDataTrigger>
        <MultiDataTrigger.Conditions>

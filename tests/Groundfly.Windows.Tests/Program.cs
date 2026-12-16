@@ -32,6 +32,8 @@ static partial class Program
         if (args is ["--floating"]) return FloatingTests.Run().GetAwaiter().GetResult();
         if (args is ["--spoken-tour"]) return SpokenTour();
         if (args is ["--tour"]) return DayTests.Tour().GetAwaiter().GetResult();
+        if (args is ["--practice-moss"] or ["--redirect-moss"] or ["--dual-moss"])
+            return Practice(true, redirect: args[0] == "--redirect-moss", dual: args[0] == "--dual-moss", moss: true);
         if (args is ["--cancel-plan"]) return Practice(false, true, true);
         if (args is ["--notepad"]) return NotepadTests.Run();
         if (args is ["--redirect"] or ["--redirect-live"]) return Practice(args[0] == "--redirect-live", true);
@@ -57,7 +59,11 @@ static partial class Program
                     app.Shutdown(0);
                     return;
                 }
-                if (args[0] == "--offline") await SettingsTests.Run(window);
+                if (args[0] == "--offline")
+                {
+                    await SettingsTests.Run(window);
+                    await ProviderSettingsTests.Run(window);
+                }
                 if (args[0].StartsWith("--correction")) await CheckCorrection(window, args[0] == "--correction-live");
                 else await Check(window, args[0] == "--live");
                 app.Shutdown(0);

@@ -81,7 +81,7 @@ public sealed class PresenceOrb : FrameworkElement
         double energy = (double)GetValue(EnergyProperty) * meter;
         double lift = (double)GetValue(LiftProperty);
         double sweep = Math.Sin(Math.PI * pulse) * (1 - pulse);
-        double scale = 1 + .045 * lift + .045 * energy;
+        double scale = 1 + .045 * lift + .035 * meter + .045 * energy;
         bool contrast = SystemParameters.HighContrast;
         var foreground = contrast ? SystemColors.WindowBrush : Brushes.White;
         c.PushTransform(new ScaleTransform(RenderSize.Width / 32, RenderSize.Height / 32));

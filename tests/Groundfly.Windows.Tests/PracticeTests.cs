@@ -7,13 +7,12 @@ using System.Text.Json;
 using System.Threading.Channels;
 using System.Windows;
 using System.Windows.Automation;
-using System.Windows.Media.Imaging;
 
 static partial class Program
 {
     const string MeetingHash = "6035F43F838F0A6830538CED9878B15133734A8E634C5E34A504A2DDF3D72923";
 
-    static int Practice(bool live, bool redirect = false, bool stopStep = false, bool dual = false)
+    static int Practice(bool live, bool redirect = false, bool stopStep = false, bool dual = false, bool moss = false)
     {
         var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
         app.Startup += async (_, _) =>
@@ -25,6 +24,7 @@ static partial class Program
                 {
                     UseShellExecute = false, ArgumentList = { "--practice" }
                 };
+                start.Environment.Remove("GROUNDFLY_PROVIDER");
                 start.Environment.Remove("MOSS_API_KEY");
                 start.Environment.Remove("DASHSCOPE_API_KEY");
                 start.Environment.Remove("DASHSCOPE_BASE_URL");
@@ -38,183 +38,93 @@ static partial class Program
                     }
                     var target = new DesktopTarget(child.MainWindowHandle);
                     if (target.Pid != child.Id || child.HasExited || !child.MainWindowTitle.Contains("会议便笺"))
-                        throw new InvalidOperationException("Practice window");
+                        throw new PracticeFailure("Practice window");
                     await Task.Delay(350);
-                    await Meeting(child, target, live, redirect, stopStep, dual);
+                    await Meeting(child, target, live, redirect, stopStep, dual, moss);
                 }
                 finally { if (!child.HasExited) child.Kill(); }
                 app.Shutdown(0);
             }
             catch (Exception ex)
             {
-                if (live) Console.Error.WriteLine($"FAIL at {phase} ({ex.GetType().Name})");
-                else Console.Error.WriteLine(ex);
+                if (!live) Console.Error.WriteLine(ex);
+                else
+                {
+                    var reason = ex is PracticeFailure issue ? issue.Message : MossTrial.Category(ex);
+                    Console.Error.WriteLine($"FAIL / {(moss ? "MOSS" : "Qwen")} practice, {reason}, last stage {phase}");
+                }
                 app.Shutdown(1);
             }
         };
         return app.Run();
     }
 
-    static async Task Meeting(Process child, DesktopTarget target, bool live, bool redirect, bool stopStep, bool dual)
+    static async Task Meeting(Process child, DesktopTarget target, bool live, bool redirect, bool stopStep, bool dual, bool moss)
     {
         byte[][] phrases = redirect ?
             [LoadFixture("initial-title.wav", "0AE9A1ED5CFF21E1E748C540765C775BDDD8C27DA978F6BBF76349C2176E39C3"),
              LoadFixture("revised-title.wav", "DB40AFAEFC90B9E2C7F3E0FA0FE7D2FE812DED9374589652B488089520D3F536")] :
             [LoadFixture("meeting.wav", MeetingHash)];
         var bar = new DesktopBar(target);
-        if (!live) bar.StepFailed += error => Console.Error.WriteLine(error);
+        bar.StepFailed += error =>
+        {
+            if (live) Mark($"practice step failed ({MossTrial.Category(error)})");
+            else Console.Error.WriteLine(error);
+        };
         bar.Show();
         bar.Activate();
         await Task.Delay(350);
         var frame = await Task.Run(() => WindowFrame.Capture(target));
         if (!bar.IsActive || frame.Jpeg.Length < 2500 || child.HasExited || target.Pid != child.Id)
-            throw new InvalidOperationException("No selected practice window");
+            throw new PracticeFailure("No selected practice window");
         if (!redirect)
         {
             using var lookup = new CancellationTokenSource(TimeSpan.FromSeconds(2));
             var names = await Task.Run(() => target.CueNames(lookup.Token)).WaitAsync(lookup.Token);
             if (!names.Contains("会议主题") || !names.Contains("显示议程"))
-                throw new InvalidDataException("Selected window did not expose the expected control labels.");
+                throw new PracticeFailure("Selected window did not expose the expected control labels.");
+        }
+        if (dual && live)
+        {
+            Mark("checking dedicated decision configuration");
+            if (!DashScopeOptions.FromEnvironment().Dedicated ||
+                !DashScopeOptions.UsableKey(Environment.GetEnvironmentVariable("DASHSCOPE_API_KEY")))
+                throw new PracticeFailure("dedicated decision configuration unavailable");
         }
         var decisions = dual ? new FixtureDecider(live, Mark) : null;
-        Clock.Restart();
-        using var client = live ? new DashScopeWire() : null;
-        var mock = live ? null : new MeetingWire();
-        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(!live ? 25 : dual ? 20 : 14));
-        using var stop = CancellationTokenSource.CreateLinkedTokenSource(deadline.Token);
-        using var hardStop = deadline.Token.Register(() => client?.Dispose());
-        if (client != null) await ConnectForTest(client, deadline.Token);
-        var wire = new SessionWire(client == null ? mock! : client, Mark);
-        int seen = 0, verified = 0, confirmations = 0;
-        bool early = false;
-        long revisedAt = 0, stoppedAt = 0;
-        async IAsyncEnumerable<byte[]> Mic([EnumeratorCancellation] CancellationToken token = default)
-        {
-            var blank = new byte[FrameSize];
-            int interval = live ? 40 : 8;
-            for (int i = 0; i < 5; i++) { yield return blank; await Task.Delay(interval, token); }
-            foreach (var pcm in phrases)
-            {
-                bool correction = pcm != phrases[0];
-                if (correction)
-                {
-                    while (seen == 0 || (stopStep && wire.Receipts == 0)) { yield return blank; await Task.Delay(interval, token); }
-                    if (!stopStep) revisedAt = Clock.ElapsedMilliseconds;
-                }
-                Mark(correction ? "begin revised spoken title" : "begin synthetic meeting request");
-                for (int offset = 0; offset < pcm.Length; offset += FrameSize)
-                {
-                    var part = new byte[FrameSize];
-                    Array.Copy(pcm, offset, part, 0, Math.Min(FrameSize, pcm.Length - offset));
-                    yield return part;
-                    if (offset == FrameSize * 4) mock?.Start(correction, !redirect);
-                    if (bar.ShowingCue && !early)
-                    {
-                        if (bar.EntryPanel.IsVisible || !bar.LivePanel.IsVisible || !bar.HasVirtualPointer ||
-                            bar.Confirm.IsVisible || bar.Voice.IsChecked != true || bar.LiveState.Text != "正在听")
-                            throw new InvalidDataException("Unexpected live layout");
-                        early = true;
-                        if (seen != 0 || bar.Ready) throw new InvalidDataException("Premature change");
-                        Mark("read-only target visible while speech is still playing");
-                    }
-                    await Task.Delay(interval, token);
-                }
-                Mark("finished synthetic meeting request");
-                for (int i = 0; i < 4; i++) { yield return blank; await Task.Delay(interval, token); }
-                mock?.Finish(redirect, correction);
-            }
-            while (true) { yield return blank; await Task.Delay(interval, token); }
-        }
-        bool wrong = false;
-        void Observe(DesktopMatch match)
-        {
-            if (child.HasExited || target.Pid != child.Id ||
-                !(seen == 0 && match.Method == Mechanism.Fill && match.Command.Value == "项目复盘" ||
-                  seen == 1 && redirect && verified == 0 && match.Method == Mechanism.Fill && match.Command.Value == "测试会议" ||
-                  seen == 1 && !redirect && match.Method == Mechanism.Toggle && match.Command.Value == "显示议程" &&
-                  match.Checked == ToggleState.Off))
-            {
-                wrong = true;
-                throw new InvalidDataException();
-            }
-            if (!live) Mark($"preview foreground {bar.FocusOwner()}");
-            Mark($"visible preview {++seen}");
-        }
-        void Verify(Applied result)
-        {
-            if (!live) Mark($"after edit foreground {bar.FocusOwner()}");
-            if (result.Outcome == Outcome.Done) Mark($"verified practice edit {++verified}");
-        }
-        var session = bar.RunDesktopSessionAsync(wire, Mic(), frame, !stopStep, stop.Token, Observe, Verify, subtitles: !redirect, decider: decisions);
-        try
-        {
-            while (!session.IsCompleted && !deadline.IsCancellationRequested && !wrong)
-            {
-                if (stopStep && seen == 1 && revisedAt == 0 && bar.Ready && bar.CanSkip)
-                {
-                    revisedAt = Clock.ElapsedMilliseconds;
-                    bar.CancelLivePlan();
-                    if (bar.Ready || bar.Highlighted || !bar.LivePanel.IsVisible || !bar.IsActive)
-                        throw new InvalidOperationException("Cancel step failed to preserve the session");
-                    Mark("user cancelled the pending plan with the microphone still on");
-                }
-                if (redirect && stoppedAt == 0 && revisedAt > 0 && !bar.Highlighted)
-                {
-                    stoppedAt = Clock.ElapsedMilliseconds;
-                    Mark($"old field preview revoked after {stoppedAt - revisedAt} ms");
-                }
-                if (wire.RejectedProposal) throw new InvalidDataException("Invalid model proposal");
-                if (wire.Responses > 0 && !wire.LastWasTool ||
-                    wire.Receipts == phrases.Length && wire.Responses > phrases.Length) break;
-                if (bar.Ready && seen > 0 && verified < seen && (!redirect || seen == 2))
-                {
-                    Mark($"test approved the reviewed practice control {++confirmations}");
-                    await bar.ConfirmAsync();
-                }
-                await Task.Delay(20);
-            }
-            if (session.IsCompleted) await session;
-            deadline.Token.ThrowIfCancellationRequested();
-        }
-        finally
-        {
-            stop.Cancel();
-            try { await session; } catch (OperationCanceledException) when (stop.IsCancellationRequested) { }
-            client?.Dispose();
-        }
-        Mark($"connection ended, verified {verified}, approvals {confirmations}, frames {wire.Images}");
-        if (!live) Mark($"practice status {string.Join(",", wire.Outcomes)}, visible {bar.IsVisible}, active {bar.IsActive}");
-        if (bar.LivePanel.IsVisible || !bar.EntryPanel.IsVisible || bar.Voice.IsChecked != false)
-            throw new InvalidOperationException("Session did not restore text entry");
-        if (!redirect && !live && !early) throw new InvalidDataException("Missing early hint");
-        if (!redirect) Mark($"caption updates {wire.Captions}, early read-only hint {early}");
-        string[] required = redirect ? ["Stopped", "Done"] : ["Done"];
-        if (seen != 2 || wrong || verified != (redirect ? 1 : 2) || wire.Images < 2 || !wire.Outcomes.SequenceEqual(required) ||
-            (redirect && (revisedAt == 0 || stoppedAt < revisedAt || (!stopStep && stoppedAt == revisedAt))))
-            throw new InvalidDataException("Unexpected session outcome");
+        // Release the realtime connection before the separate, bounded review
+        // of the practice app's Preview button. All four reviews share a budget.
+        await ExerciseMeeting(child, target, bar, frame, phrases, live, moss, redirect, stopStep, decisions);
         // Prove the actual application consumed both values via its normal preview command.
         if (decisions != null)
         {
+            if (decisions.Count != 2) throw new PracticeFailure("expected one review per practice edit");
             using var reviewLimit = new CancellationTokenSource(TimeSpan.FromSeconds(13));
-            await decisions.VerifyPreview(bar, reviewLimit.Token);
+            try { await decisions.VerifyPreview(bar, reviewLimit.Token); }
+            catch (InvalidDataException ex) when (ProviderErrors.Explain(ex) == null)
+            {
+                throw new PracticeFailure("decision review did not verify the rendered preview");
+            }
         }
         else
         {
             bar.Command.Text = "点击 预览";
             await bar.PreviewAsync();
-            if (!bar.Ready) throw new InvalidOperationException("Preview button missing");
+            if (!bar.Ready) throw new PracticeFailure("Preview button missing");
             await bar.ConfirmAsync();
         }
         await Task.Delay(400);
         bool actual = await Task.Run(() =>
         {
+            if (child.HasExited || !target.Visible) return false;
             var root = AutomationElement.FromHandle(target.Handle);
+            if (root.Current.ProcessId != child.Id) return false;
             var title = root.FindFirst(TreeScope.Descendants, new PropertyCondition(AutomationElement.AutomationIdProperty, "TitleLine"));
             var details = root.FindFirst(TreeScope.Descendants, new PropertyCondition(AutomationElement.AutomationIdProperty, "Details"));
             return redirect ? title?.Current.Name == "测试会议" && details?.Current.IsOffscreen != false :
                 title?.Current.Name == "项目复盘" && details?.Current.IsOffscreen == false;
         });
-        if (!actual) throw new InvalidDataException("Practice rendering mismatch");
+        if (!actual) throw new PracticeFailure("Practice rendering mismatch");
         if (!live)
         {
             var result = await Task.Run(() => WindowFrame.Capture(target));
@@ -224,6 +134,173 @@ static partial class Program
         if (bar.IsVisible) bar.Close();
         Mark(redirect ? "PASS / only the revised title appeared in the external editor" :
             "PASS / meeting title and agenda verified in the separate practice application");
+    }
+
+    static async Task ExerciseMeeting(Process child, DesktopTarget target, DesktopBar bar, WindowFrame frame,
+        byte[][] phrases, bool live, bool moss, bool redirect, bool stopStep, FixtureDecider? decisions)
+    {
+        Clock.Restart();
+        Mark(!live ? "offline fixture" : moss ? "MOSS synthetic voice" : "Qwen synthetic voice");
+        using var trial = moss ? new MossTrial(Mark) : null;
+        using var client = live && !moss ? new DashScopeWire() : null;
+        using var deadline = moss ? null : new CancellationTokenSource(
+            TimeSpan.FromSeconds(!live ? 25 : decisions != null ? 20 : 14));
+        var limit = trial?.Token ?? deadline!.Token;
+        using var stop = CancellationTokenSource.CreateLinkedTokenSource(limit);
+        using var hardStop = limit.Register(() => client?.Dispose());
+        if (trial != null) await trial.Open();
+        if (client != null)
+        {
+            Mark("checking Qwen connection configuration");
+            await ConnectForTest(client, limit);
+        }
+
+        var mock = live ? null : new MeetingWire();
+        var qwen = moss ? null : new SessionWire(client == null ? mock! : client, Mark);
+        var trace = new PracticeTrace(qwen, Mark);
+        IRealtimeWire wire = trial != null ? trial.Socket : qwen!;
+        int seen = 0, verified = 0, confirmations = 0;
+        bool early = false;
+        long revisedAt = 0, stoppedAt = 0, speechEnd = 0, previewAt = 0;
+        async IAsyncEnumerable<byte[]> Mic([EnumeratorCancellation] CancellationToken token = default)
+        {
+            var blank = new byte[FrameSize];
+            // Both live providers consume exactly the same 40 ms PCM blocks
+            // against one clock. Dispatcher jitter must not stretch the clip.
+            long next = Clock.ElapsedMilliseconds;
+            async Task Pace()
+            {
+                if (!live) { await Task.Delay(8, token); return; }
+                next += 40;
+                long remaining = next - Clock.ElapsedMilliseconds;
+                if (remaining > 0) await Task.Delay((int)remaining, token);
+                token.ThrowIfCancellationRequested();
+            }
+            for (int i = 0; i < 5; i++) { yield return blank; await Pace(); }
+            foreach (var pcm in phrases)
+            {
+                bool correction = pcm != phrases[0];
+                if (correction)
+                {
+                    while (seen == 0 || (stopStep && trace.Receipts.Count == 0)) { yield return blank; await Pace(); }
+                    if (!stopStep) revisedAt = Clock.ElapsedMilliseconds;
+                }
+                next = Clock.ElapsedMilliseconds;
+                speechEnd = next + (pcm.Length + 31) / 32; // unpadded 16 kHz mono duration
+                Mark(correction ? "begin revised spoken title" : "begin synthetic meeting request");
+                for (int offset = 0; offset < pcm.Length; offset += FrameSize)
+                {
+                    var part = new byte[FrameSize];
+                    Array.Copy(pcm, offset, part, 0, Math.Min(FrameSize, pcm.Length - offset));
+                    yield return part;
+                    if (offset == FrameSize * 4) mock?.Start(correction, !redirect);
+                    if (bar.ShowingCue && !early && (!live || Clock.ElapsedMilliseconds < speechEnd))
+                    {
+                        if (bar.EntryPanel.IsVisible || !bar.LivePanel.IsVisible || !bar.HasVirtualPointer ||
+                            bar.Confirm.IsVisible || bar.Voice.IsChecked != true || bar.LiveState.Text != "正在听" ||
+                            seen != 0 || bar.Ready || bar.CurrentCommand?.Action != DesktopAction.Point)
+                            throw new PracticeFailure("unexpected early cue state");
+                        if (bar.CurrentCommand.Value == "会议主题")
+                        {
+                            early = true;
+                            Mark(live ? $"read-only title cue {speechEnd - Clock.ElapsedMilliseconds} ms before speech end" :
+                                "read-only title cue during offline replay");
+                        }
+                    }
+                    await Pace();
+                }
+                Mark("finished synthetic meeting request");
+                for (int i = 0; i < 4; i++) { yield return blank; await Pace(); }
+                mock?.Finish(redirect, correction);
+            }
+            while (true) { yield return blank; await Pace(); }
+        }
+
+        PracticeFailure? wrong = null;
+        void Observe(DesktopMatch match)
+        {
+            if (child.HasExited || !target.Visible || target.Pid != child.Id || match.Frame != frame.Bounds ||
+                !(seen == 0 && match.Method == Mechanism.Fill && match.Command.Value == "项目复盘" ||
+                  seen == 1 && redirect && verified == 0 && match.Method == Mechanism.Fill && match.Command.Value == "测试会议" ||
+                  seen == 1 && !redirect && match.Method == Mechanism.Toggle && match.Command.Value == "显示议程" &&
+                  match.Checked == ToggleState.Off))
+                throw wrong = new PracticeFailure("unexpected practice proposal or target");
+            previewAt = Clock.ElapsedMilliseconds;
+            seen++;
+            if (live) Mark($"preview {seen}, speech end to preview {previewAt - speechEnd} ms");
+            else Mark($"visible preview {seen}, foreground {bar.FocusOwner()}");
+        }
+        void Verify(Applied result)
+        {
+            if (redirect && seen != 2) throw wrong = new PracticeFailure("superseded edit was dispatched");
+            if (result.Outcome != Outcome.Done) throw wrong = new PracticeFailure("edit readback failed");
+            verified++;
+            if (live) Mark($"edit readback {verified}, preview to edit {Clock.ElapsedMilliseconds - previewAt} ms, " +
+                $"speech end to edit {Clock.ElapsedMilliseconds - speechEnd} ms");
+            else Mark($"verified practice edit {verified}, foreground {bar.FocusOwner()}");
+        }
+        var session = bar.RunDesktopSessionAsync(wire, Mic(), frame, !stopStep, stop.Token, Observe, Verify,
+            subtitles: !redirect, decider: decisions, trace: moss ? trace.Moss : null);
+        try
+        {
+            while (!session.IsCompleted && !limit.IsCancellationRequested && wrong == null)
+            {
+                if (stopStep && seen == 1 && revisedAt == 0 && bar.Ready && bar.CanSkip)
+                {
+                    revisedAt = Clock.ElapsedMilliseconds;
+                    bar.CancelLivePlan();
+                    if (bar.Ready || bar.Highlighted || !bar.LivePanel.IsVisible || !bar.IsActive)
+                        throw new PracticeFailure("cancel step failed to preserve the session");
+                    Mark("user cancelled the pending plan with the microphone still on");
+                }
+                if (redirect && stoppedAt == 0 && revisedAt > 0 && !bar.Highlighted)
+                {
+                    stoppedAt = Clock.ElapsedMilliseconds;
+                    Mark($"old field preview revoked after {stoppedAt - revisedAt} ms");
+                    if (verified != 0 || !await Task.Run(() => TitleStillBlank(target)).WaitAsync(limit))
+                        throw new PracticeFailure("superseded title changed the field");
+                    Mark("blank field verified after interruption");
+                }
+                if (trace.Finished(phrases.Length)) break;
+                if (bar.Ready && seen > 0 && verified < seen && (!redirect || seen == 2))
+                {
+                    Mark($"test approved the reviewed practice control {++confirmations}");
+                    await bar.ConfirmAsync();
+                }
+                await Task.Delay(20);
+            }
+            if (wrong != null) throw wrong;
+            if (session.IsCompleted && !limit.IsCancellationRequested) await session;
+        }
+        finally
+        {
+            stop.Cancel();
+            try { await session; } catch (OperationCanceledException) when (stop.IsCancellationRequested) { }
+            Mark($"verified edits {verified}, approvals {confirmations}, frames {trace.Frames}, receipts {trace.Receipts.Count}");
+        }
+        if (limit.IsCancellationRequested) Mark("session time limit reached");
+        trace.Check(redirect);
+        limit.ThrowIfCancellationRequested();
+        if (bar.LivePanel.IsVisible || !bar.EntryPanel.IsVisible || bar.Voice.IsChecked != false)
+            throw new PracticeFailure("session did not restore text entry");
+        if (!redirect && !live && !early) throw new PracticeFailure("missing early hint");
+        if (!redirect) Mark($"captions observed {trace.Caption}, early read-only title cue {early}");
+        if (seen != 2 || verified != (redirect ? 1 : 2))
+            throw new PracticeFailure("unexpected preview or verified edit count");
+        if (redirect && (revisedAt == 0 || stoppedAt < revisedAt || (!stopStep && stoppedAt == revisedAt)))
+            throw new PracticeFailure("original preview was not revoked on interruption");
+    }
+
+    static bool TitleStillBlank(DesktopTarget target)
+    {
+        if (!target.Visible) return false;
+        var root = AutomationElement.FromHandle(target.Handle);
+        if (root.Current.ProcessId != target.Pid) return false;
+        var edit = root.FindFirst(TreeScope.Descendants,
+            new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Edit));
+        return edit != null && edit.Current.ProcessId == target.Pid && !edit.Current.IsPassword &&
+            edit.Current.Name == "会议主题" && edit.TryGetCurrentPattern(ValuePattern.Pattern, out var value) &&
+            ((ValuePattern)value).Current.Value.Length == 0;
     }
 }
 

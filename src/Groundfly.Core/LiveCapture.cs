@@ -17,6 +17,9 @@ public sealed record LiveCapture(
 {
     // Opt-in live captions are presentation only. A null value retires the hint.
     public Action<string?>? Caption { get; init; }
+    // Only for normal end of speech. Corrections, cancellations and lost
+    // focus must still clear the cue synchronously via Caption(null).
+    public Action? CaptionCommitted { get; init; }
     public Action<VoicePhase>? Phase { get; init; }
     internal void Update(VoicePhase phase, string? fallback = null)
     {

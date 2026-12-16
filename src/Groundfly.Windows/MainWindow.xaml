@@ -34,7 +34,7 @@
   <Grid.RowDefinitions><RowDefinition Height="56"/><RowDefinition/><RowDefinition Height="12"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
   <DockPanel>
    <Button DockPanel.Dock="Right" Content="停止  Esc" Click="Stop" Background="#FCE9E5" Foreground="#9D381E" Margin="0" VerticalAlignment="Center" AutomationProperties.AutomationId="Stop"/>
-   <Button DockPanel.Dock="Right" Content="百炼设置" Click="Settings" Margin="0,0,10,0" VerticalAlignment="Center" AutomationProperties.AutomationId="Settings"/>
+   <Button DockPanel.Dock="Right" Content="模型设置" Click="Settings" Margin="0,0,10,0" VerticalAlignment="Center" AutomationProperties.AutomationId="Settings"/>
    <Button DockPanel.Dock="Right" x:Name="ExportButton" Content="导出 Excel" Click="Export" Background="#D8F3E8" Foreground="#12633C" Margin="0,0,10,0" VerticalAlignment="Center" AutomationProperties.AutomationId="ExportWorkbook"/>
    <Button DockPanel.Dock="Right" x:Name="LinkButton" Content="联动 Excel" Click="ToggleExcel" Background="#14734E" Foreground="White" Margin="0,0,10,0" VerticalAlignment="Center" AutomationProperties.AutomationId="LinkExcel" ToolTip="使用桌面版 Microsoft Excel，新建一份示例表并同步指令"/>
    <TextBlock Text="Groundfly" FontSize="24" FontWeight="Bold" VerticalAlignment="Center"/>

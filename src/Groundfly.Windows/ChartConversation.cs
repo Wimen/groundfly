@@ -11,9 +11,8 @@ public partial class MainWindow
         Halt();
         var profile = CloudProfile.Current(out var problem);
         if (profile == null) { Log(problem); return; }
-        var location = profile.Options.Region == "cn" ? "北京" : "新加坡";
-        if (MessageBox.Show(this, $"将持续发送麦克风音频、示例图表画面和操作结果给阿里云百炼（{location}）。" +
-                "最长 60 秒，每秒最多一张图。可能产生费用。可随时改口、按 Esc 或切出窗口停止。" +
+        if (MessageBox.Show(this, $"{profile.Recipient}将持续收到麦克风音频、示例图表画面和操作结果。" +
+                $"最长 60 秒，每秒最多 {(profile.IsMoss ? 5 : 1)} 张图，可能产生费用。可随时改口，按 Esc 或切出窗口停止。" +
                 (excel != null ? "指令还将同步到新建的 Excel 示例。不会上传 Excel 窗口。" : "仅操作本页示例。"),
                 "开始连续协作？", MessageBoxButton.OKCancel, MessageBoxImage.Information,
                 MessageBoxResult.Cancel) != MessageBoxResult.OK) return;
@@ -21,13 +20,14 @@ public partial class MainWindow
         voiceRequest = session;
         Continuous.Content = "停止共享";
         Voice.IsEnabled = false;
-        Log("连接中 · 等待开始收音");
+        Log($"正在连接 {profile.ModelName}，请在连接后说话。");
         try
         {
-            using var wire = new DashScopeWire();
-            await wire.ConnectAsync(profile.Key, session.Token, profile.Options);
+            using var provider = new ProviderSession(profile);
+            await provider.ConnectAsync(session.Token);
             if (voiceRequest != session) return;
-            await RunConversationAsync(wire, Record(), session, null);
+            session.Token.ThrowIfCancellationRequested();
+            await RunConversationAsync(provider.Wire, Record(), session, null);
         }
         catch (Exception ex)
         {
@@ -54,7 +54,11 @@ public partial class MainWindow
                 running = false;
             },
             message => { if (Current()) Log(message); });
-        return new QwenTurn(wire).ConverseAsync(capture, async (goal, ct) =>
+        return wire is IMossWire moss
+            ? new MossTurn(moss).ConverseAsync(capture, Execute, MossVideo.Encode, session.Token)
+            : new QwenTurn(wire).ConverseAsync(capture, Execute, session.Token);
+
+        async Task<Outcome> Execute(Goal goal, CancellationToken ct)
         {
             ct.ThrowIfCancellationRequested();
             if (!Current()) return Outcome.Stopped;
@@ -63,6 +67,6 @@ public partial class MainWindow
             var result = await action;
             observe?.Invoke($"action {result}");
             return result;
-        }, session.Token);
+        }
     }
 }

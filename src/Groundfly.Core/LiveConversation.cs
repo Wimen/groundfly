@@ -204,7 +204,12 @@ internal sealed class LiveConversation<T>(
                 break;
             case "input_audio_buffer.committed":
                 if (Id(e, "item_id") != speaking) break;
-                ClearCaption();
+                if (captionItem != null && input.CaptionCommitted != null)
+                {
+                    input.CaptionCommitted();
+                    captionItem = null;
+                }
+                else ClearCaption();
                 if (awaiting != Awaiting.Nothing)
                     throw new InvalidDataException("Unresolved response at turn boundary");
                 speaking = null;

@@ -50,8 +50,31 @@ public partial class DesktopBar
         if (IsVisible && IsActive) Command.Focus();
     }
 
+    int cueGeneration;
+
+    // Keep only the non-interactive outline between normal speech commit
+    // and the first proposal. Never turn this match into an approval.
+    internal void HoldCue(CancellationToken ct)
+    {
+        Heard.Text = "";
+        if (!ShowingCue || ct.IsCancellationRequested || !OwnsFocus() || pending?.Frame != target.Frame)
+        {
+            RetireCue();
+            return;
+        }
+        _ = ExpireCue(++cueGeneration,ct);
+    }
+
+    async Task ExpireCue(int generation,CancellationToken ct)
+    {
+        try { await Task.Delay(700,ct); }
+        catch (OperationCanceledException) { }
+        if (generation == cueGeneration) RetireCue();
+    }
+
     void RetireCue()
     {
+        ++cueGeneration;
         cueLookup?.Cancel();
         cueLookup = null;
         if (earlyPoint != null && pending?.Command == earlyPoint) Clear();
@@ -82,8 +105,7 @@ public partial class DesktopBar
             if (source != cueLookup || source.IsCancellationRequested || ticket != version ||
                 !OwnsFocus() || pending != null || submitting || frame != match.Frame ||
                 target.Frame != frame || !match.ReadOnly) return;
-            ShowMatch(match, manual: false);
-            ActionLabel.Text = "";
+            ShowMatch(match, manual: false, showLabel: false);
         }
         catch (Exception)
         {

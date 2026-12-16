@@ -98,17 +98,17 @@ public partial class DesktopBar
     long sharedUntil;
     string sharedMode = "";
 
-    internal bool Review(WindowFrame frame, string region, string model, ShareMode mode = ShareMode.Once, bool dedicated = false)
+    internal bool Review(WindowFrame frame, string region, string model, ShareMode mode = ShareMode.Once, bool dedicated = false, bool moss = false)
     {
         captions = allowSimple = useDecision = guideOnly = false;
         decisions = 0;
         reviewStatus = "";
-        var dialog = new ShareDialog(this,frame,app,region,model,mode,dedicated);
+        var dialog = new ShareDialog(this,frame,app,region,model,mode,dedicated,moss);
         consent = dialog;
         try
         {
             if (dialog.ShowDialog() != true) return false;
-            allowSimple = dialog.ModeChoice == Permission.Preview;
+            allowSimple = !moss && dialog.ModeChoice == Permission.Preview;
             guideOnly = dialog.ModeChoice == Permission.Guide;
             useDecision = dedicated && dialog.DecisionOptIn.IsChecked == true;
             captions = mode == ShareMode.Live && dialog.PartialSpeech.IsChecked == true;
@@ -158,7 +158,7 @@ public partial class DesktopBar
             var frame = await Task.Run(() => WindowFrame.Capture(target), ct).WaitAsync(ct);
             if (request != source || !IsActive) return;
             source.CancelAfter(Timeout.InfiniteTimeSpan);
-            if (!Review(frame, options.Region, options.Model, mode, options.Dedicated) || request != source || !IsActive ||
+            if (!Review(frame, options.Region, options.Model, mode, profile.DecisionKey != null, profile.IsMoss) || request != source || !IsActive ||
                 target.Frame != frame.Bounds || ct.IsCancellationRequested)
             {
                 if (request == source) Cancel("已取消共享或窗口发生变化");
@@ -166,7 +166,8 @@ public partial class DesktopBar
             }
             var readOnly = guideOnly;
             var automatic = allowSimple;
-            var decider = useDecision ? new BailianDecider(options, profile.Key) : null;
+            var decider = useDecision && profile.DecisionKey is { } reviewKey
+                ? new BailianDecider(options, reviewKey) : null;
             var seconds = mode == ShareMode.Live || useDecision ? 60 : 25;
             source.CancelAfter(TimeSpan.FromSeconds(seconds));
             sharedUntil = Environment.TickCount64 + seconds * 1000;
@@ -174,21 +175,20 @@ public partial class DesktopBar
             ShowSession(mode == ShareMode.Text ? "发送中" : "连接中", mode != ShareMode.Text);
             Pulse();
             DesktopPlan? plan;
-            using (var wire = new DashScopeWire())
+            using (var session = new ProviderSession(profile))
             {
                 using var omni = CancellationTokenSource.CreateLinkedTokenSource(ct);
                 if (mode != ShareMode.Live) omni.CancelAfter(TimeSpan.FromSeconds(25));
-                await wire.ConnectAsync(profile.Key, omni.Token, options);
+                await session.ConnectAsync(omni.Token);
                 ct.ThrowIfCancellationRequested();
                 if (request != source || !IsActive || target.Frame != frame.Bounds) throw new InvalidOperationException();
                 if (mode == ShareMode.Live)
                 {
-                    await RunDesktopSessionAsync(wire, MainWindow.Record(), frame, automatic, ct, subtitles: captions, decider: decider, guidance: readOnly);
+                    await RunDesktopSessionAsync(session.Wire, MainWindow.Record(), frame, automatic, ct, subtitles: captions, decider: decider, guidance: readOnly);
                     return;
                 }
-                var turn = new QwenTurn(wire);
-                plan = mode == ShareMode.Text ? await turn.PlanTextAsync(text, frame.Jpeg, omni.Token, readOnly) :
-                    await turn.ListenPlanAsync(MainWindow.Record(), frame.Jpeg, message =>
+                plan = mode == ShareMode.Text ? await session.PlanTextAsync(text, frame.Jpeg, omni.Token, readOnly) :
+                    await session.ListenPlanAsync(MainWindow.Record(), frame.Jpeg, message =>
                     {
                         if (request == source) Hint.Text = message;
                     }, omni.Token, readOnly);
@@ -215,7 +215,7 @@ public partial class DesktopBar
         catch (Exception ex)
         {
             if (request == source) Cancel(ProviderErrors.Explain(ex) ?? (ct.IsCancellationRequested ? "本次会话已结束。请核对窗口中已完成的操作。" :
-                "已停止。请检查窗口是否可见、百炼设置、网络及麦克风权限。"));
+                "已停止。请检查窗口是否可见、模型设置、网络及麦克风权限。"));
         }
         finally
         {
@@ -228,7 +228,7 @@ public partial class DesktopBar
 
     internal async Task RunDesktopSessionAsync(IRealtimeWire wire, IAsyncEnumerable<byte[]> audio, WindowFrame frame,
         bool automatic, CancellationToken ct, Action<DesktopMatch>? preview = null, Action<Applied>? applied = null,
-        bool subtitles = false, IDecider? decider = null, bool guidance = false)
+        bool subtitles = false, IDecider? decider = null, bool guidance = false, Action<string>? trace = null)
     {
         var first = true;
         string? speech = null;
@@ -271,6 +271,7 @@ public partial class DesktopBar
         {
             SpokenRequest = subtitles && decider != null ? value => speech = value : null,
             Caption = subtitles ? text => UpdateCue(text, ct) : null,
+            CaptionCommitted = subtitles ? () => HoldCue(ct) : null,
             Level = RenderLevel,
             Phase = SetPhase,
             Usage = tokens => usage += tokens,
@@ -283,7 +284,10 @@ public partial class DesktopBar
         };
         try
         {
-            await new QwenTurn(wire).ConverseDesktopAsync(capture, RunPlan, ct, guidance);
+            if (wire is IMossWire moss)
+                await new MossTurn(moss,trace).ConverseDesktopAsync(capture,RunPlan,MossVideo.Encode,ct,guidance);
+            else
+                await new QwenTurn(wire).ConverseDesktopAsync(capture,RunPlan,ct,guidance);
         }
         finally
         {

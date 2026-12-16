@@ -80,5 +80,6 @@ static class MossTests
                 ProviderErrors.Explain(e)?.Contains("MOSS") == true;
         }
         check(refused,"MOSS billing failure stops without echoing provider data");
+        MossLedgerTests.Run(check);
     }
 }

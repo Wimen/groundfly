@@ -1,0 +1,413 @@
+using System.Text.Json;
+using static Groundfly.Core.RealtimeResponse;
+
+namespace Groundfly.Core;
+
+public sealed partial class MossTurn
+{
+    public Task ConverseDesktopAsync(LiveCapture input, Func<DesktopPlan,CancellationToken,Task<Outcome>> execute,
+        Func<byte[],int,int,byte[]> encode, CancellationToken ct, bool guidance = false) =>
+        Run(input,execute,encode,false,guidance,ct);
+
+    public Task ConverseAsync(LiveCapture input,Func<Goal,CancellationToken,Task<Outcome>> execute,
+        Func<byte[],int,int,byte[]> encode,CancellationToken ct) =>
+        Run(input,execute,encode,false,false,ct);
+
+    public async Task<DesktopPlan?> ListenPlanAsync(IAsyncEnumerable<byte[]> audio,byte[] jpeg,Action<string> status,
+        Func<byte[],int,int,byte[]> encode,CancellationToken ct,bool guidance = false)
+    {
+        var result = await Run<DesktopPlan>(Once(audio,jpeg,status,ct),null,encode,true,guidance,ct);
+        return result.Plan;
+    }
+
+    public async Task<Outcome?> ListenAsync(IAsyncEnumerable<byte[]> audio,byte[] jpeg,Action<string> status,
+        Func<Goal,CancellationToken,Task<Outcome>> execute,Func<byte[],int,int,byte[]> encode,CancellationToken ct)
+    {
+        var result = await Run(Once(audio,jpeg,status,ct),execute,encode,true,false,ct);
+        return result.Outcome;
+    }
+
+    static LiveCapture Once(IAsyncEnumerable<byte[]> audio,byte[] jpeg,Action<string> status,CancellationToken stop)
+    {
+        QwenTurn.CheckImage(jpeg);
+        return new(audio,_=>Task.FromResult(jpeg),()=>!stop.IsCancellationRequested,()=>{},status);
+    }
+
+    async Task<(T? Plan,Outcome? Outcome)> Run<T>(LiveCapture input,Func<T,CancellationToken,Task<Outcome>>? execute,
+        Func<byte[],int,int,byte[]> encode,bool single,bool guidance,CancellationToken stop) where T:class
+    {
+        var chart = typeof(T) == typeof(Goal);
+        using var session = CancellationTokenSource.CreateLinkedTokenSource(stop);
+        session.CancelAfter(TimeSpan.FromSeconds(single ? 25 : 60));
+        var ct = session.Token;
+        allowed = input.CanShare;
+        try
+        {
+            await Start(chart,guidance,!single,ct);
+            var profile = await ConfigureMedia(ct);
+            var loop = new Exchange<T>(this,input,execute,single,chart,guidance,ct);
+            return await loop.Listen(profile,encode);
+        }
+        finally
+        {
+            session.Cancel();
+            await Finish();
+        }
+    }
+
+    // One instance owns a socket and its callbacks until all capture tasks
+    // have stopped. A new share always gets new identifiers and a new ledger.
+    sealed class Exchange<T>(MossTurn owner,LiveCapture input,Func<T,CancellationToken,Task<Outcome>>? execute,
+        bool single,bool chart,bool guidance,CancellationToken ct) where T:class
+    {
+        readonly MossCalls calls = new(chart ? "chart_goal" : "propose_steps");
+        readonly HashSet<string> retiredTurns = [];
+        readonly HashSet<string> seenRuns = [];
+        readonly HashSet<string> rejectedRuns = [];
+        readonly Dictionary<string,Outcome> receipts = [];
+        string? turn, run, startedRun, final;
+        bool hearing, completed, authorized, displayed, captionSeen, stableSeen, hasImage;
+        long epoch, activeEpoch;
+        CancellationTokenSource? action;
+        Task<Outcome>? active;
+        MossCall? current;
+        T? proposed;
+        Outcome? applied;
+        bool finished;
+
+        void Trace(string text) => owner.Report(text);
+
+        public async Task<(T?,Outcome?)> Listen(MossVideoProfile video,Func<byte[],int,int,byte[]> encode)
+        {
+            using var scope = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            using var capture = CancellationTokenSource.CreateLinkedTokenSource(scope.Token);
+            var mic = new PcmStream(input);
+            var media = capture.Token;
+            input.Update(VoicePhase.Starting,"正在听 · 可随时改口，Esc 停止");
+            var sending = owner.Audio(mic,media);
+            var listening = mic.ListenAsync(media);
+            var screens = owner.Screens(input,mic,video,encode,single,media,()=>hasImage=true);
+            var onset = mic.NextOnset(media);
+            Task<MossEvent>? packet = null;
+            try
+            {
+                while (!finished)
+                {
+                    ct.ThrowIfCancellationRequested();
+                    packet ??= owner.Read(scope.Token);
+                    var pending = new List<Task>(6) { packet };
+                    if (!media.IsCancellationRequested) pending.AddRange([listening,sending,screens,onset]);
+                    if (active != null) pending.Add(active);
+                    await Task.WhenAny(pending);
+                    ct.ThrowIfCancellationRequested();
+                    if (!input.CanShare()) throw new InvalidOperationException("Capture ended");
+                    if (!media.IsCancellationRequested)
+                    {
+                        if (listening.IsCompleted) await listening;
+                        if (sending.IsCompleted) await sending;
+                        if (screens.IsCompleted) await screens;
+                        // Local takeover wins even if execution and a server
+                        // receipt both become ready in this same dispatcher tick.
+                        if (onset.IsCompleted)
+                        {
+                            await onset;
+                            onset = mic.NextOnset(media);
+                            if (!hearing && (active != null || displayed || completed || authorized || calls.Pending != null))
+                                await Begin(true);
+                        }
+                    }
+                    if (packet.IsCompleted)
+                    {
+                        var next = await packet;
+                        packet = null;
+                        await Handle(next);
+                        if (single && completed && !media.IsCancellationRequested) capture.Cancel();
+                    }
+                    if (active?.IsCompleted == true) await ReportResult();
+                }
+                return (proposed,applied);
+            }
+            finally
+            {
+                scope.Cancel();
+                action?.Cancel();
+                input.Caption?.Invoke(null);
+                input.SpokenRequest?.Invoke(null);
+                input.Interrupt();
+                foreach (var pending in new Task?[]{active,listening,sending,screens,onset,packet})
+                {
+                    if (pending == null) continue;
+                    try { await pending; } catch (Exception) when (scope.IsCancellationRequested) { }
+                }
+                action?.Dispose();
+            }
+        }
+
+        async Task StopAction(bool remote)
+        {
+            var old = current;
+            var pending = calls.Pending;
+            ++epoch;
+            action?.Cancel();
+            calls.Clear();
+            if (old != null) calls.Retire(old.Id);
+            if (run != null) rejectedRuns.Add(run);
+            if (startedRun != null) rejectedRuns.Add(startedRun);
+            startedRun = run = null;
+            authorized = completed = displayed = false;
+            input.Caption?.Invoke(null);
+            input.SpokenRequest?.Invoke(null);
+            input.Interrupt();
+            if (old != null || pending != null) Trace("interrupted");
+            if (active != null)
+            {
+                try { await active; }
+                catch (OperationCanceledException) when (!ct.IsCancellationRequested) { }
+                active = null;
+            }
+            action?.Dispose();
+            action = null;
+            current = null;
+            var cancel = old ?? pending;
+            if (!remote && cancel?.TaskId != null)
+            {
+                await owner.Send(new {action="session.tool_task.cancel",task_id=cancel.TaskId,
+                    expected_revision=cancel.Revision},ct);
+                Trace("cancel sent");
+            }
+        }
+
+        async Task Begin(bool local)
+        {
+            if (hearing) return;
+            bool interrupted = active != null || displayed || completed || calls.Pending != null;
+            await StopAction(false);
+            if (turn != null) retiredTurns.Add(turn);
+            turn = final = null;
+            hearing = true;
+            if (interrupted) input.Update(VoicePhase.Interrupted,"听到新声音，已暂停旧操作");
+            else input.Update(VoicePhase.Hearing,"听到了 · 正在收音");
+            Trace(local ? "local onset" : "speech started");
+        }
+
+        async Task Caption(MossEvent e,bool done)
+        {
+            var id = e.Field("turn");
+            if (!MossCalls.Identifier(id)) { if (done) Trace("missing turn"); return; }
+            if (retiredTurns.Contains(id!) || id == turn && completed) return;
+            if (!hearing) await Begin(false);
+            if (turn != null && turn != id) return;
+            turn = id;
+            var text = e.Field("text");
+            string? valid = DesktopCommand.Literal(text,256) ? text!.Trim() : null;
+            if (valid != null && !captionSeen) { captionSeen = true; Trace("first caption"); }
+            var stable = e.Field("stable_text");
+            if (!stableSeen && !string.IsNullOrWhiteSpace(stable)) { stableSeen = true; Trace("first stable caption"); }
+            // MOSS sends the whole evolving transcript, never append stable_text.
+            input.Caption?.Invoke(valid);
+            if (!done) return;
+            final = valid;
+            input.CaptionCommitted?.Invoke();
+            hearing = false;
+            completed = true;
+            input.SpokenRequest?.Invoke(final);
+            input.Update(VoicePhase.Thinking,"正在理解这句话…");
+            Trace("transcript ready");
+        }
+
+        void Bind()
+        {
+            // run_id links a completed utterance to a non-backchannel response.
+            // Tool response_id is a different namespace, validated by MossCalls.
+            authorized = completed && final != null && run != null && run == startedRun &&
+                !rejectedRuns.Contains(run) && !hearing && current == null && hasImage;
+            if (authorized) Trace("user response bound");
+        }
+
+        async Task Handle(MossEvent e)
+        {
+            var rid = e.Field("run_id");
+            switch (e.Name)
+            {
+                case "session.closed": throw new EndOfStreamException("MOSS session ended");
+                case "input.speech.started": await Begin(false); break;
+                case "input.speech.stopped":
+                    if (hearing) input.Update(VoicePhase.Thinking,"正在理解这句话…");
+                    Trace("speech stopped");
+                    break;
+                case "input.transcript.updated": await Caption(e,false); break;
+                case "input.transcript.done": await Caption(e,true); break;
+                case "input.transcript.revised":
+                    if (turn == null || e.Field("turn") != turn || e.Field("text") == final) break;
+                    await StopAction(false);
+                    retiredTurns.Add(turn);
+                    hearing = false;
+                    input.Update(VoicePhase.Listening);
+                    input.Status("识别结果已修订，旧计划已停止。请再说一次");
+                    Trace("transcript revised");
+                    finished = single;
+                    break;
+                case "input.completed":
+                    if (e.Field("outcome") == "no_response")
+                    {
+                        Trace("no response");
+                        if (turn != null && turn != e.Field("turn")) break;
+                        await StopAction(false);
+                        hearing = false;
+                        input.Update(VoicePhase.Listening,"正在听");
+                        finished = single;
+                        break;
+                    }
+                    Trace("input completed");
+                    if (e.Field("outcome") != "response" || !completed || turn == null || e.Field("turn") != turn ||
+                        !MossCalls.Identifier(rid) || run != null || rejectedRuns.Contains(rid!)) break;
+                    run = rid;
+                    Bind();
+                    break;
+                case "response.created":
+                    if (!MossCalls.Identifier(rid) || !seenRuns.Add(rid!)) break;
+                    if (e.Field("kind") != "speech" || e.Field("client_event_id") is {Length:>0})
+                    {
+                        Trace("non-user response");
+                        rejectedRuns.Add(rid!);
+                        break;
+                    }
+                    Trace("response started");
+                    if (!completed || startedRun != null || current != null)
+                    {
+                        rejectedRuns.Add(rid!);
+                        break;
+                    }
+                    startedRun = rid;
+                    Bind();
+                    break;
+                case "response.function_call_arguments.done":
+                    Trace("tool proposal received");
+                    if (!authorized || current != null || !hasImage) { Trace("unbound proposal ignored"); break; }
+                    Trace(e.Field("response_id") == run ? "tool response carries run identity" : "different tool response namespace");
+                    Trace(e.Field("run_id") == run ? "explicit run binding" : "missing explicit run binding");
+                    if (e.Field("task_id") == null) Trace("tool without task");
+                    calls.Announce(e.Data);
+                    Trace(calls.Pending == null ? "tool announcement rejected" : "tool announcement accepted");
+                    break;
+                case "response.done":
+                    if (!authorized) { Trace("unbound tool summary"); break; }
+                    var call = calls.Finish(e.Data);
+                    if (call == null) { Trace("tool pair rejected"); break; }
+                    Trace("tool pair verified");
+                    Trace(call.HashVerified == true ? "async digest verified" : "no async digest");
+                    await Submit(call);
+                    break;
+                case "response.function_call.cancel_requested":
+                    if (current?.MatchesCancellation(e.Data) == true || calls.Pending?.MatchesCancellation(e.Data) == true)
+                    {
+                        Trace("cancel received");
+                        await StopAction(true);
+                        input.Update(VoicePhase.Interrupted);
+                        finished = single;
+                    }
+                    break;
+                case "session.tool_task.updated":
+                    var task = current ?? calls.Pending;
+                    if (task?.TaskId == null || task.TaskId != e.Field("task_id")) break;
+                    if (!e.Data.TryGetProperty("revision",out var version) || version.ValueKind != JsonValueKind.Number ||
+                        !version.TryGetInt32(out var rev) || rev > task.Revision ||
+                        rev == task.Revision && e.Field("state") is "cancelled" or "canceled" or "failed" or "expired")
+                    {
+                        Trace("cancel received");
+                        await StopAction(true);
+                        input.Update(VoicePhase.Interrupted);
+                        finished = single;
+                    }
+                    break;
+                case "response.interrupted":
+                    Trace("reply interrupted");
+                    // An async task is distinct from the spoken acknowledgement.
+                    if (rid != null && rid == run && current == null)
+                    {
+                        await StopAction(true);
+                        input.Update(VoicePhase.Listening);
+                        finished = single;
+                    }
+                    break;
+                case "output.transcript.done":
+                    Trace("spoken reply");
+                    if (rid == run && authorized && current == null && calls.Pending == null &&
+                        e.Field("text") is { } answer && DesktopCommand.Literal(answer,256))
+                        input.Status("MOSS · " + answer);
+                    break;
+                case "response.ended":
+                    Trace(EndStatus(e));
+                    if (rid == null || rid != run || current != null) break;
+                    rejectedRuns.Add(rid);
+                    authorized = false;
+                    calls.Clear();
+                    input.Caption?.Invoke(null);
+                    input.Update(VoicePhase.Listening);
+                    finished = single;
+                    break;
+                case "conversation.item.created":
+                    if (e.Data.TryGetProperty("item",out var item) && Str(item,"type") == "function_call_output" &&
+                        Str(item,"call_id") is { } id && receipts.Remove(id))
+                    {
+                        Trace("receipt confirmed");
+                        // The Windows overlay already shows the verified result.
+                        // No unsolicited continuation or synthetic playback receipt.
+                        finished = single;
+                    }
+                    break;
+            }
+        }
+
+        async Task Submit(MossCall call)
+        {
+            authorized = false;
+            if (run != null) rejectedRuns.Add(run);
+            if (current != null || !completed || hearing || !input.CanShare()) return;
+            current = call;
+            activeEpoch = epoch;
+            proposed = chart ? QwenTurn.Decode(call.Arguments) as T :
+                DesktopPlan.DecodeForSession(call.Arguments,guidance) as T;
+            if (proposed == null || guidance && proposed is not DesktopPlan {ReadOnly:true} ||
+                !single && (call.TaskId == null || call.Mode != (guidance ? "async_query" : "async_effect")))
+            {
+                proposed = null;
+                Trace("invalid proposal or mode");
+                input.Status("没有收到有效步骤，未执行");
+                if (execute == null) { finished = true; return; }
+                active = Task.FromResult(Outcome.Rejected);
+                await ReportResult();
+                return;
+            }
+            if (execute == null) { finished = true; return; }
+            ct.ThrowIfCancellationRequested();
+            input.Update(VoicePhase.Reviewing);
+            action = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            active = execute(proposed,action.Token);
+        }
+
+        async Task ReportResult()
+        {
+            var result = await active!;
+            active = null;
+            action?.Dispose();
+            action = null;
+            if (current == null || activeEpoch != epoch) return;
+            ct.ThrowIfCancellationRequested();
+            var id = current.Id;
+            current = null;
+            applied = result;
+            displayed = result == Outcome.Pointed;
+            input.Update(VoicePhase.Listening);
+            input.Caption?.Invoke(null);
+            await owner.Send(new { action="conversation.item.create", item=new {
+                type="function_call_output",call_id=id,output=JsonSerializer.Serialize(new { outcome=result.ToString() })
+            } },ct);
+            receipts.Add(id,result);
+            Trace("receipt sent");
+            Trace($"receipt outcome {result}");
+        }
+    }
+
+    void Report(string message) => trace?.Invoke(message);
+}

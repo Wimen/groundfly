@@ -5,6 +5,7 @@ using Groundfly.Core;
 // credentials, transcripts, screen bytes or raw service errors enter the log.
 sealed class MossTrial(Action<string> log) : IDisposable
 {
+    static int opened;
     readonly CancellationTokenSource hard = new();
     readonly CancellationTokenSource soft = new();
     readonly Stopwatch elapsed = new();
@@ -15,8 +16,8 @@ sealed class MossTrial(Action<string> log) : IDisposable
     internal async Task Open()
     {
         var key = Environment.GetEnvironmentVariable("MOSS_API_KEY");
-        if (elapsed.IsRunning || !DashScopeOptions.UsableKey(key))
-            throw new InvalidOperationException("MOSS configuration unavailable");
+        if (!DashScopeOptions.UsableKey(key)) throw ProviderErrors.Reject(FailureKind.Permission);
+        if (Interlocked.Exchange(ref opened, 1) != 0) throw new InvalidOperationException("Only one MOSS trial per run");
         elapsed.Start();
         hard.CancelAfter(TimeSpan.FromSeconds(18));
         kill = hard.Token.Register(Socket.Dispose);

@@ -21,6 +21,7 @@ public partial class ShareDialog : Window
         DialogLayout.Fit(this);
         // MOSS edits always require explicit step-by-step approval.
         if (moss) Mode.Items.RemoveAt(2);
+        else if (frame.Screen != null) Mode.SelectedIndex = 2;
         string destination = moss ? "MOSS " : "百炼";
         string location = region == "cn" ? "北京" : "新加坡";
         string service = model switch
@@ -107,7 +108,7 @@ public partial class ShareDialog : Window
     void Describe() => Explanation.Text = ModeChoice switch
     {
         Permission.Guide => "只在屏幕上标注和解释。不会点击、输入、滚动或按键。",
-        Permission.Preview => "预览后可填写空白框、切换复选框和滚动。点击按钮和快捷键仍会先问你。",
+        Permission.Preview => "填空、勾选、滚动、切换到唯一窗口和棋盘落子会在预览后执行。其他操作先询问。",
         _ => "可以直接标出位置。每次修改前先预览，等你确认。"
     };
 

@@ -8,7 +8,7 @@ namespace Groundfly.Windows;
 // microphone samples and never enumerates the user's open windows at launch.
 internal sealed class DesktopHost
 {
-    const int Summon = 0x4746;
+    const int Summon = 0x4746, Setup = 0x4747;
     readonly DesktopDispatch dispatch = new();
     readonly FloatingDock dock;
     DesktopBar? bar;
@@ -23,11 +23,15 @@ internal sealed class DesktopHost
         {
             var hwnd = Handle;
             var registered = RegisterHotKey(hwnd,Summon,0x4003,0x47);
+            // The dock itself never takes focus away from the target app.
+            var setup = RegisterHotKey(hwnd,Setup,0x4007,0x47);
+            dock.SettingsShortcut(setup);
             HwndSource.FromHwnd(hwnd).AddHook(Shortcut);
             if (!registered) dock.ShortcutUnavailable();
             dock.Closed += (_,_) =>
             {
                 if (registered) UnregisterHotKey(hwnd,Summon);
+                if (setup) UnregisterHotKey(hwnd,Setup);
             };
         };
     }
@@ -39,32 +43,44 @@ internal sealed class DesktopHost
         if (!new[] { "GROUNDFLY_PROVIDER", "DASHSCOPE_API_KEY", "MOSS_API_KEY" }
             .Any(k => !string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable(k))))
             CloudProfile.Override = ProfileStore.Load();
-        if (CloudProfile.Current(out _) == null && !Configure(true)) return false;
         Application.Current.MainWindow = dock;
-        dock.Show();
+        ShowDock();
         return true;
     }
 
-    bool Configure(bool first)
+    void ShowDock()
     {
-        settings = new ConnectionDialog { FirstRun = first, ShowInTaskbar = true, Topmost = true };
-        try { return settings.ShowDialog() == true && CloudProfile.Current(out _) != null; }
-        finally { settings = null; }
+        if (quitting) return;
+        dock.SetConfigured(CloudProfile.Current(out _) != null);
+        dock.Show();
     }
 
     void Preferences()
     {
-        if (bar != null || settings != null) return;
+        if (bar != null || settings != null || quitting) return;
+        settings = new ConnectionDialog
+        {
+            FirstRun = CloudProfile.Current(out _) == null,
+            WindowStartupLocation = WindowStartupLocation.CenterScreen,
+            ShowInTaskbar = true, Topmost = true
+        };
         dock.Hide();
-        try { Configure(false); }
-        finally { if (!quitting) dock.Show(); }
+        try { settings.ShowDialog(); }
+        finally
+        {
+            settings = null;
+            // Save, cancellation and removal all return to the same dock.
+            // None of them start a microphone or desktop share.
+            ShowDock();
+        }
     }
 
     nint Shortcut(nint hwnd,int message,nint w,nint l,ref bool handled)
     {
-        if (message != 0x0312 || w != Summon) return 0;
+        if (message != 0x0312 || w != Summon && w != Setup) return 0;
         handled = true;
         if (settings != null) settings.Activate();
+        else if (w == Setup) Preferences();
         else if (bar != null) bar.Close();
         else Open(GetForegroundWindow(),false);
         return 0;
@@ -80,7 +96,7 @@ internal sealed class DesktopHost
             current.Closed += (_,_) =>
             {
                 bar = null;
-                if (!quitting) dock.Show();
+                ShowDock();
             };
             dock.Hide();
             current.Show();
@@ -92,7 +108,7 @@ internal sealed class DesktopHost
         {
             bar?.Close();
             bar = null;
-            if (!quitting) dock.Show();
+            ShowDock();
             return false;
         }
     }

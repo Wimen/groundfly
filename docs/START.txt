@@ -1,76 +1,62 @@
-Groundfly 0.3.0-preview.1    Windows x64
+Groundfly 0.4.0-preview.1    Windows x64
 https://github.com/Wimen/groundfly
 
-首次打开
+第一次打开
 
-解压到本地文件夹，核对 SHA256SUMS.txt 后打开 Groundfly.exe。已包含 .NET，
-无需管理员权限。预览版尚未签名，请遵循你所在组织的设备策略。
-应用不会读取 GitHub 的密钥。待机时不开麦、不截屏。
+把 ZIP 解压到本地，核对 SHA256SUMS.txt 后运行 Groundfly.exe。
+安装包内含 .NET。用普通用户运行即可。预览版未签名，请遵循设备策略。
 
-一分钟体验
+桌面上会出现一个小翼标。点「配置」选择 Qwen 或 MOSS。
+Qwen 填百炼 API Key 即可。若使用业务空间专属域名，可在设置里粘贴
+百炼 API Key 页左侧以 /compatible-mode/v1 结尾的按量付费 Base URL。
+MOSS 填 MOSS API Key。两家不会自动切换。不需要填写工作空间 ID。
+默认只在本次运行中保留密钥。勾选「在本机记住配置」会用当前 Windows
+账户加密保存。以后将鼠标移到翼标上点「设置」即可修改或删除配置。
+待机时不听音、不采集屏幕。右键翼标可退出。
 
-1. 先点「一键离线演示」，暂时松开鼠标。观察浮标圈出日程、移动会议日期，
-   然后把随机配方中的四项食材填入购物清单。指令来自脚本，实际操作独立的
-   Windows 练习窗口。不开麦、不联网。按 Esc 停止，已完成的修改会保留。
-2. 打开「会议便笺」，在该窗口按 Ctrl+Alt+G。输入「圈出 预览」并按 Enter，
-   再输入「输入 项目复盘」，检查蓝框和文字后确认。试试「勾选 显示议程」。
-   关闭练习窗口即可清除内容。若快捷键被占用，在主页选窗口后点「开始协作」。
-3. 想一直保留浮标，点「进入悬浮模式」，切到要协作的应用。在浮标上拖动换位置，
-   轻点浮标打字，点麦克风打开共享预览。右键悬浮窗可返回主界面。
+先试一个真实应用
+
+1. 打开空白记事本。点击翼标或按 Ctrl+Alt+G，在浮条输入「输入 项目复盘」。
+   按 Enter，短暂预览后写入。要先看预览再手动确认，请按 Shift+Enter。
+   默认预览 0.43 秒。可在设置里调整为 0.85 或 1.5 秒。
+2. 打开浏览器。再次唤出浮条，输入「切到记事本」。多个窗口匹配时先选一个，
+   确认后切换。只匹配到一个已打开窗口时会直接切换。
+3. 试试「向下翻」「在本页查找」「指一下第二个保存，旁边写上先保存草稿」。
+   仅在可识别的目标上生效。箭头、圆圈和说明不会点击目标。
+4. 输入框激活时可按住 F9 说短句，松开后用本机微软简体中文 SAPI 引擎听写。
+   需要已安装兼容的听写引擎。最长按住 8 秒。听写不会自动发送给云端。
+
+真实网页示例
+
+在 Edge 或 Chrome 打开 https://playgomokuonline.com/zh-hans/play/
+选择「与朋友对战」与 15×15，滚动到整个棋盘可见。试「指一下G7，旁边写上候选位置」，
+再说或输入「指一下H8，旁边写上正中央」。要真正下棋，输入「落子 H8」并回车。
+操作时松开鼠标，核对落子记录。已有棋子或页面变化时停止。
+该功能仅适配此网站的 15×15 棋盘，适合在本机双人模式试用。
 
 实时语音
 
-1. 在「模型设置」选择一家实时模型。应用里输入的密钥仅在当前进程有效。
-   Qwen    填百炼 API Key。推荐粘贴百炼 API Key 页左侧的按量付费 Base URL，
-           以 /compatible-mode/v1 结尾。地域自动匹配，不必另填工作空间 ID。
-   MOSS    填 MOSS API Key，无需网址。推荐先在连续语音里试「只做指引」。
-           MOSS 桌面修改需要逐步确认。没有自动切换到另一家模型的机制。
-2. 重新打开空白「会议便笺」，按 Ctrl+Alt+G，点麦克风。检查窗口预览和接收方。
-   保留「每一步都问我」。展开「字幕与决策复核」，按需开启「实时字幕和提前定位」。
-   Qwen 会额外调用百炼语音识别，MOSS 使用内置转写。点「开始语音」。
-3. 等到「正在听」，说“会议主题输入项目复盘，然后勾选显示议程”。
-   说话中的蓝框只指示位置。看到正式预览再逐项确认。浮标显示剩余时间。
-4. 试试改口。在新便笺说“请输入项目复盘”，等蓝框出现，先别确认，
-   接着说“等等，输入测试会议”。只确认新标题。F8 跳过本轮，继续听。
-   点停止结束语音，Esc 收起协作栏。已发送给应用的动作可能已经生效，请核对窗口。
+移到翼标上点麦克风，或在空白输入框点麦克风。先检查共享范围和服务商。
+浮条使用整个虚拟桌面，可能包括其他显示器和通知。先关掉敏感内容。
+Qwen 默认「预览后执行」，适用于填空、勾选、滚动、切换到唯一窗口和棋盘落子。
+选择「只做指引」仅解释和标注。「每一步都问我」可逐步确认，MOSS 默认逐步确认。
+点「开始语音」，等到开始听后说出请求。切到其他应用，旧预览会失效。
 
-共享边界
+语音会话最长 60 秒。确认共享后，模型可收到麦克风声音、桌面画面和步骤结果。
+Qwen 每秒最多一张 JPEG，MOSS 使用最高每秒五帧的 VP8。字幕与提前定位开启时，
+Qwen 使用额外的转写服务，MOSS 使用内置转写。云服务可能收费。
+可选百炼 decision-model 复核会把请求、步骤和后续画面交给百炼，可能额外计费。
+它需要百炼密钥和专属 Base URL。两种实时模型都可开启。
+普通文字优先在本机解析。需要模型理解时先显示共享预览，确认后才会发送。
 
-连续语音每次最长 60 秒，模型可收到麦克风声音、所选窗口的后续画面和操作结果。
-Qwen 每秒最多上传一张 JPEG，MOSS 编码视频每秒最多五帧。Ctrl+Enter 发送
-一张窗口图和文字。Ctrl+Shift+Space 用一张图说一句。云服务可能计费。
-另选「百炼 decision-model」才会把后续画面和请求、步骤等交给百炼复核。
-两种实时模型均可用这一选项，需百炼密钥和专属 Base URL，可能单独计费。
-请勿共享含密码、付款或其他敏感信息的窗口。更换窗口前先停止共享。
+快捷键
 
-Excel 示例
+Ctrl+Alt+G         唤出或收起浮条
+Ctrl+Alt+Shift+G   模型设置
+Shift+Enter        仅预览本机操作
+Ctrl+Enter         预览一次文字与画面共享
+Ctrl+Shift+Space   预览一次语音与画面共享
+F8                 跳过当前语音请求，继续会话
+Esc                收起浮条，停止本次共享
 
-「图表与 Excel」中试「改成柱状图，图例放到底部」和「把三月改成260」。
-三月对应 C7，合计应变为 1371。「导出 Excel」保存可编辑的 .xlsx。
-有桌面版 Microsoft Excel 时可先点「联动 Excel」，再在 Groundfly 修改图表。
-实验功能只创建未保存的示例工作簿。先点「结束联动」，再手动另存。
-若联动中断，先检查 Excel 里的实际结果。
-
-English quick start
-
-Extract the ZIP, check SHA256SUMS.txt and run Groundfly.exe as a regular user.
-This unsigned preview includes .NET. Follow your device policy. The UI is in Chinese.
-Choose 一键离线演示 and leave the pointer still. A local script operates real
-Windows sample controls. The demo uses no network, credentials or microphone.
-
-Choose 会议便笺 for an empty meeting note. Press Ctrl+Alt+G in that window.
-Type 圈出 预览 and press Enter to circle Preview. Type 输入 Project review to
-preview an edit. Confirm only after checking the target. 进入悬浮模式 leaves
-a small movable control above your apps. Tap the orb to type or the mic to talk.
-
-For voice, pick Qwen or MOSS under 模型设置. Use your own provider key. For
-Qwen, the dedicated console Base URL ends in /compatible-mode/v1. Check
-the selected window and destination before starting. Try “Enter Project review
-in the meeting title, then check Show agenda.” F8 skips the current continuous
-turn. Esc closes the bar. Verify any action already handed to the application.
-
-A live share sends microphone audio, the selected window and outcomes for up
-to 60 seconds. Optional DashScope review sends additional images and request
-details to Bailian even if MOSS handles speech. Cloud charges may apply.
-Do not share sensitive windows. Groundfly does not play assistant speech.
-See README.md for setup, provider limitations, test evidence and the Excel demo.
+停止不能召回已经发给应用的操作。结果不确定时请先核对目标应用。

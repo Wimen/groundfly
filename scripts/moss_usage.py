@@ -19,7 +19,7 @@ def attempt(text):
     outcomes = re.findall(r"\bMOSS task (verified|failed)[ \t]*$", text, re.M)
     if len(outcomes) != 1:
         raise ValueError("Expected exactly one final MOSS task result per log")
-    entries = re.findall(r"(?:^|\b\d+ ms +)MOSS usage (.*)$", text, re.M)
+    entries = re.findall(r"(?:^|\b\d+ ms +(?:#\d+ +)?)MOSS usage (.*)$", text, re.M)
     receipt = None
     if len(entries) == 1:
         match = re.fullmatch(r"audio_ms=([0-9]{1,10}) video_ms=([0-9]{1,10}) searches=([0-9]{1,10})", entries[0])

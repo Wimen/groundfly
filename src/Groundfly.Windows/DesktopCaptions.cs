@@ -13,6 +13,8 @@ public partial class DesktopBar
     const int MaxHoldMs = 8000;
     CancellationTokenSource? cueLookup;
     DesktopCommand? earlyPoint;
+    int? earlyRank;
+    bool earlyPopup, toolCue;
     string[] vocabulary = [];
     CancellationTokenSource? learning;
 
@@ -21,16 +23,27 @@ public partial class DesktopBar
         learning?.Cancel();
         using var local = CancellationTokenSource.CreateLinkedTokenSource(ct);
         learning = local;
-        local.CancelAfter(TimeSpan.FromSeconds(2));
+        var selected = target;
+        using var watch = new ControlWatch(selected);
         try
         {
-            var token = local.Token;
-            var names = await Task.Run(() => target.CueNames(token), token).WaitAsync(token);
-            if (!token.IsCancellationRequested && learning == local && IsVisible)
+            while (!local.IsCancellationRequested && IsVisible && selected == target && !selected.Background)
             {
-                vocabulary = names;
-                CueChanged?.Invoke(CuePhase.Vocabulary);
-                if (currentCaption != null && earlyPoint == null) UpdateCue(currentCaption,ct);
+                var before = watch.Version;
+                using var budget = CancellationTokenSource.CreateLinkedTokenSource(local.Token);
+                budget.CancelAfter(TimeSpan.FromSeconds(2));
+                var token = budget.Token;
+                var names = await Task.Run(() => selected.CueNames(token), token).WaitAsync(token);
+                if (token.IsCancellationRequested || learning != local || !IsVisible || selected != target) return;
+                if (!vocabulary.SequenceEqual(names))
+                {
+                    vocabulary = names;
+                    CueChanged?.Invoke(CuePhase.Vocabulary);
+                    if (currentCaption != null && earlyPoint == null) UpdateCue(currentCaption,ct);
+                }
+                // Coalesce bursts. Refresh even with a provider that never emits events.
+                if (await watch.WaitAsync(before, 3200, local.Token))
+                    await Task.Delay(200, local.Token);
             }
         }
         catch (Exception) { /* Named-verb matching is still available. */ }
@@ -49,8 +62,7 @@ public partial class DesktopBar
         Seconds.Text = screenCount = "";
         LivePanel.Visibility = Visibility.Collapsed;
         Voice.IsChecked = false;
-        Voice.ToolTip = target.Desktop ? "打开 Voice · 先预览整个桌面" : $"打开 Voice · 先预览 {app} 的共享范围";
-        System.Windows.Automation.AutomationProperties.SetName(Voice, "启用 Voice 语音");
+        ComposerMode();
         Orb.Working(false);
         Waveform.Level(null);
         EntryPanel.Visibility = Visibility.Visible;
@@ -125,13 +137,25 @@ public partial class DesktopBar
             using var total = CancellationTokenSource.CreateLinkedTokenSource(ct);
             total.CancelAfter(MaxHoldMs);
             if (!recheck || original.Id.Length == 0) await Task.Delay(700,total.Token);
-            else while (generation == cueGeneration)
+            using var watch = new ControlWatch(target);
+            while (recheck && original.Id.Length != 0 && generation == cueGeneration)
             {
                 using var interval = CancellationTokenSource.CreateLinkedTokenSource(total.Token);
-                interval.CancelAfter(700);
-                await Task.Delay(430,interval.Token);
+                if (await watch.WaitAsync(watch.Version,430,interval.Token))
+                    await Task.Delay(45,interval.Token);
+                // Waiting for UIA events must not consume the read budget.
+                interval.CancelAfter(original.Origin == null ? 700 : 1650);
                 if (generation != cueGeneration || !ReferenceEquals(original,pending) || !OwnsFocus() ||
                     !ShowingCue || target.Frame != original.Frame) break;
+                if (original.Origin is { } origin)
+                {
+                    var selected = target;
+                    var token = interval.Token;
+                    if (!await Task.Run(() => selected.Revalidate(original,origin.Popup != null,token),token)
+                        .WaitAsync(token) || target != selected || generation != cueGeneration || !OwnsFocus()) break;
+                    CueChanged?.Invoke(CuePhase.Revalidated);
+                    continue;
+                }
                 var current = await LocateAsync(original.Command,interval.Token);
                 if (interval.IsCancellationRequested || generation != cueGeneration || !current.ReadOnly ||
                     !SameControl(original,current) || !OwnsFocus()) break;
@@ -157,6 +181,7 @@ public partial class DesktopBar
             return false;
         ++cueGeneration;
         earlyPoint = null;
+        toolCue = false;
         CueChanged?.Invoke(CuePhase.HandedOff);
         return true;
     }
@@ -164,6 +189,7 @@ public partial class DesktopBar
     void RetireCue()
     {
         ++cueGeneration;
+        toolCue = false;
         cueLookup?.Cancel();
         cueLookup = null;
         if (earlyPoint != null && pending?.Command == earlyPoint)
@@ -178,29 +204,78 @@ public partial class DesktopBar
     {
         if (text != null && (ct.IsCancellationRequested || !OwnsFocus())) text = null;
         SetCaption(text);
-        var point = text == null ? null : SpeechCue.Point(text,vocabulary);
-        if (point == earlyPoint) return;
+        // A partial caption may ask for the second of two identical controls.
+        // Only geometry is speculative. Do not echo unfinished notes or act.
+        var intent = InstantCommand.Parse(text);
+        var explicitMark = intent is { Requested.Action:DesktopAction.Point, Adjacent:null };
+        var point = explicitMark ? intent!.Requested with { Note = null } :
+            text == null ? null : SpeechCue.Point(text,vocabulary);
+        var rank = explicitMark ? intent!.Ordinal : null;
+        bool popup = explicitMark && intent!.PopupOnly;
+        StartCue(point, rank, popup, ct);
+    }
+
+    internal void UpdateToolCue(TargetHint? hint, CancellationToken ct)
+    {
+        if (hint == null)
+        {
+            if (toolCue) RetireCue();
+            return;
+        }
+        // A spoken hint may already be on screen. Don't move it or touch
+        // the transcript when the model starts emitting tool arguments.
+        if (earlyPoint != null || dispatch.Busy || ct.IsCancellationRequested) return;
+        StartCue(new(DesktopAction.Point,hint.Label,Shape:hint.Shape),null,false,ct,fromTool:true);
+    }
+
+    void StartCue(DesktopCommand? point, int? rank, bool popup, CancellationToken ct, bool fromTool = false)
+    {
+        if (point == earlyPoint && rank == earlyRank && popup == earlyPopup) return;
         RetireCue();
         if (point == null || ct.IsCancellationRequested || pending != null || submitting || !OwnsFocus()) return;
         CueChanged?.Invoke(CuePhase.Candidate);
+        toolCue = fromTool;
         earlyPoint = point;
+        earlyRank = rank;
+        earlyPopup = popup;
         cueLookup = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        _ = PointWhileSpeakingAsync(point, cueLookup);
+        _ = PointWhileSpeakingAsync(point,rank,popup,cueLookup,ct,fromTool);
     }
 
-    async Task PointWhileSpeakingAsync(DesktopCommand point, CancellationTokenSource source)
+    async Task PointWhileSpeakingAsync(DesktopCommand point, int? rank, bool popup,
+        CancellationTokenSource source, CancellationToken lifetime, bool fromTool)
     {
         var ticket = version;
-        var frame = target.Frame;
+        var selected = target;
+        var frame = selected.Frame;
         try
         {
-            // Coalesce rapid transcript revisions before crossing process boundaries.
-            await Task.Delay(95, source.Token);
-            var match = await LocateAsync(point, source.Token);
-            if (source != cueLookup || source.IsCancellationRequested || ticket != version ||
+            // Skip an extra accessibility query if the final response is
+            // already queued. Captions need a little longer to settle.
+            await Task.Delay(fromTool ? 32 : 95, source.Token);
+            var token = source.Token;
+            DesktopMatch match;
+            if (rank is { } ordinal)
+            {
+                // A speculative hint cannot perform an action. Read one complete
+                // table with an event fence, then recheck it while visible. The
+                // actual proposal still goes through a separate fresh lookup.
+                using var watch = new ControlWatch(selected);
+                var before = watch.Version;
+                match = await Task.Run(() => watch.Registered
+                    ? selected.Controls(token,point.Value,popup).Ordinal(point,ordinal,popup)
+                    : selected.Ordinal(point.Value,ordinal,popup,point.Shape,null,token),token).WaitAsync(token);
+                if (watch.Version != before)
+                    match = await Task.Run(() => selected.Ordinal(point.Value,ordinal,popup,point.Shape,null,token),token)
+                        .WaitAsync(token);
+            }
+            else match = await LocateAsync(point,token);
+            if (popup && match.Origin?.Popup == null) throw new InvalidOperationException();
+            if (target != selected || source != cueLookup || source.IsCancellationRequested || ticket != version ||
                 !OwnsFocus() || pending != null || submitting || frame != match.Frame ||
                 target.Frame != frame || !match.ReadOnly) return;
             ShowMatch(match, manual: false, showLabel: false);
+            if (fromTool || match.Origin != null) _ = ExpireCue(++cueGeneration,match,true,lifetime);
             CueChanged?.Invoke(CuePhase.Visible);
         }
         catch (Exception)

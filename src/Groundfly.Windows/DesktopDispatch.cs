@@ -6,6 +6,10 @@ internal readonly record struct Applied(Outcome Outcome, string Message)
 {
     // Only a normally returned gesture can be checked against a new screen.
     internal bool CanReview { get; init; }
+    // The board gesture updates LastInputInfo. Only its own observed tick
+    // can permit foreground recovery after a confirmed click.
+    internal uint? GestureTick { get; init; }
+    internal double? VerifiedScrollPercent { get; init; }
     internal static Applied Unknown => new(Outcome.Unverified, "操作已发出，结果未知。请核对窗口，不会自动重试。");
 }
 
@@ -15,8 +19,18 @@ internal sealed class DesktopDispatch
 {
     readonly Lock gate = new();
     Ticket? active;
+    long screenRevision;
+
+    // A provider can still be changing the desktop after its original bar
+    // has closed. Share the revision with every bar using this dispatch.
+    internal long ScreenRevision => Interlocked.Read(ref screenRevision);
+    internal void InvalidateScreen() => Interlocked.Increment(ref screenRevision);
 
     internal bool Busy { get { lock (gate) return active != null; } }
+    internal bool ReadingBack(object session)
+    {
+        lock (gate) return active is { Issued:true } && ReferenceEquals(active.Session,session);
+    }
 
     // UI-thread policy persists if the user closes and reopens the bar
     // while Windows is completing an already dispatched operation.
@@ -36,19 +50,19 @@ internal sealed class DesktopDispatch
         lock (gate) if (active == ticket) ticket.RevokeLocked();
     }
 
-    internal Task<Applied> RunAsync(Func<Ticket,Applied> work, CancellationToken request, object? session = null)
+    internal Task<Applied> RunAsync(Func<Ticket,Applied> work, CancellationToken request, object? session = null, Action? onClaim = null)
     {
         request.ThrowIfCancellationRequested();
         Ticket ticket;
         lock (gate)
         {
             if (active != null) throw new InvalidOperationException("A desktop operation is still in progress.");
-            active = ticket = new(this,request,session);
+            active = ticket = new(this,request,session,onClaim);
         }
         return ticket.RunAsync(work);
     }
 
-    internal sealed class Ticket(DesktopDispatch owner, CancellationToken request, object? session)
+    internal sealed class Ticket(DesktopDispatch owner, CancellationToken request, object? session, Action? onClaim = null)
     {
         internal object? Session { get; } = session;
         readonly TaskCompletionSource<Applied> result = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -58,6 +72,7 @@ internal sealed class DesktopDispatch
         Task notification = Task.CompletedTask;
         internal CancellationToken Token => stop.Token;
         bool issued;
+        internal bool Issued => issued;
 
         // Called after the final identity, permission and foreground checks,
         // immediately before the sole irreversible native operation.
@@ -69,7 +84,10 @@ internal sealed class DesktopDispatch
                     throw new OperationCanceledException(request);
                 if (issued) throw new InvalidOperationException("Desktop operation was already issued.");
                 issued = true;
+                owner.InvalidateScreen();
             }
+            // Test diagnostics must not prevent input or hold the dispatch lock.
+            if (onClaim != null) try { onClaim(); } catch (Exception) { }
         }
 
         internal void RevokeLocked()
@@ -102,6 +120,9 @@ internal sealed class DesktopDispatch
 
                 lock (owner.gate)
                 {
+                    // Discard captures taken during the write, including after
+                    // a cancelled caller has already received Unknown.
+                    if (issued) owner.InvalidateScreen();
                     if (owner.active == this) owner.active = null;
                     if (issued) result.TrySetResult(failure == null ? receipt : Applied.Unknown);
                     else if (failure is OperationCanceledException) result.TrySetCanceled(request);

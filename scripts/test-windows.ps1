@@ -2,15 +2,19 @@ $ErrorActionPreference = "Stop"
 $repo = Split-Path $PSScriptRoot -Parent
 Push-Location $repo
 try {
+    $failed = [System.Collections.Generic.List[string]]::new()
     dotnet build Groundfly.slnx -c Release
     if ($LASTEXITCODE -ne 0) { throw "Compilation failed" }
     dotnet run --project tests/Groundfly.Tests -c Release --no-build
     if ($LASTEXITCODE -ne 0) { throw "Core checks failed" }
+    python -B -m unittest discover -s tests -p test_compare_trials.py
+    if ($LASTEXITCODE -ne 0) { throw "Measurement checks failed" }
+    python -B -m doctest scripts/moss_usage.py
+    if ($LASTEXITCODE -ne 0) { throw "Usage checks failed" }
     dotnet run --project tests/Groundfly.Windows.Tests -c Release --no-build -- --offline
-    if ($LASTEXITCODE -ne 0) { throw "Offline voice replay failed" }
+    if ($LASTEXITCODE -ne 0) { $failed.Add("Offline desktop checks") }
     dotnet run --project tests/Groundfly.Windows.Tests -c Release --no-build -- --correction
-    if ($LASTEXITCODE -ne 0) { throw "Multi-turn correction failed" }
-    $failed = [System.Collections.Generic.List[string]]::new()
+    if ($LASTEXITCODE -ne 0) { $failed.Add("Multi-turn correction") }
     dotnet run --project tests/Groundfly.Windows.Tests -c Release --no-build -- --desktop
     if ($LASTEXITCODE -ne 0) { $failed.Add("Desktop integration") }
     dotnet run --project tests/Groundfly.Windows.Tests -c Release --no-build -- --speech-vision
@@ -43,20 +47,45 @@ try {
     Get-Content -Raw $noticeSource | Add-Content -Path $notices
     Write-Host "Windows x64 executable SHA256 $sum"
     # Launch the exact packaged executable with no test switches first.
+    # A WPF tool window may have an invisible owner. MainWindowHandle excludes it.
+    Add-Type -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+using System.Text;
+public static class ResidentWindow {
+    delegate bool Visit(IntPtr h,IntPtr arg);
+    [DllImport("user32.dll")] static extern bool EnumWindows(Visit callback,IntPtr arg);
+    [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr h);
+    [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr h,out int pid);
+    [DllImport("user32.dll",CharSet=CharSet.Unicode)] static extern int GetWindowText(IntPtr h,StringBuilder text,int length);
+    [DllImport("user32.dll")] static extern bool PostMessage(IntPtr h,int message,IntPtr w,IntPtr l);
+    public static bool CloseDock(int owner) {
+        bool posted=false;
+        EnumWindows((h,unused)=>{
+            int pid;
+            if (GetWindowThreadProcessId(h,out pid)==0 || pid!=owner || !IsWindowVisible(h)) return true;
+            var title=new StringBuilder(64);
+            GetWindowText(h,title,title.Capacity);
+            if (title.ToString()!="Groundfly · 悬浮模式") return true;
+            posted=PostMessage(h,0x10,IntPtr.Zero,IntPtr.Zero);
+            return false;
+        },IntPtr.Zero);
+        return posted;
+    }
+}
+'@
     $launcher = Start-Process -FilePath $app -PassThru -WorkingDirectory $out
     try {
-        for ($i = 0; $i -lt 200; $i++) {
-            $launcher.Refresh()
-            if ($launcher.HasExited) { throw "Launcher exited early" }
-            if ($launcher.MainWindowHandle -ne 0 -and $launcher.MainWindowTitle -eq "Groundfly") { break }
+        $seen = $false
+        for ($i = 0; $i -lt 200 -and !$launcher.HasExited; $i++) {
+            if ([ResidentWindow]::CloseDock($launcher.Id)) { $seen = $true; break }
             Start-Sleep -Milliseconds 100
         }
-        if ($launcher.MainWindowHandle -eq 0 -or $launcher.MainWindowTitle -ne "Groundfly") { throw "Launcher not visible" }
-        if (-not $launcher.CloseMainWindow() -or -not $launcher.WaitForExit(7000)) { throw "Launcher did not close normally" }
-        if ($launcher.ExitCode -ne 0) { throw "Launcher exited with an error" }
-        Write-Host "PASS / packaged launcher opened and closed normally"
+        if (!$seen -or !$launcher.WaitForExit(7000) -or $launcher.ExitCode -ne 0) {
+            $failed.Add("Normal package start and exit")
+        } else { Write-Host "PASS / packaged resident dock opened and closed normally" }
     } finally {
-        if (-not $launcher.HasExited) { $launcher.Kill() }
+        if (!$launcher.HasExited) { $launcher.Kill() }
         $launcher.Dispose()
     }
     $env:GROUNDFLY_PACKAGED_TEST = $app
@@ -98,6 +127,11 @@ try {
     if ($env:GITHUB_ACTIONS -eq "true") {
         dotnet run --project tests/Groundfly.Windows.Tests -c Release --no-build -- --notepad
         if ($LASTEXITCODE -ne 0) { $failed.Add("Notepad integration") }
+        if ($env:RUNNER_ENVIRONMENT -eq "github-hosted" -and $env:GITHUB_WORKFLOW -eq "Windows validation" -and
+            $env:GITHUB_REPOSITORY -eq "Wimen/groundfly" -and !$env:DASHSCOPE_API_KEY -and !$env:MOSS_API_KEY) {
+            dotnet run --project tests/Groundfly.Windows.Tests -c Release --no-build -- --notepad-voice
+            if ($LASTEXITCODE -ne 0) { $failed.Add("Direct voice Notepad replay") }
+        }
     }
     if ($failed.Count) { throw "Failed suites: $($failed -join ', ')" }
     if ((Get-FileHash $app -Algorithm SHA256).Hash.ToLowerInvariant() -ne $sum) { throw "Published binary changed" }

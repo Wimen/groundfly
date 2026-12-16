@@ -56,7 +56,7 @@ sealed class MeetingFilm : IAsyncDisposable
         return new Int32Rect(corner.X, corner.Y, box.Right, box.Bottom);
     }
 
-    internal MeetingFilm(DesktopTarget target, DesktopBar bar, Process child, Stopwatch clock, bool moss)
+    internal MeetingFilm(DesktopTarget target, DesktopBar bar, Process child, Stopwatch clock, bool moss, bool notepad = false)
     {
         if (!Requested || Environment.GetEnvironmentVariable("GITHUB_ACTIONS") != "true" ||
             Environment.GetEnvironmentVariable("RUNNER_ENVIRONMENT") != "github-hosted" ||
@@ -64,15 +64,16 @@ sealed class MeetingFilm : IAsyncDisposable
             Environment.GetEnvironmentVariable("GITHUB_REPOSITORY") != "Wimen/groundfly" ||
             Environment.GetEnvironmentVariable("GITHUB_REF") != "refs/heads/main" ||
             target.Pid != child.Id || !target.Visible || target.Handle != child.MainWindowHandle ||
-            !string.Equals(child.MainModule?.FileName, Path.Combine(AppContext.BaseDirectory, "Groundfly.exe"),
-                StringComparison.OrdinalIgnoreCase) || !child.MainWindowTitle.StartsWith("会议便笺"))
-            throw new PracticeFailure("recording restricted to the hosted practice app");
+            (notepad ? moss || !Program.CanRecordNotepad(child,target) :
+                !string.Equals(child.MainModule?.FileName, Path.Combine(AppContext.BaseDirectory, "Groundfly.exe"),
+                    StringComparison.OrdinalIgnoreCase) || !child.MainWindowTitle.StartsWith("会议便笺")))
+            throw new PracticeFailure("recording restricted to the approved hosted fixture");
         this.target = target;
         this.bar = bar;
         this.clock = clock;
         expected = target.Frame;
         client = ClientArea(target);
-        folder = Path.Combine("artifacts", "recording-in-progress", moss ? "moss" : "qwen");
+        folder = Path.Combine("artifacts", "recording-in-progress", notepad ? "notepad" : moss ? "moss" : "qwen");
         // The timing loop blocks on a private timer and the dispatcher.
         // Keep it out of the pool serving speech, networking and encoding.
         frames = Task.Factory.StartNew(() => Collect(done.Token), CancellationToken.None,

@@ -1,101 +1,97 @@
 # Windows validation
 
-[Download the private preview](https://github.com/Wimen/groundfly/releases/tag/untagged-df9a65dce33e62bb3600) · [Live provider results](realtime-comparison.md) · [Windows workflow](../.github/workflows/windows.yml) · [Earlier previews](https://github.com/Wimen/groundfly/blob/12dd852c2696cac0640c48c846fd65db3bdfe3e6/docs/validation.md)
+[Windows builds](https://github.com/Wimen/groundfly/actions/workflows/windows.yml?query=branch%3Amain+event%3Apush+is%3Asuccess) · [Realtime trials](voice-trials.md) · [Architecture](architecture.md) · [0.3 archive](https://github.com/Wimen/groundfly/blob/d01ff8bdc51373a76289b347be54851873321d37/docs/validation.md)
 
-## 0.3.0-preview.1 · December 16, 2026
+## 0.4.0-preview.1
 
-The [Windows Server 2025 run](https://github.com/Wimen/groundfly/actions/runs/49721925132) built [12dd852](https://github.com/Wimen/groundfly/commit/12dd852c2696cac0640c48c846fd65db3bdfe3e6), passed 436 cross-platform checks and completed the Windows suites below. The [archive job](https://github.com/Wimen/groundfly/actions/runs/49722845607) attached that exact ZIP to a private draft. The build uses .NET 10, WPF and a self-contained Windows x64 executable. It is unsigned.
-
-| Asset from that build | SHA-256 |
-| --- | --- |
-| [Groundfly-0.3.0-preview.1-win-x64.zip](https://github.com/Wimen/groundfly/releases/download/untagged-df9a65dce33e62bb3600/Groundfly-0.3.0-preview.1-win-x64.zip) | `c8158a98ae5f871fa20030280d8b383857b3a0751bc6e157bda2d8b9520f425f` |
-| Groundfly.exe | `4c2e20159bfb2368ded735d0567730a8924243481d3a068a1fa1bfdd39e9dda6` |
-
-From the download folder in PowerShell, check the first result against the table. After extracting the four files, run the second command from the extracted folder. The ZIP also contains `START.txt`, `NOTICES.txt` and `SHA256SUMS.txt`. New builds can have different hashes.
+Download **Groundfly-win-x64** from a successful push build on `main`. The [private release drafts](https://github.com/Wimen/groundfly/releases) also list the exact source run and SHA-256 values for the archived builds. Each ZIP contains `Groundfly.exe`, `START.txt`, `SHA256SUMS.txt` and `NOTICES.txt`. The build is self-contained for Windows x64 and unsigned. Check the executable from the extracted directory in PowerShell.
 
 ```powershell
-Get-FileHash -Algorithm SHA256 -LiteralPath .\Groundfly-0.3.0-preview.1-win-x64.zip
-Get-FileHash -Algorithm SHA256 -LiteralPath .\Groundfly.exe
+$expected = ((Get-Content -LiteralPath .\SHA256SUMS.txt -Raw) -split '\s+')[0]
+if ((Get-FileHash -LiteralPath .\Groundfly.exe -Algorithm SHA256).Hash -ne $expected) {
+    throw "Executable checksum mismatch"
+}
+.\Groundfly.exe
 ```
 
 ### What the recordings establish
 
-| Recording | Inputs and checks |
-| --- | --- |
-| [66-second Windows walkthrough](Groundfly-Windows.mp4) | Chapters start at 0:00 (offline meeting replay), 0:16 (packaged app and Notepad), 0:34 (live Qwen correction) and 0:47 (live MOSS with decision review). Captions identify each source. |
-| [Desktop and microphone control](demo.mp4) | A real WPF bar follows scripted events and a synthetic meeting clip. The practice application is a separate process. The title, checkbox and rendered preview are verified. |
-| [Real Notepad and another app](notepad.mp4) | The packaged dock previews Thursday, then Friday. The test checks for an empty document before approval and the exact revised Unicode string afterward. The second window receives three passive marks and zero edits. |
-| [Calendar and grocery list](day.mp4) | An offline script moves a sample appointment and writes four quantities from the generated recipe. The fixture checks that the superseded purchase note is absent. |
-| [Live Qwen and MOSS](model-comparison.mp4) | Same synthetic clip, two sequential runs, aligned at the first PCM block. The shorter Qwen clip holds its labeled final frame. The audio track plays once. Both sides use the actual services. |
-| [Chart](chart.gif) and [export](editable-chart.xlsx) | WPF edits change the data, series format and legend. The exported file contains C7 = 260, `C12 = SUM(C5:C10)`, a cached total of 1,371 and an editable chart with its legend at the right. |
+[Watch the 47.5-second walkthrough](Groundfly-Windows.mp4) or inspect each capture separately. The chapters start at 0:00, 0:13.25 and 0:29.97. The [recording run](https://github.com/Wimen/groundfly/actions/runs/49772447909) produced 357 meeting frames, 486 desktop frames and 398 browser frames, with zero dropped samples reported by the recorder. The longest gaps were 92, 82 and 103 ms. Those three fixtures passed. The same run missed an unrelated popup marker at its 1,550 ms traversal limit. The export preserves the source timestamps. Repeated video frames fill the intervals between samples. The meeting track uses the original WAV aligned to its capture offset.
 
-The desktop and Notepad footage comes from an isolated GitHub-hosted Windows session. The cloud test recorder captures the fictional meeting client area and its WPF overlays. MP4s use the recorded frame timestamps, with the same synthetic WAVs aligned to the audio offsets. Event logs provide the numerical timings. None of these recordings measures a physical microphone or a person's response time.
+| Recording | Input | Verification |
+| --- | --- | --- |
+| [Meeting](demo.mp4) · [short preview](demo.gif) | Synthetic Mandarin speech and scripted service events in a continuous session. | A read-only outline, a field edit and a checkbox change in a separate WPF process. This clip cannot measure cloud latency. |
+| [Notepad and a second app](notepad.mp4) · [three labels](groundfly-windows.png) | Local commands entered by a test script in the packaged app on a hosted Windows desktop. | The first proposed time is withdrawn. The new text is read back in the system Notepad. Another application receives three labels and no edits. An explicit command returns to Notepad. |
+| [Edge and a public Gomoku board](gomoku.mp4) | Local commands, a new browser profile and same-device play on [Play Gomoku Online](https://playgomokuonline.com/zh-hans/play/). | Two arrows, a withdrawn move, ten accepted moves and refusal of an occupied cell. [An independent observer](../tests/browser/gomoku.py) checks the page history. The [desktop driver](../tests/Groundfly.Windows.Tests/BrowserTests.cs) uses the real board and native input. |
 
-The examples adapt the calendar and grocery tasks in the [Skydive product film](https://player.vimeo.com/video/1255049710?h=7dc4f241f3) at 00:07–00:30 and a chart example from the [published help page](https://help.openai.com/en/articles/20001745-using-skydive-on-your-mac). Groundfly uses a typeset recipe in a sample window. It has no camera path and makes no purchases.
+The earlier [66-second walkthrough](https://github.com/Wimen/groundfly/blob/ca18cf2f47160e06894b734f80dc455f691186d7/docs/Groundfly-Windows.mp4) and [paired Qwen and MOSS recording](model-comparison.mp4) used earlier builds and different confirmation timings. [Earlier timings](realtime-comparison.md) preserve their original protocol.
+
+### Reproducible Windows evidence
+
+The [final candidate](https://github.com/Wimen/groundfly/actions/runs/49776837100) passed the Windows suite and the independent Edge game check. Its [Windows log](https://github.com/Wimen/groundfly/actions/runs/49776837100/job/153349546944) includes 559 cross-platform checks, a verified WinForms edit and checkbox change, a lost-peer simulation with no second toggle, and a no-caption Notepad replay. Three partial instructions located the intended popup control in 647, 655 and 621 ms. Packaging for distribution uses the subsequent successful push build on `main`.
+
+Earlier development runs below preserve both successes and failed checks.
+
+- **Browser.** Across [40 local moves](board-timings.csv) on four development builds the median command-to-readback time was 1,205 ms. The nearest-rank 95th percentile was 1,350 ms. The [fourth run](https://github.com/Wimen/groundfly/actions/runs/49776837100/job/153349546428) again verified exactly ten dispatches without a confirmation prompt. All four exercised the same ten coordinates, so the results measure repeatability on one supported site. [First direct run](https://github.com/Wimen/groundfly/actions/runs/49763518941) and [repeat](https://github.com/Wimen/groundfly/actions/runs/49766531450) each verified `H8 I8 G7 I9 I7 H7 J6 G9 H6 G6` with ten dispatches and no confirmation prompts. In the [recorded run](https://github.com/Wimen/groundfly/actions/runs/49772447909/job/153334398822), G7 and H8 arrows took 504 and 318 ms. Each accepted move took 1,063–1,281 ms from the start of the local command to Groundfly's readback. This includes a 135 ms harness pause and the 430 ms preview. The independent checks follow that clock. No model chose the ten moves.
+- **Interruption and app changes.** [Hosted replay](https://github.com/Wimen/groundfly/actions/runs/49769092138) withdrew pending actions, switched to a new Notepad process, verified new pixels and completed a subsequent edit with Notepad retaining focus. A separate no-caption test verified one proposal, no approvals, one dispatch and one successful receipt in a new blank document. That development run also exposed a failure resolving a spoken ordinal and an audio backlog during recording. [Control selection](../tests/Groundfly.Windows.Tests/ControlSnapshotTests.cs) and [audio scheduling](../tests/Groundfly.Tests/FrameTimingTests.cs) have dedicated regression checks.
+- **Crowded applications.** [Popup test](https://github.com/Wimen/groundfly/actions/runs/49774452191/job/153341276166) found the two eligible “保存” controls among 200 background buttons. The scoped query visited eight nodes in 639 ms, compared with 211 nodes in 961 ms for the full control table. Three early markers matched the intended control. That run also found a separate checkbox whose application had changed despite an uncertain receipt. [The follow-up check](../tests/Groundfly.Windows.Tests/DesktopDispatchTests.cs) simulates a lost automation peer and verifies that recovery never toggles twice.
+- **Window capture.** A [dedicated comparison](https://github.com/Wimen/groundfly/actions/runs/49772447909/job/153334398281) read 20 of 20 digits with each method, including ten updates under another window. On that host, PrintWindow took 77.94 ms for its first verified image and 47.89 ms median from subsequent update submission to readback. Windows Graphics Capture took 346.33 ms and 21.45 ms respectively. The [standalone probe](../tests/Groundfly.Capture.Probe) does not change the shipping capture path. The result applies to this test window at 96 DPI.
 
 ## Offline checks
 
-On an interactive Windows x64 desktop, use .NET 10 and PowerShell 7. Leave the test windows in the foreground and avoid moving the pointer. The [test script](../scripts/test-windows.ps1) runs local fixtures, builds the package and places it under `artifacts/app`.
+Use .NET 10, PowerShell 7 and Python 3 on an interactive Windows x64 desktop. Leave the test windows in the foreground and avoid moving the pointer. [The script](../scripts/test-windows.ps1) publishes the self-contained build under `artifacts/app`. The first command below runs the platform-independent suite alone.
 
 ```powershell
+dotnet run --project tests/Groundfly.Tests -c Release
 ./scripts/test-windows.ps1
 ```
 
-For the platform-independent suite alone, use `dotnet run --project tests/Groundfly.Tests -c Release`. No paid provider is required for these checks.
-
-| Suite | Assertions |
+| Suite | Main assertions |
 | --- | --- |
-| `Groundfly.Tests` | Grammar, constrained plans, endpoint and credential separation, interrupts, codecs, turn identity, task revisions, duplicate calls, argument digests, acknowledgments and partial outcomes. |
-| `--desktop` | A separate WinForms process exercises the picker, compact dialogs, key setup, consent, named controls, navigation, stale targets, ambiguous choices, blocked dispatches and late approvals. |
-| `--speech-vision`, `--speech-move` | Identify a randomized blue button. Check the selected window, decoded frames and visible marker. Swap controls during a preview to ensure old approval cannot follow the new control. |
-| `--day`, `--guide` | Verify the day change and four random amounts, read-only labels, collision checks, fresh control lookups, correction and removal of incomplete guidance. |
-| `--practice`, `--dual` | Simulate speech and decisions, check the two edits in the other process, then use the Preview button and inspect the note. |
-| `--redirect`, `--cancel-plan` | Supersede an unconfirmed edit or take the F8 path. Verify the first value never appeared and the next turn can proceed. |
-| `--offline`, `--correction` | Replay synthetic chart audio and scripted replies, check rendered pixels, revoke the orange preview and commit only the blue correction. Also exercise VP8 keyframes and decoded colors. |
-| `--chart-workspace` | Numeric corrections, compact UI, mock Excel interop, and detachment after failed verification or cancellation. |
-| `--tour`, `--floating`, `--spoken-tour`, `--notepad` | Hosted desktop fixtures exercise the packaged launcher, persistent dock, setup and cancellation, real Notepad, passive annotations and the offline voice walkthrough. |
-| Packaged executable | Start the default launcher. Run `--smoke-test`, inspect the chart and downloaded sample, and verify the executable's digest stayed unchanged. |
+| `Groundfly.Tests` | Grammar, bounded plans, tool identity, interruption, provisional labels, PCM scheduling, delayed frames, codecs, task revisions, acknowledgments and partial outcomes. |
+| `--offline`, `--correction`, `--chart-workspace` | Chart pixels, a revised color, numeric edits, simulated Excel interop and detachment after cancellation. |
+| `--desktop` | A separate WinForms app, focus, native input, ambiguous controls, old approvals, busy providers and verified results. |
+| `--speech-vision`, `--speech-move`, `--speech-switch` | A randomly named target, movement and a change in which control is blue. The last case changes a visual target within one window. |
+| `--day`, `--guide` | Schedule and quantity changes, read-only marks, collision checks, fresh lookups, provisional labels without captions and retirement after corrections. |
+| `--practice`, `--dual`, `--redirect`, `--redirect-twice`, `--cancel-plan` | Simulated provider calls, corrections before approval, the final text, the checkbox, optional review and F8 without dropping the connection. |
+| Hosted desktop runs | The default packaged launcher, persistent floating control, foreground changes, real Notepad, the voice replay, the exact executable digest and `--notepad-voice`. |
+
+The [Windows workflow](../.github/workflows/windows.yml) also offers `browser` and `capture_probe` on manual dispatch. The public site check requires network access and a disposable hosted desktop. Neither option uses a model key. The standard push job avoids the public site.
 
 ## Optional live checks
 
-The [single-provider workflow](../.github/workflows/voice.yml) uses Qwen. The [comparison workflow](../.github/workflows/compare.yml) runs Qwen 3.8 in Beijing, MOSS-Live 1.1, or both in sequence. Both workflows require an explicit manual request on `main` and billing consent. Run them only with authorization for the selected services and fixtures. An offline failure blocks the live fixture. A Qwen failure in a paired run can still be followed by the separately authorized MOSS attempt.
+The [Qwen workflow](../.github/workflows/voice.yml) and the [comparison workflow](../.github/workflows/compare.yml) require manual dispatch on `main` and billing consent. Use the relevant repository secret, `DASHSCOPE_API_KEY` or `MOSS_API_KEY`. The optional `DASHSCOPE_BASE_URL` variable selects the dedicated Beijing endpoint. No workspace ID is needed. Optional decision review requires the dedicated endpoint and DashScope key even when MOSS handles speech.
 
-- Configure the matching repository secrets `DASHSCOPE_API_KEY` and/or `MOSS_API_KEY`. For the tested Beijing route set the repository variable `DASHSCOPE_BASE_URL` to the dedicated console URL. No workspace ID is needed. MOSS with `dual` also requires the DashScope key and dedicated URL.
-- A selected provider gets one connection per run. Qwen uses a 14-second test deadline, 20 seconds for `dual`. MOSS uses an 18-second socket limit, 23 seconds for `dual` or 28 seconds for `redirect`. Review requests have separate limits. The comparison workflow allows up to four review calls per selected provider for `dual`.
-- Optional recordings are limited to the synthetic meeting client area and overlays in `meeting`, `redirect` and `dual`. The test sends synthetic speech, fictional window images and tool results to the approved service. It has no reason to upload a person's documents, microphone or desktop. Structured logs use counts, durations, fixed event names and redacted diagnostics.
-
-| Scenario | Live check |
+| Comparison scenario | Live input and required result |
 | --- | --- |
-| `practice` or `meeting` | With partial captions available, log the early mark, confirm two steps, inspect the actual meeting fields and check the receipt. |
-| `dual` | Add a Bailian review before each edit and check a separate Preview gesture with before and after review. [Paired timing breakdown](realtime-comparison.md) |
-| `redirect` | Start a second spoken title before approval. Require a blank field after cancellation and exactly one verified replacement. |
-| `guide` | Typed request plus image. Check three named controls, three separate labels and zero writes. [Qwen result](https://github.com/Wimen/groundfly/actions/runs/49722401801) |
-| `day` | Typed request plus image. Verify the schedule change and all four generated quantities read from the window. [Qwen result](https://github.com/Wimen/groundfly/actions/runs/49722363150) |
-| `chart` / `correction` | Ask for orange bars. In the correction task, interrupt before commit and require only the blue change. [Qwen result](https://github.com/Wimen/groundfly/actions/runs/49722435924) |
-| `desktop-text` | Use a typed prompt and isolated WinForms window to verify the proposed text and checkbox state. |
-| `vision` | In the Qwen workflow, identify the randomized blue button from typed input and verify the confirmed click. In the comparison workflow, use speech and require a read-only circle with the exact label. |
-| `move` | Reposition and rename a button during the spoken request. Inspect the transmitted layouts, exact name and marker with zero writes. [Paired result](https://github.com/Wimen/groundfly/actions/runs/49720107382) |
+| `notepad` | One Qwen utterance and an isolated blank Notepad client. One verified insertion and receipt, without a manual confirmation or additional caption service. |
+| `direct` | Qwen hears the meeting instruction. Require both edits to verify with the normal short previews, no manual approvals and no decision review. |
+| `gomoku` | Two Qwen requests using a cropped empty board and two synthetic phrases. First point to the center without clicking. Then place a single stone and verify the page history. A local game check runs before using the key. |
+| `meeting`, `dual` | Verify the title, checkbox and rendered preview. Manual confirmation is simulated. The dual case adds up to four Bailian review calls per provider. |
+| `redirect`, `repeat` | One or two spoken corrections before approval. Only the final title may be written. |
+| `vision`, `move`, `switch` | Read a randomized visual label, follow a moving target or find a new blue control while speech is in progress. Check the visible marker and zero edits. |
+| `guide` | A typed request and an image. Require three labels and zero writes. |
 
-The six Mandarin [WAV fixtures](../tests/Groundfly.Windows.Tests) use offline [MeloTTS](https://huggingface.co/csukuangfj/vits-melo-tts-zh_en) synthesis through sherpa-onnx and 16 kHz mono PCM. The fixture code checks their hashes before playback. The audio files stay out of the distributed app.
+The first three scenarios require Qwen. A paired run uses the providers in sequence. It can still attempt the second service after a first-service failure. Check [provider availability and earlier failures](voice-trials.md) before choosing it. When requested, the recording job saves only the designated meeting or Notepad client with its Groundfly overlays. The browser job can save the verified public board. Text logs report event names, counts, timing and error categories. A socket write time cannot establish which image a model saw.
+
+Nine [WAV fixtures](../tests/Groundfly.Windows.Tests) use offline [MeloTTS](https://huggingface.co/csukuangfj/vits-melo-tts-zh_en) synthesis through sherpa-onnx and 16 kHz mono PCM. The fixture loader checks hashes before playback. The files stay outside the distributed app.
 
 ## Manual acceptance on a Windows PC
 
-| Exercise | Pass condition |
-| --- | --- |
-| Start as a standard user, enter floating mode, move the orb between monitors and open Notepad. | The bar remains legible at the actual display scale. Voice opens review or setup. Cancelling returns to typing. |
-| In a fresh unsaved note, preview two different local entries. Approve only the second. | Exactly the revised text is present. No stale preview can write the first. |
-| In a fresh practice note, try the [three-label command](../README.md#try-a-real-edit). Move the window or switch apps before approving an edit. | Labels stay clear of the targets. The old approval cannot act on a different app or moved control. |
-| Check microphone access and the sharing preview. On an approved share, try a short correction, F8 and Esc. | Pending work stops. F8 preserves listening. Esc ends sharing. Inspect any action already issued to Windows. |
-| Change the microphone, noise level, monitor scale and target app. | Measure endpoint latency and recognition independently. These conditions are outside the hosted test coverage. |
+1. Launch the app as a standard user. Open a blank unsaved note. Press **Ctrl+Alt+G**, type `输入 项目复盘` and press **Enter**. Check the four characters. Use **Shift+Enter** for a manual preview. Change a pending command and confirm the old text never appears.
+2. Open a second app. Try `切回记事本`. During a desktop voice share, change apps again before an edit begins. The old mark should disappear. **F8** skips an utterance. **Esc** stops the share. Check any action already sent to Windows.
+3. For the [three-label request](../README.md#try-it-in-an-app), launch `.\Groundfly.exe --practice` in addition to the normal floating control. Verify that the labels avoid the controls and the app stays unchanged.
+4. On a PC with Microsoft Simplified Chinese Speech Recognition, hold **F9** in the focused command field. Check the transcribed text, release behavior and handling of background noise. This local feature requires an installed recognizer.
+5. Repeat across DPI settings and monitor layouts. Check caption legibility, keyboard focus, hotkeys and recovery after a microphone change.
 
-The packaged build was exercised on hosted Windows Server. Consumer Windows, acoustic performance, desktop Word and installed Excel still need device-specific acceptance.
+Hosted runs cover Windows Server with synthetic audio. A physical microphone, acoustic interruption, a consumer Windows desktop, mixed-DPI hardware, Word and installed Excel still need device-specific testing.
 
-### Optional check on a PC with desktop Microsoft Excel
+### Additional examples
 
-To try the release manually, open **图表与 Excel**, click **联动 Excel**, then confirm creation of the unsaved sample. Return to Groundfly. Try `C7=280`, `C7=260`, `改成柱状图，图例放到底部` and `保留柱状图，图例移到右边`. Check C7, C12, the chart and legend in Excel. Select **结束联动** before saving. The example cannot be attached to an existing workbook.
+Run `.\Groundfly.exe --day` for the [calendar and grocery example](day.mp4). The [Skydive film](https://player.vimeo.com/video/1255049710?h=7dc4f241f3) inspired the tasks. A typeset recipe stands in for the camera. Nothing is purchased.
 
-For a development check on a licensed Windows desktop, run `dotnet run --project tests/Groundfly.Windows.Tests -c Release -- --excel-installed`. This explicit test creates a new workbook in a fresh Excel process, verifies each update through COM and leaves the unsaved workbook visible. It also changes the series to orange. No API key is used.
+Run `.\Groundfly.exe --examples` for the developer examples, including the [chart](chart.gif) and [editable Excel export](editable-chart.xlsx). On a PC with Excel, choose **图表与 Excel**, then **联动 Excel**. Create the unsaved sample and try `C7=280`, `C7=260`, `改成柱状图，图例放到底部` and `保留柱状图，图例移到右边`. Check C7, C12, the chart and the legend. Use **结束联动** before saving. The example cannot attach to an existing workbook.
 
 ## Private preview archives
 
-Leave the two optional numeric IDs blank to build and test the current revision. To keep a previously verified package beyond artifact expiry, the Windows workflow can attach an existing successful run to a matching private preview draft. Supply both the source run ID and the existing draft release ID. This manual path checks the repository, workflow, commit, ZIP digest, expected file names and executable checksum. It does not check out or run the archive. It cannot publish a release or replace an existing asset. Only this explicit attachment job requests write access to releases. Normal push builds retain read-only permissions.
+Leave the two optional numeric IDs blank to build and test. To retain a verified package beyond artifact expiry, supply an existing private draft ID and a successful Windows source run ID. The attachment job checks the repository, workflow, commit, ZIP digest, file names and executable checksum. It cannot publish a release or replace an asset. It is the only Windows job with release write permission.

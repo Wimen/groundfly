@@ -10,7 +10,7 @@ using SkiaSharp;
 internal sealed class RecordingFrames : IAsyncDisposable
 {
     readonly Channel<(long Time, BitmapSource Bitmap)> queue = Channel.CreateBounded<(long, BitmapSource)>(
-        new BoundedChannelOptions(4) { SingleReader = true, SingleWriter = true });
+        new BoundedChannelOptions(10) { SingleReader = true, SingleWriter = true });
     readonly Task writer;
     int dropped;
     long last = -1;
@@ -40,7 +40,7 @@ internal sealed class RecordingFrames : IAsyncDisposable
         // The desktop and the fully composited test scene are opaque.
         // Ignore GDI's unused fourth channel. A single PNG filter keeps
         // lossless encoding off the capture critical path on two-core hosts.
-        var options = new SKPngEncoderOptions(SKPngEncoderFilterFlags.Sub, 3);
+        var options = new SKPngEncoderOptions(SKPngEncoderFilterFlags.Sub, 1);
         await foreach (var (time, bitmap) in queue.Reader.ReadAllAsync())
         {
             var source = bitmap;

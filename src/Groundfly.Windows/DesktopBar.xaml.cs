@@ -30,10 +30,11 @@ public partial class DesktopBar : Window
     CancellationTokenSource? request;
     TaskCompletionSource? approval;
     WindowNavigation.Point? guard;
+    uint? foregroundInput;
     bool submitting;
     uint? providerTick;
     int version;
-    internal static int PreviewMs { get; set; } = 850;
+    internal static int PreviewMs { get; set; } = 430;
     Point? anchor;
     bool dragging, demoRunning;
     internal bool Highlighted => ring?.IsVisible == true;
@@ -51,6 +52,7 @@ public partial class DesktopBar : Window
         this.anchor = anchor;
         this.target = target;
         InitializeComponent();
+        Confirm.IsEnabled = false;
         DescribeTarget();
         Loaded += (_, _) =>
         {
@@ -71,7 +73,7 @@ public partial class DesktopBar : Window
             Dispatcher.BeginInvoke(DispatcherPriority.Loaded, () =>
             {
                 scheduled = false;
-                if (IsVisible) Position(pending?.Bounds);
+                if (IsVisible) Position(pending?.Method == Mechanism.Switch ? null : pending?.Bounds);
             });
         }
         Cards.SizeChanged += Reposition;
@@ -79,6 +81,11 @@ public partial class DesktopBar : Window
         LocationChanged += (_, _) => UpdateGuideExclusion();
         watch.Tick += (_, _) =>
         {
+            if ((sharing || pending != null || request != null || approval != null) && !DesktopScreen.CanInteract())
+            {
+                Close();
+                return;
+            }
             if (Following) FollowForeground();
             else if (!target.Visible) { Close(); return; }
             if (providerTick != null && !submitting && consent == null)
@@ -95,10 +102,26 @@ public partial class DesktopBar : Window
                 Capsule.ToolTip = $"{app} · {sharedMode} · 剩余 {seconds} 秒{reviewStatus}\n{screenCount}";
             }
         };
+        PreviewKeyUp += (_,e) =>
+        {
+            if (e.Key == Key.F9 && localRelease != null) { e.Handled = true; localRelease.TrySetResult(); }
+        };
+        TextCompositionManager.AddPreviewTextInputStartHandler(Command, (_,_) =>
+        {
+            if (pending != null && !sharing && !submitting) Cancel("",keepReference:true);
+        });
         PreviewKeyDown += async (_, e) =>
         {
             if (e.Key == Key.Escape) { e.Handled = true; Close(); return; }
             if (demoRunning) { e.Handled = true; return; }
+            if (e.Key == Key.F9 && Keyboard.Modifiers == ModifierKeys.None)
+            {
+                e.Handled = true;
+                if (!e.IsRepeat && !sharing && !submitting && localRelease == null)
+                    await LocalSpeechAsync(PushSpeech.ListenAsync);
+                return;
+            }
+            if (localRelease != null) { e.Handled = true; return; }
             if (e.Key == Key.Space && Keyboard.Modifiers == (ModifierKeys.Control | ModifierKeys.Shift))
             {
                 e.Handled = true;
@@ -121,10 +144,8 @@ public partial class DesktopBar : Window
             {
                 e.Handled = true;
                 if (e.IsRepeat || submitting || sharing || string.IsNullOrWhiteSpace(Command.Text)) return;
-                if (!Keyboard.Modifiers.HasFlag(ModifierKeys.Control) && (DayCommand(Command.Text) ||
-                    DesktopPlan.GuideRequest(Command.Text) || DesktopCommand.Parse(Command.Text) != null))
-                    await PreviewAsync();
-                else await ShareAsync(ShareMode.Text);
+                await SubmitAsync(Keyboard.Modifiers.HasFlag(ModifierKeys.Control),
+                    manual:Keyboard.Modifiers.HasFlag(ModifierKeys.Shift));
             }
         };
         Deactivated += (_, _) =>
@@ -140,7 +161,12 @@ public partial class DesktopBar : Window
             Dispatcher.BeginInvoke(() =>
             {
                 var foreground = GetForegroundWindow();
-                if (IsVisible && !IsActive && (!submitting ||
+                // A local provider can transfer focus via a temporary HWND
+                // during an issued gesture. Leave readback to the worker.
+                // CommitAsync closes this bar before any subsequent step if
+                // it has lost focus. Explicit user cancellation still wins.
+                if (submitting && !sharing && this.dispatch.ReadingBack(dispatchSession)) return;
+                if (IsVisible && !IsActive && !Activating(foreground) && (!submitting ||
                     (foreground != 0 && foreground != target.Handle && foreground != new WindowInteropHelper(this).Handle))) Close();
             });
         };
@@ -171,7 +197,37 @@ public partial class DesktopBar : Window
         return pid == Environment.ProcessId ? "own process" : pid == target.Pid ? "target process" : "other process";
     }
 
-    bool MouseTakenOver() => guard is { } origin && (!WindowNavigation.GetCursorPos(out var now) ||
+    // A live session can follow the user's app after the bar yields focus.
+    // Keep it there. A new key or pointer gesture withdraws that preview.
+    bool ArmPreview(bool barOnly = false)
+    {
+        DisarmPreview();
+        if (RequireFreshReview || !OwnsFocus() || !WindowNavigation.GetCursorPos(out var cursor)) return false;
+        if (GetForegroundWindow() != new WindowInteropHelper(this).Handle)
+        {
+            if (barOnly || target.Background || GetForegroundWindow() != target.Handle ||
+                LastInputTick() is not { } stamp) return false;
+            // A UI Automation provider can keep the native foreground after
+            // a write. WPF may still own keyboard focus. Use that exact input
+            // epoch through CommitAsync, including in a window-only session.
+            if (IsActive && providerTick == stamp) { guard = cursor; return true; }
+            if (!Following) return false;
+            foregroundInput = stamp;
+        }
+        else if (!IsActive) return false;
+        guard = cursor;
+        return true;
+    }
+
+    void DisarmPreview()
+    {
+        guard = null;
+        foregroundInput = null;
+    }
+
+    bool MouseTakenOver() => guard is { } origin && (foregroundInput is { } stamp &&
+        (!Following || GetForegroundWindow() != target.Handle || LastInputTick() != stamp) ||
+        !WindowNavigation.GetCursorPos(out var now) ||
         Math.Abs(now.X - origin.X) > 10 || Math.Abs(now.Y - origin.Y) > 10 ||
         Mouse.LeftButton == MouseButtonState.Pressed || Mouse.RightButton == MouseButtonState.Pressed);
 
@@ -205,7 +261,7 @@ public partial class DesktopBar : Window
 
     internal void FitWidth(double available)
     {
-        Backing.Width = Math.Clamp(Math.Floor(available) - 8, 256, 522);
+        Backing.Width = Math.Clamp(Math.Floor(available) - 8, 256, 480);
     }
 
     // Exclude the visible cards and their shadows, not the transparent
@@ -340,7 +396,9 @@ public partial class DesktopBar : Window
                 DrawOverlay(visible.Frame, new DesktopMarker(visible.Command.Shape,visible), [visible]);
             }
         }
+        if (match.Board != null || match.ReadOnly && manual) WatchMarks([match]);
         Confirm.IsEnabled = manual && !match.ReadOnly;
+        if (Confirm.IsEnabled && !demoRunning) ConfirmationAvailable?.Invoke(match);
     }
 
     void ShowGuide(IReadOnlyList<DesktopMatch> marks, string? explanation, Rect[] occupied)
@@ -353,6 +411,7 @@ public partial class DesktopBar : Window
         Position();
         var projected = marks.Select(ProjectMark).ToArray();
         DrawOverlay(projected[0].Frame, new GuideLayer(projected, occupied), projected);
+        WatchMarks(marks);
     }
 
     // If the exact action already fits in the editor, reuse that line for
@@ -390,8 +449,10 @@ public partial class DesktopBar : Window
 
     void Clear()
     {
+        HideWindowChoices();
+        StopWatchingMarks();
         guideBounds = null;
-        guard = null;
+        DisarmPreview();
         pending = null;
         Confirm.IsEnabled = false;
         InlineApproval(false);
@@ -401,8 +462,9 @@ public partial class DesktopBar : Window
 
     internal event Action? PreviewRevoked;
 
-    void InterruptPlan()
+    void InterruptPlan(bool keepReference = false)
     {
+        if (!keepReference) ForgetReference();
         dispatch.Revoke(dispatchSession);
         if (pending is { ReadOnly: false }) PreviewRevoked?.Invoke();
         version++;
@@ -413,11 +475,11 @@ public partial class DesktopBar : Window
         Clear();
     }
 
-    void Cancel(string message)
+    void Cancel(string message, bool keepReference = false)
     {
         var previous = request;
         request = null;
-        InterruptPlan();
+        InterruptPlan(keepReference);
         previous?.Cancel();
         Hint.Text = message;
     }
@@ -425,21 +487,34 @@ public partial class DesktopBar : Window
     void Changed(object sender, TextChangedEventArgs e)
     {
         if (Placeholder == null) return;
+        if (Voice != null && Voice.IsChecked != true) ComposerMode();
         Placeholder.Visibility = Command.Text.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
         if (IsLoaded && !resetting)
         {
-            Placeholder.Text = dayExample ? "输入指令，或按 Ctrl+G 看指引" : "想做什么？";
-            Cancel("");
+            Placeholder.Text = dayExample ? "输入指令，或按 Ctrl+G 看指引" : "想让我做什么？";
+            Cancel("", keepReference:true);
         }
     }
 
     async void Apply(object sender, RoutedEventArgs e) => await ConfirmAsync();
 
-    internal async Task PreviewAsync()
+    async Task SubmitAsync(bool sendScreen = false, bool manual = false)
+    {
+        if (submitting || sharing || demoRunning || string.IsNullOrWhiteSpace(Command.Text)) return;
+        var text = Command.Text;
+        if (!sendScreen && (DayCommand(text) || DesktopPlan.GuideRequest(text) || InstantCommand.Parse(text) != null ||
+            BoardPoint.Local(text) != null || DesktopCommand.Parse(text) != null))
+            await PreviewAsync(direct:target.Desktop && !manual);
+        else if (manual) Hint.Text = "无法在本机预览。按 Enter 选择是否发送给模型。";
+        else await ShareAsync(ShareMode.Text);
+    }
+
+    internal async Task PreviewAsync(bool direct = false)
     {
         if (submitting || !IsVisible || demoRunning || sharing) return;
         Pulse();
-        Cancel("");
+        var intent = InstantCommand.Parse(Command.Text);
+        Cancel("", keepReference:intent is { RepeatScroll:true } or { Adjacent:not null });
         var literal = Command.Text.Trim();
         var guide = DesktopPlan.ParseGuide(Command.Text);
         if (DesktopPlan.GuideRequest(Command.Text) && guide == null)
@@ -448,7 +523,7 @@ public partial class DesktopBar : Window
             return;
         }
         var day = DayCommand(literal);
-        var command = DesktopCommand.Parse(Command.Text);
+        var command = intent?.Requested ?? BoardPoint.Local(Command.Text) ?? DesktopCommand.Parse(Command.Text);
         if (dispatch.Busy && guide == null && command?.Action != DesktopAction.Point)
         {
             Hint.Text = ProviderBusy;
@@ -471,22 +546,67 @@ public partial class DesktopBar : Window
                 await ReviewDaySteps(literal, source);
                 return;
             }
-            var match = await LocateAsync(command!, source.Token);
+            if (command?.Action == DesktopAction.Switch)
+            {
+                if (await OfferSwitch(command,source.Token,direct:direct) && guard != null &&
+                    pending is { Method: Mechanism.Switch } unique)
+                    await ApplyLocalAsync(unique,source);
+                return;
+            }
+            var match = await LocateLocal(command!, intent, source.Token);
             if (request != source || source.IsCancellationRequested || !IsActive || target.Frame != match.Frame) return;
             if (match.AlreadySet) { Hint.Text = "已是所需状态，无需切换。"; return; }
-            bool inline = !match.ReadOnly && match.Label == literal && Command.LineCount is >= 1 and <= 3;
-            ShowMatch(match, showLabel: !inline);
+            if (match.ReadOnly)
+            {
+                await ShowLocalPoint(match, source, intent?.PopupOnly == true);
+                return;
+            }
+            bool inline = match.Label == literal && Command.LineCount is >= 1 and <= 3;
+            bool automatic = direct && match.CanRunWithConsent && ArmPreview();
+            ShowMatch(match, manual:!automatic, showLabel:!inline);
+            if (automatic)
+            {
+                await ApplyLocalAsync(match,source);
+                return;
+            }
             Hint.Text = "";
             if (Ready && inline)
                 InlineApproval(true);
-            else if (match.ReadOnly && match.Id.Length > 0)
-                ReadyForText($"已标出「{match.Command.Value}」");
+        }
+        catch (BoardException ex)
+        {
+            if (request == source) Cancel(ex.Message);
+        }
+        catch (LocalMiss ex)
+        {
+            if (request == source) Cancel(ex.Message);
         }
         catch (Exception)
         {
             if (request == source) Cancel("没有找到唯一可用目标，请核对名称或空白输入框。");
         }
         finally { if (request == source) request = null; }
+    }
+
+    async Task ApplyLocalAsync(DesktopMatch match, CancellationTokenSource source)
+    {
+        Hint.Text = match.Destination?.Title ?? "即将执行 · Esc 停止";
+        source.CancelAfter(PreviewMs + 6000);
+        try
+        {
+            await Task.Delay(PreviewMs,source.Token);
+            if (request != source || !ReferenceEquals(pending,match) || guard == null) return;
+            if (MouseTakenOver()) { Cancel("你已接管，操作已停止"); return; }
+            var result = await CommitAsync(match,source.Token);
+            if (request != source) return;
+            if (result.Outcome == Outcome.Done) ReadyForText(result.Message + "，继续输入…");
+            else Hint.Text = result.Message;
+        }
+        catch (BoardException) { throw; }
+        catch (Exception)
+        {
+            if (request == source) Cancel("操作已停止，请核对窗口。不会自动重试。");
+        }
     }
 
     async Task<DesktopMatch> LocateAsync(DesktopCommand command, CancellationToken ct)
@@ -523,6 +643,10 @@ public partial class DesktopBar : Window
                 else Hint.Text = result.Message;
             }
         }
+        catch (BoardException ex)
+        {
+            if (request == source) Hint.Text = ex.Message;
+        }
         catch (Exception)
         {
             if (request == source) Hint.Text = "目标发生变化或应用未响应，请检查窗口。不会自动重试。";
@@ -533,11 +657,14 @@ public partial class DesktopBar : Window
     async Task<Applied> CommitAsync(DesktopMatch match, CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
-        if (submitting || !IsActive || !ReferenceEquals(pending,match) || MouseTakenOver()) throw new InvalidOperationException();
+        var retained = foregroundInput;
+        if (submitting || (!IsActive && retained == null) || !ReferenceEquals(pending,match) ||
+            MouseTakenOver()) throw new InvalidOperationException();
+        DisarmPreview();
+        if (match.Destination is { } next) return await ActivateWindow(match,next,ct);
         int generation = version;
         var hwnd = new WindowInteropHelper(this).Handle;
         Confirm.IsEnabled = false;
-        guard = null;
         submitting = true;
         Pulse();
         if (EntryAction.Children.Contains(Confirm)) Verifying.Visibility = Visibility.Visible;
@@ -553,17 +680,29 @@ public partial class DesktopBar : Window
             token.ThrowIfCancellationRequested();
             if (generation != version || !ReferenceEquals(pending,match)) throw new OperationCanceledException();
             if (!OwnsFocus()) throw new InvalidOperationException($"Review window lost focus ({FocusOwner()})");
-            var inherited = GetForegroundWindow() == target.Handle ? providerTick : null;
+            if (retained != null && (!Following || GetForegroundWindow() != target.Handle || LastInputTick() != retained))
+                throw new OperationCanceledException();
+            var inherited = GetForegroundWindow() == target.Handle ? retained ?? providerTick : null;
             var before = LastInputTick();
+            if (match.Board != null)
+            {
+                StopWatchingMarks();
+                CloseOverlay();
+                inherited = before;
+            }
             var selected = target;
-            var result = await dispatch.RunAsync(step => selected.Commit(match, hwnd, inherited, step), token, dispatchSession);
+            var source = retained != null && match.Board != null ? selected.Handle : hwnd;
+            var result = await dispatch.RunAsync(step => selected.Commit(match, source, inherited, step),
+                token, dispatchSession, DispatchStarted is { } started ? () => started(match) : null);
             RequireFreshReview = result.Outcome != Outcome.Done;
             // Cancellation may stop foreground recovery but cannot change a
             // completed readback into a report that nothing was dispatched.
             if (generation != version || token.IsCancellationRequested) return result;
+            RememberScroll(selected,match,result);
+            if (retained.HasValue) return result;
             try
             {
-                await RestoreFocusAsync(match, hwnd, before, generation, token);
+                await RestoreFocusAsync(match, hwnd, result.GestureTick ?? before, generation, token);
             }
             catch (OperationCanceledException) when (token.IsCancellationRequested) { }
             return result;
@@ -587,7 +726,7 @@ public partial class DesktopBar : Window
             var owner = GetForegroundWindow();
             if (owner == hwnd && IsActive) break;
             if (owner != 0 && owner != hwnd && owner != target.Handle) break;
-            if (owner == target.Handle && target.Frame == match.Frame)
+            if (owner == target.Handle && target.Frame == match.Frame && InputSurface.Available(target.Handle))
             {
                 SetForegroundWindow(hwnd);
                 if (GetForegroundWindow() == hwnd && !IsActive) Activate();

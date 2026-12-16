@@ -90,6 +90,19 @@ internal static class DesktopScreen
         }
     }
 
+    [DllImport("wtsapi32.dll", EntryPoint="WTSQuerySessionInformationW")]
+    static extern bool ReadSession(nint server, uint id, int kind, out nint data, out int size);
+    [DllImport("wtsapi32.dll")] static extern void WTSFreeMemory(nint data);
+
+    // A locally running process can survive an RDP disconnect. UOI_IO and
+    // WTSActive are independent checks. Neither grants input to a secure desktop.
+    internal static bool CanInteract()
+    {
+        if (!Active() || !ReadSession(0, uint.MaxValue, 8, out var state, out int size)) return false;
+        try { return state != 0 && size >= sizeof(int) && Marshal.ReadInt32(state) == 0; }
+        finally { if (state != 0) WTSFreeMemory(state); }
+    }
+
     static bool Active()
     {
         // Query our existing desktop, never open or switch to a lock or UAC
@@ -103,7 +116,7 @@ internal static class DesktopScreen
 
     static Layout? Current()
     {
-        if (!Active()) return null;
+        if (!CanInteract()) return null;
         int count = GetSystemMetrics(MonitorCount), width = GetSystemMetrics(VirtualWidth), height = GetSystemMetrics(VirtualHeight);
         if (count is < 1 or > MaxDisplays || width < 64 || height < 64) return null;
         var bounds = new Rect(GetSystemMetrics(VirtualLeft), GetSystemMetrics(VirtualTop), width, height);
@@ -150,7 +163,7 @@ internal static class DesktopScreen
             var bounds = layout.Bounds;
             dc = CreateCompatibleDC(screen);
             bitmap = CreateCompatibleBitmap(screen, (int)bounds.Width, (int)bounds.Height);
-            if (dc == 0 || bitmap == 0 || (prior = SelectObject(dc, bitmap)) == 0 || !Active())
+            if (dc == 0 || bitmap == 0 || (prior = SelectObject(dc, bitmap)) == 0 || !CanInteract())
                 throw new InvalidOperationException();
             layout.Copy(screen, dc);
             if (!layout.SameAs(Current())) throw new InvalidOperationException("Desktop changed");

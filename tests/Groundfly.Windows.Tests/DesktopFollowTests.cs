@@ -54,7 +54,11 @@ internal static class DesktopFollowTests
 
     internal static async Task Run()
     {
-        if (!DayRecorder.Allowed) return;
+        if (!DayRecorder.Allowed)
+        {
+            Console.WriteLine("SKIP / cross-application input requires a hosted Windows desktop");
+            return;
+        }
         using var practice = Launch(Path.Combine(AppContext.BaseDirectory, "Groundfly.exe"), "--practice");
         try
         {
@@ -78,6 +82,7 @@ internal static class DesktopFollowTests
                     bar.Activate();
                     await Task.Delay(300);
                     await Follow(bar, note, meeting);
+                    await DirectInForeground(bar,note,meeting);
                 }
                 finally { if (bar.IsVisible) bar.Close(); }
             }
@@ -93,7 +98,11 @@ internal static class DesktopFollowTests
         var replay = new Replay();
         var previews = new List<nint>();
         var edits = new List<(nint Window, Outcome Result)>();
-        int revoked = 0;
+        int revoked = 0, switches = 0;
+        bar.DispatchStarted += match =>
+        {
+            if (match.Destination != null) Interlocked.Increment(ref switches);
+        };
         bool sawNotepad = false, sawMeeting = false;
         bar.PreviewRevoked += () => revoked++;
         var wire = new SessionWire(replay, _ => { })
@@ -117,14 +126,15 @@ internal static class DesktopFollowTests
                 if (bar.CurrentTarget.Handle == meeting.Handle && blue >= 40) sawMeeting = true;
             }
         };
-        using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(25));
+        using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(45));
+        var timings = new System.Collections.Concurrent.ConcurrentQueue<FrameTiming>();
         var session = bar.RunDesktopSessionAsync(wire, replay.Audio(), frame, false, stop.Token,
             _ => previews.Add(bar.CurrentTarget.Handle), result => edits.Add((bar.CurrentTarget.Handle, result.Outcome)),
-            subtitles: true);
+            subtitles: true,frameSent:timings.Enqueue);
         async Task Wait(Func<bool> done, string stage)
         {
             var clock = Stopwatch.StartNew();
-            while (!session.IsCompleted && !done() && clock.ElapsedMilliseconds < 5500) await Task.Delay(20);
+            while (!session.IsCompleted && !done() && clock.ElapsedMilliseconds < 8000) await Task.Delay(20);
             if (session.IsCompleted) await session;
             if (!done() || !bar.IsVisible || !bar.Following || session.IsCompleted)
                 throw new InvalidOperationException($"Desktop follow failed at {stage}");
@@ -162,6 +172,51 @@ internal static class DesktopFollowTests
                 !await Task.Run(() => Read(note) == "" && Read(meeting) == "测试会议"))
                 throw new InvalidOperationException("Desktop follow readback failed");
             Console.WriteLine("PASS / one offline desktop stream, two foreground apps, late reply ignored, only new title written");
+            bar.Activate();
+            await Wait(() => bar.IsActive && !bar.CanSkip, "foreground before an explicit app request");
+            var pick = new DesktopCommand(DesktopAction.Switch, "记事本");
+            if (await bar.ExecutePlanAsync(new([pick]), true, stop.Token, guidance: true) != Outcome.Rejected ||
+                bar.Ready || bar.CurrentTarget.Handle != meeting.Handle)
+                throw new InvalidOperationException("Guidance incorrectly switched apps");
+
+            // Both attempts enter through the wire. A canceled turn must not
+            // switch on its own or authorize the same destination next time.
+            async Task RequestSwitch(int turn)
+            {
+                replay.Start(turn);
+                await Wait(() => bar.CanSkip && bar.Ready && bar.Confirm.IsVisible &&
+                    bar.CurrentMatch?.Destination?.Handle == note.Handle, "a named switch still needs consent");
+                if (bar.CurrentCommand != pick || bar.CurrentTarget.Handle != meeting.Handle ||
+                    Native.GetForegroundWindow() == note.Handle || !bar.IsActive || switches != 0 || edits.Count != 1 ||
+                    previews.Count != turn + 1 || previews[^1] != meeting.Handle)
+                    throw new InvalidOperationException("Premature switch or wrong preview");
+            }
+            await RequestSwitch(2);
+            bar.CancelLivePlan(); // F8 handler
+            await bar.ConfirmAsync(); // A queued confirmation cannot resurrect the canceled turn.
+            await Wait(() => wire.Outcomes.SequenceEqual(["Stopped", "Done", "Stopped"]) &&
+                !bar.CanSkip && !bar.Ready && bar.CurrentMatch == null, "canceled switch receipt");
+            if (switches != 0 || revoked != 2 || bar.CurrentTarget.Handle != meeting.Handle || !bar.IsActive)
+                throw new InvalidOperationException("Canceled switch changed the foreground");
+
+            await RequestSwitch(3);
+            sawNotepad = false;
+            int framesBefore = wire.Images;
+            await bar.ConfirmAsync();
+            await Wait(() => wire.Outcomes.SequenceEqual(["Stopped", "Done", "Stopped", "Done"]) &&
+                Native.GetForegroundWindow() == note.Handle && bar.CurrentTarget.Handle == note.Handle &&
+                !bar.Ready && wire.Images > framesBefore && sawNotepad && timings.Count > framesBefore, "verified switch receipt and fresh Notepad frame");
+            var measured = timings.ToArray();
+            if (measured.Where((f,i) => f.Sequence != i+1 || f.Age <= TimeSpan.Zero ||
+                i > 0 && measured[i-1].SendCompleted > f.CaptureStarted).Any())
+                throw new InvalidOperationException("Missing or out of order desktop frame timing");
+            Console.WriteLine($"PASS / {measured.Length} sequential desktop frames, last local capture to send {measured[^1].Age.TotalMilliseconds:F1} ms");
+            if (replay.Configurations != 1 || switches != 1 || revoked != 2 ||
+                !replay.Receipts.SequenceEqual(["change-0", "change-1", "change-2", "change-3"]) ||
+                !edits.SequenceEqual([(meeting.Handle, Outcome.Done), (note.Handle, Outcome.Done)]) ||
+                !await Task.Run(() => Read(note) == "" && Read(meeting) == "测试会议"))
+                throw new InvalidOperationException("Switch crossed into another action or turn");
+            Console.WriteLine("PASS / one replay session, canceled switch, new approval, verified Notepad foreground and fresh pixels");
         }
         finally
         {
@@ -170,13 +225,59 @@ internal static class DesktopFollowTests
         }
     }
 
-    // Replay two pinned speech fixtures, with test-only Qwen events. There
-    // is no network transport, API key or capture persistence on this path.
+    // A new preview-mode session after a switch. The bar stays visible
+    // without taking the keyboard away from Notepad. This exercises the
+    // production prompt -> direct edit -> readback path with a scripted wire.
+    static async Task DirectInForeground(DesktopBar bar, DesktopTarget note, DesktopTarget meeting)
+    {
+        if (!bar.IsVisible || Native.GetForegroundWindow()!=note.Handle || bar.CurrentTarget.Handle!=note.Handle ||
+            !DesktopScreen.Exclude(bar)) throw new InvalidOperationException("Expected Notepad in front after switching");
+        var frame = await Task.Run(DesktopScreen.Capture);
+        var replay = new Replay();
+        var wire = new SessionWire(replay,_=>{});
+        int prompts=0, previews=0, writes=0;
+        bar.ConfirmationAvailable += _ => prompts++;
+        using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(11));
+        var session = bar.RunDesktopSessionAsync(wire,replay.Audio(),frame,true,stop.Token,match =>
+        {
+            if (match.Command is not { Action: DesktopAction.Fill, Value:"项目复盘" } ||
+                match.Method is not (Mechanism.Fill or Mechanism.StandardEdit) ||
+                Native.GetForegroundWindow()!=note.Handle || bar.CurrentTarget.Handle!=note.Handle)
+                throw new InvalidOperationException("Unexpected request in direct voice replay");
+            previews++;
+        }, result=> { if (result.Outcome==Outcome.Done) writes++; });
+        try
+        {
+            while (wire.Images==0 && !session.IsCompleted) await Task.Delay(20,stop.Token);
+            replay.Start(0);
+            while (!session.IsCompleted && wire.Outcomes.Count==0)
+            {
+                if (bar.Ready || prompts>0 || Native.GetForegroundWindow()!=note.Handle)
+                    throw new InvalidOperationException($"Direct input lost focus or prompted, foreground {bar.FocusOwner()}");
+                await Task.Delay(20,stop.Token);
+            }
+            if (session.IsCompleted) await session;
+            if (prompts!=0 || previews!=1 || writes!=1 || !wire.Outcomes.SequenceEqual(["Done"]) ||
+                Native.GetForegroundWindow()!=note.Handle ||
+                !await Task.Run(()=>Read(note)=="项目复盘" && Read(meeting)=="测试会议"))
+                throw new InvalidOperationException($"Direct input verification failed, prompts {prompts}, previews {previews}, writes {writes}");
+            Console.WriteLine("PASS / spoken replay after app switch, one automatic edit, no prompts, Notepad retained keyboard focus");
+        }
+        finally
+        {
+            stop.Cancel();
+            try { await session; } catch (OperationCanceledException) when (stop.IsCancellationRequested) { }
+        }
+    }
+
+    // Two pinned speech fixtures, then two switch turns with simulated Qwen
+    // transcript and tool events over silent PCM. No network or speech recognition.
     sealed class Replay : IRealtimeWire
     {
         readonly Channel<string> events = Channel.CreateUnbounded<string>();
         int next = -1;
         internal int Configurations { get; private set; }
+        internal List<string> Receipts { get; } = [];
         internal Replay() => Emit(new { type = "session.created" });
         void Emit(object message) => events.Writer.TryWrite(JsonSerializer.Serialize(message));
         internal void Start(int index) => next = index;
@@ -185,9 +286,9 @@ internal static class DesktopFollowTests
         {
             const int block = 1280;
             var quiet = new byte[block];
-            for (int i = 0; i < 2; i++)
+            for (int i = 0; i < 4; i++)
             {
-                var pcm = Program.FollowSpeech(i);
+                var pcm = i < 2 ? Program.FollowSpeech(i) : new byte[block * 15];
                 while (next != i) { yield return quiet; await Task.Delay(40, ct); }
                 var item_id = $"input-{i}";
                 for (int offset = 0; offset < pcm.Length; offset += block)
@@ -200,6 +301,8 @@ internal static class DesktopFollowTests
                     yield return part;
                     await Task.Delay(40, ct);
                 }
+                if (i >= 2)
+                    Emit(new { type = "conversation.item.input_audio_transcription.completed", item_id, transcript = "切换到记事本" });
                 Emit(new { type = "input_audio_buffer.speech_stopped", item_id });
                 Emit(new { type = "input_audio_buffer.committed", item_id });
                 Emit(new { type = "response.created", response = new { id = $"reply-{i}" } });
@@ -217,8 +320,12 @@ internal static class DesktopFollowTests
         void Proposal(int i)
         {
             string id = $"reply-{i}", call_id = $"change-{i}", name = "propose_steps";
-            string arguments = i == 0 ? """{"steps":[{"action":"type","value":"项目复盘"}]}""" :
-                """{"steps":[{"action":"type","target":"会议主题","value":"测试会议"}]}""";
+            string arguments = i switch
+            {
+                0 => """{"steps":[{"action":"type","value":"项目复盘"}]}""",
+                1 => """{"steps":[{"action":"type","target":"会议主题","value":"测试会议"}]}""",
+                _ => """{"steps":[{"action":"switch","value":"记事本"}]}"""
+            };
             Emit(new { type = "response.function_call_arguments.done", response_id = id, call_id, name, arguments });
             var call = new { type = "function_call", status = "completed", call_id, name, arguments };
             Emit(new { type = "response.done", response = new { id, status = "completed", output = new[] { call } } });
@@ -234,9 +341,13 @@ internal static class DesktopFollowTests
                     Configurations++;
                     Emit(new { type = "session.updated" });
                     break;
+                case "conversation.item.create":
+                    Receipts.Add(packet.RootElement.GetProperty("item").GetProperty("call_id").GetString()!);
+                    break;
                 case "response.create":
-                    Emit(new { type = "response.created", response = new { id = "summary" } });
-                    Emit(new { type = "response.done", response = new { id = "summary", status = "completed", output = Array.Empty<object>() } });
+                    string id = $"summary-{Receipts.Count}";
+                    Emit(new { type = "response.created", response = new { id } });
+                    Emit(new { type = "response.done", response = new { id, status = "completed", output = Array.Empty<object>() } });
                     break;
             }
             return Task.CompletedTask;

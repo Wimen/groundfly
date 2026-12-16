@@ -35,45 +35,166 @@ static class FloatingTests
         [FieldOffset(12)] public uint Flags;
     }
 
-    static async Task FirstLaunch(int owner)
+    // Crop only the actual packaged window on the same isolated desktop
+    // used by RecordDesktop. The setup snapshot precedes all keyboard input.
+    static async Task Snapshot(int owner, Func<bool> clean, string name, AutomationElement item,
+        AutomationElement? last = null)
     {
-        if (!DayRecorder.Allowed || !Environment.Is64BitProcess) throw new InvalidOperationException();
-        var field = await Wait(owner,"Key");
-        var memory = (TogglePattern)(await Wait(owner,"Remember")).GetCurrentPattern(TogglePattern.Pattern);
-        if (!field.Current.IsPassword || memory.Current.ToggleState != ToggleState.Off ||
-            Find(owner,"WindowsList") != null || Find(owner,"DayDemo") != null || Find(owner,"OpenBar") != null)
-            throw new InvalidOperationException("Expected first-run model setup only");
-        field.SetFocus();
-        await Task.Delay(120);
-        // Non-credential fixture entered locally. Never activate a network session.
-        var strokes = "sk-groundfly-invalid-offline-test".SelectMany(c=>new[]{
-            new KeyboardInput { Type=1, Scan=c, Flags=4 },new KeyboardInput { Type=1, Scan=c, Flags=6 }
-        }).ToArray();
-        GetWindowThreadProcessId(GetForegroundWindow(),out var pid);
-        if (pid!=owner || !field.Current.HasKeyboardFocus ||
-            SendKeys((uint)strokes.Length,strokes,Marshal.SizeOf<KeyboardInput>())!=strokes.Length)
-            throw new InvalidOperationException("First-run setup must own keyboard focus");
-        await Task.Delay(160);
-        await Click(owner,"SaveSetup");
-        await Wait(owner,"OpenBar");
-        if (Find(owner,"WindowsList") != null || Find(owner,"DayDemo") != null)
-            throw new InvalidOperationException("Unexpected window picker or example gallery");
-        Console.WriteLine("PASS / normal package starts at one key then opens the dock without a window picker or example");
+        await Task.Delay(180);
+        var bounds = item.Current.BoundingRectangle;
+        var h = WindowFromPoint(new() { X=(int)(bounds.Left+bounds.Width/2), Y=(int)(bounds.Top+bounds.Height/2) });
+        GetWindowThreadProcessId(h,out var pid);
+        if (pid != owner || !GetWindowRect(h,out var box) || !box.Rect.Contains(bounds))
+            throw new InvalidOperationException($"Expected a visible test-owned window for {name}");
+        if (last != null)
+            box.Right = Math.Min(box.Right,(int)Math.Ceiling(last.Current.BoundingRectangle.Right+bounds.Height*.48));
+        var top = new WindowNavigation.Point { X=box.Left, Y=box.Top };
+        var size = new Box { Right=box.Right-box.Left, Bottom=box.Bottom-box.Top };
+        var file = Path.Combine("artifacts","smoke","dock","000000.png");
+        for (int i=0; i<8; i++)
+        {
+            DayRecorder.Save(top,size,()=>IsWindowVisible(h) && clean(),"dock",new Stopwatch());
+            if (File.Exists(file))
+            {
+                File.Move(file, Path.Combine("artifacts","smoke",name+".png"), true);
+                return;
+            }
+            await Task.Delay(100);
+        }
+        throw new InvalidOperationException($"No isolated snapshot for {name}");
     }
 
-    static async Task Press(int owner, ushort key)
+    // Accessibility can report a layout change one frame before the
+    // compositor updates the hit map of a layered window. Check both.
+    static async Task WaitHit(int owner, double x, double y, bool visible)
+    {
+        var point = new WindowNavigation.Point { X=(int)x, Y=(int)y };
+        for (int i=0; i<40; i++)
+        {
+            GetWindowThreadProcessId(WindowFromPoint(point),out var pid);
+            if ((pid == owner) == visible) return;
+            await Task.Delay(30);
+        }
+        throw new InvalidOperationException(visible ? "Dock did not become clickable" : "Collapsed wing intercepted a click");
+    }
+
+    static async Task Hover(int owner)
+    {
+        var wing = (await Wait(owner,"OpenBar")).Current.BoundingRectangle;
+        var x = (int)(wing.Left+wing.Width/2);
+        var y = (int)(wing.Top+wing.Height/2);
+        await WaitHit(owner,x,y,true);
+        await MoveTo(owner,x,y);
+        await Wait(owner,"ConfigDock","设置");
+        var mic = (await Wait(owner,"Voice")).Current.BoundingRectangle;
+        await WaitHit(owner,mic.Left+mic.Width/2,mic.Top+mic.Height/2,true);
+    }
+
+    static async Task FirstLaunch(int owner, int[] owners, nint editor)
+    {
+        if (!DayRecorder.Allowed || !Environment.Is64BitProcess) throw new InvalidOperationException();
+        var clean = FrameGuard(owners,GetSystemMetrics(0),GetSystemMetrics(1));
+        var location = (await Wait(owner,"OpenBar")).Current.BoundingRectangle;
+
+        async Task CheckDock(bool configured)
+        {
+            var wing = (await Wait(owner,"OpenBar")).Current.BoundingRectangle;
+            if (wing.IsEmpty || location != wing ||
+                new[] { "Key", "MossKey", "WindowsList", "DayDemo", "Command", "ShareOnce" }.Any(id => Find(owner,id) != null))
+                throw new InvalidOperationException("Expected only the stationary, idle dock");
+            if (!configured) await Wait(owner,"ConfigDock","配置");
+            else
+            {
+                // Leaving the wing must expose the underlying app again,
+                // including the pixels previously occupied by the buttons.
+                if (!SetCursorPos((int)wing.Left,(int)(wing.Bottom+wing.Height*2)))
+                    throw new InvalidOperationException("Could not leave the dock");
+                for (int i=0; i<30 && Find(owner,"Voice") != null; i++) await Task.Delay(40);
+                await WaitHit(owner,wing.Right+wing.Width,wing.Top+wing.Height/2,false);
+                if (Find(owner,"ConfigDock") != null)
+                    throw new InvalidOperationException("Settings remained exposed after collapse");
+            }
+            if (Find(owner,"Voice") != null) throw new InvalidOperationException("Voice must be hidden at rest");
+        }
+
+        async Task<AutomationElement> Setup()
+        {
+            await Click(owner,"ConfigDock");
+            var field = await Wait(owner,"Key");
+            var memory = (TogglePattern)(await Wait(owner,"Remember")).GetCurrentPattern(TogglePattern.Pattern);
+            if (!field.Current.IsPassword || memory.Current.ToggleState != ToggleState.Off ||
+                Find(owner,"OpenBar") != null || Find(owner,"Pace") != null)
+                throw new InvalidOperationException("Expected the short setup dialog after a click");
+            return field;
+        }
+
+        async Task ConfigureForSession()
+        {
+            var field = await Setup();
+            field.SetFocus();
+            await Task.Delay(120);
+            // Only local synthetic input. Recording starts after both setup
+            // passes and the separate microphone prompt have been dismissed.
+            var strokes = "sk-groundfly-invalid-offline-test".SelectMany(c=>new[]{
+                new KeyboardInput { Type=1, Scan=c, Flags=4 },new KeyboardInput { Type=1, Scan=c, Flags=6 }
+            }).ToArray();
+            GetWindowThreadProcessId(GetForegroundWindow(),out var pid);
+            if (pid!=owner || !field.Current.HasKeyboardFocus ||
+                SendKeys((uint)strokes.Length,strokes,Marshal.SizeOf<KeyboardInput>())!=strokes.Length)
+                throw new InvalidOperationException("First-run setup must own keyboard focus");
+            await Task.Delay(160);
+            await Click(owner,"SaveSetup");
+            await CheckDock(true);
+        }
+
+        await CheckDock(false);
+        await Snapshot(owner,clean,"dock-new",await Wait(owner,"OpenBar"),await Wait(owner,"ConfigDock"));
+        var empty = await Setup();
+        await Snapshot(owner,clean,"dock-setup",empty);
+        await Click(owner,"CancelSetup");
+        await CheckDock(false);
+        await ConfigureForSession();
+        await Front(editor);
+        var mini = await Wait(owner,"OpenBar");
+        await Snapshot(owner,clean,"dock-mini",mini,mini);
+        await Hover(owner);
+        var hovered = await Wait(owner,"OpenBar");
+        var mic = await Wait(owner,"Voice");
+        if (GetForegroundWindow() != editor || hovered.Current.BoundingRectangle != location ||
+            ((TogglePattern)mic.GetCurrentPattern(TogglePattern.Pattern)).Current.ToggleState != ToggleState.Off)
+            throw new InvalidOperationException("Hover moved the wing, took focus or enabled voice");
+        await Snapshot(owner,clean,"dock-hover",hovered,mic);
+        await CheckDock(true);
+        await Hover(owner);
+        await Click(owner,"ConfigDock");
+        await Wait(owner,"Pace");
+        await Click(owner,"CancelSetup");
+        await CheckDock(true);
+        await Hover(owner);
+        await Click(owner,"ConfigDock");
+        // Never remove a user's saved profile, even on a misconfigured runner.
+        var clear = await Wait(owner,"ClearSetup","清除本次配置");
+        ((InvokePattern)clear.GetCurrentPattern(InvokePattern.Pattern)).Invoke();
+        await CheckDock(false);
+        await ConfigureForSession();
+        Console.WriteLine("PASS / dock-only launch, explicit setup, stationary hover, click-through, cancellation and reconfiguration");
+    }
+
+    static async Task Press(int owner, ushort key, bool shift = false)
     {
         if (!DayRecorder.Allowed || !Environment.Is64BitProcess || key is not (0x0d or 0x1b))
             throw new InvalidOperationException();
         var field = await Wait(owner, "Command");
         field.SetFocus();
         await Task.Delay(45);
+        KeyboardInput[] keys = shift ?
+            [new() { Type=1, Code=0x10 }, new() { Type=1, Code=key }, new() { Type=1, Code=key, Flags=2 }, new() { Type=1, Code=0x10, Flags=2 }] :
+            [new() { Type=1, Code=key }, new() { Type=1, Code=key, Flags=2 }];
         var focused = AutomationElement.FocusedElement;
         GetWindowThreadProcessId(GetForegroundWindow(), out var pid);
         if (pid != owner || focused == null || focused.Current.ProcessId != owner ||
             focused.Current.AutomationId != "Command" || !focused.Current.HasKeyboardFocus ||
-            SendKeys(2,[new() { Type=1, Code=key }, new() { Type=1, Code=key, Flags=2 }],
-                Marshal.SizeOf<KeyboardInput>()) != 2) throw new InvalidOperationException("Command did not own keyboard focus");
+            SendKeys((uint)keys.Length,keys,Marshal.SizeOf<KeyboardInput>()) != keys.Length) throw new InvalidOperationException("Command did not own keyboard focus");
     }
 
     [StructLayout(LayoutKind.Explicit, Size = 40)]
@@ -81,6 +202,21 @@ static class FloatingTests
     {
         [FieldOffset(0)] public uint Type;
         [FieldOffset(20)] public uint Flags;
+    }
+
+    internal static void DismissBrowserOffer(DesktopTarget browser)
+    {
+        // A browser translation bubble is outside the page's DevTools context.
+        // Use one physical Escape on the isolated, already-verified browser.
+        if (!DayRecorder.Allowed || Environment.GetEnvironmentVariable("GITHUB_ACTIONS") != "true" ||
+            !Environment.Is64BitProcess || !BrowserWindow.IsBrowser(browser,true) ||
+            !InputSurface.Available(browser.Handle) || GetForegroundWindow()!=browser.Handle)
+            throw new InvalidOperationException("Unexpected browser focus");
+        var up = new KeyboardInput { Type=1, Code=0x1b, Flags=2 };
+        var size = Marshal.SizeOf<KeyboardInput>();
+        var sent = SendKeys(2,[new() { Type=1, Code=0x1b },up],size);
+        if (sent == 1) SendKeys(1,[up],size);
+        if (sent != 2) throw new InvalidOperationException("Failed browser dismissal");
     }
 
     internal static async Task MoveTo(int owner, int x, int y)
@@ -159,12 +295,24 @@ static class FloatingTests
         start.Environment.Remove("MOSS_API_KEY");
         start.Environment.Remove("DASHSCOPE_API_KEY");
         start.Environment.Remove("DASHSCOPE_BASE_URL");
+        var dock = args.Length == 0 && path == Environment.GetEnvironmentVariable("GROUNDFLY_PACKAGED_TEST");
+        if (dock)
+        {
+            start.Environment.Remove("GROUNDFLY_PROVIDER");
+            start.Environment.Remove("GROUNDFLY_REGION");
+            start.Environment.Remove("GROUNDFLY_MODEL");
+            var local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+            if (File.Exists(Path.Combine(local,"Groundfly","profile.dat")))
+                throw new InvalidOperationException("Dock test requires an isolated account without saved credentials");
+        }
         var p = Process.Start(start)!;
         for (int i = 0; i < 160; i++)
         {
             p.Refresh();
             if (p.HasExited) break;
-            if (p.MainWindowHandle != 0 && new DesktopTarget(p.MainWindowHandle).Pid == p.Id)
+            // A non-activating tool window need not have a process main HWND.
+            if (dock ? Find(p.Id,"ConfigDock") != null :
+                p.MainWindowHandle != 0 && new DesktopTarget(p.MainWindowHandle).Pid == p.Id)
             {
                 await Task.Delay(300);
                 return p;
@@ -205,43 +353,55 @@ static class FloatingTests
     static async Task Click(int pid, string id)
     {
         var el = await Wait(pid, id);
-        if (id is "Confirm" or "Voice")
+        if (id is "Confirm" or "Voice" or "ConfigDock")
         {
             var bounds = el.Current.BoundingRectangle;
-            await ClickAt(pid,(int)(bounds.Left+bounds.Width/2),(int)(bounds.Top+bounds.Height/2));
+            var x = (int)(bounds.Left+bounds.Width/2);
+            var y = (int)(bounds.Top+bounds.Height/2);
+            await WaitHit(pid,x,y,true);
+            await ClickAt(pid,x,y);
         }
         else ((InvokePattern)el.GetCurrentPattern(InvokePattern.Pattern)).Invoke();
     }
 
-    static async Task Enter(int pid, string value)
+    static async Task Enter(int pid, string value, bool manual = false)
     {
         var field = await Wait(pid,"Command");
         var edit = (ValuePattern)field.GetCurrentPattern(ValuePattern.Pattern);
-        var selection = field.TryGetCurrentPattern(TextPattern.Pattern, out var pattern)
-            ? pattern as TextPattern : null;
-        if (selection?.SupportedTextSelection == SupportedTextSelection.None) selection = null;
-        // The correction really replaces the proposed command in the bar.
-        // Avoid flashing a caret at the beginning of every growing prefix.
-        if (selection != null && !string.IsNullOrEmpty(edit.Current.Value))
+        if (!DayRecorder.Allowed || !Environment.Is64BitProcess || value.Any(char.IsControl))
+            throw new InvalidOperationException("Expected short synthetic input");
+        field.SetFocus();
+        await Task.Delay(70);
+        if (!string.IsNullOrEmpty(edit.Current.Value))
         {
+            if (!field.TryGetCurrentPattern(TextPattern.Pattern, out var pattern) || pattern is not TextPattern selection ||
+                selection.SupportedTextSelection == SupportedTextSelection.None)
+                throw new InvalidOperationException("The previous command must be selectable");
             selection.DocumentRange.Select();
             await Task.Delay(160);
         }
+        var bar = GetForegroundWindow();
+        GetWindowThreadProcessId(bar,out var owner);
+        if (owner != pid || !field.Current.HasKeyboardFocus || field.Current.IsPassword)
+            throw new InvalidOperationException("Only type into the packaged command field");
+        // Let Windows handle text entry and caret advancement. Replacing
+        // the full value and selecting a range on each keystroke introduces
+        // several cross-process calls per character and visibly jumps the caret.
         var typing = Stopwatch.StartNew();
-        for (int index = 1; index <= value.Length; index++)
+        for (int i=0; i<value.Length; i++)
         {
-            edit.SetValue(value[..index]);
-            if (selection != null)
-            {
-                var caret = selection.DocumentRange;
-                caret.MoveEndpointByRange(TextPatternRangeEndpoint.Start, caret, TextPatternRangeEndpoint.End);
-                caret.Select();
-            }
-            long remaining = index * 48 - typing.ElapsedMilliseconds;
+            if (bar != GetForegroundWindow() || SendKeys(2,
+                [new() { Type=1, Scan=value[i], Flags=4 }, new() { Type=1, Scan=value[i], Flags=6 }],
+                Marshal.SizeOf<KeyboardInput>()) != 2) throw new InvalidOperationException("Interrupted typing");
+            var remaining = (i+1)*65 - typing.ElapsedMilliseconds;
             if (remaining > 0) await Task.Delay((int)remaining);
         }
-        await Task.Delay(170);
-        await Press(pid,0x0d);
+        for (int i=0; i<20 && edit.Current.Value != value; i++) await Task.Delay(50);
+        if (edit.Current.Value != value || !field.Current.HasKeyboardFocus)
+            throw new InvalidOperationException("Unexpected command after physical input");
+        Console.WriteLine($"Typed {value.Length} test characters in {typing.ElapsedMilliseconds} ms");
+        await Task.Delay(110);
+        await Press(pid,0x0d,manual);
     }
 
     static string Text(nint h)
@@ -272,6 +432,27 @@ static class FloatingTests
         int width = GetSystemMetrics(0), height = GetSystemMetrics(1);
         Console.WriteLine($"Hosted desktop dimensions {width} x {height}");
         if (width is < 700 or > 2560 || height is < 520 or > 1600) return;
+        var clean = FrameGuard(owners,width,height);
+        if (folder is not ("desktop" or "spoken-tour")) throw new ArgumentOutOfRangeException(nameof(folder));
+        var box = new Box { Right=width, Bottom=height };
+        await using var frames = new RecordingFrames(Path.Combine("artifacts", "smoke", folder));
+        // Work in thousandths of a frame. Start the next read immediately
+        // after an overrun. Allow up to half a frame of timer jitter to
+        // recover on the next tick without accumulating a catch-up backlog.
+        const int fps = 30, frame = 1000;
+        long due = clock.ElapsedMilliseconds * fps;
+        while (!token.IsCancellationRequested && clock.ElapsedMilliseconds < 47000)
+        {
+            DayRecorder.Save(new(), box, clean, folder, clock, frames);
+            long now = clock.ElapsedMilliseconds;
+            due = Math.Max(due + frame, now * fps - frame / 2);
+            int wait = (int)(due / fps - now);
+            if (wait > 0 && token.WaitHandle.WaitOne(wait)) break;
+        }
+    }
+
+    static Func<bool> FrameGuard(int[] owners,int width,int height)
+    {
         GetWindowThreadProcessId(GetShellWindow(), out var shell);
         var skipped = new HashSet<string>();
         bool Clean()
@@ -296,22 +477,7 @@ static class FloatingTests
                 return false;
             },0);
         }
-        if (folder is not ("desktop" or "spoken-tour")) throw new ArgumentOutOfRangeException(nameof(folder));
-        var box = new Box { Right=width, Bottom=height };
-        await using var frames = new RecordingFrames(Path.Combine("artifacts", "smoke", folder));
-        // Work in thousandths of a frame. Start the next read immediately
-        // after an overrun. Allow up to half a frame of timer jitter to
-        // recover on the next tick without accumulating a catch-up backlog.
-        const int fps = 30, frame = 1000;
-        long due = clock.ElapsedMilliseconds * fps;
-        while (!token.IsCancellationRequested && clock.ElapsedMilliseconds < 29000)
-        {
-            DayRecorder.Save(new(), box, Clean, folder, clock, frames);
-            long now = clock.ElapsedMilliseconds;
-            due = Math.Max(due + frame, now * fps - frame / 2);
-            int wait = (int)(due / fps - now);
-            if (wait > 0 && token.WaitHandle.WaitOne(wait)) break;
-        }
+        return Clean;
     }
 
     internal static async Task<int> Run()
@@ -335,9 +501,10 @@ static class FloatingTests
             int w = (int)work.Width, h = (int)work.Height;
             SetWindowPos(other,0,Math.Max(2,w - 862),28,Math.Min(w-14,818),Math.Min(h-96,600),0x10);
             SetWindowPos(editor,0,26,Math.Max(42,(h-475)/2),Math.Min(818,w-58),Math.Min(480,h-120),0x10);
-            await Front(home.MainWindowHandle);
-            await FirstLaunch(home.Id);
             await Front(editor);
+            await FirstLaunch(home.Id,owners,editor);
+            await Front(editor);
+            await Hover(home.Id);
             var mic = (TogglePattern)(await Wait(home.Id, "Voice")).GetCurrentPattern(TogglePattern.Pattern);
             if (mic.Current.ToggleState != ToggleState.Off) throw new InvalidOperationException("Unexpected capture state");
             await Click(home.Id,"Voice");
@@ -360,31 +527,34 @@ static class FloatingTests
             await OpenBar(home.Id,editor);
             Mark("Notepad command bar ready");
             await Task.Delay(230);
-            await Enter(home.Id,"输入 周四上午 10 点开设计评审");
+            await Enter(home.Id,"输入 周四上午 10 点开设计评审",manual:true);
             await Wait(home.Id,"Confirm");
             if (Text(editor).Length!=0 || Find(home.Id,"ActionLabel") != null ||
                 Find(home.Id,"Voice") != null) throw new InvalidOperationException("Premature edit or duplicate review");
-            Mark("first title awaiting confirmation");
+            Mark("Shift+Enter preview only, first title withheld");
             await Task.Delay(830);
             const string revised = "设计评审改到周五下午 3 点，记得带上新版本。";
             await Enter(home.Id,"输入 " + revised);
-            await Wait(home.Id,"Confirm");
-            if (Text(editor).Length!=0 || Find(home.Id,"ActionLabel") != null)
-                throw new InvalidOperationException("Old preview committed or repeated next command");
-            Mark("revised title awaiting confirmation");
-            await Task.Delay(920);
-            await Click(home.Id,"Confirm");
-            Mark("confirmed revised title");
+            Mark("revised title submitted with Enter");
             var readback = Stopwatch.StartNew();
             while (Text(editor) != revised)
             {
-                if (readback.ElapsedMilliseconds > 2000) throw new InvalidOperationException("Notepad readback failed");
+                if (readback.ElapsedMilliseconds > 4500 || Text(editor).Length != 0 && Text(editor) != revised ||
+                    Find(home.Id,"Confirm") != null)
+                    throw new InvalidOperationException("Notepad automatic edit failed or committed the previous text");
                 await Task.Delay(35);
             }
             Mark("Notepad readback verified");
             await Task.Delay(830);
             if (!GetWindowRect(other,out var bounds)) throw new InvalidOperationException("Lost practice window");
-            await ClickAt(practice.Id,bounds.Left+132,bounds.Top+15);
+            // The floating command bar may overlap part of this title.
+            // Only click an exposed portion and stay away from caption buttons.
+            int captionY = bounds.Top+15;
+            int captionX = Enumerable.Range(0,12).Select(i=>bounds.Left+66+42*i)
+                .FirstOrDefault(x => x < bounds.Right-180 &&
+                    WindowFromPoint(new() { X=x, Y=captionY }) == other);
+            if (captionX == 0) throw new InvalidOperationException("No exposed title area on the practice window");
+            await ClickAt(practice.Id,captionX,captionY);
             await Task.Delay(280);
             if (GetForegroundWindow() != other) throw new InvalidOperationException("Failed to switch apps");
             Mark("practice foreground");
@@ -392,19 +562,56 @@ static class FloatingTests
             await Task.Delay(180);
             await OpenBar(home.Id,other);
             await Enter(home.Id,"指引 会议主题：先填写会议名称；显示议程：按需勾选；指向 预览：最后查看效果");
-            await Wait(home.Id,"Placeholder","3 个位置");
+            var guideAt = Stopwatch.StartNew();
+            try { await Wait(home.Id,"Placeholder","3 个位置"); }
+            catch (InvalidOperationException)
+            {
+                // Disposable fixture windows, only synthetic commands.
+                Mark($"guide failed after {guideAt.ElapsedMilliseconds} ms, message {Find(home.Id,"Hint")?.Current.Name}");
+                throw;
+            }
+            Mark($"guide resolved after {guideAt.ElapsedMilliseconds} ms");
             Mark("three guidance marks visible");
             await Task.Delay(2300);
             if (Find(home.Id,"Confirm") != null ||
                 !(await Wait(home.Id,"Placeholder")).Current.Name.Contains("3 个位置"))
                 throw new InvalidOperationException("Expected three passive annotations");
-            await Press(home.Id,0x1b);
+            var typingTop = (await Wait(home.Id,"Command")).Current.BoundingRectangle.Top;
+            await Enter(home.Id,"切回记事本");
+            Mark("named switch requested with Enter");
+            var transition = Stopwatch.StartNew();
+            bool stayed = false;
+            for (int i=0; i<80 && GetForegroundWindow()!=editor; i++)
+            {
+                try
+                {
+                    if (Find(home.Id,"Confirm") != null)
+                        throw new InvalidOperationException("Unique window asked for confirmation");
+                    if (Find(home.Id,"Hint") is { } message &&
+                        message.Current.Name.Contains("Notepad",StringComparison.OrdinalIgnoreCase) &&
+                        Find(home.Id,"Command") is { } entry)
+                    {
+                        var top = entry.Current.BoundingRectangle;
+                        if (!top.IsEmpty)
+                        {
+                            if (Math.Abs(top.Top-typingTop) > 8)
+                                throw new InvalidOperationException("App switching moved the floating control");
+                            stayed = true;
+                        }
+                    }
+                }
+                catch (ElementNotAvailableException) when (GetForegroundWindow() == editor) { }
+                await Task.Delay(20);
+            }
+            Mark($"switch after {transition.ElapsedMilliseconds} ms, stable preview observed {stayed}");
             await Wait(home.Id,"OpenBar");
-            Mark("standby");
-            await Task.Delay(350);
+            for (int i=0; i<30 && GetForegroundWindow()!=editor; i++) await Task.Delay(50);
+            if (GetForegroundWindow()!=editor) throw new InvalidOperationException("Named switch did not restore Notepad");
+            Mark("named switch verified, dock at rest");
+            await Task.Delay(950);
             if (Text(editor) != revised || Text(other).Length != 0)
                 throw new InvalidOperationException("Cross-window mutation");
-            Console.WriteLine("PASS / packaged floating dock, a corrected preview, real Notepad readback and passive second-window guidance");
+            Console.WriteLine("PASS / packaged floating dock, corrected preview, real Notepad readback, manual app change, guidance and automatic switch back");
             return 0;
         }
         finally

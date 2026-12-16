@@ -5,31 +5,74 @@
  Title="Groundfly · 悬浮模式" Width="182" Height="86" ShowActivated="False" Topmost="True"
  ShowInTaskbar="False" AllowsTransparency="True" WindowStyle="None" ResizeMode="NoResize"
  Background="{x:Null}" FontFamily="Segoe UI, Microsoft YaHei UI" UseLayoutRounding="True">
- <Window.Resources><ResourceDictionary Source="FloatingChrome.xaml"/></Window.Resources>
- <Grid Margin="16,10,16,18">
+ <Window.Resources>
+  <ResourceDictionary>
+   <ResourceDictionary.MergedDictionaries>
+    <ResourceDictionary Source="FloatingChrome.xaml"/>
+   </ResourceDictionary.MergedDictionaries>
+   <LinearGradientBrush x:Key="WingGlass" StartPoint="0,.1" EndPoint="1,.9">
+    <GradientStop Color="#F8FFFFFF" Offset="0"/>
+    <GradientStop Color="#F1F9FCFF" Offset=".65"/>
+    <GradientStop Color="#F8E8F3FF" Offset="1"/>
+   </LinearGradientBrush>
+  </ResourceDictionary>
+ </Window.Resources>
+ <!-- Only the measured capsule paints pixels. Its left edge and the wing
+      stay fixed when the controls to the right appear or disappear. -->
+ <Grid x:Name="Capsule" Margin="16,10,16,18" HorizontalAlignment="Left" VerticalAlignment="Top">
   <Grid.ContextMenu>
    <ContextMenu>
-    <MenuItem Header="模型与偏好" Click="Restore"/>
+    <MenuItem x:Name="PreferencesItem" Header="模型与偏好" Click="Restore"/>
     <Separator/>
     <MenuItem Header="退出 Groundfly" Click="ExitApp"/>
    </ContextMenu>
   </Grid.ContextMenu>
   <Border Style="{StaticResource Shadow}"/>
-  <Border Style="{StaticResource Shell}" Padding="7">
-   <Grid>
-    <Grid.ColumnDefinitions>
-     <ColumnDefinition Width="42"/><ColumnDefinition Width="*"/><ColumnDefinition Width="38"/>
-    </Grid.ColumnDefinitions>
-    <local:PresenceOrb x:Name="Orb" Cursor="Hand" ToolTip="点击打字，拖动移位，右键打开偏好"
-      MouseLeftButtonDown="Grab" MouseMove="Move" MouseLeftButtonUp="Release" LostMouseCapture="CancelDrag"/>
-    <TextBlock Grid.Column="1" x:Name="State" Text="待机" AutomationProperties.AutomationId="OpenBar"
-      AutomationProperties.LiveSetting="Polite" AutomationProperties.HelpText="点击输入指令，或在应用中按 Ctrl+Alt+G"
+  <Border x:Name="Shell" Style="{StaticResource Shell}"/>
+  <StackPanel x:Name="Actions" Margin="8" Orientation="Horizontal">
+    <Button x:Name="InputButton" AutomationProperties.AutomationId="OpenBar" AutomationProperties.Name="输入指令"
+      AutomationProperties.HelpText="点击输入指令，或在应用中按 Ctrl+Alt+G" Focusable="False" Cursor="Hand"
+      FocusVisualStyle="{StaticResource RoundFocus}" ToolTipService.InitialShowDelay="1400"
+      ToolTip="点击打字，拖动移位，右键打开偏好"
+      PreviewMouseLeftButtonDown="Grab" PreviewMouseMove="Move" PreviewMouseLeftButtonUp="Release"
+      LostMouseCapture="CancelDrag" Click="OpenText">
+     <Button.Template><ControlTemplate TargetType="Button">
+      <Border Background="Transparent" CornerRadius="21"><ContentPresenter/></Border>
+     </ControlTemplate></Button.Template>
+     <Grid>
+      <local:PresenceOrb x:Name="Orb"/>
+      <Grid x:Name="Wing" Width="58" Height="42" Visibility="Collapsed" IsHitTestVisible="False">
+       <Image Source="Assets/Wing.png" Width="55" Height="33" RenderOptions.BitmapScalingMode="HighQuality"/>
+      </Grid>
+     </Grid>
+    </Button>
+    <TextBlock Width="54" x:Name="State" Text="待机" AutomationProperties.LiveSetting="Polite"
       Foreground="{StaticResource Ink}" FontSize="14" VerticalAlignment="Center" TextAlignment="Center"
       Cursor="Hand" Background="Transparent" Padding="0,9"
       MouseLeftButtonDown="Grab" MouseMove="Move" MouseLeftButtonUp="Release" LostMouseCapture="CancelDrag"
       MouseEnter="ShowKeyboard" MouseLeave="ShowStatus"/>
-    <local:VoiceSwitch Grid.Column="2" x:Name="Voice" Requested="OpenVoice" Focusable="False"/>
-   </Grid>
-  </Border>
+    <Button x:Name="ConfigDock" Visibility="Collapsed" Cursor="Hand" Width="60" Margin="0,4,4,4"
+      Background="Transparent" Foreground="#2255CA" FocusVisualStyle="{StaticResource RoundFocus}"
+      AutomationProperties.AutomationId="ConfigDock" Click="Restore"
+      PreviewMouseLeftButtonDown="Grab" PreviewMouseMove="Move" PreviewMouseLeftButtonUp="Release"
+      LostMouseCapture="CancelDrag">
+     <Button.Template><ControlTemplate TargetType="Button">
+      <Border x:Name="Surface" Background="{TemplateBinding Background}" CornerRadius="18">
+       <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+      </Border>
+      <ControlTemplate.Triggers>
+       <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Surface" Property="Background" Value="#20286AFB"/></Trigger>
+       <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="Surface" Property="Background" Value="#20286AFB"/></Trigger>
+      </ControlTemplate.Triggers>
+     </ControlTemplate></Button.Template>
+     <StackPanel Orientation="Horizontal" IsHitTestVisible="False">
+      <Path Width="14" Height="14" Stretch="Uniform" Stroke="{Binding Foreground,ElementName=ConfigDock}"
+        StrokeThickness="1.4" StrokeLineJoin="Round" Margin="0,0,4,0" VerticalAlignment="Center"
+        Data="M8 1 L12 1 12.7 3.1 14.3 4 16.6 3.6 18.6 7 17 8.7 17 11.3 18.6 13 16.6 16.4 14.3 16 12.7 16.9 12 19 8 19 7.3 16.9 5.7 16 3.4 16.4 1.4 13 3 11.3 3 8.7 1.4 7 3.4 3.6 5.7 4 7.3 3.1 Z M13 10 A3 3 0 1 1 7 10 A3 3 0 1 1 13 10 Z"/>
+      <TextBlock x:Name="ConfigLabel" FontSize="13" FontWeight="SemiBold" VerticalAlignment="Center"/>
+     </StackPanel>
+    </Button>
+    <local:VoiceSwitch x:Name="Voice" Requested="OpenVoice" Focusable="False"/>
+  </StackPanel>
  </Grid>
 </Window>

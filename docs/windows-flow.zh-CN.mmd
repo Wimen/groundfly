@@ -1,0 +1,50 @@
+---
+title: Groundfly 0.4 · Windows 实时桌面协作架构
+config:
+  theme: base
+  fontFamily: Microsoft YaHei UI, Noto Sans CJK SC, sans-serif
+  themeCSS: ".edgeLabel rect.background{fill:white!important;opacity:1!important}.flowchart-link{stroke-width:2px!important}"
+  themeVariables:
+    fontSize: 19px
+    primaryColor: "#ffffff"
+    primaryTextColor: "#202224"
+    primaryBorderColor: "#94989b"
+    lineColor: "#505457"
+    edgeLabelBackground: "#ffffff"
+  flowchart:
+    htmlLabels: false
+    useMaxWidth: false
+    curve: basis
+    padding: 13
+    nodeSpacing: 80
+    rankSpacing: 40
+    wrappingWidth: 380
+---
+flowchart LR
+    V["01 · Windows 浮条<br/>Voice 预览所有屏幕<br/>确认后共享桌面和麦克风<br/>单声道 PCM16 · 16 kHz"]
+    R["云端实时模型 · 二选一<br/>Qwen 3.8 Omni Flash Realtime<br/>默认 · JPEG 最高 1 帧/秒<br/>MOSS-Live 1.1<br/>VP8 最高 5 帧/秒"]
+    T["02 · 解析模型事件<br/>接收文字回复和字幕<br/>匹配轮次和工具调用<br/>过滤重复或过期事件"]
+    D["百炼决策复核 · 默认关闭<br/>单独授权后，通过 HTTPS 发送<br/>当前应用窗口截图和请求上下文<br/>可复核目标和风险，无执行权"]
+    P["03 · Windows 校验<br/>核对前台应用与目标控件<br/>可取消预览或手动确认<br/>MOSS 每步修改都需确认"]
+    A["04 · 执行与回读<br/>UIA 或受限原生输入<br/>复查目标后执行一次<br/>结果不明则停止后续写入"]
+    L["本机短指令<br/>打字或按住 F9 听写<br/>无需云端共享"]
+    H["WPF 只读标记与批注<br/>字幕或 Qwen 首个完整步骤<br/>只定位，不执行操作<br/>完整指引有箭头、圆圈和文字注释"]
+    I["实时干预<br/>改口或按 F8 取消待执行操作<br/>Esc 结束共享<br/>已发出的操作无法撤回"]
+
+    V -->|"WebSocket"| R
+    R --> T
+    T -.->|"提前定位"| H
+    T -->|"完整方案"| P
+    L --> P
+    P <-.->|"可选复核"| D
+    P -->|"操作"| A
+    P -->|"指引"| H
+    A -->|"共享中回传实际结果<br/>丢弃旧帧，更新画面"| V
+    I -.-> P
+
+    classDef local fill:#fff,stroke:#9b9fa2,stroke-width:1.6px,color:#202224
+    classDef cloud fill:#eef5ff,stroke:#2b6dc2,stroke-width:2px,color:#123e72
+    classDef review fill:#eef5ff,stroke:#2b6dc2,stroke-width:2px,stroke-dasharray:8 5,color:#123e72
+    class V,T,H,L,P,A,I local
+    class R cloud
+    class D review

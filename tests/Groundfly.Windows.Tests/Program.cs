@@ -14,18 +14,46 @@ static partial class Program
     const string FixtureHash = "EC9BEA4FBBFD877D06D1C4ADC826410C4CECA245169779CC631A46E9D011EC1D";
     const int FrameSize = 1280; // 40 ms at 16 kHz, mono, 16-bit
     static readonly Stopwatch Clock = new();
+    static readonly Lock markGate = new(), clockGate = new();
+    static readonly Queue<(long At, int Step, long End)> claims = new(4);
+    static int sequence;
     static string phase = "initialization";
+
+    // Called between the native dispatch claim and the actual input. The
+    // worker records just three numbers and never waits on console output.
+    static void RecordClaim(int step, long speechEnd)
+    {
+        lock (clockGate) claims.Enqueue((Clock.ElapsedMilliseconds, step, speechEnd));
+    }
 
     static void Mark(string stage)
     {
-        phase = stage;
-        Console.WriteLine($"{Clock.ElapsedMilliseconds,6} ms  {stage}");
+        lock (markGate)
+        {
+            long now;
+            (long At, int Step, long End)[] pending;
+            lock (clockGate)
+            {
+                now = Clock.ElapsedMilliseconds;
+                pending = claims.ToArray();
+                claims.Clear();
+            }
+            foreach (var claim in pending)
+                Write(claim.At, $"dispatch {claim.Step}, speech end to dispatch {claim.At - claim.End} ms");
+            phase = stage;
+            Write(now, stage);
+        }
+        static void Write(long ms, string label) =>
+            Console.WriteLine($"{ms,6} ms  #{++sequence:D4}  {label}");
     }
 
     [STAThread]
     static int Main(string[] args)
     {
         using var profileIsolation = ProfileStore.UseTemporaryDirectoryForTests();
+        if (args is ["--browser"] or ["--browser-qwen"]) return Browser(args[0] == "--browser-qwen");
+        if (args is ["--autocomplete-fixture"]) return AutocompleteTests.Fixture();
+        if (args is ["--controls-fixture"]) return ControlSnapshotTests.Fixture();
         if (args is ["--guide"] or ["--offline"]) MossVideoTests.Run();
         if (args is ["--guide-moss"]) return DayTests.Run(true,true,true);
         if (args is ["--guide"] or ["--guide-live"]) return DayTests.Run(args[0] == "--guide-live",true);
@@ -39,6 +67,8 @@ static partial class Program
             return Practice(args[0] != "--redirect-twice", redirect: true, moss: args[0] == "--redirect-twice-moss", repeat: true);
         if (args is ["--cancel-plan"]) return Practice(false, true, true);
         if (args is ["--notepad"]) return NotepadTests.Run();
+        if (args is ["--notepad-voice"] or ["--notepad-voice-live"]) return SpokenNotepad(args[0] == "--notepad-voice-live");
+        if (args is ["--direct"] or ["--direct-live"]) return Practice(args[0] == "--direct-live",direct:true);
         if (args is ["--redirect"] or ["--redirect-live"]) return Practice(args[0] == "--redirect-live", true);
         if (args is ["--dual"] or ["--dual-live"]) return Practice(args[0] == "--dual-live", dual:true);
         if (args is ["--practice"] or ["--practice-live"]) return Practice(args[0] == "--practice-live");
@@ -71,11 +101,33 @@ static partial class Program
                 }
                 if (args[0] == "--offline")
                 {
-                    ProfileStoreTests.Run();
-                    await ScreenCaptureTests.Run();
-                    await DesktopFollowTests.Run();
-                    await SettingsTests.Run(window);
-                    await ProviderSettingsTests.Run(window);
+                    // Independent fixtures clean up their windows. Keep the other
+                    // diagnostics even when one of them fails on a hosted desktop.
+                    var failures = new List<Exception>();
+                    async Task CheckOffline(string name,Func<Task> scenario)
+                    {
+                        try { await scenario(); }
+                        catch (Exception error)
+                        {
+                            Console.Error.WriteLine($"FAIL / {name} ({error.GetType().Name})");
+                            failures.Add(error);
+                        }
+                    }
+                    await CheckOffline(nameof(ProfileStoreTests), () => { ProfileStoreTests.Run(); return Task.CompletedTask; });
+                    await CheckOffline(nameof(AnnotationTests), () => { AnnotationTests.Run(); return Task.CompletedTask; });
+                    await CheckOffline(nameof(ReviewShadowTests), () => { ReviewShadowTests.Run(); return Task.CompletedTask; });
+                    await CheckOffline(nameof(PushSpeechTests), () => PushSpeechTests.Run());
+                    await CheckOffline(nameof(WindowCatalogTests), () => WindowCatalogTests.Run());
+                    await CheckOffline(nameof(ClientGeometryTests), () => { ClientGeometryTests.Run(); return Task.CompletedTask; });
+                    await CheckOffline(nameof(InputSurfaceTests), () => InputSurfaceTests.Run(window));
+                    await CheckOffline(nameof(ControlSnapshotTests), () => ControlSnapshotTests.Run());
+                    await CheckOffline(nameof(AutocompleteTests), AutocompleteTests.Run);
+                    await CheckOffline(nameof(ControlWatchTests), () => ControlWatchTests.Run());
+                    await CheckOffline(nameof(ScreenCaptureTests), () => ScreenCaptureTests.Run());
+                    await CheckOffline(nameof(DesktopFollowTests), () => DesktopFollowTests.Run());
+                    await CheckOffline(nameof(SettingsTests), () => SettingsTests.Run(window));
+                    await CheckOffline(nameof(ProviderSettingsTests), () => ProviderSettingsTests.Run(window));
+                    if (failures.Count > 0) throw new AggregateException(failures);
                 }
                 if (args[0].StartsWith("--correction")) await CheckCorrection(window, args[0] == "--correction-live");
                 else await Check(window, args[0] == "--live");
@@ -83,7 +135,7 @@ static partial class Program
             }
             catch (Exception ex)
             {
-                if (args[0] == "--chart-workspace") Console.Error.WriteLine(ex);
+                if (args[0] is "--chart-workspace" or "--offline") Console.Error.WriteLine(ex);
                 // Never print raw WebSocket messages, host names, headers or exception bodies.
                 Console.Error.WriteLine($"FAIL at {phase} ({ex.GetType().Name})");
                 app.Shutdown(1);

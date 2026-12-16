@@ -8,6 +8,7 @@ sealed class SessionWire(IRealtimeWire inner, Action<string> log) : IRealtimeWir
     internal int Captions { get; private set; }
     bool identified;
     string? speech;
+    bool argumentStarted;
     internal int Images { get; private set; }
     internal Action<byte[]>? ImageSent { get; init; }
     internal bool LastWasTool { get; private set; }
@@ -66,7 +67,14 @@ sealed class SessionWire(IRealtimeWire inner, Action<string> log) : IRealtimeWir
                 speech = null;
                 log("server input committed");
                 break;
-            case "response.created": log("response started"); break;
+            case "response.created":
+                argumentStarted = false;
+                log("response started");
+                break;
+            case "response.function_call_arguments.delta":
+                if (!argumentStarted) log("first tool argument fragment received");
+                argumentStarted = true;
+                break;
             case "response.function_call_arguments.done":
                 log("tool proposal received");
                 if (packet.GetProperty("name").GetString() == "propose_steps") Inspect(packet.GetProperty("arguments").GetString()!);

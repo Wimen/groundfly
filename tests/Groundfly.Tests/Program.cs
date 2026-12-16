@@ -68,6 +68,9 @@ Check(await Ask("保留柱状图，图例移到右边") == Outcome.Done && demo.
 Check(await guide.RunAsync(guide.Interrupt(), new Goal(Mode.Apply, [Target.Line, Target.Bar])) == Outcome.Rejected &&
     await guide.RunAsync(guide.Interrupt(), new Goal(Mode.Point, [Target.Bar, Target.Bar])) == Outcome.Rejected &&
     demo.Clicks == 2, "never apply conflicting edits or point at duplicate targets");
+InstantCommandTests.Run(Check);
+IntersectionGridTests.Run(Check);
+BoardPointTests.Run(Check);
 await MonthlyTests.Run(Check);
 WorkbookTests.Run(Check);
 ExcelObjectTests.Run(Check);
@@ -78,6 +81,7 @@ await MossTests.Run(Check);
 await MossLiveTests.Run(Check);
 await DecisionTests.Run(Check);
 await ConversationTests.Run(Check);
+await FrameTimingTests.Run(Check);
 Console.WriteLine($"{count} checks passed");
 
 sealed class Board : IChartSurface

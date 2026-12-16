@@ -1,13 +1,28 @@
 using System.Buffers.Binary;
 using System.Diagnostics;
+using System.Runtime.CompilerServices;
 using System.Threading.Channels;
 
 namespace Groundfly.Core;
 
 public enum VoicePhase { Starting, Hearing, Interrupted, Thinking, Reviewing, Listening }
 
+// Local Stopwatch ticks only. Sequence starts at one per connection and counts
+// successful socket writes. The provider does not report which image it used.
+// Snapshot includes JPEG creation. Encoding covers transport preparation
+// (Qwen JSON or MOSS VP8), and upload ends when the socket write completes.
+public readonly record struct FrameTiming(int Sequence, long CaptureStarted, long CaptureCompleted,
+    long EncodeCompleted, long SendStarted, long SendCompleted)
+{
+    public TimeSpan CaptureDuration => Stopwatch.GetElapsedTime(CaptureStarted, CaptureCompleted);
+    public TimeSpan EncodeDuration => Stopwatch.GetElapsedTime(CaptureCompleted, EncodeCompleted);
+    public TimeSpan QueueDuration => Stopwatch.GetElapsedTime(EncodeCompleted, SendStarted);
+    public TimeSpan UploadDuration => Stopwatch.GetElapsedTime(SendStarted, SendCompleted);
+    public TimeSpan Age => Stopwatch.GetElapsedTime(CaptureStarted, SendCompleted);
+}
+
 // A continuous session owns exactly one microphone and one selected surface.
-// Capture and callbacks run on the initiating synchronization context (WPF).
+// Capture and UI callbacks run on the initiating synchronization context (WPF).
 public sealed record LiveCapture(
     IAsyncEnumerable<byte[]> Audio,
     Func<CancellationToken, Task<byte[]>> Snapshot,
@@ -18,6 +33,8 @@ public sealed record LiveCapture(
     // Latch the user's current application at speech onset, independently of
     // caption availability. Never reroute a pending plan after a focus change.
     public Action? UtteranceStarted { get; init; }
+    // A read-only, locally matched marker, independent of caption consent.
+    public Action<TargetHint?>? ToolHint { get; init; }
     // Opt-in live captions are presentation only. A null value retires the hint.
     public Action<string?>? Caption { get; init; }
     // Only for normal end of speech. Corrections, cancellations and lost
@@ -39,6 +56,62 @@ public sealed record LiveCapture(
     public Action<double>? Level { get; init; }
     public Action<int>? Usage { get; init; }
     public Action<bool>? Observed { get; init; }
+    // An atomic generation counter, incremented even when focus returns to
+    // the same window. This callback must never wait for the UI thread.
+    public Func<long>? ScreenRevision { get; init; }
+    // Optional diagnostics run in order on a background thread. A slow
+    // subscriber may receive the last measurements after the session ends.
+    public Action<FrameTiming>? FrameSent { get; init; }
+}
+
+// A queued image is replaceable once another local sample would be due.
+// Bound only the wait for the shared sender. A slow encoder still gets a
+// chance to send and an in-progress WebSocket write is never interrupted.
+internal sealed class FrameWrite(long started, long captured, int waitMs, Func<long>? readRevision, long revision)
+{
+    long encoded, sending;
+    internal long Sent { get; private set; }
+    bool Current => readRevision == null || readRevision() == revision;
+    internal Task<bool> WaitAsync(SemaphoreSlim gate, CancellationToken ct)
+    {
+        encoded = Stopwatch.GetTimestamp();
+        // Encoding can outlive the surface. Avoid queuing behind PCM in that case.
+        return Current ? gate.WaitAsync(waitMs, ct) : Task.FromResult(false);
+    }
+    // The continuation can run late even when WaitAsync won the semaphore.
+    internal bool Begin()
+    {
+        sending = Stopwatch.GetTimestamp();
+        return Current && (waitMs == Timeout.Infinite ||
+            Stopwatch.GetElapsedTime(encoded, sending).TotalMilliseconds < waitMs);
+    }
+    // A timeout already spent the sampling interval. A revision change may
+    // have taken no time at all, so wait out the remainder without the lock.
+    internal Task PaceAfterDrop(CancellationToken ct)
+    {
+        int left = waitMs - (int)Stopwatch.GetElapsedTime(encoded).TotalMilliseconds;
+        return left > 0 ? Task.Delay(left, ct) : Task.CompletedTask;
+    }
+    internal void Complete() => Sent = Stopwatch.GetTimestamp();
+    internal FrameTiming Measure(int sequence) => new(sequence, started, captured, encoded, sending, Sent);
+}
+
+internal sealed class FrameReports(Action<FrameTiming>? observer)
+{
+    int sequence;
+    Task last = Task.CompletedTask;
+    internal void Publish(FrameWrite frame)
+    {
+        if (observer == null) return;
+        var timing = frame.Measure(++sequence);
+        // Chain only numeric records after releasing the wire. Never enqueue
+        // a screenshot, capture object or transport packet for diagnostics.
+        last = last.ContinueWith(_ =>
+        {
+            try { observer(timing); }
+            catch (Exception) { /* Diagnostics cannot end a live share. */ }
+        }, CancellationToken.None, TaskContinuationOptions.None, TaskScheduler.Default);
+    }
 }
 
 // This detector can only cancel work. Interpretation and end-of-speech
@@ -96,7 +169,13 @@ internal sealed class PcmStream(LiveCapture input)
     long total;
     public long Captured => Interlocked.Read(ref total);
     public Task<bool> NextOnset(CancellationToken ct) => onsets.Reader.ReadAsync(ct).AsTask();
-    public IAsyncEnumerable<byte[]> ReadAll(CancellationToken ct) => samples.Reader.ReadAllAsync(ct);
+    // Keep the channel wake-up on the sender's scheduler. ReadAllAsync first
+    // resumes its own wait on the thread pool, which can be busy encoding frames.
+    public async IAsyncEnumerable<byte[]> ReadAll([EnumeratorCancellation] CancellationToken ct)
+    {
+        while (await samples.Reader.WaitToReadAsync(ct))
+            while (samples.Reader.TryRead(out var pcm)) yield return pcm;
+    }
     // Keep local interruption independent of a slow WebSocket or JPEG upload.
     // A backlog of one second of normal 40 ms blocks ends the session.
     public async Task ListenAsync(CancellationToken ct)
@@ -110,6 +189,10 @@ internal sealed class PcmStream(LiveCapture input)
             if (detector.Push(pcm)) onsets.Writer.TryWrite(true);
             input.Level?.Invoke(detector.Level);
             if (!samples.Writer.TryWrite(pcm)) throw new InvalidDataException("Audio sender fell behind");
+            // After a dispatcher pause, several microphone reads can complete
+            // synchronously. Give the sender a turn as soon as blocks queue up.
+            // Never wait for the socket or drop PCM to make room.
+            if (samples.Reader.Count > 1) await Task.Yield();
         }
         ct.ThrowIfCancellationRequested();
         throw new InvalidDataException("Microphone stream stopped");
@@ -145,15 +228,19 @@ internal sealed class LiveMedia(IRealtimeWire wire, LiveCapture input) : IDispos
         version == Volatile.Read(ref bufferVersion) && version == Volatile.Read(ref audioVersion);
     public Task<bool> NextOnset(CancellationToken ct) => mic.NextOnset(ct);
 
-    public async Task<bool> SendAsync(string json, CancellationToken ct, int? frameVersion = null)
+    public async Task<bool> SendAsync(string json, CancellationToken ct, int? frameVersion = null, FrameWrite? frame = null)
     {
-        await sender.WaitAsync(ct);
+        if (frame == null) await sender.WaitAsync(ct);
+        else if (!await frame.WaitAsync(sender, ct)) return false;
         try
         {
             ct.ThrowIfCancellationRequested();
             if (!input.CanShare()) throw new InvalidOperationException("Capture permission ended");
             if (frameVersion is { } version && !ReadyForImage(version)) return false;
-            await wire.SendAsync(json, ct);
+            if (frame != null && !frame.Begin()) return false;
+            // Record completion and release the sender without a UI round trip.
+            await wire.SendAsync(json, ct).ConfigureAwait(false);
+            frame?.Complete();
             return true;
         }
         finally { sender.Release(); }
@@ -175,8 +262,11 @@ internal sealed class LiveMedia(IRealtimeWire wire, LiveCapture input) : IDispos
     public async Task ScreensAsync(CancellationToken ct)
     {
         await firstAudio.Task.WaitAsync(ct);
+        var reports = new FrameReports(input.FrameSent);
+        var sampleMs = input.Observed != null ? 250 : 1000;
         byte[]? lastFrame = null;
         var lastVersion = -1;
+        long lastRevision = 0;
         long? lastSent = null;
         while (true)
         {
@@ -188,27 +278,39 @@ internal sealed class LiveMedia(IRealtimeWire wire, LiveCapture input) : IDispos
             var observing = input.Observed != null;
             if (observing || ReadyForImage(version))
             {
+                var revision = input.ScreenRevision?.Invoke() ?? 0;
+                var started = Stopwatch.GetTimestamp();
                 var jpeg = await input.Snapshot(ct).WaitAsync(ct);
+                var captured = Stopwatch.GetTimestamp();
                 ct.ThrowIfCancellationRequested();
                 if (!input.CanShare()) throw new InvalidOperationException("Capture permission ended");
                 QwenTurn.CheckImage(jpeg);
                 var uploaded = false;
                 if (ReadyForImage(version) && (lastSent == null ||
                     Stopwatch.GetElapsedTime(lastSent.Value) >= TimeSpan.FromSeconds(1)) &&
-                    (version != lastVersion || !jpeg.AsSpan().SequenceEqual(lastFrame)))
+                    (version != lastVersion || revision != lastRevision || !jpeg.AsSpan().SequenceEqual(lastFrame)))
                 {
+                    var frame = new FrameWrite(started, captured, sampleMs, input.ScreenRevision, revision);
                     if (await SendAsync(QwenTurn.Packet("input_image_buffer.append", "image", Convert.ToBase64String(jpeg)),
-                        ct, version))
+                        ct, version, frame))
                     {
                         lastFrame = jpeg;
                         lastVersion = version;
-                        lastSent = Stopwatch.GetTimestamp();
+                        lastRevision = revision;
+                        lastSent = frame.Sent;
                         uploaded = true;
+                        reports.Publish(frame);
+                    }
+                    else if (ReadyForImage(version))
+                    {
+                        input.Observed?.Invoke(false);
+                        await frame.PaceAfterDrop(ct);
+                        continue;
                     }
                 }
                 input.Observed?.Invoke(uploaded);
             }
-            await Task.Delay(observing ? 250 : 1000, ct);
+            await Task.Delay(sampleMs, ct);
         }
     }
 

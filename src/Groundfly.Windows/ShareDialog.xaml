@@ -6,103 +6,7 @@
  FontFamily="Segoe UI, Microsoft YaHei UI" FontSize="14" WindowStartupLocation="CenterScreen" Topmost="True"
  ResizeMode="NoResize" ShowInTaskbar="False" UseLayoutRounding="True" TextOptions.TextFormattingMode="Display">
  <Window.Resources>
-  <SolidColorBrush x:Key="Muted" Color="#516783"/>
-  <SolidColorBrush x:Key="Line" Color="#D5E1F2"/>
-  <SolidColorBrush x:Key="Blue" Color="#245FDF"/>
-  <SolidColorBrush x:Key="Tint" Color="#EEF4FF"/>
-  <LinearGradientBrush x:Key="Panel" StartPoint="0.15,0" EndPoint="0.85,1">
-   <GradientStop Color="#FBFDFF" Offset="0"/><GradientStop Color="#EEF5FF" Offset=".65"/>
-   <GradientStop Color="#FAFCFF" Offset="1"/>
-  </LinearGradientBrush>
-  <LinearGradientBrush x:Key="Primary" StartPoint="0,0" EndPoint="1,.6">
-   <GradientStop Color="#3276FF" Offset="0"/><GradientStop Color="#245BEC" Offset="1"/>
-  </LinearGradientBrush>
-  <Style x:Key="Heading" TargetType="TextBlock">
-   <Setter Property="FontWeight" Value="SemiBold"/><Setter Property="FontSize" Value="15"/>
-   <Setter Property="VerticalAlignment" Value="Center"/>
-  </Style>
-  <Style x:Key="Note" TargetType="TextBlock">
-   <Setter Property="FontSize" Value="13"/><Setter Property="LineHeight" Value="20"/>
-   <Setter Property="Foreground" Value="{StaticResource Muted}"/><Setter Property="TextWrapping" Value="Wrap"/>
-  </Style>
-  <Style TargetType="Button">
-   <Setter Property="Foreground" Value="#192541"/><Setter Property="Background" Value="#A8FFFFFF"/>
-   <Setter Property="BorderBrush" Value="#CEDBEE"/><Setter Property="BorderThickness" Value="1"/>
-   <Setter Property="Padding" Value="16,6"/><Setter Property="MinHeight" Value="40"/>
-   <Setter Property="FontWeight" Value="SemiBold"/><Setter Property="Cursor" Value="Hand"/>
-   <Setter Property="Template"><Setter.Value>
-    <ControlTemplate TargetType="Button">
-     <Grid>
-      <Border CornerRadius="13" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}"
-        BorderThickness="{TemplateBinding BorderThickness}"/>
-      <Border x:Name="State" CornerRadius="13" Background="Transparent"/>
-      <ContentPresenter Margin="{TemplateBinding Padding}" HorizontalAlignment="Center" VerticalAlignment="Center"/>
-      <Border x:Name="Focus" Margin="-3" CornerRadius="16" BorderThickness="2" BorderBrush="{StaticResource Blue}"
-        IsHitTestVisible="False" Visibility="Hidden"/>
-     </Grid>
-     <ControlTemplate.Triggers>
-      <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="State" Property="Background" Value="#142862C2"/></Trigger>
-      <Trigger Property="IsPressed" Value="True"><Setter TargetName="State" Property="Background" Value="#30204DA9"/></Trigger>
-      <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="Focus" Property="Visibility" Value="Visible"/></Trigger>
-      <Trigger Property="IsEnabled" Value="False"><Setter Property="Opacity" Value=".55"/></Trigger>
-     </ControlTemplate.Triggers>
-    </ControlTemplate>
-   </Setter.Value></Setter>
-   <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
-  </Style>
-  <!-- Each choice is a real selection item for keyboard and UI Automation. -->
-  <Style x:Key="Segments" TargetType="ListBox">
-   <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
-   <Setter Property="KeyboardNavigation.TabNavigation" Value="Once"/>
-   <Setter Property="ItemsPanel"><Setter.Value><ItemsPanelTemplate><UniformGrid Rows="1"/></ItemsPanelTemplate></Setter.Value></Setter>
-   <Setter Property="Template"><Setter.Value>
-    <ControlTemplate TargetType="ListBox">
-     <Border Background="{StaticResource Tint}" BorderBrush="{StaticResource Line}" BorderThickness="1"
-       CornerRadius="10" Padding="3"><ItemsPresenter/></Border>
-    </ControlTemplate>
-   </Setter.Value></Setter>
-   <Setter Property="ItemContainerStyle"><Setter.Value>
-    <Style TargetType="ListBoxItem">
-     <Setter Property="Foreground" Value="{StaticResource Muted}"/><Setter Property="Cursor" Value="Hand"/>
-     <Setter Property="Template"><Setter.Value>
-      <ControlTemplate TargetType="ListBoxItem">
-       <Border x:Name="Chip" Height="38" CornerRadius="7" Padding="5,0" BorderThickness="1" Background="Transparent">
-        <Viewbox HorizontalAlignment="Center" VerticalAlignment="Center" StretchDirection="DownOnly"><ContentPresenter/></Viewbox>
-       </Border>
-       <ControlTemplate.Triggers>
-        <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Chip" Property="Background" Value="#132862C2"/></Trigger>
-        <Trigger Property="IsSelected" Value="True">
-         <Setter TargetName="Chip" Property="Background" Value="White"/>
-         <Setter TargetName="Chip" Property="BorderBrush" Value="#CAD9F0"/>
-         <Setter Property="Foreground" Value="{StaticResource Blue}"/><Setter Property="FontWeight" Value="SemiBold"/>
-        </Trigger>
-        <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="Chip" Property="BorderBrush" Value="{StaticResource Blue}"/></Trigger>
-       </ControlTemplate.Triggers>
-      </ControlTemplate>
-     </Setter.Value></Setter>
-    </Style>
-   </Setter.Value></Setter>
-  </Style>
-  <Style x:Key="Switch" TargetType="CheckBox">
-   <Setter Property="Cursor" Value="Hand"/>
-   <Setter Property="Template"><Setter.Value>
-    <ControlTemplate TargetType="CheckBox">
-     <Border Padding="0,8" Background="Transparent">
-      <Border x:Name="Track" Width="38" Height="22" CornerRadius="11" Background="#8395AD" Padding="3">
-       <Ellipse x:Name="Thumb" Width="16" Fill="White" HorizontalAlignment="Left"/>
-      </Border>
-     </Border>
-     <ControlTemplate.Triggers>
-      <Trigger Property="IsChecked" Value="True">
-       <Setter TargetName="Track" Property="Background" Value="{StaticResource Blue}"/>
-       <Setter TargetName="Thumb" Property="HorizontalAlignment" Value="Right"/>
-      </Trigger>
-      <Trigger Property="IsMouseOver" Value="True"><Setter Property="Opacity" Value=".84"/></Trigger>
-      <Trigger Property="IsEnabled" Value="False"><Setter Property="Opacity" Value=".55"/></Trigger>
-     </ControlTemplate.Triggers>
-    </ControlTemplate>
-   </Setter.Value></Setter>
-  </Style>
+  <ResourceDictionary Source="WingChrome.xaml"/>
  </Window.Resources>
  <Grid>
   <Border Margin="14" CornerRadius="26" Background="White" IsHitTestVisible="False">
@@ -144,7 +48,7 @@
         AutomationProperties.Name="此次协作权限" AutomationProperties.AutomationId="Mode">
        <ListBoxItem Content="每一步都问我" AutomationProperties.AutomationId="Ask"/>
        <ListBoxItem Content="只做指引" AutomationProperties.AutomationId="Guide"/>
-       <ListBoxItem Content="简单操作预览后执行" AutomationProperties.AutomationId="Preview"/>
+       <ListBoxItem Content="预览后执行" AutomationProperties.AutomationId="Preview"/>
       </ListBox>
       <TextBlock x:Name="Explanation" Style="{StaticResource Note}" Margin="0,6,0,0" AutomationProperties.LiveSetting="Polite"/>
       <Expander x:Name="More" Margin="0,17,0,0" Padding="12,6" BorderBrush="{StaticResource Line}" Background="#A8FFFFFF"

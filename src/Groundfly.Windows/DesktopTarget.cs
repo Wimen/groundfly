@@ -54,20 +54,29 @@ internal static class Native
     [DllImport("user32.dll", EntryPoint = "SetWindowLongPtrW")] internal static extern nint SetStyle(nint hwnd, int index, nint style);
 }
 
-internal enum Mechanism { Highlight, Fill, StandardEdit, Toggle, Invoke, Select, Expand, Scroll, Navigate }
+internal enum Mechanism { Highlight, Fill, StandardEdit, Toggle, Invoke, Select, Expand, Scroll, Navigate, BoardMove, Switch }
 
 internal sealed record DesktopMatch(DesktopCommand Command, Rect Frame, Rect Bounds, int[] Id,
     Mechanism Method, ToggleState? Checked = null, double? ScrollPercent = null, bool IsCheckbox = false)
 {
+    internal ControlReference? Origin { get; init; }
+    internal ControlScope? Scope { get; init; }
+    internal BoardPage? Board { get; init; }
+    internal WindowChoice? Destination { get; init; }
+    internal double? ScrollViewSize { get; init; }
+    internal bool BrowserOnly { get; init; }
+    internal bool SearchInput { get; init; }
     internal bool ReadOnly => Method == Mechanism.Highlight;
     internal bool AlreadySet => Method == Mechanism.Toggle && (Command.Action, Checked) is
         (DesktopAction.Check, ToggleState.On) or (DesktopAction.Uncheck, ToggleState.Off);
-    internal bool CanRunWithConsent => Method is Mechanism.Fill or Mechanism.Scroll ||
+    internal bool CanRunWithConsent => Method is Mechanism.Fill or Mechanism.StandardEdit or Mechanism.Scroll or Mechanism.BoardMove ||
         Method == Mechanism.Toggle && (Command.Action != DesktopAction.Click || Checked == ToggleState.Off);
     internal string Label => Method switch
     {
         Mechanism.Toggle => Checked == ToggleState.Off ? $"勾选「{Command.Value}」" : $"取消勾选「{Command.Value}」",
-        Mechanism.Highlight when Id.Length == 0 => $"大致位置 · {Command.Value}",
+        Mechanism.BoardMove => $"落子 {BoardPoint.Parse(Command.Value)?.Cell}",
+        Mechanism.Highlight when Id.Length == 0 && Board == null => $"大致位置 · {Command.Value}",
+        Mechanism.Scroll => Command.Value == "up" ? "向上翻一页" : "向下翻一页",
         Mechanism.Navigate when Command.Action == DesktopAction.Scroll => Command.Value == "up" ? "按 Page Up 翻页" : "按 Page Down 翻页",
         _ => Command.Label
     };
@@ -120,7 +129,7 @@ internal sealed class DesktopTarget
             new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Edit),
             new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Document)),
         DesktopAction.Scroll => new PropertyCondition(AutomationElement.IsScrollPatternAvailableProperty, true),
-        DesktopAction.Point or DesktopAction.Click or DesktopAction.Check or DesktopAction.Uncheck =>
+        DesktopAction.Click or DesktopAction.Check or DesktopAction.Uncheck =>
             new PropertyCondition(AutomationElement.NameProperty, command.Value, PropertyConditionFlags.IgnoreCase),
         _ => throw new InvalidOperationException()
     };
@@ -142,52 +151,38 @@ internal sealed class DesktopTarget
         return null;
     }
 
-    // Optional local matching while partial speech is arriving. Never read
-    // an edit's value or send this vocabulary to a cloud service. The match
-    // must still resolve to a unique, visible control at display time.
-    internal string[] CueNames(CancellationToken ct) =>
-        LocalControls(true, ct).Where(c => c.Label != null).Select(c => c.Label!).ToArray();
+    internal ControlSnapshot Controls(CancellationToken ct, string? label = null, bool popupOnly = false) =>
+        ControlReader.Read(this, true, ct, label, popupOnly:popupOnly);
 
-    // For layout we only query rectangles, including disabled controls.
-    // Keep labels off adjacent buttons without collecting any displayed text.
+    internal string[] CueNames(CancellationToken ct) => Background ? [] : Controls(ct).Names;
+
     internal Rect[] Obstacles(CancellationToken ct) =>
-        LocalControls(false, ct).Select(c => c.Box).ToArray();
+        Background ? [] : ControlReader.Read(this, false, ct).Obstacles;
 
-    (string? Label, Rect Box)[] LocalControls(bool labels, CancellationToken ct)
+    internal DesktopMatch Ordinal(string label, int index, bool popupOnly, MarkerShape shape,
+        string? note, CancellationToken ct)
     {
-        var frame = Frame;
-        if (Background || frame.IsEmpty) return [];
-        var root = AutomationElement.FromHandle(Handle);
-        var types = new[] { ControlType.Edit, ControlType.CheckBox, ControlType.Button, ControlType.Group,
-            ControlType.ComboBox, ControlType.MenuItem, ControlType.TabItem, ControlType.RadioButton };
-        if (!labels) types = [..types, ControlType.Text];
-        var query = new OrCondition(types.Select(type =>
-            new PropertyCondition(AutomationElement.ControlTypeProperty,type)).ToArray());
-        var controls = new List<(string?, Rect)>();
-        var request = new CacheRequest { AutomationElementMode = AutomationElementMode.None, TreeScope = TreeScope.Element };
-        request.Add(AutomationElement.ProcessIdProperty);
-        request.Add(AutomationElement.IsPasswordProperty);
-        request.Add(AutomationElement.IsEnabledProperty);
-        request.Add(AutomationElement.IsOffscreenProperty);
-        request.Add(AutomationElement.BoundingRectangleProperty);
-        if (labels) request.Add(AutomationElement.NameProperty);
-        using var cache = request.Activate();
-        var items = root.FindAll(TreeScope.Descendants,query);
-        if (items.Count > 120) return [];
-        foreach (AutomationElement item in items)
-        {
-            ct.ThrowIfCancellationRequested();
-            var info = item.Cached;
-            var box = info.BoundingRectangle;
-            if (info.ProcessId != Pid || info.IsOffscreen || box.IsEmpty || !frame.Contains(box)) continue;
-            if (!labels)
-            {
-                if (box.Width * box.Height < frame.Width * frame.Height * .16) controls.Add((null, box));
-            }
-            else if (!info.IsPassword && info.IsEnabled && info.Name?.Trim() is { Length: >= 2 and <= 64 } name)
-                controls.Add((name, box));
-        }
-        return frame == Frame ? controls.ToArray() : [];
+        var point = new DesktopCommand(DesktopAction.Point, label, Shape: shape, Note: note);
+        var selected = Controls(ct,label,popupOnly).Ordinal(point, index, popupOnly);
+        return Revalidate(selected, popupOnly, ct) ? selected : throw new InvalidOperationException("Control changed");
+    }
+
+    internal DesktopMatch Adjacent(DesktopMatch previous, bool above, bool popupOnly, CancellationToken ct)
+    {
+        if (!Owns(previous)) throw new InvalidOperationException("No reference in this window");
+        var selected = Controls(ct,previous.Command.Value,popupOnly).Adjacent(previous, above, popupOnly);
+        return Revalidate(selected, popupOnly, ct) ? selected : throw new InvalidOperationException("Control changed");
+    }
+
+    bool Owns(DesktopMatch match) => !Background && match.ReadOnly && match.Origin is { } origin &&
+        origin.Scope.Handle == Handle && origin.Scope.Pid == Pid && origin.Scope.Desktop == Desktop;
+
+    internal bool Revalidate(DesktopMatch match, bool popupOnly, CancellationToken ct)
+    {
+        if (!Owns(match)) return false;
+        try { return Controls(ct,match.Command.Value,popupOnly).Revalidate(match, popupOnly); }
+        catch (Exception ex) when (ex is InvalidOperationException or ArgumentException or
+            System.ComponentModel.Win32Exception or ElementNotAvailableException or COMException) { return false; }
     }
 
     // Only read-only highlights may expose a list of ambiguous matches. A
@@ -197,7 +192,7 @@ internal sealed class DesktopTarget
         if (command.Action != DesktopAction.Point) throw new InvalidOperationException();
         var points = new List<DesktopMatch>();
         var result = Find(command, ct, points).Match;
-        return points.Count == 0 ? [result] : points.OrderBy(m => m.Bounds.Top).ThenBy(m => m.Bounds.Left).ToArray();
+        return points.Count == 0 ? [result] : points.ToArray();
     }
 
     // Run UI Automation on a worker. Only inspect descendants of the selected window.
@@ -212,6 +207,29 @@ internal sealed class DesktopTarget
                 return (new(command,frame,DesktopScreen.Mark(at),[],Mechanism.Highlight),null);
             throw new InvalidOperationException("Bring an application to the foreground first");
         }
+        if (command.Action is DesktopAction.Point or DesktopAction.Click &&
+            BoardPoint.Parse(command.Value) is { } cell &&
+            (command.Value.StartsWith("棋盘",StringComparison.Ordinal) || BrowserWindow.IsBrowser(this,true)))
+            return (BoardPage.Read(this,ct).Locate(cell,command),null);
+        if (command.Action == DesktopAction.Point)
+        {
+            // An exact read-only query doesn't compete with unrelated names
+            // for table space. An interrupted traversal still fails closed.
+            var table = ControlReader.Read(this, true, ct, command.Value);
+            var marks = table.Points(command);
+            if (table.Scope.Frame != frame) throw new InvalidOperationException("Window moved");
+            if (marks.Length == 0)
+            {
+                if (command.Point is not { } pixel) throw new InvalidOperationException("No matching control");
+                var area = Desktop ? DesktopScreen.Mark(pixel) : WindowNavigation.Mark(Handle, pixel);
+                return (new(command, frame, area, [], Mechanism.Highlight), null);
+            }
+            if (marks.Length > 1 && points == null) throw new InvalidOperationException("Ambiguous highlight");
+            points?.AddRange(marks);
+            return (marks[0], null);
+        }
+        if (!InputSurface.Available(Handle))
+            throw new InvalidOperationException("The target window is blocked");
         if (command.Action == DesktopAction.Key)
         {
             if (!DesktopCommand.AllowedKey(command.Value)) throw new InvalidOperationException();
@@ -222,23 +240,6 @@ internal sealed class DesktopTarget
         var scroll = command.Action == DesktopAction.Scroll;
         var candidates = root.FindAll(scroll ? TreeScope.Subtree : TreeScope.Descendants, Query(command));
         if (candidates.Count > 80) throw new InvalidOperationException();
-        // Models sometimes append the role to a visible field label.
-        // Only point operations can use this fallback. A click or edit
-        // must still match exactly, including any role in the actual label.
-        if (candidates.Count == 0 && command.Action == DesktopAction.Point)
-        {
-            var label = command.Value;
-            foreach (var suffix in new[] { "输入框", "复选框", "文本框", "编辑框", "按钮", "一栏", "选项", "框", "栏" })
-            {
-                if (!label.EndsWith(suffix,StringComparison.Ordinal) || label.Length - suffix.Length < 2) continue;
-                var candidate = command with { Value = label[..^suffix.Length].TrimEnd() };
-                var alternatives = root.FindAll(TreeScope.Descendants,Query(candidate));
-                if (alternatives.Count is 0 or > 80) continue;
-                candidates = alternatives;
-                command = candidate;
-                break;
-            }
-        }
         AutomationElement? found = null;
         DesktopMatch? match = null;
         foreach (AutomationElement item in candidates)
@@ -250,7 +251,7 @@ internal sealed class DesktopTarget
             if (bounds.IsEmpty || bounds.Width < 3 || bounds.Height < 3 || !frame.Contains(bounds)) continue;
             var type = info.ControlType;
             ToggleState? state = null;
-            double? percent = null;
+            double? percent = null, viewSize = null;
             Mechanism method;
             if (command.Action == DesktopAction.Fill)
             {
@@ -271,13 +272,15 @@ internal sealed class DesktopTarget
                 if (!view.VerticallyScrollable) continue;
                 method = Mechanism.Scroll;
                 percent = view.VerticalScrollPercent;
+                viewSize = view.VerticalViewSize;
+                if (percent is not (>= 0 and <= 100) || viewSize is not (> 0 and <= 100))
+                    throw new InvalidOperationException("Unmeasurable scroll position");
             }
             else
             {
                 if (!Named(info, command.Value)) continue;
                 if (type == ControlType.Text || type == ControlType.TitleBar || type == ControlType.Window) continue;
-                if (command.Action == DesktopAction.Point) method = Mechanism.Highlight;
-                else if (command.Action is DesktopAction.Click or DesktopAction.Check or DesktopAction.Uncheck &&
+                if (command.Action is DesktopAction.Click or DesktopAction.Check or DesktopAction.Uncheck &&
                     ActionFor(item, type) is { } known)
                 {
                     method = known;
@@ -290,37 +293,47 @@ internal sealed class DesktopTarget
                 }
                 else continue;
             }
-            if (found != null && points == null) throw new InvalidOperationException();
+            if (found != null) throw new InvalidOperationException();
             found = item;
-            match = new DesktopMatch(command, frame, bounds, item.GetRuntimeId(), method, state, percent, type == ControlType.CheckBox);
-            points?.Add(match);
+            match = new DesktopMatch(command, frame, bounds, item.GetRuntimeId(), method, state, percent, type == ControlType.CheckBox)
+                {
+                    ScrollViewSize = viewSize,
+                    SearchInput = command.Action == DesktopAction.Fill && ResultGate.Search(info.Name)
+                };
         }
         if (Frame != frame) throw new InvalidOperationException();
         if (match != null && found != null) return (match, found);
         if (scroll && command.Value is "up" or "down") return (new(command, frame, frame, [], Mechanism.Navigate), null);
-        // Coordinates can annotate a canvas but never authorize an arbitrary click.
-        if (command.Action == DesktopAction.Point && candidates.Count == 0 && command.Point is { } point)
-            return (new(command, frame, Desktop ? DesktopScreen.Mark(point) : WindowNavigation.Mark(Handle, point), [], Mechanism.Highlight), null);
         throw new InvalidOperationException();
     }
 
-    public DesktopMatch Locate(DesktopCommand command, CancellationToken ct) => Find(command, ct).Match;
+    public DesktopMatch Locate(DesktopCommand command, CancellationToken ct)
+    {
+        if (command.Action == DesktopAction.Point) return Find(command,ct).Match;
+        var scope = ControlScope.Read(this);
+        var result = Find(command,ct).Match;
+        if (ControlScope.Read(this) != scope) throw new InvalidOperationException("Window changed during lookup");
+        return result with { Scope = scope };
+    }
 
     public Applied Commit(DesktopMatch expected, nint bar, uint? providerTick, DesktopDispatch.Ticket dispatch)
     {
         var ct = dispatch.Token;
         if (expected.ReadOnly || expected.AlreadySet) throw new InvalidOperationException();
+        if (expected.Method == Mechanism.BoardMove)
+            return BoardMove.Play(this,expected,bar,providerTick,dispatch);
         var (current, element) = Find(expected.Command, ct);
         if (!current.Id.SequenceEqual(expected.Id)) throw new InvalidOperationException("Control identity changed");
         if (current.Bounds != expected.Bounds || current.Frame != expected.Frame)
             throw new InvalidOperationException("Control moved");
         if (current.Checked != expected.Checked || current.Method != expected.Method ||
             current.ScrollPercent != expected.ScrollPercent) throw new InvalidOperationException("Control state changed");
+        if (current.ScrollViewSize != expected.ScrollViewSize || current.SearchInput != expected.SearchInput ||
+            expected.Scope != ControlScope.Read(this) ||
+            expected.BrowserOnly && !BrowserWindow.IsBrowser(this))
+            throw new InvalidOperationException("Application or scroll container changed");
         if (expected.Method == Mechanism.Navigate)
-        {
-            WindowNavigation.Navigate(this, expected, bar, dispatch);
-            return new(Outcome.Unverified, "按键已发送，请核对结果") { CanReview = true };
-        }
+            return WindowNavigation.Navigate(this, expected, bar, dispatch);
         if (element == null) throw new InvalidOperationException();
         void Check()
         {
@@ -330,6 +343,8 @@ internal sealed class DesktopTarget
             if (info.IsOffscreen) throw new InvalidOperationException("Control offscreen before dispatch");
             if (info.BoundingRectangle != expected.Bounds) throw new InvalidOperationException("Bounds changed before dispatch");
             if (!info.IsEnabled || info.IsPassword) throw new InvalidOperationException("Control unavailable before dispatch");
+            if (!InputSurface.Available(Handle) || ControlScope.Read(this) != expected.Scope)
+                throw new InvalidOperationException("Target is disabled, obscured by a modal dialog or moved");
             var owner = GetForegroundWindow();
             if (owner != bar && (owner != Handle || providerTick == null || LastInputTick() != providerTick))
                 throw new InvalidOperationException("Foreground changed before dispatch");
@@ -364,9 +379,8 @@ internal sealed class DesktopTarget
                 if (toggle.Current.ToggleState != expected.Checked) throw new InvalidOperationException();
                 Check();
                 dispatch.Claim();
-                toggle.Toggle();
-                var desired = expected.Checked == ToggleState.Off ? ToggleState.On : ToggleState.Off;
-                return Result(() => toggle.Current.ToggleState == desired, "已核对勾选状态");
+                return ToggleReceipt.AfterClaim(expected, toggle.Toggle, () => toggle.Current.ToggleState,
+                    () => Locate(expected.Command,ct), () => Frame == expected.Frame,ct);
             case Mechanism.Select:
                 var select = (SelectionItemPattern)element.GetCurrentPattern(SelectionItemPattern.Pattern);
                 Check();
@@ -384,7 +398,16 @@ internal sealed class DesktopTarget
                 Check();
                 dispatch.Claim();
                 scroll.Scroll(ScrollAmount.NoAmount, expected.Command.Value == "up" ? ScrollAmount.LargeDecrement : ScrollAmount.LargeIncrement);
-                return Result(() => scroll.Current.VerticalScrollPercent != expected.ScrollPercent, "已核对滚动位置");
+                double? position = null;
+                var receipt = Result(() =>
+                {
+                    var after = scroll.Current;
+                    if (!after.VerticallyScrollable || after.VerticalViewSize != expected.ScrollViewSize ||
+                        after.VerticalScrollPercent is not (>= 0 and <= 100)) return false;
+                    position = after.VerticalScrollPercent;
+                    return expected.Command.Value == "up" ? position < expected.ScrollPercent : position > expected.ScrollPercent;
+                }, "已核对滚动位置");
+                return receipt.Outcome == Outcome.Done ? receipt with { VerifiedScrollPercent = position } : receipt;
             case Mechanism.Invoke:
                 var button = (InvokePattern)element.GetCurrentPattern(InvokePattern.Pattern);
                 Check();

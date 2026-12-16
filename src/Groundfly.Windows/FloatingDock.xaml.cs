@@ -1,7 +1,11 @@
 using System.Windows;
+using System.Windows.Automation;
+using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Interop;
 using System.Windows.Media;
+using System.Windows.Media.Animation;
+using System.Windows.Threading;
 using static Groundfly.Windows.Native;
 
 namespace Groundfly.Windows;
@@ -14,8 +18,11 @@ public partial class FloatingDock : Window
     readonly Action restore;
     readonly Action? quit;
     WindowNavigation.Point? origin;
+    FrameworkElement? pressed;
     Rect startRect;
     bool moved;
+    bool? configured;
+    readonly DispatcherTimer retract = new() { Interval = TimeSpan.FromMilliseconds(145) };
     string status = "待机";
     internal Point? Anchor { get; private set; }
     nint Handle => new WindowInteropHelper(this).Handle;
@@ -33,7 +40,101 @@ public partial class FloatingDock : Window
             SetStyle(Handle, -20, GetStyle(Handle, -20) | 0x08000080);
             HwndSource.FromHwnd(Handle).AddHook(KeepFocus);
         };
-        IsVisibleChanged += (_,_) => { if (IsVisible) { status = State.Text = "待机"; Orb.Submit(); } };
+        Capsule.MouseEnter += (_,_) => UpdateActions();
+        Capsule.MouseLeave += (_,_) =>
+        {
+            if (pressed is { IsMouseCaptured: false }) { pressed = null; origin = null; }
+            UpdateActions();
+        };
+        IsKeyboardFocusWithinChanged += (_,_) => UpdateActions();
+        retract.Tick += (_,_) =>
+        {
+            retract.Stop();
+            if (!Capsule.IsMouseOver && !IsKeyboardFocusWithin && pressed == null) Expand(false);
+        };
+        IsVisibleChanged += (_,_) =>
+        {
+            if (!IsVisible)
+            {
+                origin = null;
+                pressed = null;
+                retract.Stop();
+                Expand(false);
+                return;
+            }
+            status = State.Text = "待机";
+            if (configured == null) Orb.Submit();
+            else UpdateActions();
+        };
+    }
+
+    // Only the resident desktop host owns model setup. The separate
+    // examples window still uses the original keyboard and voice launcher.
+    internal void SetConfigured(bool ready)
+    {
+        if (configured == null)
+        {
+            Actions.Margin = new Thickness(0);
+            State.Visibility = Orb.Visibility = Visibility.Collapsed;
+            Wing.Visibility = Visibility.Visible;
+            InputButton.Focusable = Voice.Focusable = true;
+            // ToggleButton normally calls Focus() on a mouse press, even
+            // on a non-activating HWND. Keep keyboard/UIA activation and
+            // route physical taps through the same guard as the wing.
+            Voice.PreviewMouseLeftButtonDown += Grab;
+            Voice.PreviewMouseLeftButtonUp += Release;
+            Voice.LostMouseCapture += CancelDrag;
+            Voice.Width = Voice.Height = 34;
+            Voice.Margin = new Thickness(0,0,4,0);
+            // Reserve room for the expanded controls without moving or
+            // resizing the native window on hover, including at 125% DPI.
+            Width = Capsule.Margin.Left + Wing.Width + ConfigDock.Width + ConfigDock.Margin.Right +
+                Voice.Width + Voice.Margin.Right + Capsule.Margin.Right;
+            Height = Capsule.Margin.Top + Wing.Height + Capsule.Margin.Bottom;
+            Left = SystemParameters.WorkArea.Left + (SystemParameters.WorkArea.Width - Wing.Width) / 2 - Capsule.Margin.Left;
+            if (!SystemParameters.HighContrast)
+            {
+                Shell.SetResourceReference(Border.BackgroundProperty,"WingGlass");
+                Shell.BorderBrush = Brushes.White;
+            }
+        }
+        configured = ready;
+        ConfigLabel.Text = ready ? "设置" : "配置";
+        PreferencesItem.Header = ready ? "模型与偏好" : "配置模型";
+        AutomationProperties.SetName(ConfigDock, ConfigLabel.Text);
+        ConfigDock.Background = ready ? Brushes.Transparent : new SolidColorBrush(Color.FromArgb(20,40,106,251));
+        ConfigDock.Visibility = ready ? Visibility.Collapsed : Visibility.Visible;
+        Voice.Visibility = Visibility.Collapsed;
+        UpdateActions();
+    }
+
+    // Delay only dismissal. During a quick diagonal pass to the microphone,
+    // a brief excursion across a rounded corner should not close its target.
+    void UpdateActions()
+    {
+        retract.Stop();
+        if (configured != true || !IsVisible || pressed != null) return;
+        if (Capsule.IsMouseOver || IsKeyboardFocusWithin) Expand(true);
+        else if (Voice.Visibility == Visibility.Visible) retract.Start();
+    }
+
+    void Expand(bool show)
+    {
+        if (configured != true || show == (Voice.Visibility == Visibility.Visible)) return;
+        Voice.Visibility = ConfigDock.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
+        var fade = show && PointerTrail.Animated
+            ? new DoubleAnimation(.12,1,TimeSpan.FromMilliseconds(105)) { FillBehavior = FillBehavior.Stop }
+            : null;
+        Voice.BeginAnimation(OpacityProperty,fade);
+        ConfigDock.BeginAnimation(OpacityProperty,fade);
+    }
+
+    internal void SettingsShortcut(bool available)
+    {
+        PreferencesItem.InputGestureText = available ? "Ctrl+Alt+Shift+G" : "";
+        var hint = available ? "模型与偏好 · Ctrl+Alt+Shift+G" : "模型与偏好";
+        ConfigDock.ToolTip = hint;
+        AutomationProperties.SetHelpText(ConfigDock, hint);
     }
 
     static nint KeepFocus(nint hwnd, int message, nint w, nint l, ref bool handled)
@@ -48,7 +149,12 @@ public partial class FloatingDock : Window
         if (origin == null) State.Text = "打字";
     }
     void ShowStatus(object sender, MouseEventArgs e) => State.Text = status;
-    void OpenVoice(object? sender, EventArgs e) => Open(true);
+    void OpenVoice(object? sender, EventArgs e)
+    {
+        if (configured != false) Open(true);
+    }
+
+    void OpenText(object sender, RoutedEventArgs e) => Open(false);
 
     void Open(bool voice)
     {
@@ -57,18 +163,26 @@ public partial class FloatingDock : Window
 
     void Restore(object sender, RoutedEventArgs e) => restore();
     void ExitApp(object sender, RoutedEventArgs e) => (quit ?? restore)();
-    internal void ShortcutUnavailable() => Orb.ToolTip = "快捷键已被占用。点击输入，拖动移位，右键设置。";
+    internal void ShortcutUnavailable() => InputButton.ToolTip = "快捷键已被占用。点击输入，拖动移位，右键设置。";
 
     void Grab(object sender, MouseButtonEventArgs e)
     {
         if (!WindowNavigation.GetCursorPos(out var mouse) || !GetWindowRect(Handle, out var box)) return;
         // A non-activating HWND may be denied capture. An in-place tap must
         // still work if the pointer remains inside the control.
-        ((UIElement)sender).CaptureMouse();
+        pressed = (FrameworkElement)sender;
+        pressed.CaptureMouse();
         moved = false;
         origin = mouse;
         startRect = box.Rect;
         e.Handled = true;
+    }
+
+    bool DragDistance(WindowNavigation.Point from, WindowNavigation.Point mouse)
+    {
+        var dpi = VisualTreeHelper.GetDpi(this);
+        return Math.Abs(mouse.X - from.X) >= SystemParameters.MinimumHorizontalDragDistance * dpi.DpiScaleX ||
+            Math.Abs(mouse.Y - from.Y) >= SystemParameters.MinimumVerticalDragDistance * dpi.DpiScaleY;
     }
 
     void Move(object sender, MouseEventArgs e)
@@ -77,10 +191,7 @@ public partial class FloatingDock : Window
             !((UIElement)sender).IsMouseCaptured || !WindowNavigation.GetCursorPos(out var mouse)) return;
         if (!moved)
         {
-            // Cursor coordinates are physical pixels, WPF drag thresholds are DIPs.
-            var dpi = VisualTreeHelper.GetDpi(this);
-            if (Math.Abs(mouse.X - from.X) < SystemParameters.MinimumHorizontalDragDistance * dpi.DpiScaleX &&
-                Math.Abs(mouse.Y - from.Y) < SystemParameters.MinimumVerticalDragDistance * dpi.DpiScaleY) return;
+            if (!DragDistance(from, mouse)) return;
             moved = true;
             ((FrameworkElement)sender).Cursor = Cursors.SizeAll;
             State.Text = status;
@@ -91,22 +202,37 @@ public partial class FloatingDock : Window
     void CancelDrag(object sender, MouseEventArgs e)
     {
         origin = null;
+        pressed = null;
         ((FrameworkElement)sender).Cursor = Cursors.Hand;
+        UpdateActions();
     }
 
     void Release(object sender, MouseButtonEventArgs e)
     {
-        if (origin == null) return;
+        if (origin is not { } from) return;
         origin = null;
         e.Handled = true;
-        ((UIElement)sender).ReleaseMouseCapture();
-        if (!moved) { Open(false); return; }
+        var button = (FrameworkElement)sender;
+        bool inside = pressed == button && new Rect(button.RenderSize).Contains(e.GetPosition(button));
+        pressed = null;
+        button.ReleaseMouseCapture();
+        UpdateActions();
+        if (!moved)
+        {
+            // Capture may fail on a non-activating HWND. Never treat a
+            // drag, or a release over an adjacent control, as a tap.
+            if (!inside || !WindowNavigation.GetCursorPos(out var mouse) || DragDistance(from, mouse)) return;
+            if (button == ConfigDock) restore();
+            else Open(button == Voice);
+            return;
+        }
         var work = WorkArea(Handle);
         if (work.IsEmpty || !GetWindowRect(Handle, out var bounds)) return;
         var r = bounds.Rect;
         SetWindowPos(Handle,-1,(int)Math.Clamp(r.Left,work.X,Math.Max(work.X,work.Right-r.Width)),
             (int)Math.Clamp(r.Top,work.Y,Math.Max(work.Y,work.Bottom-r.Height)),0,0,0x11);
         if (GetWindowRect(Handle,out var placed))
-            Anchor = new Point((placed.Left + placed.Right) / 2d, placed.Top);
+            Anchor = new Point(configured == null ? (placed.Left + placed.Right) / 2d :
+                InputButton.PointToScreen(new Point(InputButton.ActualWidth / 2,0)).X, placed.Top);
     }
 }

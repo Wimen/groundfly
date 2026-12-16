@@ -18,7 +18,11 @@ static class DesktopTests
         {
             try
             {
-                if (!live && !vision && !spokenVision) await DesktopDispatchTests.Run();
+                if (!live && !vision && !spokenVision)
+                {
+                    await DesktopDispatchTests.Run();
+                    await KeyDeliveryTests.Run();
+                }
                 var start = new ProcessStartInfo("powershell.exe")
                 {
                     UseShellExecute = false, RedirectStandardOutput = true, CreateNoWindow = true,
@@ -147,6 +151,13 @@ static class DesktopTests
         bar.Activate();
         await Task.Delay(250);
         int completed = 0;
+        if (!live)
+        {
+            var observed = bar;
+            observed.Deactivated += (_,_) => Mark($"plan deactivated, owner {observed.FocusOwner()}");
+            observed.Closed += (_,_) => Mark($"plan closed after {completed} readbacks");
+            observed.DispatchStarted += m => Mark($"plan issued {m.Method}");
+        }
         using var work = new CancellationTokenSource(TimeSpan.FromSeconds(12));
         var task = bar.ExecutePlanAsync(plan, false, work.Token, applied: r =>
         {
@@ -184,6 +195,8 @@ static class DesktopTests
             }
             await EnsureBar();
             await CancelAfterFirstEdit(bar,child);
+            await EnsureBar();
+            bar = await KeyDeliveryTests.BetweenSteps(bar,child);
             await EnsureBar();
             bar.Command.Text = "click Reset";
             await bar.PreviewAsync();
@@ -350,6 +363,22 @@ static class DesktopTests
         }
         Check(bar.IsActive && target.Visible, "active command bar over a separate process");
         await CheckCompactBar(bar);
+        await bar.LocalSpeechAsync((_,_) => Task.FromResult<string?>("向下翻"));
+        Check(bar.Ready && bar.CurrentCommand?.Action == DesktopAction.Scroll, "local speech only previews a page turn");
+        foreach (var words in new[] { "向下翻……不，先别动", "输入‘向下翻’", "点击 Preview" })
+        {
+            await bar.LocalSpeechAsync((_,_) => Task.FromResult<string?>(words));
+            Check(!bar.Ready && !bar.Highlighted && bar.Command.Text == words && !bar.Command.IsReadOnly,
+                "unrecognized dictation stays editable without an automatic submission");
+        }
+        var late = new TaskCompletionSource<string?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var held = bar.LocalSpeechAsync((_,_) => late.Task);
+        Check(bar.Command.IsReadOnly, "dictation owns the text box until interrupted");
+        bar.Command.Text = "替换指令";
+        late.TrySetResult("向下翻");
+        await held;
+        Check(!bar.Ready && !bar.Highlighted && !bar.Command.IsReadOnly && bar.Command.Text == "替换指令",
+            "a cancelled local transcript cannot repopulate the command bar");
         await Preview("point Preview");
         Check(bar.Highlighted && bar.HasVirtualPointer && !bar.Ready, "point without invoking");
         var a = new System.Windows.Point(34,460);
@@ -447,6 +476,23 @@ static class DesktopTests
             bar.Highlighted && !bar.Ready, "coordinates may annotate without clicking");
         Check(await bar.ExecutePlanAsync(new([point with { Action = DesktopAction.Click }]), true, modelTimeout.Token)
             == Outcome.Rejected && !bar.Ready, "coordinates never authorize a blind click");
+        await Preview("在本页查找");
+        Check(!bar.Ready && bar.Hint.Text.Contains("浏览器"), "find-in-page is not offered to a non-browser");
+        await Preview("再往下一点");
+        Check(!bar.Ready, "no inferred scroll without a verified container");
+        await Preview("click Preview");
+        bar.Confirm.BeginPress(Environment.TickCount);
+        var peer = System.Windows.Automation.Peers.UIElementAutomationPeer.CreatePeerForElement(bar.Confirm)!;
+        var invoke = (System.Windows.Automation.Provider.IInvokeProvider)peer.GetPattern(
+            System.Windows.Automation.Peers.PatternInterface.Invoke)!;
+        invoke.Invoke();
+        bar.Command.Text = "click Gridlines"; // Cancel before the queued automation request executes.
+        await bar.PreviewAsync();
+        bar.Confirm.Release();
+        await Task.Delay(100);
+        child.Refresh();
+        Check(bar.Ready && child.MainWindowTitle == "Groundfly UIA test" &&
+            bar.CurrentCommand?.Value == "Gridlines", "neither held mouse nor pending Invoke can confirm the replacement");
         await Preview("click Preview");
         var frame = target.Frame;
         Native.SetWindowPos(target.Handle, 0, (int)frame.Left + 27, (int)frame.Top + 10, 0, 0, 0x15);

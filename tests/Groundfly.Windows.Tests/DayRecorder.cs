@@ -43,7 +43,7 @@ sealed class DayRecorder(DesktopTarget day, int home)
     [DllImport("user32.dll")] static extern bool DrawIconEx(nint dc, int x, int y, nint icon, int width, int height,
         uint step, nint brush, uint flags);
 
-    bool Clear(Rect crop)
+    internal bool Clear(Rect crop)
     {
         if (!day.Visible || !day.Frame.Contains(crop)) return false;
         Native.GetWindowThreadProcessId(Native.GetForegroundWindow(), out int owner);
@@ -93,7 +93,7 @@ sealed class DayRecorder(DesktopTarget day, int home)
             if (!BitBlt(dc, 0, 0, box.Right, box.Bottom, screen, top.X, top.Y, 0x40CC0020)) return;
             long stamp = elapsed.ElapsedMilliseconds;
             if (!clean()) return;
-            if (folder is "desktop" or "spoken-tour")
+            if (folder is "desktop" or "spoken-tour" or "board")
             {
                 // BitBlt omits the hardware pointer. Include the Windows cursor
                 // at its live screen position, as in a normal screen recorder.

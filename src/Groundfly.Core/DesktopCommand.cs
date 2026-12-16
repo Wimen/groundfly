@@ -3,7 +3,7 @@ using System.Text.Json;
 
 namespace Groundfly.Core;
 
-public enum DesktopAction { Point, Click, Fill, Scroll, Key, Explain, Check, Uncheck }
+public enum DesktopAction { Point, Click, Fill, Scroll, Key, Explain, Check, Uncheck, Switch }
 public enum MarkerShape { Box, Circle, Arrow }
 public readonly record struct ImagePoint(int X, int Y);
 
@@ -14,6 +14,7 @@ public sealed record DesktopCommand(DesktopAction Action, string Value, string? 
     {
         DesktopAction.Point => (Shape switch { MarkerShape.Circle => "圈出 ", MarkerShape.Arrow => "指向 ", _ => "指出 " }) + Value,
         DesktopAction.Click => "点击 " + Value,
+        DesktopAction.Switch => "切换到 " + Value,
         DesktopAction.Check => "勾选 " + Value,
         DesktopAction.Uncheck => "取消勾选 " + Value,
         DesktopAction.Fill => (Target == null ? "输入 " : $"在「{Target}」输入 ") + Value,
@@ -118,12 +119,15 @@ public sealed record DesktopPlan(IReadOnlyList<DesktopCommand> Steps)
                 if (DecodeStep(step) is not { } command) return null;
                 parsed.Add(command);
             }
+            // A foreground change consumes the action. Further steps require
+            // an observation made after the new window has actually activated.
+            if (parsed.Count > 1 && parsed.Any(c => c.Action == DesktopAction.Switch)) return null;
             return new DesktopPlan(parsed.ToArray());
         }
         catch (JsonException) { return null; }
     }
 
-    static DesktopCommand? DecodeStep(JsonElement obj)
+    internal static DesktopCommand? DecodeStep(JsonElement obj)
     {
         if (obj.ValueKind != JsonValueKind.Object) return null;
         string? action = null, value = null, target = null, note = null;
@@ -169,6 +173,7 @@ public sealed record DesktopPlan(IReadOnlyList<DesktopCommand> Steps)
         return action switch
         {
             "point" when v.Length <= 80 => new(DesktopAction.Point, v, Point: point, Shape: shape ?? MarkerShape.Box, Note: note),
+            "switch" when InstantCommand.WindowName(v) => new(DesktopAction.Switch, v),
             "click" when v.Length <= 80 => new(DesktopAction.Click, v, Point: point),
             "check" when v.Length <= 80 => new(DesktopAction.Check, v),
             "uncheck" when v.Length <= 80 => new(DesktopAction.Uncheck, v),

@@ -67,17 +67,17 @@
  </Window.Resources>
  <!-- The backing reserves space for the largest ordinary state. Only the
       capsule and its visible disclosure have pixels on the layered HWND. -->
- <Border x:Name="Backing" Padding="16,10,16,18" Width="522" MinHeight="166">
+ <Border x:Name="Backing" Padding="16,10,16,18" Width="480" MinHeight="166">
   <StackPanel x:Name="Cards" VerticalAlignment="Top">
    <Grid>
     <Border Style="{StaticResource Shadow}"/>
-    <Border x:Name="Capsule" MinHeight="64">
+    <Border x:Name="Capsule" MinHeight="58">
      <Border.Style>
       <Style TargetType="Border" BasedOn="{StaticResource Shell}">
-       <Setter Property="Padding" Value="10,9,12,9"/>
+       <Setter Property="Padding" Value="9,7,8,7"/>
        <Style.Triggers>
         <DataTrigger Binding="{Binding Width,ElementName=Backing,Converter={StaticResource Compact}}" Value="True">
-         <Setter Property="Padding" Value="8,9"/>
+         <Setter Property="Padding" Value="8,7"/>
         </DataTrigger>
        </Style.Triggers>
       </Style>
@@ -103,8 +103,8 @@
        <TextBox Name="Command" AutomationProperties.Name="桌面指令" TextChanged="Changed" VerticalContentAlignment="Center"
          MaxLength="800" TextWrapping="Wrap" MaxLines="3" Padding="0,2" BorderThickness="0" FontSize="16" Background="Transparent"
          CaretBrush="{StaticResource Signal}" Foreground="{StaticResource Ink}" SelectionBrush="#80ABDA" VerticalScrollBarVisibility="Hidden"
-         AutomationProperties.HelpText="Enter 提交，Ctrl+Enter 看屏发送，Ctrl+Shift+Space 说一句，Esc 收起。"/>
-       <TextBlock x:Name="Placeholder" Text="想做什么？" Foreground="{StaticResource Muted}" FontSize="16"
+         AutomationProperties.HelpText="Enter 提交，Shift+Enter 仅预览本机操作，按住 F9 本机听写，Ctrl+Enter 看屏发送，Ctrl+Shift+Space 说一句，Esc 收起。"/>
+       <TextBlock x:Name="Placeholder" Text="想让我做什么？" Foreground="{StaticResource Muted}" FontSize="16"
          TextTrimming="CharacterEllipsis" AutomationProperties.LiveSetting="Polite"
          Margin="3,0,0,0" IsHitTestVisible="False" VerticalAlignment="Center"/>
       </Grid>
@@ -128,7 +128,7 @@
          </Style.Triggers>
         </Style>
        </Grid.Style>
-       <local:VoiceSwitch x:Name="Voice" Requested="ToggleVoice" VerticalAlignment="Center" HorizontalAlignment="Right">
+       <local:VoiceSwitch x:Name="Voice" Width="42" Height="42" Requested="ToggleVoice" VerticalAlignment="Center" HorizontalAlignment="Right">
         <local:VoiceSwitch.Style>
          <Style TargetType="{x:Type local:VoiceSwitch}" BasedOn="{StaticResource {x:Type local:VoiceSwitch}}">
           <Style.Triggers>
@@ -171,7 +171,7 @@
         </Style>
        </Border.Style>
        <DockPanel x:Name="ReviewRow" LastChildFill="True">
-        <Button DockPanel.Dock="Right" Name="Confirm" Style="{StaticResource Manual}" Click="Apply" Content="确认" Margin="12,0,-6,0"
+        <local:ApprovalButton DockPanel.Dock="Right" x:Name="Confirm" Style="{StaticResource Manual}" Click="Apply" Content="确认" Margin="12,0,-6,0"
           AutomationProperties.Name="确认执行" AutomationProperties.HelpText="仅确认当前这一步，Esc 退出协作"/>
         <local:InputWaveform x:Name="Waveform" DockPanel.Dock="Right" Width="70" Height="28" Margin="12,0,0,0"
           VerticalAlignment="Center" IsHitTestVisible="False">
@@ -182,6 +182,9 @@
              <Setter Property="Visibility" Value="Collapsed"/>
             </DataTrigger>
             <DataTrigger Binding="{Binding IsEnabled,ElementName=Confirm}" Value="True">
+             <Setter Property="Visibility" Value="Collapsed"/>
+            </DataTrigger>
+            <DataTrigger Binding="{Binding Visibility,ElementName=ActionLabel}" Value="Visible">
              <Setter Property="Visibility" Value="Collapsed"/>
             </DataTrigger>
             <DataTrigger Binding="{Binding Width,ElementName=Backing,Converter={StaticResource Compact}}" Value="True">
@@ -255,6 +258,20 @@
     </Border>
     <local:SubmissionTrace x:Name="Trace" Height="3" Margin="32,0,32,1" VerticalAlignment="Bottom" IsHitTestVisible="False"/>
    </Grid>
+   <Border x:Name="Chooser" Visibility="Collapsed" Style="{StaticResource Shell}" Margin="0,8,0,0"
+     Padding="10,6" CornerRadius="17">
+    <ListBox x:Name="Choices" BorderThickness="0" Background="Transparent" SelectionChanged="ChooseWindow"
+     AutomationProperties.Name="匹配的窗口" MaxHeight="202" HorizontalContentAlignment="Stretch"
+     ScrollViewer.HorizontalScrollBarVisibility="Disabled">
+     <ListBox.ItemTemplate><DataTemplate>
+      <StackPanel Margin="6,4">
+       <TextBlock Text="{Binding Label}" FontSize="14" TextWrapping="Wrap" TextTrimming="CharacterEllipsis" MaxHeight="42"
+        Foreground="{StaticResource Ink}"/>
+       <TextBlock Text="{Binding Detail}" FontSize="12" Foreground="{StaticResource Muted}"/>
+      </StackPanel>
+     </DataTemplate></ListBox.ItemTemplate>
+    </ListBox>
+   </Border>
    <Border Visibility="{Binding Visibility,ElementName=LivePanel}" HorizontalAlignment="Center" Margin="0,8,0,0"
      Style="{StaticResource Shell}" Padding="11,4" TextElement.FontSize="12" TextElement.Foreground="{StaticResource Muted}">
     <WrapPanel Orientation="Horizontal">

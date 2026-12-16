@@ -28,6 +28,22 @@ internal sealed class DesktopReview(IDecider service, string? request, bool spok
 
     internal bool CanAutomate(DecisionResult? result) => result?.SupportsPreview(spoken) == true;
 
+    // UIA uses screen pixels. PrintWindow captures only the selected client,
+    // and resizing preserves the fractions along each axis.
+    internal static Point ClientCenter(WindowFrame picture, DesktopMatch choice)
+    {
+        if (choice.Origin is not { } origin || !picture.Matches(origin.Scope) ||
+            choice.Frame != picture.Bounds || choice.Scope is { } scope && scope != origin.Scope)
+            throw new InvalidOperationException("Candidate source changed");
+        var b = choice.Bounds;
+        var client = origin.Scope.Client;
+        var x = (b.Left + b.Width / 2 - client.Left) / client.Width;
+        var y = (b.Top + b.Height / 2 - client.Top) / client.Height;
+        if (!(x >= 0 && x < 1 && y >= 0 && y < 1))
+            throw new InvalidOperationException("Candidate outside the captured client");
+        return new Point(x,y);
+    }
+
     // Use the client image, not desktop pixels. Ignore tiny caret and compression
     // changes. Even a large difference does not by itself mean the step worked.
     static byte[] Sample(BitmapSource s)
@@ -41,7 +57,7 @@ internal sealed class DesktopReview(IDecider service, string? request, bool spok
 
     internal static double Change(WindowFrame before, WindowFrame after)
     {
-        if (before.Bounds != after.Bounds) return 1;
+        if (!before.SameSource(after)) return 1;
         if (before.Jpeg.AsSpan().SequenceEqual(after.Jpeg)) return 0;
         var left = Sample(before.Preview);
         var right = Sample(after.Preview);
@@ -60,9 +76,10 @@ public partial class DesktopBar
         check();
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
         timeout.CancelAfter(TimeSpan.FromSeconds(3));
-        var frame = await Task.Run(() => WindowFrame.Capture(target), timeout.Token).WaitAsync(timeout.Token);
+        var selected = target;
+        var frame = await Task.Run(() => WindowFrame.Capture(selected), timeout.Token).WaitAsync(timeout.Token);
         check();
-        if (frame.Bounds != target.Frame) throw new InvalidOperationException("Frame changed");
+        if (selected != target || !frame.IsClientCurrent(selected)) throw new InvalidOperationException("Frame changed");
         return frame;
     }
 
@@ -85,17 +102,17 @@ public partial class DesktopBar
         var picture = await ReviewFrame(check, ct);
         var labels = choices.Select((choice,i) =>
         {
-            var b = choice.Bounds;
-            var f = picture.Bounds;
-            return $"{i + 1}. {point.Value}，中心约在横向 {(b.X+b.Width/2-f.X)/f.Width:P0}，纵向 {(b.Y+b.Height/2-f.Y)/f.Height:P0}";
+            var center = DesktopReview.ClientCenter(picture,choice);
+            return $"{i + 1}. {point.Value}，中心约在横向 {center.X:P0}，纵向 {center.Y:P0}";
         }).ToArray();
         Hint.Text = "有多个同名位置，正在核对…";
         var answer = await review.Ask(DecisionStage.Target,point,[picture.Jpeg],check,ct,labels);
         if (answer?.Target is not int index || index < 0 || index >= choices.Length)
             throw new InvalidOperationException("Unclear choice");
         var newest = await Candidates();
-        if (newest.Length != choices.Length || newest.Where((m,i) => m.Bounds != choices[i].Bounds ||
-            !m.Id.SequenceEqual(choices[i].Id)).Any()) throw new InvalidOperationException("Candidate moved");
+        if (!picture.IsClientCurrent(target) || newest.Length != choices.Length ||
+            newest.Where((m,i) => m.Origin != choices[i].Origin || m.Bounds != choices[i].Bounds ||
+                !m.Id.SequenceEqual(choices[i].Id)).Any()) throw new InvalidOperationException("Candidate moved");
         return newest[index];
     }
 
@@ -109,6 +126,7 @@ public partial class DesktopBar
         {
             await Task.Delay(i == 0 ? 65 : 155,ct);
             var after = await ReviewFrame(check, ct);
+            if (!before.SameSource(after)) throw new InvalidOperationException("Review source changed");
             if (DesktopReview.Change(before,after) < .0015) continue;
             var result = await review.Ask(DecisionStage.After,match.Command,[before.Jpeg,after.Jpeg],check,ct);
             if (result?.Verified == true)

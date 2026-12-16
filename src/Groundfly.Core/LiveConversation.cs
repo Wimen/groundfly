@@ -13,7 +13,7 @@ public sealed partial class QwenTurn
 // preview or confirmation while the reader continues accepting interruptions.
 internal sealed class LiveConversation<T>(
     IRealtimeWire wire, LiveCapture input, object config, string tool, Func<string, T?> decode,
-    Func<T, CancellationToken, Task<Outcome>> execute) where T : class
+    Func<T, CancellationToken, Task<Outcome>> execute, Action<TargetHint?>? showHint = null) where T : class
 {
     enum Awaiting { Nothing, Proposal, Summary, Obsolete }
 
@@ -22,6 +22,7 @@ internal sealed class LiveConversation<T>(
     string? captionItem, reviewItem;
     Awaiting awaiting;
     RealtimeResponse? response;
+    ProposalHint? hint;
     bool summary, allowSummary;
     CancellationTokenSource? action;
     Task<Outcome>? running;
@@ -89,6 +90,7 @@ internal sealed class LiveConversation<T>(
         {
             session.Cancel();
             action?.Cancel();
+            RetireHint();
             input.Caption?.Invoke(null);
             input.SpokenRequest?.Invoke(null);
             input.Interrupt();
@@ -127,6 +129,7 @@ internal sealed class LiveConversation<T>(
     async Task InterruptAsync(LiveMedia media, CancellationToken ct)
     {
         action?.Cancel();
+        RetireHint();
         ClearCaption();
         input.Interrupt();
         hasPreview = false;
@@ -143,6 +146,7 @@ internal sealed class LiveConversation<T>(
         try { result = await running!; }
         catch (OperationCanceledException) when (interrupted && !ct.IsCancellationRequested) { result = Outcome.Stopped; }
         running = null;
+        RetireHint();
         input.Update(VoicePhase.Listening);
         action!.Dispose();
         action = null;
@@ -162,6 +166,12 @@ internal sealed class LiveConversation<T>(
     static string Id(JsonElement element, string field) =>
         Str(element, field) is { Length: > 0 and <= 256 } value && !string.IsNullOrWhiteSpace(value)
             ? value : throw new InvalidDataException("Missing event identifier");
+
+    void RetireHint()
+    {
+        hint?.Clear();
+        hint = null;
+    }
 
     void ClearCaption()
     {
@@ -236,11 +246,20 @@ internal sealed class LiveConversation<T>(
                 {
                     response = new RealtimeResponse(id, tool);
                     summary = awaiting == Awaiting.Summary;
+                    if (!summary && showHint != null) hint = new(tool,showHint);
                 }
                 awaiting = Awaiting.Nothing;
                 break;
+            case "response.function_call_arguments.delta":
+                if (hint != null && response != null && Str(e,"response_id") == response.Id)
+                    hint.Append(e);
+                break;
             case "response.function_call_arguments.done":
-                if (response != null && !summary && Str(e, "response_id") == response.Id) response.Record(e);
+                if (response != null && !summary && Str(e, "response_id") == response.Id)
+                {
+                    if (response.Record(e)) hint?.Complete(e);
+                    else RetireHint();
+                }
                 break;
             case "response.done":
                 var end = e.GetProperty("response");
@@ -254,6 +273,7 @@ internal sealed class LiveConversation<T>(
                 if (summary || IsTextOnly(end))
                 {
                     if (!IsTextOnly(end)) throw new InvalidDataException("Unexpected continuation");
+                    RetireHint();
                     if (!summary) input.Caption?.Invoke(null);
                     input.Update(VoicePhase.Listening);
                     var text = Reply(end);
@@ -265,6 +285,7 @@ internal sealed class LiveConversation<T>(
                 if (args == null || completed.CallId == null || !calls.Add(completed.CallId) ||
                     decode(args) is not { } command || running != null)
                 {
+                    RetireHint();
                     input.Caption?.Invoke(null);
                     input.Update(VoicePhase.Listening);
                     input.Status("指令无效或已过期，未执行");

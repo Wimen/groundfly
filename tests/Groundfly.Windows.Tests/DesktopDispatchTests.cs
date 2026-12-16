@@ -1,13 +1,53 @@
+using System.Windows;
+using System.Windows.Automation;
 using Groundfly.Core;
 using Groundfly.Windows;
 
 static class DesktopDispatchTests
 {
+    static void VerifyCheckbox()
+    {
+        var rect = new Rect(2,2,100,60);
+        var scope = new ControlScope(42,3,99,false,rect,rect,96);
+        var old = new DesktopMatch(new(DesktopAction.Check,"Gridlines"),rect,rect,[4,5],
+            Mechanism.Toggle, ToggleState.Off, IsCheckbox:true) { Scope=scope };
+        var changed = old with { Checked = ToggleState.On };
+        int issued = 0, lookups = 0;
+        Applied Check(DesktopMatch fresh, bool unavailable = true, bool replaced = false)
+        {
+            int count = issued;
+            var result = ToggleReceipt.AfterClaim(old, () =>
+            {
+                issued++;
+                if (unavailable) throw new ElementNotAvailableException();
+            }, () => throw new System.Runtime.InteropServices.COMException(),
+            () => { lookups++; return fresh; }, () => !replaced, CancellationToken.None);
+            if (issued != count + 1) throw new InvalidOperationException("Repeated a toggle");
+            return result;
+        }
+        if (Check(changed).Outcome != Outcome.Done || Check(changed,false).Outcome != Outcome.Done ||
+            lookups != 2 || Check(changed,replaced:true).Outcome != Outcome.Unverified || lookups != 2)
+            throw new InvalidOperationException("Provider failure lost a checkbox or followed a new window");
+        foreach (var other in new[] { changed with { Id = [9] }, changed with { Bounds = Rect.Empty },
+            changed with { Scope = scope with { ProcessStart = 100 } }, changed with { Scope = null }, old })
+            if (Check(other).Outcome != Outcome.Unverified) throw new InvalidOperationException("Accepted a changed control");
+        using var cancelled = new CancellationTokenSource();
+        var interrupted = ToggleReceipt.AfterClaim(old, cancelled.Cancel, () => ToggleState.On, () => changed,
+            () => true,cancelled.Token);
+        if (interrupted != Applied.Unknown) throw new InvalidOperationException("Cancellation allowed late verification");
+        Console.WriteLine("PASS / checkbox readback after a provider failure, changed identity rejected, no second toggle");
+    }
+
     internal static async Task Run()
     {
         using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(8));
         var ct = deadline.Token;
         var dispatch = new DesktopDispatch();
+        void AssertRevision(long revision)
+        {
+            if (dispatch.ScreenRevision != revision)
+                throw new InvalidOperationException($"Screen revision {dispatch.ScreenRevision}, expected {revision}");
+        }
         var read = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var retired = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         using var resume = new ManualResetEventSlim();
@@ -37,6 +77,8 @@ static class DesktopDispatchTests
         catch (OperationCanceledException) when (!ct.IsCancellationRequested) { }
         if (dispatch.Busy || writes != 0) throw new InvalidOperationException("Cancelled lookup retained dispatch");
 
+        AssertRevision(0);
+        if (dispatch.ReadingBack(new object())) throw new InvalidOperationException("Revoked lookup still active");
         var sent = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         using var release = new ManualResetEventSlim();
         using var cancel = CancellationTokenSource.CreateLinkedTokenSource(ct);
@@ -51,6 +93,9 @@ static class DesktopDispatchTests
         try
         {
             await sent.Task.WaitAsync(ct);
+            AssertRevision(1);
+            if (!dispatch.ReadingBack(newBar) || dispatch.ReadingBack(new object()))
+                throw new InvalidOperationException("Readback not bound to the issuing bar");
             dispatch.Revoke(new object());
             if (issued.IsCompleted || !dispatch.Busy)
                 throw new InvalidOperationException("Closing a former bar cancelled the current one");
@@ -69,12 +114,15 @@ static class DesktopDispatchTests
         while (dispatch.Busy) await Task.Delay(5,ct);
         if ((await issued).Outcome != Outcome.Unverified) throw new InvalidOperationException("Late result replaced a receipt");
 
+        AssertRevision(2);
+        if (dispatch.ReadingBack(newBar)) throw new InvalidOperationException("Late provider kept readback active");
         bool rejected = false;
         try { await dispatch.RunAsync(_ => throw new InvalidOperationException("Target moved"),ct); }
         catch (InvalidOperationException) { rejected = true; }
         if (!rejected || dispatch.Busy || writes != 1)
             throw new InvalidOperationException("A failed identity check was treated as a write");
 
+        AssertRevision(2);
         var failed = await dispatch.RunAsync(step =>
         {
             Write(step);
@@ -83,6 +131,7 @@ static class DesktopDispatchTests
         if (failed.Outcome != Outcome.Unverified || writes != 2)
             throw new InvalidOperationException("Provider failure lost an issued action");
 
+        AssertRevision(4);
         using var completed = CancellationTokenSource.CreateLinkedTokenSource(ct);
         var verified = dispatch.RunAsync(Write,completed.Token);
         await verified.WaitAsync(ct);
@@ -90,6 +139,8 @@ static class DesktopDispatchTests
         dispatch.Revoke();
         if ((await verified).Outcome != Outcome.Done || dispatch.Busy || writes != 3)
             throw new InvalidOperationException("Cancellation erased a verified readback");
+        AssertRevision(6);
+        VerifyCheckbox();
         Console.WriteLine("PASS / desktop dispatch revoked before issue, blocked provider, late result and verified receipt");
     }
 }

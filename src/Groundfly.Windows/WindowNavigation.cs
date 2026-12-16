@@ -20,7 +20,7 @@ internal static class WindowNavigation
     // INPUT has a union whose largest member is MOUSEINPUT. This layout is
     // specific to the published 64-bit Windows build and only uses KEYBDINPUT.
     [StructLayout(LayoutKind.Explicit, Size = 40)]
-    struct Input
+    internal struct Input
     {
         [FieldOffset(0)] public uint Type;
         [FieldOffset(8)] public ushort Code;
@@ -38,12 +38,43 @@ internal static class WindowNavigation
         return new System.Windows.Rect(origin.X + x - 17, origin.Y + y - 17, 34, 34);
     }
 
-    public static void Navigate(DesktopTarget target, DesktopMatch match, nint bar, DesktopDispatch.Ticket dispatch)
+    public static Applied Navigate(DesktopTarget target, DesktopMatch match, nint bar, DesktopDispatch.Ticket dispatch)
     {
         var ct = dispatch.Token;
         var key = match.Command.Action == DesktopAction.Scroll
             ? match.Command.Value == "up" ? "pageup" : "pagedown" : match.Command.Value;
         if (!DesktopCommand.AllowedKey(key) || !Environment.Is64BitProcess) throw new InvalidOperationException();
+        ct.ThrowIfCancellationRequested();
+        if (GetForegroundWindow() != bar || target.Frame != match.Frame ||
+            !InputSurface.Available(target.Handle) || !SetForegroundWindow(target.Handle))
+            throw new InvalidOperationException();
+        try
+        {
+            // Foreground transfer between queues can complete asynchronously.
+            for (var i = 0; i < 12 && GetForegroundWindow() != target.Handle; i++)
+            {
+                var current = GetForegroundWindow();
+                if (current != bar && current != 0 && current != target.Handle) throw new InvalidOperationException();
+                if (ct.WaitHandle.WaitOne(20)) ct.ThrowIfCancellationRequested();
+            }
+            var receipt = Deliver(key, dispatch, static k => GetAsyncKeyState(k) < 0,
+                () => target.Frame == match.Frame && InputSurface.Available(target.Handle) &&
+                    GetForegroundWindow() == target.Handle,
+                static inputs => SendInput((uint)inputs.Length, inputs, Marshal.SizeOf<Input>()));
+            // Let the selected app consume a complete gesture before returning focus.
+            if (receipt.CanReview) ct.WaitHandle.WaitOne(140);
+            return receipt;
+        }
+        finally
+        {
+            if (!ct.IsCancellationRequested && InputSurface.Available(target.Handle) &&
+                GetForegroundWindow() == target.Handle) SetForegroundWindow(bar);
+        }
+    }
+
+    internal static Applied Deliver(string key, DesktopDispatch.Ticket dispatch, Func<int, bool> held,
+        Func<bool> stillTarget, Func<Input[], uint> send)
+    {
         var code = key switch
         {
             "tab" or "shift+tab" => 0x09, "pageup" => 0x21, "pagedown" => 0x22, "end" => 0x23,
@@ -58,29 +89,41 @@ internal static class WindowNavigation
         };
         Input[] sequence = modifier == 0 ? [Stroke(code), Stroke(code, true)]
             : [Stroke(modifier), Stroke(code), Stroke(code, true), Stroke(modifier, true)];
-        ct.ThrowIfCancellationRequested();
-        if (GetForegroundWindow() != bar || target.Frame != match.Frame || !SetForegroundWindow(target.Handle))
+
+        Applied Warning() => new(Outcome.Unverified,
+            $"已停止后续操作。请核对按键状态，{key.ToUpperInvariant()} 可能未完全松开。");
+
+        // A held primary key belongs to the user just as much as a modifier.
+        if (new[] { 0x10, 0x11, 0x12, 0x5b, 0x5c, code }.Any(held) || !stillTarget())
             throw new InvalidOperationException();
-        try
+        dispatch.Claim();
+        uint accepted;
+        try { accepted = send(sequence); }
+        catch (Exception) { return Warning(); } // Unknown count. Never guess which keys to release.
+        if (accepted > sequence.Length) return Warning();
+        if (accepted == sequence.Length)
+            return new(Outcome.Unverified, "按键已发送，请核对结果") { CanReview = true };
+        if (accepted == 0)
+            return new(Outcome.Unverified, "系统未接收按键。后续操作已停止，不会自动重试。");
+
+        // Only the accepted prefix can have changed key state. Unwind its
+        // unpaired downs even if the request was cancelled during SendInput.
+        var releases = new Stack<Input>();
+        foreach (var stroke in sequence.AsSpan(0, (int)accepted))
         {
-            // Foreground transfer between queues can complete asynchronously.
-            for (var i = 0; i < 12 && GetForegroundWindow() != target.Handle; i++)
-            {
-                var current = GetForegroundWindow();
-                if (current != bar && current != 0 && current != target.Handle) throw new InvalidOperationException();
-                if (ct.WaitHandle.WaitOne(20)) ct.ThrowIfCancellationRequested();
-            }
-            if (new[] { 0x10, 0x11, 0x12, 0x5b, 0x5c }.Any(k => GetAsyncKeyState(k) < 0) ||
-                target.Frame != match.Frame || GetForegroundWindow() != target.Handle) throw new InvalidOperationException();
-            dispatch.Claim();
-            if (SendInput((uint)sequence.Length, sequence, Marshal.SizeOf<Input>()) != sequence.Length)
-                throw new InvalidOperationException();
-            // Let the selected app consume the gesture before returning focus.
-            ct.WaitHandle.WaitOne(140);
+            if ((stroke.Flags & 2) == 0) releases.Push(stroke with { Flags = stroke.Flags | 2 });
+            else if (!releases.TryPop(out var down) || down.Code != stroke.Code) return Warning();
         }
-        finally
+
+        // Each up gets exactly one attempt. A blocked primary-key release
+        // must not prevent us from attempting to release the modifier.
+        bool failed = false;
+        while (releases.TryPop(out var release))
         {
-            if (!ct.IsCancellationRequested && GetForegroundWindow() == target.Handle) SetForegroundWindow(bar);
+            try { if (send([release]) != 1) failed = true; }
+            catch (Exception) { failed = true; }
         }
+        if (failed) return Warning();
+        return new(Outcome.Unverified, "按键未完整发送，后续操作已停止。请核对窗口，不会自动重试。");
     }
 }

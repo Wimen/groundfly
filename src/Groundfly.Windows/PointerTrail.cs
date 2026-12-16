@@ -14,11 +14,11 @@ internal sealed class PointerTrail : FrameworkElement
     static readonly Geometry CursorShape = Geometry.Parse(
         "M0 1 Q-.6 -1 1.6 -.1 L20 8.2 Q22 9.3 19.8 10.2 L12.3 12.2 9.9 19.8 Q9 22 8.1 20 Z");
     static readonly Geometry Fold = Geometry.Parse("M4 4 L12 12 9 18 Z");
-    static readonly Brush Turquoise = new SolidColorBrush(Color.FromRgb(0, 108, 137));
-    static readonly Brush Teal = new SolidColorBrush(Color.FromRgb(85, 215, 206));
-    static readonly Pen Ripple = new(Turquoise, 1.6);
+    static readonly Brush Wing = new LinearGradientBrush(Color.FromRgb(23, 74, 208), Color.FromRgb(42, 121, 255), 58);
+    static readonly Brush FoldLight = new SolidColorBrush(Color.FromRgb(59, 194, 255));
+    static readonly Pen Ripple = new(new SolidColorBrush(Color.FromRgb(40, 106, 251)), 1.6);
     static readonly Pen[] Tail = Enumerable.Range(1,12).Select(i =>
-        new Pen(new SolidColorBrush(Color.FromArgb((byte)(140 - i*11), 0, 129, 150)), 4.3 - .3 * i)
+        new Pen(new SolidColorBrush(Color.FromArgb((byte)(132 - i*10), 38, 127, 255)), 3.8 - .26 * i)
             { StartLineCap = PenLineCap.Round, EndLineCap = PenLineCap.Round }).ToArray();
     static readonly Pen Outline = new(Brushes.White,2.2) { LineJoin = PenLineJoin.Round };
     static readonly Pen Shade = new(new SolidColorBrush(Color.FromArgb(88,0,28,54)),3.4)
@@ -49,15 +49,15 @@ internal sealed class PointerTrail : FrameworkElement
         Unloaded += (_,_) => BeginAnimation(TravelProperty,null);
     }
 
-    // Prefer the leading edge of a text field and the actual box in a
-    // spanning check control. Keep the pointer out of the label text.
+    // Park at the lower trailing edge, clear of the freshly inserted text.
+    // A checkbox points at the square itself, never the adjacent caption.
     internal static Point Anchor(DesktopMatch target)
     {
         var b = target.Bounds;
         var x = target.IsCheckbox ? b.Left + Math.Min(b.Width / 2,b.Height * .46) :
             target.Method is Mechanism.Fill or Mechanism.StandardEdit || b.Width > 190 ?
-                b.Left + Math.Min(24, b.Width * .12) : b.Right - Math.Min(8, b.Width * .18);
-        var y = b.Top + (target.IsCheckbox ? b.Height / 2 : Math.Min(b.Height * .78,34));
+                b.Right - Math.Min(32, b.Width * .15) : b.Right - Math.Min(8, b.Width * .18);
+        var y = b.Top + (target.IsCheckbox ? b.Height / 2 : Math.Min(b.Height * .86,36));
         return new(x, y);
     }
 
@@ -120,13 +120,13 @@ internal sealed class PointerTrail : FrameworkElement
         if (stops[index].Command.Shape == MarkerShape.Arrow && phase >= .74) return;
         dc.PushTransform(new TranslateTransform(p.X,p.Y));
         // Point back at a checkbox from its empty side, clear of the label.
-        bool left = p.X > RenderSize.Width-25 || (stops[index].IsCheckbox && p.X >= 25);
-        dc.PushTransform(new ScaleTransform(left ? -1 : 1, p.Y > RenderSize.Height-25 ? -1 : 1));
+        bool left = p.X > RenderSize.Width-23 || (stops[index].IsCheckbox && p.X >= 23);
+        dc.PushTransform(new ScaleTransform(left ? -.9 : .9, p.Y > RenderSize.Height-23 ? -.9 : .9));
         dc.PushTransform(new TranslateTransform(0,1.5));
         dc.DrawGeometry(null, Shade, CursorShape);
         dc.Pop();
-        dc.DrawGeometry(SystemParameters.HighContrast ? Brushes.Black : Turquoise, Outline, CursorShape);
-        if (!SystemParameters.HighContrast) dc.DrawGeometry(Teal, null, Fold);
+        dc.DrawGeometry(SystemParameters.HighContrast ? Brushes.Black : Wing, Outline, CursorShape);
+        if (!SystemParameters.HighContrast) dc.DrawGeometry(FoldLight, null, Fold);
         dc.Pop();
         dc.Pop();
     }

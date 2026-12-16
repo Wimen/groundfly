@@ -200,7 +200,21 @@ static class DayTests
                 bar.Show();
                 bar.Activate();
                 await Task.Delay(350);
-                if (!live) await CheckWaitingCaption(bar, image);
+                if (!live)
+                {
+                    await CheckWaitingCaption(bar, image);
+                    using var hint = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+                    bar.UpdateToolCue(new("移到明天", MarkerShape.Box), hint.Token);
+                    while (!bar.ShowingCue) await Task.Delay(30,hint.Token);
+                    if (bar.Ready || bar.CurrentCommand is not { Action:DesktopAction.Point, Value:"移到明天" } ||
+                        !string.IsNullOrEmpty(bar.Heard.Text))
+                        throw new InvalidOperationException("A provisional tool label gained a command or caption");
+                    await bar.ConfirmAsync();
+                    bar.UpdateToolCue(null, hint.Token);
+                    if (bar.Highlighted || bar.Ready || !await Task.Run(() => Field(h, "DayLabel").Current.Name.StartsWith("今天")))
+                        throw new InvalidOperationException("A tool hint survived retirement or activated the checkbox");
+                    Console.WriteLine("PASS / a streamed label without transcription is a read-only mark, withdrawn immediately");
+                }
                 using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(15));
                 if (!live)
                 {

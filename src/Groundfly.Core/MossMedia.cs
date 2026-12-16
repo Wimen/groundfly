@@ -53,14 +53,18 @@ public sealed partial class MossTurn
         return profile;
     }
 
-    async Task SendBinary(byte[] data, CancellationToken ct)
+    async Task<bool> SendBinary(byte[] data, CancellationToken ct, FrameWrite? frame = null)
     {
-        await gate.WaitAsync(ct);
+        if (frame == null) await gate.WaitAsync(ct);
+        else if (!await frame.WaitAsync(gate, ct)) return false;
         try
         {
             ct.ThrowIfCancellationRequested();
             if (allowed?.Invoke() != true) throw new OperationCanceledException("Capture permission ended");
-            await wire.SendBinaryAsync(data,ct);
+            if (frame != null && !frame.Begin()) return false;
+            await wire.SendBinaryAsync(data,ct).ConfigureAwait(false);
+            frame?.Complete();
+            return true;
         }
         finally { gate.Release(); }
     }
@@ -92,30 +96,47 @@ public sealed partial class MossTurn
         bool single, CancellationToken ct, Action firstSent)
     {
         byte[]? previous = null;
+        var readRevision = single ? null : input.ScreenRevision;
+        long lastRevision = 0;
+        var reports = new FrameReports(input.FrameSent);
         int frames = 0;
         long sent = 0;
         while (true)
         {
             ct.ThrowIfCancellationRequested();
             if (!input.CanShare()) throw new InvalidOperationException("Window changed");
+            var revision = readRevision?.Invoke() ?? 0;
             var samples = mic.Captured;
+            var started = Stopwatch.GetTimestamp();
             var image = await input.Snapshot(ct).WaitAsync(ct);
+            var captured = Stopwatch.GetTimestamp();
             QwenTurn.CheckImage(image);
             // Never queue an old frame. Even a static screen gets a fresh keyframe
             // once a second, keeping the model's picture current across turns.
-            var changed = previous == null || !image.AsSpan().SequenceEqual(previous);
+            var changed = previous == null || revision != lastRevision || !image.AsSpan().SequenceEqual(previous);
             var upload = changed || Stopwatch.GetElapsedTime(sent).TotalMilliseconds >= 1000;
             int bytes = 0;
             if (upload)
             {
                 var vp8 = await Task.Run(() => encode(image,profile.LongSide,profile.ByteLimit),ct).WaitAsync(ct);
                 var packet = Screen(samples,vp8,profile.ByteLimit);
-                await SendBinary(packet,ct);
-                sent = Stopwatch.GetTimestamp();
+                // Only a continuous stream can replace a waiting frame. A
+                // one-shot request has exactly one explicitly approved image.
+                var frame = new FrameWrite(started, captured, single ? Timeout.Infinite : profile.Interval(0),
+                    readRevision, revision);
+                if (!await SendBinary(packet,ct,frame))
+                {
+                    input.Observed?.Invoke(false);
+                    await frame.PaceAfterDrop(ct);
+                    continue;
+                }
+                sent = frame.Sent;
                 previous = image;
+                lastRevision = revision;
                 bytes = packet.Length;
-                if (frames == 0) firstSent();
-                trace?.Invoke($"frame {++frames}");
+                if (++frames == 1) firstSent();
+                reports.Publish(frame);
+                trace?.Invoke($"frame {frames}");
             }
             input.Observed?.Invoke(upload);
             if (single) await Task.Delay(Timeout.Infinite,ct);

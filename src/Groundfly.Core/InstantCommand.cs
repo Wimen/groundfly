@@ -1,0 +1,157 @@
+using System.Text.RegularExpressions;
+
+namespace Groundfly.Core;
+
+public enum AdjacentPoint { Above, Below }
+
+// A candidate for local lookup, never permission to dispatch. An adjacent
+// request has no label until the host revalidates the previous read-only mark.
+public sealed record InstantIntent(DesktopCommand Requested, bool RequiresBrowser = false,
+    bool RepeatScroll = false, int? Ordinal = null, bool PopupOnly = false, AdjacentPoint? Adjacent = null);
+
+// Parse a single complete request. Partial speech belongs to SpeechCue.
+// A miss leaves the ordinary command and model paths unchanged.
+public static partial class InstantCommand
+{
+    public static InstantIntent? Parse(string? text)
+    {
+        if (!DesktopCommand.Literal(text,128)) return null;
+        var phrase = text!.Trim();
+        if (phrase[^1] is '。' or '！' or '!' or '.') phrase = phrase[..^1].TrimEnd();
+        if (phrase.EndsWith("，谢谢",StringComparison.Ordinal) || phrase.EndsWith(",谢谢",StringComparison.Ordinal))
+            phrase = phrase[..^3].TrimEnd();
+        phrase = Polite().Replace(phrase,"",1);
+        if (phrase is "在本页查找" or "在本页查找一下" or "在当前页查找" or "在此页查找")
+            return new(new(DesktopAction.Key,"ctrl+f"),RequiresBrowser:true);
+
+        var activate = Activate().Match(phrase);
+        if (activate.Success)
+        {
+            var app = activate.Groups[1].Value.Trim();
+            return WindowName(app) ? new(new(DesktopAction.Switch, app)) : null;
+        }
+
+        var scroll = Scroll().Match(phrase);
+        if (scroll.Success)
+        {
+            bool again = phrase[0] == '再';
+            if (!again && scroll.Groups["little"].Success) return null;
+            return new(new(DesktopAction.Scroll,scroll.Groups["direction"].Value == "上" ? "up" : "down"),
+                RepeatScroll:again);
+        }
+
+        var adjacent = Adjacent().Match(phrase);
+        if (adjacent.Success)
+            return new(new(DesktopAction.Point,string.Empty),
+                Adjacent:adjacent.Groups["direction"].Value == "上" ? AdjacentPoint.Above : AdjacentPoint.Below);
+
+        string? note = null;
+        var caption = Caption().Match(phrase);
+        if (caption.Success)
+        {
+            note = caption.Groups["note"].Value.Trim();
+            if (!SafeLabel(note,36)) return null;
+            phrase = phrase[..caption.Index].TrimEnd();
+        }
+
+        bool popup = StripPopup(ref phrase);
+        var point = Point().Match(phrase);
+        if (!point.Success) return null;
+        var label = point.Groups["label"].Value.Trim();
+        if (StripPopup(ref label))
+        {
+            if (popup) return null;
+            popup = true;
+        }
+        int? ordinal = null;
+        if (label.StartsWith('第'))
+        {
+            var end = label.IndexOf('个');
+            if (end < 2 || Number(label[1..end].Trim()) is not int number) return null;
+            ordinal = number;
+            label = label[(end+1)..].TrimStart();
+        }
+        if (label.StartsWith('第') || !SafeLabel(label,64)) return null;
+        var shape = point.Groups["arrow"].Success ? MarkerShape.Arrow :
+            point.Groups["circle"].Success ? MarkerShape.Circle : MarkerShape.Box;
+        return new(new(DesktopAction.Point,label,Shape:shape,Note:note),Ordinal:ordinal,PopupOnly:popup);
+    }
+
+    internal static bool WindowName(string app)
+    {
+        // A filename may be part of an existing window caption. Accept one
+        // ordinary extension. Paths, URLs and command lines cannot match.
+        if (app.Length > 64 || app.Contains('.') && !WindowExtension().IsMatch(app)) return false;
+        return SafeLabel(app.Replace('.',' '),64) &&
+            !app.Contains("打开",StringComparison.Ordinal) && !app.Contains("启动",StringComparison.Ordinal) &&
+            !app.Contains("切换",StringComparison.Ordinal) && !app.Contains("切到",StringComparison.Ordinal);
+    }
+
+    [GeneratedRegex(@"\A[^.]+\.(?:exe|txt|md|pdf|docx?|xlsx?|pptx?|csv)(?: - [^.]+)?\z",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex WindowExtension();
+
+    [GeneratedRegex(@"\A(?:切换到|切到|切回到?|switch to ) *(.+)\z",RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex Activate();
+
+    static bool StripPopup(ref string text)
+    {
+        var match = Popup().Match(text);
+        if (!match.Success) return false;
+        text = text[match.Length..].TrimStart();
+        return true;
+    }
+
+    // Both spoken numbers and ASR digits are one based. Malformed ordinals
+    // must never fall through to an unqualified control of the same name.
+    static int? Number(string s)
+    {
+        if (s.Length is < 1 or > 3) return null;
+        if (s.Length <= 2 && s[0] != '0' && s.All(char.IsAsciiDigit)) return int.Parse(s);
+        static int Digit(char c) => "零一二三四五六七八九".IndexOf(c);
+        if (s.Length == 1) return s[0] == '十' ? 10 : Digit(s[0]) > 0 ? Digit(s[0]) : null;
+        if (s[0] == '十') return s.Length == 2 && Digit(s[1]) > 0 ? 10 + Digit(s[1]) : null;
+        if (s[1] != '十' || Digit(s[0]) < 2 || s.Length == 3 && Digit(s[2]) <= 0) return null;
+        return 10 * Digit(s[0]) + (s.Length == 3 ? Digit(s[2]) : 0);
+    }
+
+    static bool SafeLabel(string text,int limit)
+    {
+        if (text.Length > limit || !Label().IsMatch(text)) return false;
+        // Screen notes are visible to bystanders. Reject likely secrets,
+        // dictated codes and extra clauses, including spaced-out spellings.
+        var compact = text.Replace(" ","").Replace("-","").Replace("_","").ToLowerInvariant();
+        return !text.StartsWith("sk-",StringComparison.OrdinalIgnoreCase) &&
+            !Conflicting().IsMatch(compact) && !Sensitive().IsMatch(compact);
+    }
+
+    [GeneratedRegex(@"\A(?:(?:请你?|麻烦你?|劳驾)[，,]? *)?(?:帮我|帮忙|给我)? *")]
+    private static partial Regex Polite();
+
+    [GeneratedRegex(@"\A再?(?:[往向](?<direction>[上下])(?:翻(?:一页|1页|页|一下)?|滚动(?:一页|1页|一下)?|(?:翻|滚动)?(?<little>一点点?))|(?<direction>[上下])翻(?:一页|1页)?)\z")]
+    private static partial Regex Scroll();
+
+    [GeneratedRegex(@"\A(?:换成|换到|改成)(?<direction>[上下])(?:面|方)那一?个\z")]
+    private static partial Regex Adjacent();
+
+    [GeneratedRegex(@"\A在?(?:弹窗|弹出窗口|弹层|对话框)(?:[里中内]的?|的)")]
+    private static partial Regex Popup();
+
+    [GeneratedRegex(@"(?:[，,] *|并)?(?:在?旁边 *)?(?:写上|标注[为上]?|注明|加(?:上|个)?注释)[：:]? *(?<note>.*)\z")]
+    private static partial Regex Caption();
+
+    [GeneratedRegex(@"\A(?:(?:(?<circle>圈出|圈一下)|(?<arrow>指一下|指向|(?:用|画一?个?)箭头(?:指向|指出|标出|标一下|标记))|指出|框出|框一下|标出)(?<label>.+)|[给把](?<label>.+?)(?:(?<arrow>[画加]一?个?箭头)|(?<circle>圈起来|圈出来|画一?个?圈)|框起来|框出来|画一?个?框))\z")]
+    private static partial Regex Point();
+
+    [GeneratedRegex(@"\A[\u3400-\u9fffA-Za-z0-9][\u3400-\u9fffA-Za-z0-9 _-]*\z")]
+    private static partial Regex Label();
+
+    [GeneratedRegex("不|别|取消|算了|等等|停止|先停|打住|撤销|换成|改成|改为|还是|然后|再|接着|并|同时|或者|以及|和|" +
+        "点击|点一下|按下|按键|按回车|勾选|输入|填入|写入|滚动|[往向][上下]翻|查找|圈出|指向|指一下|框出|箭头|写上|标注|注明|删除|复制|粘贴|" +
+        "这里|那个|这个|弹窗|弹层|对话框|第.{1,3}个")]
+    private static partial Regex Conflicting();
+
+    [GeneratedRegex("密码|密钥|私钥|口令|令牌|验证码|动态码|安全码|身份证|银行卡|信用卡|账号|帐号|账户|手机|电话|邮箱|住址|" +
+        "password|passcode|secret|token|apikey|bearer|otp|cvv|pin码|[0-9零一二三四五六七八九〇]{4}|[a-z0-9]{20}")]
+    private static partial Regex Sensitive();
+}

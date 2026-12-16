@@ -4,6 +4,14 @@ on:
     branches: [main]
   workflow_dispatch:
     inputs:
+      browser:
+        description: Also verify the public Gomoku site with Edge (local play, no model).
+        type: boolean
+        default: false
+      capture_probe:
+        description: Measure Windows Graphics Capture with a dedicated test window.
+        type: boolean
+        default: false
       source_run:
         description: Optional successful Windows run ID to attach to a draft. Leave empty for a new build.
         type: string
@@ -21,7 +29,7 @@ jobs:
   windows:
     if: github.event_name == 'push' || (inputs.source_run == '' && inputs.draft_id == '')
     runs-on: windows-latest
-    timeout-minutes: 12
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -50,6 +58,48 @@ jobs:
             artifacts/app/NOTICES.txt
           if-no-files-found: error
           retention-days: ${{ github.event_name == 'workflow_dispatch' && 30 || 2 }}
+  browser:
+    if: github.event_name == 'workflow_dispatch' && inputs.browser && inputs.source_run == '' && inputs.draft_id == ''
+    runs-on: windows-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          dotnet-version: '10.0.x'
+      - name: Prepare the independent browser observer
+        run: ./scripts/browser-test.ps1 -Build
+      - name: Play ten local moves with the real Windows client and verify the website history
+        run: ./scripts/browser-test.ps1
+      - name: Retain the browser-only recording and move history views
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: browser-board
+          path: artifacts/browser/
+          retention-days: 5
+  capture-probe:
+    if: github.event_name == 'workflow_dispatch' && inputs.capture_probe && inputs.source_run == '' && inputs.draft_id == ''
+    runs-on: windows-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          dotnet-version: '10.0.x'
+      - name: Compare two window capture paths on a self-owned test pattern
+        run: ./scripts/probe-capture.ps1
+      - name: Retain aggregate measurements only
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: capture-probe
+          path: artifacts/capture-probe/report.json
+          if-no-files-found: error
+          retention-days: 7
   attach-to-draft:
     if: github.event_name == 'workflow_dispatch' && inputs.draft_id != '' && inputs.source_run != '' && github.ref == 'refs/heads/main' && github.event.repository.private
     runs-on: ubuntu-latest

@@ -173,7 +173,11 @@ static partial class Program
         {
             while (!session.IsCompleted && (wire.Responses < 2 ||
                 wire.Outcomes.SequenceEqual(["Done"]) && !bar.Hint.Text.Contains(SpokenMeetingWire.Reply)))
+            {
+                if (bar.Ready || bar.Confirm.IsVisible)
+                    throw new InvalidDataException($"Unexpected manual step, owner {bar.FocusOwner()}, active {bar.IsActive}");
                 await Task.Delay(40, stop.Token);
+            }
             if (session.IsCompleted) await session;
             if (!early || seen != 2 || verified != 2 || wire.Captions != 9 || wire.Images < 2 || !wire.Outcomes.SequenceEqual(["Done"]) ||
                 !bar.Hint.Text.Contains(SpokenMeetingWire.Reply) || !bar.LivePanel.IsVisible)

@@ -3,20 +3,21 @@ on:
   workflow_dispatch:
     inputs:
       scenario:
-        description: Synthetic fixture. Dual adds up to 4 DashScope decision reviews per provider.
+        description: Direct, Notepad and Gomoku use Qwen only. Gomoku sends 2 phrases with a blank board crop. Dual adds up to 4 reviews.
         type: choice
-        options: [guide, meeting, redirect, dual, vision, move, repeat, switch]
+        options: [guide, meeting, direct, notepad, redirect, dual, vision, move, repeat, switch, gomoku]
       provider:
-        description: One connection per selected provider, no retries
+        description: One connection per provider, or two short Qwen requests for Gomoku
         type: choice
-        options: [both, moss, qwen]
+        options: [qwen, moss, both]
+        default: qwen
       moss_study:
         description: MOSS synthetic meeting tests only. Normal and sync both use the concise prompt.
         type: choice
         options: [shipping, concise, normal, sync]
         default: shipping
       record_fixture:
-        description: Save only the synthetic meeting client area and its Groundfly WPF overlays
+        description: Save only the new meeting or Notepad client area with its Groundfly overlays
         type: boolean
         required: false
         default: false
@@ -29,7 +30,12 @@ permissions:
   contents: read
 jobs:
   compare:
-    if: github.ref == 'refs/heads/main' && inputs.allow_billing
+    if: github.ref == 'refs/heads/main' && inputs.allow_billing && inputs.scenario != 'gomoku'
+    # Paired runs stay on one host. Only jobs that use MOSS share the account slot.
+    concurrency:
+      group: groundfly-compare-${{ inputs.provider == 'qwen' && github.run_id || 'moss' }}
+      cancel-in-progress: false
+      queue: max
     runs-on: windows-latest
     timeout-minutes: 6
     steps:
@@ -39,6 +45,9 @@ jobs:
       - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
         with:
           dotnet-version: '10.0.x'
+      - name: Require Qwen for direct voice cases
+        if: (inputs.scenario == 'direct' || inputs.scenario == 'notepad') && inputs.provider != 'qwen'
+        run: throw "Select Qwen for this scenario. No sessions started."
       - name: Build and validate offline before using any provider key
         id: fixture
         shell: pwsh
@@ -52,6 +61,8 @@ jobs:
           $flag = switch ($env:CASE) {
             "guide"    { "--guide" }
             "meeting"  { "--practice" }
+            "notepad"  { "--notepad-voice" }
+            "direct"   { "--direct" }
             "redirect" { "--redirect" }
             "dual"     { "--dual" }
             "vision"   { "--speech-vision" }
@@ -66,13 +77,17 @@ jobs:
       - name: Qwen 3.8 control
         if: inputs.provider == 'qwen' || inputs.provider == 'both'
         env:
-          GROUNDFLY_RECORD_PRACTICE: ${{ inputs.record_fixture && (inputs.scenario == 'meeting' || inputs.scenario == 'redirect' || inputs.scenario == 'dual') && 'true' || 'false' }}
+          GROUNDFLY_RECORD_PRACTICE: ${{ inputs.record_fixture && (inputs.scenario == 'meeting' || inputs.scenario == 'direct' || inputs.scenario == 'notepad' || inputs.scenario == 'redirect' || inputs.scenario == 'dual') && 'true' || 'false' }}
           FIXTURE: ${{ steps.fixture.outputs.flag }}-live
           DASHSCOPE_API_KEY: ${{ secrets.DASHSCOPE_API_KEY }}
           DASHSCOPE_BASE_URL: ${{ vars.DASHSCOPE_BASE_URL }}
           GROUNDFLY_REGION: cn
           GROUNDFLY_MODEL: qwen3.8-omni-flash-realtime
-        run: dotnet tests/Groundfly.Windows.Tests/bin/Release/net10.0-windows/Groundfly.Windows.Tests.dll $env:FIXTURE
+        run: |
+          dotnet tests/Groundfly.Windows.Tests/bin/Release/net10.0-windows/Groundfly.Windows.Tests.dll $env:FIXTURE
+          $code = $LASTEXITCODE
+          if ($code -eq 0) { Write-Host 'Qwen task verified' } else { Write-Host 'Qwen task failed' }
+          exit $code
       - name: MOSS Live 1.1 single bounded session
         # Report both independent results even if the Qwen control failed.
         if: ${{ !cancelled() && steps.fixture.outcome == 'success' && (inputs.provider == 'moss' || inputs.provider == 'both') }}
@@ -90,10 +105,42 @@ jobs:
           if ($code -eq 0) { Write-Host 'MOSS task verified' } else { Write-Host 'MOSS task failed' }
           exit $code
       - name: Save the verified synthetic window and timing only
-        if: ${{ !cancelled() && inputs.record_fixture && hashFiles('artifacts/verified-meeting/*/timing.json') != '' && (inputs.scenario == 'meeting' || inputs.scenario == 'redirect' || inputs.scenario == 'dual') }}
+        if: ${{ !cancelled() && inputs.record_fixture && hashFiles('artifacts/verified-meeting/*/timing.json') != '' && (inputs.scenario == 'meeting' || inputs.scenario == 'direct' || inputs.scenario == 'notepad' || inputs.scenario == 'redirect' || inputs.scenario == 'dual') }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: verified-meeting
           path: artifacts/verified-meeting/
           if-no-files-found: error
           retention-days: 3
+  gomoku:
+    if: github.ref == 'refs/heads/main' && inputs.allow_billing && inputs.scenario == 'gomoku'
+    runs-on: windows-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          dotnet-version: '10.0.x'
+      - name: Prepare the independent browser observer
+        run: ./scripts/browser-test.ps1 -Build
+      - name: Require the explicit Qwen selection
+        if: inputs.provider != 'qwen'
+        run: throw "Select Qwen for this scenario. No sessions started."
+      - name: Confirm same-device play and a verified change before using a provider
+        run: ./scripts/browser-test.ps1 -Short
+      - name: Ask Qwen to point out the center, then play one verified move
+        env:
+          DASHSCOPE_API_KEY: ${{ secrets.DASHSCOPE_API_KEY }}
+          DASHSCOPE_BASE_URL: ${{ vars.DASHSCOPE_BASE_URL }}
+          GROUNDFLY_REGION: cn
+          GROUNDFLY_MODEL: qwen3.8-omni-flash-realtime
+        run: ./scripts/browser-test.ps1 -Qwen
+      - name: Keep the final verified public board only
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: verified-board
+          path: artifacts/qwen-board/history-01.png
+          if-no-files-found: error
+          retention-days: 5

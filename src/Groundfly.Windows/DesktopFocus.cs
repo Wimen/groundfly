@@ -41,8 +41,9 @@ public partial class DesktopBar
         ShareScope.Text = target.Desktop ? (target.Background ? "桌面" : $"桌面 · {app}") : "窗口";
     }
 
-    bool FrameCurrent(WindowFrame frame) => target.Desktop ? DesktopScreen.IsCurrent(frame) :
-        frame.Screen == null && frame.Bounds == target.Frame;
+    bool FrameCurrent(WindowFrame frame) => target.Desktop
+        ? frame.Scope == null && frame.Screen?.Bounds == frame.Bounds && DesktopScreen.IsCurrent(frame)
+        : frame.IsClientCurrent(target);
 
     DesktopMatch ProjectMark(DesktopMatch match) =>
         target.Desktop && match.ReadOnly ? match with { Frame = DesktopScreen.Bounds } : match;
@@ -76,7 +77,7 @@ public partial class DesktopBar
         skipKey = RegisterHotKey(hotkeyHandle,StopTurnKey,0x4000,0x77);
         foregroundHandler = (_,_,window,_,_,_,_) =>
         {
-            if (!Following || window == 0 || !IsVisible) return;
+            if (!Following || window == 0 || !IsVisible || Activating(window)) return;
             // Use the current owner even if Windows queued several changes.
             // A transient detour still invalidates the previous approval.
             if (window != target.Handle && (pending != null || livePlan != null))
@@ -108,7 +109,7 @@ public partial class DesktopBar
     {
         if (!Following || !IsVisible) return;
         var owner = GetForegroundWindow();
-        if (owner == 0 || owner == hotkeyHandle || owner == target.Handle && target.Visible) return;
+        if (owner == 0 || owner == hotkeyHandle || Activating(owner) || owner == target.Handle && target.Visible) return;
         if (GetWindowThreadProcessId(owner,out var pid) == 0 || pid == Environment.ProcessId) return;
         DesktopTarget next;
         try { next = DesktopTarget.ForDesktop(owner); }
@@ -116,15 +117,21 @@ public partial class DesktopBar
         if (next.Handle == target.Handle && next.Pid == target.Pid) return;
         var hadWork = CanSkip || pending != null;
         Withdraw(hadWork ? "已切换应用，上一条操作已撤下" : "");
+        AdoptForeground(next);
+        if (!hadWork && firstSamples) ShowPhase("正在听");
+    }
+
+    void AdoptForeground(DesktopTarget next)
+    {
         providerTick = null;
         learning?.Cancel();
         learning = null;
         vocabulary = [];
         target = next;
+        dispatch.InvalidateScreen();
         DescribeTarget();
         Voice.ToolTip = "停止桌面和麦克风共享";
         if (followingCaptions) _ = LearnControlsAsync(followingToken);
-        if (!hadWork && firstSamples) ShowPhase("正在听");
         if (anchor == null) Position();
     }
 

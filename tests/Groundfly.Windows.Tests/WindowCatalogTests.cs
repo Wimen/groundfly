@@ -1,0 +1,168 @@
+using System.Diagnostics;
+using System.IO;
+using System.Runtime.InteropServices;
+using System.Windows;
+using System.Windows.Interop;
+using Groundfly.Core;
+using Groundfly.Windows;
+using static Groundfly.Windows.Native;
+
+internal static class WindowCatalogTests
+{
+    [DllImport("user32.dll")] static extern bool ShowWindowAsync(nint hwnd, int command);
+    [DllImport("user32.dll")] static extern bool EnableWindow(nint hwnd, bool enable);
+
+    static void Require(bool ok, string message)
+    {
+        if (!ok) throw new InvalidOperationException(message);
+    }
+
+    internal static async Task Run()
+    {
+        foreach (var (name, process, windowClass) in new[]
+        {
+            ("记事本", "Notepad", "Notepad"), ("浏览器", "chrome", "Chrome_WidgetWin_1"),
+            ("浏览器", "firefox", "MozillaWindowClass"), ("Microsoft Edge", "msedge", "Chrome_WidgetWin_1"),
+            ("Excel", "EXCEL", "XLMAIN"), ("Word", "WINWORD", "OpusApp"),
+            ("文件资源管理器", "explorer", "CabinetWClass")
+        })
+        {
+            Require(WindowCatalog.Matches(name, process, windowClass, "Test"), "Missing application alias");
+            Require(!WindowCatalog.Matches(name, "unrelated", windowClass, name), "Caption impersonated an app");
+            Require(!WindowCatalog.Matches(name, process, "splash", name), "Unexpected window class accepted");
+        }
+        Require(WindowCatalog.Matches("Widget.exe", "widget", "test", "New") &&
+                WindowCatalog.Matches("Exact title", "widget", "test", "Exact title") &&
+                !WindowCatalog.Matches("Exact", "widget", "test", "Exact title") &&
+                !WindowCatalog.Matches("wid", "widget", "test", "New"), "Window matching must be exact");
+        try
+        {
+            WindowCatalog.Find("Example", new CancellationToken(true));
+            throw new InvalidOperationException("Canceled lookup continued");
+        }
+        catch (OperationCanceledException) { }
+
+        if (!DayRecorder.Allowed || !DesktopScreen.CanInteract())
+        {
+            Console.WriteLine("SKIP / real window switching requires the isolated Windows validation desktop");
+            return;
+        }
+        var fixtures = new List<Process>();
+        var bar = new Window { Title = "Groundfly switch test", Width = 250, Height = 80, ShowInTaskbar = false };
+        using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+        var ct = limit.Token;
+        async Task<nint> Start()
+        {
+            var info = new ProcessStartInfo("powershell.exe")
+            {
+                UseShellExecute = false, RedirectStandardOutput = true, CreateNoWindow = true,
+                ArgumentList = { "-NoProfile", "-STA", "-File", Path.Combine(AppContext.BaseDirectory, "desktop-target.ps1") }
+            };
+            foreach (var key in new[] { "MOSS_API_KEY", "DASHSCOPE_API_KEY", "DASHSCOPE_BASE_URL", "GROUNDFLY_PROVIDER" })
+                info.Environment.Remove(key);
+            var child = Process.Start(info)!;
+            fixtures.Add(child);
+            var hwnd = (nint)long.Parse(await child.StandardOutput.ReadLineAsync(ct) ?? throw new InvalidDataException());
+            Require(GetWindowThreadProcessId(hwnd, out int pid) != 0 && pid == child.Id, "Unexpected fixture identity");
+            return hwnd;
+        }
+
+        Task<WindowChoice[]> Find(string name = "Groundfly UIA test") => Task.Run(() => WindowCatalog.Find(name, ct), ct);
+        try
+        {
+            var handles = await Task.WhenAll(Start(), Start());
+            bar.Show();
+            bar.Activate();
+            var owner = new WindowInteropHelper(bar).Handle;
+            await Task.Delay(150, ct);
+            Require(GetForegroundWindow() == owner, "Test owner did not get focus");
+            var choices = (await Find()).Where(c => handles.Contains(c.Handle)).ToArray();
+            Require(choices.Length == 2 && choices[0].Pid != choices[1].Pid, "Duplicate titles were merged");
+            var first = choices.Single(c => c.Handle == handles[0]);
+            var second = choices.Single(c => c.Handle == handles[1]);
+            Require(!first.ToString().Contains(first.Title), "Caption leaked into diagnostics");
+            Require(!(await Find("Groundfly UIA")).Any(c => handles.Contains(c.Handle)) &&
+                (await Find(first.App + ".exe")).Count(c => handles.Contains(c.Handle)) == 2, "Inexact switch lookup");
+
+            var picker = new DesktopBar(DesktopTarget.ForDesktop(second.Handle));
+            picker.Show();
+            picker.Activate();
+            try
+            {
+                await Task.Delay(140,ct);
+                await picker.LocalSpeechAsync((_,_)=>Task.FromResult<string?>("切到 Groundfly UIA test"));
+                Require(!picker.Ready && picker.Chooser.IsVisible && picker.Choices.Items.Count == 2 &&
+                    picker.Choices.SelectedIndex < 0, "Ambiguous title must open an unselected picker");
+                picker.Choices.SelectedIndex = 1;
+                Require(picker.Ready && !picker.Chooser.IsVisible &&
+                    picker.CurrentMatch?.Destination is { } choice && handles.Contains(choice.Handle) &&
+                    GetForegroundWindow() == new WindowInteropHelper(picker).Handle,
+                    "Choosing an app must only expose its approval");
+                picker.Command.Text = "取消";
+                await picker.ConfirmAsync();
+                Require(!picker.Ready && !handles.Contains(GetForegroundWindow()), "An edit retained stale switch permission");
+                Console.WriteLine("PASS / a duplicate name requires local selection then fresh confirmation");
+            }
+            finally { picker.Close(); }
+            bar.Activate();
+            await Task.Delay(120,ct);
+            Require(GetForegroundWindow() == owner, "Test owner did not regain focus");
+
+            var dispatch = new DesktopDispatch();
+            Task<Applied> Switch(WindowChoice choice, nint from) =>
+                dispatch.RunAsync(ticket => WindowCatalog.Activate(choice, from, ticket), ct);
+            async Task Reject(WindowChoice choice, nint from)
+            {
+                try { await Switch(choice, from); }
+                catch (InvalidOperationException)
+                {
+                    Require(GetForegroundWindow() == owner && !dispatch.Busy, "Rejected choice affected foreground");
+                    return;
+                }
+                throw new InvalidOperationException("Stale switch reached dispatch");
+            }
+            await Reject(first with { Title = "Changed" }, owner);
+            await Reject(first with { ProcessStart = first.ProcessStart + 1 }, owner);
+            await Reject(first with { Pid = second.Pid }, owner);
+            await Reject(first, second.Handle);
+            EnableWindow(first.Handle, false);
+            Require(!(await Find()).Any(c => c.Handle == first.Handle), "Disabled owner remained eligible");
+            await Reject(first, owner);
+            EnableWindow(first.Handle, true);
+
+            Require(ShowWindowAsync(first.Handle, 7), "Could not minimize test window"); // SW_SHOWMINNOACTIVE
+            for (int i = 0; i < 100 && !IsIconic(first.Handle); i++) await Task.Delay(20, ct);
+            var minimized = (await Find()).Single(c => c.Handle == first.Handle);
+            Require(minimized.Minimized, "Minimized window missing");
+            await Reject(first, owner);
+            try
+            {
+                await dispatch.RunAsync(ticket =>
+                {
+                    dispatch.Revoke();
+                    return WindowCatalog.Activate(minimized, owner, ticket);
+                }, ct);
+                throw new InvalidOperationException("Canceled switch continued");
+            }
+            catch (OperationCanceledException) when (!ct.IsCancellationRequested) { }
+            Require(GetForegroundWindow() == owner && IsIconic(first.Handle), "Canceled switch restored a window");
+
+            fixtures[1].Kill();
+            await fixtures[1].WaitForExitAsync(ct);
+            await Reject(second, owner); // Never substitute the other window with the same caption.
+            var receipt = await Switch(minimized, owner);
+            Require(receipt.Outcome == Outcome.Done && GetForegroundWindow() == first.Handle && !IsIconic(first.Handle),
+                "Switch did not restore and verify the selected HWND");
+            Console.WriteLine("PASS / exact window choices, disabled and stale refusal, cancellation and verified restore");
+        }
+        finally
+        {
+            bar.Close();
+            foreach (var child in fixtures)
+            {
+                if (!child.HasExited) child.Kill();
+                child.Dispose();
+            }
+        }
+    }
+}

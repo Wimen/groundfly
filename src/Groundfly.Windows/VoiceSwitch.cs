@@ -17,6 +17,14 @@ public sealed class VoiceSwitch : ToggleButton
         set => SetValue(ReviewingProperty, value);
     }
 
+    public static readonly DependencyProperty SendingProperty = DependencyProperty.Register(
+        nameof(Sending), typeof(bool), typeof(VoiceSwitch), new PropertyMetadata(false));
+    public bool Sending
+    {
+        get => (bool)GetValue(SendingProperty);
+        set => SetValue(SendingProperty, value);
+    }
+
     public event EventHandler? Requested;
     protected override void OnToggle() => Requested?.Invoke(this, EventArgs.Empty);
 }

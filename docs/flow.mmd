@@ -1,23 +1,26 @@
 flowchart TB
-    W["Selected Windows app<br/>Floating bar or Ctrl+Alt+G"]
-    W -->|"Local command"| P
-    W -->|"Review sharing"| S["Connect one provider"]
-    S --> Q["Qwen 3.8 Omni<br/>PCM + JPEG"]
-    S --> M["MOSS-Live 1.1<br/>PCM + VP8"]
-    Q --> R["Check turn and call IDs<br/>Reject stale replies"]
-    M --> R
-    R -.->|"Caption only"| C["Read-only hint"]
-    R -->|"Complete proposal"| P["Check plan and access<br/>Find the target control"]
-    P -->|"Guide"| G["WPF overlay<br/>Labels, arrows and circles"]
-    P -->|"Change"| A["Preview the change<br/>Check approval"]
-    P -.->|"Opt in per share"| D["Bailian decision-model<br/>Review a specific step"]
-    D -.->|"Review or stop"| A
-    A --> E["Recheck focus and target<br/>Act once and verify"]
-    E -->|"Next step"| P
-    I["New speech, F8 or Esc"] -.->|"Revoke pending work"| A
-    classDef cloud fill:#e4efff,stroke:#2765bc,color:#142e56
-    classDef local fill:#f2f6f8,stroke:#8291a0,color:#122b43
-    classDef interrupt fill:#fff3de,stroke:#bd7f22,color:#614113
+    W["Floating control on Windows<br/>Open over any app"]
+    W -->|"Type or hold F9"| L["Recognize a short command locally"]
+    W -->|"Review the desktop and recipients"| S["Share microphone and screen"]
+    S --> Q["Qwen Omni<br/>PCM and JPEG"]
+    S --> M["MOSS Live<br/>PCM and VP8"]
+    Q --> T["Match the turn and tool call"]
+    M --> T
+    T -.->|"Caption or first Qwen step"| H["Read-only hint"]
+    T -->|"Complete proposal"| P["Check the plan and active app"]
+    L --> P
+    P -->|"Guidance"| G["Draw arrows, notes and outlines"]
+    H --> G
+    P -->|"App change"| F["Resolve one open window<br/>Check the Windows foreground"]
+    P -->|"Edit"| A["Locate the control<br/>Show a cancellable preview"]
+    A --> E["Check again, act once and read back"]
+    A -.->|"Optional"| D["Bailian decision-model<br/>Review or stop a step"]
+    F -->|"Fresh context"| W
+    E -->|"Next permitted step"| P
+    I["New speech, F8 or a focus change"] -.->|"Withdraw pending work"| P
+    classDef cloud fill:#e7f0ff,stroke:#3970bb,color:#123b70
+    classDef local fill:#f7f8fa,stroke:#8694a6,color:#122b43
+    classDef interrupt fill:#fff4e0,stroke:#a76721,color:#693808
     class Q,M,D cloud
-    class W,S,R,P,A,E,G,C local
+    class W,L,S,T,H,P,G,A,F,E local
     class I interrupt

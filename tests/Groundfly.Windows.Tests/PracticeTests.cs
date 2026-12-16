@@ -1,5 +1,6 @@
 using Groundfly.Core;
 using Groundfly.Windows;
+using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.IO;
 using System.Runtime.CompilerServices;
@@ -12,7 +13,7 @@ static partial class Program
 {
     const string MeetingHash = "6035F43F838F0A6830538CED9878B15133734A8E634C5E34A504A2DDF3D72923";
 
-    static int Practice(bool live, bool redirect = false, bool stopStep = false, bool dual = false, bool moss = false, bool repeat = false)
+    static int Practice(bool live, bool redirect = false, bool stopStep = false, bool dual = false, bool moss = false, bool repeat = false, bool direct = false)
     {
         var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
         app.Startup += async (_, _) =>
@@ -40,7 +41,7 @@ static partial class Program
                     if (target.Pid != child.Id || child.HasExited || !child.MainWindowTitle.Contains("会议便笺"))
                         throw new PracticeFailure("Practice window");
                     await Task.Delay(350);
-                    await Meeting(child, target, live, redirect, stopStep, dual, moss, repeat);
+                    await Meeting(child, target, live, redirect, stopStep, dual, moss, repeat, direct);
                 }
                 finally { if (!child.HasExited) child.Kill(); }
                 app.Shutdown(0);
@@ -59,7 +60,7 @@ static partial class Program
         return app.Run();
     }
 
-    static async Task Meeting(Process child, DesktopTarget target, bool live, bool redirect, bool stopStep, bool dual, bool moss, bool repeat)
+    static async Task Meeting(Process child, DesktopTarget target, bool live, bool redirect, bool stopStep, bool dual, bool moss, bool repeat, bool direct)
     {
         byte[][] phrases = redirect ?
             [LoadFixture("initial-title.wav", "0AE9A1ED5CFF21E1E748C540765C775BDDD8C27DA978F6BBF76349C2176E39C3"),
@@ -101,7 +102,7 @@ static partial class Program
         // of the practice app's Preview button. All four reviews share a budget.
         Clock.Restart();
         await using var film = record ? new MeetingFilm(target,bar,child,Clock,moss) : null;
-        await ExerciseMeeting(child, target, bar, frame, phrases, live, moss, redirect, stopStep, decisions, film);
+        await ExerciseMeeting(child, target, bar, frame, phrases, live, moss, redirect, stopStep, decisions, film, direct);
         // Prove the actual application consumed both values via its normal preview command.
         if (decisions != null)
         {
@@ -151,7 +152,7 @@ static partial class Program
     }
 
     static async Task ExerciseMeeting(Process child, DesktopTarget target, DesktopBar bar, WindowFrame frame,
-        byte[][] phrases, bool live, bool moss, bool redirect, bool stopStep, FixtureDecider? decisions, MeetingFilm? film)
+        byte[][] phrases, bool live, bool moss, bool redirect, bool stopStep, FixtureDecider? decisions, MeetingFilm? film, bool direct)
     {
         Mark(!live ? "offline fixture" : moss ? "MOSS synthetic voice" : "Qwen synthetic voice");
         using var trial = moss ? new MossTrial(Mark) : null;
@@ -289,6 +290,36 @@ static partial class Program
             while (true) { yield return blank; await Pace(); }
         }
 
+        // Each validated preview belongs to its original utterance, even
+        // when the replacement clip has already moved the audio clock on.
+        var observed = new ConcurrentDictionary<DesktopMatch,(int Step, long End)>(ReferenceEqualityComparer.Instance);
+        int ready = 0, claimsSeen = 0;
+        var frames = new ConcurrentQueue<FrameTiming>();
+        var dispatchTimes = new ConcurrentDictionary<int,long>();
+        void ReportFrame(string stage, int step, long at)
+        {
+            // Latest successful local send at this instant. Neither provider
+            // exposes which image was actually used for this model response.
+            var f = frames.LastOrDefault(x => x.SendCompleted <= at);
+            if (f.Sequence == 0) { Mark($"no completed frame reported at {stage} {step}"); return; }
+            var age = Stopwatch.GetElapsedTime(f.CaptureStarted,at).TotalMilliseconds;
+            Mark(FormattableString.Invariant($"latest sent frame {f.Sequence} at {stage} {step}, local age {age:F1} ms, capture {f.CaptureDuration.TotalMilliseconds:F1} ms, encode {f.EncodeDuration.TotalMilliseconds:F1} ms, queued {f.QueueDuration.TotalMilliseconds:F1} ms, send {f.UploadDuration.TotalMilliseconds:F1} ms"));
+        }
+        void Available(DesktopMatch match)
+        {
+            long at = Clock.ElapsedMilliseconds;
+            if (!observed.TryGetValue(match, out var preview)) return;
+            ready++;
+            Mark($"confirmation available {preview.Step}, speech end to ready {at - preview.End} ms");
+        }
+        void Claimed(DesktopMatch match)
+        {
+            if (!observed.TryGetValue(match, out var preview)) return;
+            dispatchTimes[preview.Step] = Stopwatch.GetTimestamp();
+            RecordClaim(preview.Step, preview.End);
+            Interlocked.Increment(ref claimsSeen);
+        }
+
         PracticeFailure? wrong = null;
         void Observe(DesktopMatch match)
         {
@@ -300,11 +331,17 @@ static partial class Program
                   seen == 1 && !redirect && match.Method == Mechanism.Toggle && match.Command.Value == "显示议程" &&
                   match.Checked == ToggleState.Off))
                 throw wrong = new PracticeFailure("unexpected practice proposal or target");
+            long observedAt = Stopwatch.GetTimestamp();
             previewAt = Clock.ElapsedMilliseconds;
             if (live && seen == 0 && cueEnd >= 0) Mark($"cue transition to first preview {previewAt - cueEnd} ms");
             seen++;
-            if (live) Mark($"preview {seen}, speech end to preview {previewAt - speechEnd} ms");
+            if (live)
+            {
+                observed[match] = (seen, speechEnd);
+                Mark($"preview {seen}, speech end to preview {previewAt - speechEnd} ms");
+            }
             else Mark($"visible preview {seen}, foreground {bar.FocusOwner()}");
+            ReportFrame("preview", seen, observedAt);
         }
         void Verify(Applied result)
         {
@@ -312,17 +349,28 @@ static partial class Program
                 throw wrong = new PracticeFailure("superseded edit was dispatched");
             if (result.Outcome != Outcome.Done) throw wrong = new PracticeFailure("edit readback failed");
             verified++;
-            if (live) Mark($"edit readback {verified}, preview to edit {Clock.ElapsedMilliseconds - previewAt} ms, " +
-                $"speech end to edit {Clock.ElapsedMilliseconds - speechEnd} ms");
+            if (live)
+            {
+                long at = Clock.ElapsedMilliseconds;
+                Mark($"edit readback {verified}, preview to edit {at - previewAt} ms, speech end to edit {at - speechEnd} ms");
+            }
             else Mark($"verified practice edit {verified}, foreground {bar.FocusOwner()}");
+            if (dispatchTimes.TryGetValue(seen, out long sentAt)) ReportFrame("dispatch", seen, sentAt);
         }
         // Compare both providers with the same Ask policy and fixed dwell.
         // The standalone Qwen regression continues to exercise Preview mode.
-        bool paired = live && Environment.GetEnvironmentVariable("GITHUB_WORKFLOW") == "Groundfly model comparison";
-        if (paired) Mark($"per-step confirmation, minimum preview {DesktopBar.PreviewMs} ms");
+        const int comparisonDwellMs = 850; // Keep historical provider comparisons reproducible.
+        bool paired = live && !direct && Environment.GetEnvironmentVariable("GITHUB_WORKFLOW") == "Groundfly model comparison";
+        if (direct) Mark($"direct meeting, {DesktopBar.PreviewMs} ms preview, no decision review");
+        if (paired) Mark($"per-step confirmation, minimum preview {comparisonDwellMs} ms");
+        if (live)
+        {
+            bar.ConfirmationAvailable += Available;
+            bar.DispatchStarted += Claimed;
+        }
         var session = bar.RunDesktopSessionAsync(wire, Mic(), frame, !stopStep && !paired && !repeat, stop.Token, Observe, Verify,
             subtitles: !redirect, decider: decisions, trace: moss ? trace.Moss : null,
-            mossFactory: (transport,log) => new MossTurn(transport,log) { Study=study });
+            mossFactory: (transport,log) => new MossTurn(transport,log) { Study=study }, frameSent:frames.Enqueue);
         try
         {
             while (!session.IsCompleted && !limit.IsCancellationRequested && wrong == null)
@@ -351,8 +399,10 @@ static partial class Program
                 }
                 if (trace.Finished(phrases.Length)) break;
                 if (bar.Ready && seen > 0 && verified < seen && (!redirect || seen == phrases.Length && revoked == seen - 1) &&
-                    (!paired || Clock.ElapsedMilliseconds - previewAt >= DesktopBar.PreviewMs))
+                    (!paired || Clock.ElapsedMilliseconds - previewAt >= comparisonDwellMs))
                 {
+                    if (!paired && !redirect && !moss && decisions == null)
+                        throw new PracticeFailure("unexpected manual step in a direct meeting");
                     if (!bar.Confirm.IsVisible || bar.Heard.Text.Length != 0)
                         throw new PracticeFailure("A visible confirmation must replace any live caption");
                     Mark($"test approved the reviewed practice control {++confirmations}");
@@ -367,7 +417,13 @@ static partial class Program
         {
             stop.Cancel();
             try { await session; } catch (OperationCanceledException) when (stop.IsCancellationRequested) { }
-            Mark($"verified edits {verified}, approvals {confirmations}, frames {trace.Frames}, receipts {trace.Receipts.Count}");
+            finally
+            {
+                // The separate Preview-button exercise has no speech origin.
+                bar.ConfirmationAvailable -= Available;
+                bar.DispatchStarted -= Claimed;
+                Mark($"verified edits {verified}, approvals {confirmations}, frames {trace.Frames}, receipts {trace.Receipts.Count}");
+            }
         }
         if (limit.IsCancellationRequested) Mark("session time limit reached");
         trace.Check(phrases.Length - 1);
@@ -375,6 +431,10 @@ static partial class Program
         if (bar.LivePanel.IsVisible || !bar.EntryPanel.IsVisible || bar.Voice.IsChecked != false)
             throw new PracticeFailure("session did not restore text entry");
         if ((paired || repeat) && confirmations != (redirect ? 1 : 2)) throw new PracticeFailure("unexpected confirmation count");
+        if (direct && (confirmations != 0 || ready != 0 || live && claimsSeen != verified))
+            throw new PracticeFailure("expected two direct edits without confirmation");
+        if (paired && (ready < confirmations || claimsSeen != verified))
+            throw new PracticeFailure("missing confirmation or dispatch timing");
         if (!redirect && !live && !early) throw new PracticeFailure("missing early hint");
         if (!redirect) Mark($"captions observed {trace.Caption}, early read-only title cue {early}");
         if (seen != (redirect ? phrases.Length : 2) || verified != (redirect ? 1 : 2))

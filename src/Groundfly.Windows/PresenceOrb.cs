@@ -1,6 +1,7 @@
 using System.Windows;
 using System.Windows.Media;
 using System.Windows.Media.Animation;
+using System.Windows.Media.Imaging;
 
 namespace Groundfly.Windows;
 
@@ -18,17 +19,18 @@ public sealed class PresenceOrb : FrameworkElement
     // Two surfaces of the 23 DIP mark, in its original 40-unit viewbox.
     static readonly Geometry Upper = Geometry.Parse("M2 7 H38 L20 21 2 16 Z");
     static readonly Geometry Lower = Geometry.Parse("M2 20 L20 25 38 11 V21 L20 35 2 30 Z");
-    static readonly Brush Sky = new LinearGradientBrush
+    static readonly BitmapImage Badge = LoadWing();
+    static BitmapImage LoadWing()
     {
-        StartPoint = new(0, 0), EndPoint = new(.9, 1),
-        GradientStops = [new(Color.FromRgb(198, 251, 255), 0), new(Color.FromRgb(212, 228, 255), .76),
-            new(Color.FromRgb(237, 247, 255), 1)]
-    };
-    static readonly Pen Rim = new(new LinearGradientBrush(Color.FromArgb(158, 255, 255, 255),
-        Color.FromArgb(0, 255, 255, 255), 90), 1);
-    static readonly Brush Wing = new SolidColorBrush(Color.FromRgb(39, 98, 238));
-    static readonly Brush Fold = new SolidColorBrush(Color.FromRgb(38, 174, 255));
-    static readonly Brush Hover = new SolidColorBrush(Color.FromRgb(19, 55, 222));
+        var image = new BitmapImage();
+        image.BeginInit();
+        image.UriSource = new Uri("pack://application:,,,/Groundfly;component/Assets/Wing.png");
+        image.CacheOption = BitmapCacheOption.OnLoad;
+        image.DecodePixelWidth = 196;
+        image.EndInit();
+        image.Freeze();
+        return image;
+    }
     static readonly Geometry Arc = Geometry.Parse("M21 1.5 A19.5 19.5 0 0 1 38 30.5");
     static readonly Pen Highlight = new(new LinearGradientBrush(
         Color.FromArgb(0, 38, 174, 255), Color.FromArgb(230, 39, 98, 238), 45), 1.5)
@@ -86,7 +88,7 @@ public sealed class PresenceOrb : FrameworkElement
         double sweep = Math.Sin(Math.PI * pulse) * (1 - pulse);
         bool contrast = SystemParameters.HighContrast;
         c.PushTransform(new ScaleTransform(RenderSize.Width / 42, RenderSize.Height / 42));
-        c.DrawEllipse(contrast ? SystemColors.WindowTextBrush : Sky, contrast ? null : Rim, new Point(21, 21), 20.5, 20.5);
+        c.DrawEllipse(contrast ? SystemColors.WindowTextBrush : Brushes.Transparent,null,new Point(21,21),20.5,20.5);
         var angle = (double)GetValue(SweepProperty);
         if (angle >= 0 && !contrast)
         {
@@ -94,12 +96,20 @@ public sealed class PresenceOrb : FrameworkElement
             c.DrawGeometry(null, Highlight, Arc);
             c.Pop();
         }
-        c.PushTransform(new TranslateTransform(9.5, 9.5 - .75 * lift - 1.5 * sweep));
-        c.PushTransform(new ScaleTransform(23d / 40, 23d / 40));
-        c.DrawGeometry(contrast ? SystemColors.WindowBrush : IsMouseOver ? Hover : Wing, null, Upper);
-        c.DrawGeometry(contrast ? SystemColors.WindowBrush : Fold, null, Lower);
-        c.Pop();
-        c.Pop();
+        if (contrast)
+        {
+            c.PushTransform(new TranslateTransform(9.5,9.5));
+            c.PushTransform(new ScaleTransform(23d/40,23d/40));
+            c.DrawGeometry(SystemColors.WindowBrush,null,Upper);
+            c.DrawGeometry(SystemColors.WindowBrush,null,Lower);
+            c.Pop();
+            c.Pop();
+        }
+        else
+        {
+            double w = 65 + lift + 3*sweep;
+            c.DrawImage(Badge,new Rect(21-w/2,19-w*.30-.8*lift-1.5*sweep,w,w*.60));
+        }
         c.Pop();
     }
 }

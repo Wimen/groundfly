@@ -6,6 +6,9 @@ namespace Groundfly.Windows;
 public partial class DesktopBar
 {
     internal event Action<Exception>? StepFailed;
+    // In-process probes are only attached by the Windows test harness.
+    internal event Action<DesktopMatch>? ConfirmationAvailable;
+    internal event Action<DesktopMatch>? DispatchStarted;
 
     async Task<Rect[]> FreeSpaceAsync(CancellationToken ct)
     {
@@ -15,6 +18,41 @@ public partial class DesktopBar
         try { return await Task.Run(() => target.Obstacles(token),token).WaitAsync(token); }
         catch (Exception) { return []; } // Geometry is optional, the validated marks are not.
     }
+    // Keep a numbered guide and all its label exclusions on one UIA tree.
+    // A provider can be rebuilding its tree when a window first becomes
+    // active. Retry only an incomplete or missing read, never an input.
+    static async Task<(DesktopMatch[] Marks, Rect[] Obstacles)> ReadGuideAsync(
+        DesktopTarget app, DesktopCommand[] points, Action check, CancellationToken ct)
+    {
+        var names = points.Select(p=>p.Value).ToArray();
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        timeout.CancelAfter(3800);
+        var token = timeout.Token;
+        for (int attempt=0; ; attempt++)
+        {
+            check();
+            var snapshot = await Task.Run(() => ControlReader.Read(app,true,token,requested:names),token).WaitAsync(token);
+            check();
+            if (!snapshot.IsCurrent(app)) throw new InvalidOperationException("Guide window changed");
+            if (snapshot.Complete)
+            {
+                var groups = points.Select(snapshot.Points).ToArray();
+                if (groups.Any(set=>set.Length>1))
+                    throw new LocalMiss("有多个同名控件，请先指出其中一个。");
+                if (groups.All(set=>set.Length==1))
+                {
+                    var marks = groups.Select(set=>set[0] with { Scope=snapshot.Scope }).ToArray();
+                    if (marks.Select(m=>m.Bounds).Distinct().Count()!=marks.Length)
+                        throw new LocalMiss("有两个标记指向同一个位置，请换个说法。");
+                    return (marks,snapshot.Obstacles);
+                }
+                if (attempt!=0) throw new LocalMiss($"未找到第 {Array.FindIndex(groups,g=>g.Length==0)+1} 个位置，请核对前台应用。");
+            }
+            else if (attempt!=0) throw new LocalMiss("应用的控件列表还没准备好，请稍后再试。");
+            await Task.Delay(95,token);
+        }
+    }
+
     // Every step resolves a new target. A subsequent user command, microphone
     // onset or focus loss invalidates outstanding confirmations and previews.
     internal async Task<Outcome> ExecutePlanAsync(DesktopPlan plan, bool allowSimple, CancellationToken ct,
@@ -34,12 +72,18 @@ public partial class DesktopBar
             Hint.Text = ProviderBusy;
             return Outcome.Unverified;
         }
+        if (plan.Steps.Any(s => s.Action == DesktopAction.Switch))
+        {
+            if (plan.Steps.Count != 1) return Outcome.Rejected;
+            return await RunSwitch(plan.Steps[0],ct,preview,applied,allowSimple && review == null);
+        }
         int ticket = version;
         var selected = target;
         var frame = selected.Frame;
         bool touched = false, issued = false;
         int refreshed = -1;
         string? explanation = null;
+        ResultGate? resultGate = null;
         void Check()
         {
             ct.ThrowIfCancellationRequested();
@@ -52,9 +96,21 @@ public partial class DesktopBar
             // stale or missing target invalidates all numbers in the guide.
             if (plan.IsGuide)
             {
-                var space = FreeSpaceAsync(ct);
+                var points = plan.Steps.Where(s=>s.Action == DesktopAction.Point).ToArray();
+                if (!selected.Background && review == null && points.Length > 1 &&
+                    points.All(s => s.Point == null && BoardPoint.Parse(s.Value) == null))
+                {
+                    var scene = await ReadGuideAsync(selected,points,Check,ct);
+                    Check();
+                    ShowGuide(scene.Marks,plan.Steps.LastOrDefault(s=>s.Action==DesktopAction.Explain)?.Value,scene.Obstacles);
+                    foreach (var mark in scene.Marks) preview?.Invoke(mark);
+                    return Outcome.Pointed;
+                }
+                var space = points
+                    .All(s => s.Value.StartsWith("棋盘",StringComparison.Ordinal) && BoardPoint.Parse(s.Value) != null)
+                    ? null : FreeSpaceAsync(ct);
                 var marks = new List<DesktopMatch>();
-                foreach (var point in plan.Steps.Where(s => s.Action == DesktopAction.Point))
+                foreach (var point in points)
                 {
                     Check();
                     var match = await ResolvePoint(point, review, Check, ct);
@@ -63,7 +119,7 @@ public partial class DesktopBar
                         throw new InvalidOperationException("Guide targets must be distinct");
                     marks.Add(match);
                 }
-                var occupied = await space;
+                var occupied = space == null ? marks[0].Board?.Stones() ?? [] : await space;
                 Check();
                 ShowGuide(marks, plan.Steps.LastOrDefault(s => s.Action == DesktopAction.Explain)?.Value, occupied);
                 foreach (var mark in marks) preview?.Invoke(mark);
@@ -102,6 +158,9 @@ public partial class DesktopBar
                     mismatch = true;
                 }
                 Check();
+                if (!match.ReadOnly) resultGate?.Verify(match);
+                if (match.Board != null && !match.ReadOnly && plan.Steps.Count(s => s.Action != DesktopAction.Explain) != 1)
+                    throw new BoardException("请每次只指定一手棋。");
                 bool keepMarker = carry && !match.AlreadySet && HandOffCue(match);
                 if (carry && !keepMarker) RetireCue();
                 carry = false;
@@ -111,9 +170,7 @@ public partial class DesktopBar
                     Hint.Text = prefix + "已是所需状态，无需切换。";
                     continue;
                 }
-                var automatic = IsActive && !RequireFreshReview && !mismatch && allowSimple && refreshed != i && match.CanRunWithConsent;
-                if (automatic && WindowNavigation.GetCursorPos(out var cursor)) guard = cursor;
-                else automatic = false;
+                var automatic = allowSimple && !mismatch && refreshed != i && match.CanRunWithConsent && ArmPreview();
                 ShowMatch(match, prefix, manual: false, keepMarker: keepMarker);
                 preview?.Invoke(match);
                 if (match.ReadOnly)
@@ -130,6 +187,8 @@ public partial class DesktopBar
                 {
                     Hint.Text = "正在复核，尚未执行";
                     before = await ReviewFrame(Check, ct);
+                    if (match.Scope is not { } scope || !before.Matches(scope))
+                        throw new InvalidOperationException("Review target changed");
                     var result = await review.Ask(DecisionStage.Before, step, [before.Jpeg], Check, ct);
                     if (result?.NeedsNewPlan == true)
                     {
@@ -148,12 +207,12 @@ public partial class DesktopBar
                 if (automatic)
                 {
                     if (LivePanel.IsVisible) ShowPhase("预览中");
-                    Hint.Text = "即将执行，移动鼠标或按 Esc 可停止。";
+                    Hint.Text = "即将执行 · Esc 停止";
                     await previewDelay;
                 }
                 else
                 {
-                    guard = null;
+                    DisarmPreview();
                     Hint.Text = demoRunning ? "正在预览，尚未写入" :
                         mismatch ? $"未找到「{step.Target}」。蓝框标出唯一的空白输入框，请核对后确认。" :
                         refreshed == i ? "窗口内容变化，已重新定位。请核对新位置，再次确认。" :
@@ -163,6 +222,7 @@ public partial class DesktopBar
                     Confirm.IsEnabled = !demoRunning;
                     var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
                     approval = gate;
+                    if (!demoRunning) ConfirmationAvailable?.Invoke(match);
                     await gate.Task.WaitAsync(ct);
                     if (approval == gate) approval = null;
                 }
@@ -183,6 +243,10 @@ public partial class DesktopBar
                     before = latest;
                 }
                 if (LivePanel.IsVisible) ShowPhase("核对中", working: true);
+                var next = plan.Steps.Skip(i+1).FirstOrDefault(s => s.Action is not (DesktopAction.Point or DesktopAction.Explain));
+                resultGate = ResultGate.NeedsUpdate(match,next)
+                    ? await ResultGate.BeforeAsync(selected,match,next!,ct) : null;
+                Check();
                 var receipt = await CommitAsync(match, ct);
                 touched = issued = true;
                 if (receipt.CanReview && review != null && before != null && !ct.IsCancellationRequested &&
@@ -223,9 +287,14 @@ public partial class DesktopBar
                     // already fenced this edit. Drain posted UI work, then
                     // resolve the next control from scratch. Navigating and
                     // layout-changing gestures still need time to settle.
-                    if (match.Method is Mechanism.Fill or Mechanism.Toggle)
+                    if (resultGate != null)
+                    {
+                        Hint.Text = "已输入，正在等新结果…";
+                        await ControlWatch.WaitForStableAsync(selected,next!,ct,resultGate,Check);
+                    }
+                    else if (match.Method is Mechanism.Fill or Mechanism.Toggle)
                         await System.Windows.Threading.Dispatcher.Yield(System.Windows.Threading.DispatcherPriority.ApplicationIdle);
-                    else await Task.Delay(240, ct);
+                    else await ControlWatch.WaitForStableAsync(selected, plan.Steps[i + 1], ct);
                 }
             }
             if (explanation != null) Hint.Text = explanation;
@@ -253,7 +322,11 @@ public partial class DesktopBar
             if (ticket == version)
             {
                 InterruptPlan();
-                Hint.Text = "窗口或控件已变化，或找不到唯一目标。已停止后续操作，请核对结果。";
+                Hint.Text = failure is ResultGate.Unchanged
+                    ? (issued ? "已输入，未能确认新结果。请核对列表，尚未点击。" : "未能核对候选列表，请重新指示。")
+                    : failure is BoardException board ? board.Message :
+                    failure is LocalMiss absent ? absent.Message :
+                    "窗口或控件已变化，或找不到唯一目标。已停止后续操作，请核对结果。";
             }
             return issued ? Outcome.Unverified : Outcome.Rejected;
         }

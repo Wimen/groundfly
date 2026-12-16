@@ -4,7 +4,7 @@ using System.Runtime.CompilerServices;
 using System.Text.Json;
 using System.Threading.Channels;
 
-static class ConversationTests
+static partial class ConversationTests
 {
     static readonly byte[] Quiet = new byte[1280];
     static readonly byte[] Sound = Enumerable.Range(0, 640).SelectMany(i => BitConverter.GetBytes((short)(i % 2 == 0 ? -1500 : 1500))).ToArray();
@@ -29,6 +29,8 @@ static class ConversationTests
         }
         await Captions(check, timeout.Token);
         await RetainedCue(check, timeout.Token);
+        HintParser(check);
+        await StreamedHints(check,timeout.Token);
         await SkipWaiting(check,timeout.Token);
         await UnverifiedSummary(check, timeout.Token);
         await SlowSender(check, timeout.Token);

@@ -41,16 +41,26 @@ public partial class DesktopBar
         if (IsVisible && IsActive && !sharing) await ShareAsync(ShareMode.Live);
     }
 
+    void ComposerMode()
+    {
+        Voice.Sending = !string.IsNullOrWhiteSpace(Command.Text);
+        Voice.ToolTip = Voice.Sending ? "提交指令 · Enter" :
+            target.Desktop ? "打开语音，先预览整个桌面" : $"打开语音，先预览 {app}";
+        System.Windows.Automation.AutomationProperties.SetName(Voice,Voice.Sending ? "提交指令" : "开启语音");
+    }
+
     async void ToggleVoice(object? sender, EventArgs e)
     {
         if (demoRunning) return;
+        if (localRelease != null) { Cancel("已停止本机听写。"); return; }
         if (sharing)
         {
             Cancel("已停止共享");
             if (LivePanel.IsVisible) ShowPhase("正在结束");
             return;
         }
-        await ShareAsync(ShareMode.Live);
+        if (Voice.Sending) await SubmitAsync();
+        else await ShareAsync(ShareMode.Live);
     }
 
     void ShowPhase(string label, bool working = false)
@@ -65,6 +75,7 @@ public partial class DesktopBar
         LivePanel.Visibility = Visibility.Visible;
         ShowPhase(text, working: true);
         LiveState.ToolTip = guideOnly ? "只做指引" : allowSimple ? "简单操作预览后执行" : "每一步都问我";
+        Voice.Sending = false;
         Voice.IsChecked = true;
         Voice.ToolTip = mode switch
         {
@@ -159,12 +170,9 @@ public partial class DesktopBar
         var profile = CloudProfile.Current(out var problem);
         if (profile == null)
         {
-            consent = new ConnectionDialog { Owner = this, Topmost = true, ShowInTaskbar = false };
-            try { if (consent.ShowDialog() != true) { Hint.Text = ""; return; } }
-            finally { consent = null; }
-            if (!OwnsFocus()) return;
-            profile = CloudProfile.Current(out problem);
-            if (profile == null) { Hint.Text = problem; return; }
+            // Opening an editor or asking a question never opens a settings page.
+            Hint.Text = target.Desktop ? "按 Esc 回到悬浮条，点击「配置」选择模型。" : problem;
+            return;
         }
         var options = profile.Options;
         using var source = new CancellationTokenSource(TimeSpan.FromSeconds(5));
@@ -285,21 +293,20 @@ public partial class DesktopBar
     internal async Task RunDesktopSessionAsync(IRealtimeWire wire, IAsyncEnumerable<byte[]> audio, WindowFrame frame,
         bool automatic, CancellationToken ct, Action<DesktopMatch>? preview = null, Action<Applied>? applied = null,
         bool subtitles = false, IDecider? decider = null, bool guidance = false, Action<string>? trace = null,
-        Func<IMossWire,Action<string>?,MossTurn>? mossFactory = null)
+        Func<IMossWire,Action<string>?,MossTurn>? mossFactory = null, Action<FrameTiming>? frameSent = null)
     {
-        // Desktop sharing follows the visible work area. A fresh first frame
-        // avoids replaying the application visible before consent and connection.
-        var first = !target.Desktop;
+        // Consent can stay open for seconds. Capture the first live frame
+        // again after the connection is ready, even for a single-window share.
         string? speech = null;
         DesktopTarget? spokenOver = null;
         bool CanShare() => !ct.IsCancellationRequested && IsVisible && FrameCurrent(frame) &&
             (Following || OwnsFocus() || (submitting && GetForegroundWindow() == target.Handle));
         async Task<byte[]> Snapshot(CancellationToken token)
         {
-            if (first) { first = false; return frame.Jpeg; }
+            if (!FrameCurrent(frame)) throw new InvalidOperationException("Source changed");
             var changed = await Task.Run(() => frame.Screen != null ? DesktopScreen.Capture(frame) :
                 WindowFrame.Capture(target), token).WaitAsync(token);
-            if (frame.Bounds != changed.Bounds) throw new InvalidOperationException();
+            if (!frame.SameSource(changed)) throw new InvalidOperationException();
             return changed.Jpeg;
         }
         async Task<Outcome> RunPlan(DesktopPlan plan, CancellationToken token)
@@ -344,6 +351,8 @@ public partial class DesktopBar
             () => { if (!ct.IsCancellationRequested) InterruptPlan(); },
             message => { if (CanShare()) Hint.Text = message; })
         {
+            ScreenRevision = () => dispatch.ScreenRevision,
+            FrameSent = frameSent,
             UtteranceStarted = () =>
             {
                 if (Following) FollowForeground();
@@ -351,6 +360,11 @@ public partial class DesktopBar
             },
             NextSkip = token => skips.Reader.ReadAsync(token).AsTask(),
             SpokenRequest = subtitles && decider != null ? value => speech = value : null,
+            ToolHint = wire is IMossWire ? null : hint =>
+            {
+                if (hint != null && (ct.IsCancellationRequested || spokenOver != target || !OwnsFocus())) return;
+                UpdateToolCue(hint, ct);
+            },
             Caption = subtitles ? text => UpdateCue(text, ct) : null,
             CaptionCommitted = subtitles ? () => HoldCue(ct,recheck:true) : null,
             Level = RenderLevel,

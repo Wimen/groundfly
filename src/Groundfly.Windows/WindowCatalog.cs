@@ -1,0 +1,158 @@
+using System.ComponentModel;
+using System.Diagnostics;
+using System.Runtime.InteropServices;
+using System.Text;
+using Groundfly.Core;
+using static Groundfly.Windows.Native;
+
+namespace Groundfly.Windows;
+
+internal sealed record WindowChoice(nint Handle, int Pid, long ProcessStart, string App, string Title, bool Minimized)
+{
+    // Captions can contain document names. Keep them out of record diagnostics.
+    public override string ToString() => App;
+}
+
+// A one-shot, local lookup for an explicit switch request. Never cache open
+// windows or read descendant controls. Matching a caption is not authorization.
+internal static class WindowCatalog
+{
+    const int MaxTitle = 512;
+    const uint Root = 2, Cloaked = 14;
+    const int ToolWindow = 0x80, NoActivate = 0x08000000, ShowNoActivate = 4;
+    delegate bool Visitor(nint hwnd, nint data);
+    [DllImport("user32.dll")] static extern bool EnumWindows(Visitor visit, nint data);
+    [DllImport("user32.dll")] static extern nint GetShellWindow();
+    [DllImport("user32.dll")] static extern nint GetAncestor(nint hwnd, uint flags);
+    [DllImport("user32.dll")] static extern bool IsWindowEnabled(nint hwnd);
+    [DllImport("user32.dll")] static extern bool ShowWindowAsync(nint hwnd, int command);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetWindowText(nint hwnd, StringBuilder text, int capacity);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetClassName(nint hwnd, StringBuilder text, int capacity);
+    [DllImport("dwmapi.dll")] static extern int DwmGetWindowAttribute(nint hwnd, uint attribute, out uint value, uint size);
+
+    internal static bool Matches(string request, string app, string windowClass, string title)
+    {
+        var name = request.ToLowerInvariant();
+        if (name.EndsWith(".exe", StringComparison.Ordinal)) name = name[..^4];
+        var process = app.ToLowerInvariant();
+        bool chromium = windowClass == "Chrome_WidgetWin_1";
+        // An unrelated window named "Word" must not impersonate an app alias.
+        return name switch
+        {
+            "记事本" or "notepad" => process == "notepad" && windowClass == "Notepad",
+            "浏览器" or "browser" => process == "firefox" && windowClass == "MozillaWindowClass" ||
+                chromium && process is "chrome" or "msedge" or "brave" or "opera" or "vivaldi",
+            "microsoft edge" or "edge" or "msedge" => process == "msedge" && chromium,
+            "google chrome" or "chrome" => process == "chrome" && chromium,
+            "excel" or "microsoft excel" => process == "excel" && windowClass == "XLMAIN",
+            "word" or "microsoft word" or "winword" => process == "winword" && windowClass == "OpusApp",
+            "文件资源管理器" or "资源管理器" or "file explorer" or "explorer" =>
+                process == "explorer" && windowClass is "CabinetWClass" or "ExploreWClass",
+            _ => process == name || request == title
+        };
+    }
+
+    static bool Plain(string value) => value.Length is > 0 and <= MaxTitle &&
+        !string.IsNullOrWhiteSpace(value) && !value.Any(c => char.IsControl(c) || c is
+            >= '\u2028' and <= '\u202e' or >= '\u2066' and <= '\u2069');
+
+    static WindowChoice? Read(nint hwnd, string? request = null)
+    {
+        if (hwnd == 0 || hwnd == GetShellWindow() || GetAncestor(hwnd, Root) != hwnd ||
+            GetWindowThreadProcessId(hwnd, out int pid) == 0 || pid == Environment.ProcessId ||
+            !IsWindowVisible(hwnd) || !IsWindowEnabled(hwnd) || (GetStyle(hwnd, -20) & (ToolWindow | NoActivate)) != 0 ||
+            DwmGetWindowAttribute(hwnd, Cloaked, out uint cloaked, sizeof(uint)) != 0 || cloaked != 0) return null;
+
+        // Cross-process GetWindowText reads the top-level caption from Windows.
+        // Reserve an extra character so a truncated caption can never match.
+        var buffer = new StringBuilder(MaxTitle + 2);
+        if (GetWindowText(hwnd, buffer, buffer.Capacity) is 0 or > MaxTitle) return null;
+        string title = buffer.ToString();
+        if (!Plain(title)) return null;
+        try
+        {
+            using var process = Process.GetProcessById(pid);
+            var app = process.ProcessName;
+            if (request != null)
+            {
+                buffer.Clear();
+                if (GetClassName(hwnd, buffer, buffer.Capacity) == 0 ||
+                    !Matches(request, app, buffer.ToString(), title)) return null;
+            }
+            long start = process.StartTime.ToFileTimeUtc();
+            if (process.HasExited || GetWindowThreadProcessId(hwnd, out int current) == 0 || current != pid) return null;
+            return new(hwnd, pid, start, app, title, IsIconic(hwnd));
+        }
+        catch (Exception e) when (e is Win32Exception or ArgumentException or InvalidOperationException or NotSupportedException)
+        {
+            return null; // Exited or inaccessible process.
+        }
+    }
+
+    static List<nint> CurrentDesktop(CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        var handles = new List<nint>();
+        // Never let managed cancellation unwind through the native callback.
+        bool complete = EnumWindows((hwnd, _) => { handles.Add(hwnd); return !ct.IsCancellationRequested; }, 0);
+        ct.ThrowIfCancellationRequested();
+        if (!complete) throw new InvalidOperationException("暂时无法读取当前桌面的窗口。");
+        return handles;
+    }
+
+    internal static WindowChoice[] Find(string request, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        request = request.Trim();
+        if (!Plain(request) || !DesktopScreen.CanInteract()) return [];
+        var choices = new List<WindowChoice>();
+        foreach (var hwnd in CurrentDesktop(ct))
+        {
+            ct.ThrowIfCancellationRequested();
+            if (Read(hwnd, request) is { } match) choices.Add(match);
+        }
+        ct.ThrowIfCancellationRequested();
+        return DesktopScreen.CanInteract() ? choices.ToArray() : [];
+    }
+
+    static bool OwnsFocus(nint bar) => bar != 0 && GetWindowThreadProcessId(bar, out int pid) != 0 &&
+        pid == Environment.ProcessId && InputSurface.Available(bar) && GetForegroundWindow() == bar;
+
+    internal static Applied Activate(WindowChoice choice, nint foreground, DesktopDispatch.Ticket ticket)
+    {
+        var ct = ticket.Token;
+        ct.ThrowIfCancellationRequested();
+        if (!OwnsFocus(foreground) || !CurrentDesktop(ct).Contains(choice.Handle) ||
+            Read(choice.Handle) != choice || !OwnsFocus(foreground))
+            throw new InvalidOperationException("窗口或前台已变化，请重新选择。");
+
+        ticket.Claim();
+        var clock = Stopwatch.StartNew();
+        var restored = choice with { Minimized = false };
+        var unknown = new Applied(Outcome.Unverified, "未能确认窗口已到前台，请核对当前应用。");
+        bool InTime() => !ct.IsCancellationRequested && clock.ElapsedMilliseconds < 1000;
+        bool Pause() => InTime() && !ct.WaitHandle.WaitOne(Math.Clamp(1000 - (int)clock.ElapsedMilliseconds, 0, 20));
+
+        // Restore without activating. There is at most one focus request, and
+        // no retry or redirection to a different HWND if Windows refuses it.
+        if (Read(choice.Handle) != choice || !OwnsFocus(foreground) || !InTime()) return unknown;
+        if (choice.Minimized)
+        {
+            if (!ShowWindowAsync(choice.Handle, ShowNoActivate)) return unknown;
+            while (IsIconic(choice.Handle))
+                if (!OwnsFocus(foreground) || !Pause()) return unknown;
+            if (Read(choice.Handle) != restored || !OwnsFocus(foreground)) return unknown;
+        }
+        if (!InTime() || !SetForegroundWindow(choice.Handle)) return unknown;
+        do
+        {
+            var current = GetForegroundWindow();
+            if (current == choice.Handle)
+                return InputSurface.Available(current) && Read(current) == restored &&
+                    GetForegroundWindow() == current && InTime()
+                    ? new Applied(Outcome.Done, "已切换窗口。") : unknown;
+            if (current != 0 && current != foreground || !DesktopScreen.CanInteract()) break;
+        } while (Pause());
+        return unknown;
+    }
+}

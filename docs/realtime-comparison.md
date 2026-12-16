@@ -1,5 +1,7 @@
 # Qwen and MOSS on a Windows desktop
 
+These are historical trials with explicit step approval. See [later voice trials](voice-trials.md) and [current Windows checks](validation.md) for the newer desktop behavior and test limits.
+
 [Watch the comparison](model-comparison.mp4) · [Download the six paired observations](meeting-timings.csv) · [Test setup](validation.md) · [Architecture](architecture.md) · [简体中文](../README.zh-CN.md)
 
 **For a live demonstration, start with Qwen 3.8 Omni.** Both services completed the two-step meeting request, followed a moving button and accepted a spoken correction in separate tests. Qwen reached the first actionable preview sooner in each of the three paired runs below. MOSS-Live 1.1 remains an experimental speech option. Its text path can answer without issuing a tool call.

@@ -9,7 +9,6 @@ namespace Groundfly.Windows;
 
 internal sealed record WindowFrame(byte[] Jpeg, BitmapSource Preview, Rect Bounds)
 {
-    [DllImport("user32.dll")] static extern bool GetClientRect(nint hwnd, out Native.Box rect);
     [DllImport("user32.dll")] static extern bool PrintWindow(nint hwnd, nint dc, uint flags);
     [DllImport("gdi32.dll")] static extern nint CreateCompatibleDC(nint dc);
     [DllImport("gdi32.dll")] static extern nint CreateBitmap(int width, int height, uint planes, uint bits, nint data);
@@ -18,25 +17,70 @@ internal sealed record WindowFrame(byte[] Jpeg, BitmapSource Preview, Rect Bound
     [DllImport("gdi32.dll")] static extern bool DeleteDC(nint dc);
 
     internal DesktopScreen.Layout? Screen { get; init; }
+    // Bounds identifies the outer window. The pixels in a client capture
+    // start at Scope.Client.TopLeft, even when the JPEG has been scaled.
+    internal ControlScope? Scope { get; init; }
+
+    internal bool Matches(ControlScope scope) =>
+        Screen == null && Scope == scope && Bounds == scope.Frame;
+
+    internal bool SameSource(WindowFrame other)
+    {
+        if (Bounds != other.Bounds) return false;
+        if (Screen is { } layout)
+            return Scope == null && other.Scope == null && Bounds == layout.Bounds && layout.SameAs(other.Screen);
+        return Scope is { } scope && other.Matches(scope);
+    }
+
+    internal bool IsClientCurrent(DesktopTarget target)
+    {
+        if (Screen != null || Scope is not { } scope || target.Background || target.Handle != scope.Handle ||
+            target.Pid != scope.Pid || target.Desktop != scope.Desktop) return false;
+        try { return Matches(ControlScope.Read(target)); }
+        catch (Exception ex) when (ex is InvalidOperationException or ArgumentException or System.ComponentModel.Win32Exception)
+        {
+            return false;
+        }
+    }
 
     // Ask only the selected window to paint its client area. Never fall back to
     // screen coordinates, which could include an unrelated window on top.
-    public static WindowFrame Capture(DesktopTarget target)
+    public static WindowFrame Capture(DesktopTarget target) =>
+        ReadClient(target, (bmp,scope) => Encode(bmp,scope.Frame) with { Scope = scope });
+
+    // Local geometric checks need native pixels, before JPEG encoding or resizing.
+    // The caller only receives the derived result, never handles to a live frame.
+    internal static T ReadPixels<T>(DesktopTarget target, Func<byte[],int,int,T> inspect) =>
+        ReadClient(target, (bmp,_) =>
+        {
+            var source = Imaging.CreateBitmapSourceFromHBitmap(bmp,0,Int32Rect.Empty,BitmapSizeOptions.FromEmptyOptions());
+            var bgra = new FormatConvertedBitmap(source,PixelFormats.Bgr32,null,0);
+            int stride = checked(4*bgra.PixelWidth);
+            var pixels = System.Buffers.ArrayPool<byte>.Shared.Rent(checked(stride*bgra.PixelHeight));
+            try
+            {
+                bgra.CopyPixels(pixels, stride, 0);
+                return inspect(pixels,bgra.PixelWidth,bgra.PixelHeight);
+            }
+            finally { System.Buffers.ArrayPool<byte>.Shared.Return(pixels,clearArray:true); }
+        });
+
+    static T ReadClient<T>(DesktopTarget target, Func<nint,ControlScope,T> inspect)
     {
-        var bounds = target.Frame;
-        if (bounds.IsEmpty || !GetClientRect(target.Handle, out var box) ||
-            box.Right is < 64 or > 8192 || box.Bottom is < 64 or > 8192 ||
-            box.Right * box.Bottom > 24000000) throw new InvalidOperationException();
+        var scope = ControlScope.Read(target);
+        int width = (int)scope.Client.Width, height = (int)scope.Client.Height;
+        if (width is < 64 or > 8192 || height is < 64 or > 8192 ||
+            width * height > 24000000) throw new InvalidOperationException();
         var dc = CreateCompatibleDC(0);
         if (dc == 0) throw new InvalidOperationException();
-        var bmp = CreateBitmap(box.Right, box.Bottom, 1, 32, 0);
+        var bmp = CreateBitmap(width, height, 1, 32, 0);
         nint old = 0;
         try
         {
             if (bmp == 0 || (old = SelectObject(dc, bmp)) == 0 || !target.Visible ||
-                !PrintWindow(target.Handle, dc, 3) || bounds != target.Frame)
+                !PrintWindow(target.Handle, dc, 3) || scope != ControlScope.Read(target))
                 throw new InvalidOperationException();
-            return Encode(bmp, bounds);
+            return inspect(bmp, scope);
         }
         finally
         {

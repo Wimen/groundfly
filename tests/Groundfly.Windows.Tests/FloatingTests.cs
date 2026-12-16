@@ -3,6 +3,7 @@ using System.IO;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Windows.Automation;
+using System.Windows.Automation.Text;
 using Groundfly.Windows;
 using static Groundfly.Windows.Native;
 
@@ -62,13 +63,16 @@ static class FloatingTests
         GetWindowThreadProcessId(WindowFromPoint(point), out int pid);
         if (pid != owner || !WindowNavigation.GetCursorPos(out var from))
             throw new InvalidOperationException("Unexpected mouse target");
-        for (int i = 1; i <= 12; i++)
+        var move = Stopwatch.StartNew();
+        double duration = Math.Clamp(150 + Math.Sqrt(Math.Pow(x-from.X, 2) + Math.Pow(y-from.Y, 2)) * .18, 175, 280);
+        while (true)
         {
-            var t = i / 12d;
+            var t = Math.Min(1, move.Elapsed.TotalMilliseconds / duration);
             var fraction = t*t*(3-2*t);
             if (!SetCursorPos(from.X + (int)Math.Round((x-from.X)*fraction),from.Y+(int)Math.Round((y-from.Y)*fraction)))
                 throw new InvalidOperationException("No cursor movement");
-            await Task.Delay(16);
+            if (t >= 1) break;
+            await Task.Delay(10);
         }
     }
 
@@ -77,7 +81,7 @@ static class FloatingTests
     internal static async Task ClickAt(int owner, int x, int y, Stopwatch? click = null)
     {
         await MoveTo(owner, x, y);
-        await Task.Delay(125);
+        await Task.Delay(80);
         GetWindowThreadProcessId(WindowFromPoint(new() { X=x, Y=y }), out int pid);
         click?.Restart();
         if (pid != owner || !WindowNavigation.GetCursorPos(out var actual) || actual.X != x || actual.Y != y ||
@@ -158,12 +162,12 @@ static class FloatingTests
         return null;
     }
 
-    static async Task<AutomationElement> Wait(int pid, string id, bool enabled = true)
+    static async Task<AutomationElement> Wait(int pid, string id, string? name = null)
     {
         for (int i = 0; i < 100; i++)
         {
             var item = Find(pid,id);
-            if (item != null && (item.Current.IsEnabled || !enabled)) return item;
+            if (item != null && item.Current.IsEnabled && (name == null || item.Current.Name.Contains(name))) return item;
             await Task.Delay(60);
         }
         throw new InvalidOperationException($"Missing control: {id}");
@@ -184,13 +188,30 @@ static class FloatingTests
     {
         var field = await Wait(pid,"Command");
         var edit = (ValuePattern)field.GetCurrentPattern(ValuePattern.Pattern);
-        for (int index = 1; index < value.Length; index += 2)
+        var selection = field.TryGetCurrentPattern(TextPattern.Pattern, out var pattern)
+            ? pattern as TextPattern : null;
+        if (selection?.SupportedTextSelection == SupportedTextSelection.None) selection = null;
+        // The correction really replaces the proposed command in the bar.
+        // Avoid flashing a caret at the beginning of every growing prefix.
+        if (selection != null && !string.IsNullOrEmpty(edit.Current.Value))
+        {
+            selection.DocumentRange.Select();
+            await Task.Delay(160);
+        }
+        var typing = Stopwatch.StartNew();
+        for (int index = 1; index <= value.Length; index++)
         {
             edit.SetValue(value[..index]);
-            await Task.Delay(88);
+            if (selection != null)
+            {
+                var caret = selection.DocumentRange;
+                caret.MoveEndpointByRange(TextPatternRangeEndpoint.Start, caret, TextPatternRangeEndpoint.End);
+                caret.Select();
+            }
+            long remaining = index * 48 - typing.ElapsedMilliseconds;
+            if (remaining > 0) await Task.Delay((int)remaining);
         }
-        edit.SetValue(value);
-        await Task.Delay(320);
+        await Task.Delay(170);
         await Press(pid,0x0d);
     }
 
@@ -242,11 +263,21 @@ static class FloatingTests
                 return false;
             },0);
         }
+        if (folder is not ("desktop" or "spoken-tour")) throw new ArgumentOutOfRangeException(nameof(folder));
         var box = new Box { Right=width, Bottom=height };
+        await using var frames = new RecordingFrames(Path.Combine("artifacts", "smoke", folder));
+        // Follow a wall-clock 30 Hz schedule, independent of the cost of
+        // compressing a frame. A late sample never causes a burst of copies.
+        const int fps = 30;
+        long origin = clock.ElapsedMilliseconds;
+        long tick = 0;
         while (!token.IsCancellationRequested && clock.ElapsedMilliseconds < 29000)
         {
-            DayRecorder.Save(new(),box,Clean,folder,clock);
-            await Task.Delay(20);
+            DayRecorder.Save(new(), box, Clean, folder, clock, frames);
+            long now = clock.ElapsedMilliseconds;
+            tick = Math.Max(tick + 1, (now - origin) * fps / 1000 + 1);
+            long wait = origin + tick * 1000 / fps - now;
+            if (wait > 0) await Task.Delay((int)wait);
         }
     }
 
@@ -292,39 +323,55 @@ static class FloatingTests
             await Task.Delay(400);
             if (!SetCursorPos((int)(w*.35),(int)(h*.58))) throw new InvalidOperationException();
             await Task.Delay(300);
-            record = Task.Run(() => Record(owners, finish.Token));
-            await Task.Delay(1000);
+            var clock = Stopwatch.StartNew();
+            void Mark(string stage) => Console.WriteLine($"Desktop {clock.ElapsedMilliseconds} ms  {stage}");
+            record = Task.Run(() => Record(owners, finish.Token, elapsed: clock));
+            await Task.Delay(500);
             await OpenBar(home.Id,editor);
-            await Task.Delay(530);
+            Mark("Notepad command bar ready");
+            await Task.Delay(230);
             await Enter(home.Id,"输入 周四上午 10 点开设计评审");
             await Wait(home.Id,"Confirm");
             if (Text(editor).Length!=0 || Find(home.Id,"ActionLabel") != null ||
                 Find(home.Id,"Voice") != null) throw new InvalidOperationException("Premature edit or duplicate review");
-            await Task.Delay(1350);
+            Mark("first title awaiting confirmation");
+            await Task.Delay(830);
             const string revised = "设计评审改到周五下午 3 点，记得带上新版本。";
             await Enter(home.Id,"输入 " + revised);
             await Wait(home.Id,"Confirm");
             if (Text(editor).Length!=0 || Find(home.Id,"ActionLabel") != null)
                 throw new InvalidOperationException("Old preview committed or repeated next command");
-            await Task.Delay(1200);
+            Mark("revised title awaiting confirmation");
+            await Task.Delay(920);
             await Click(home.Id,"Confirm");
-            await Task.Delay(1100);
-            if (Text(editor) != revised) throw new InvalidOperationException("Notepad readback failed");
+            Mark("confirmed revised title");
+            var readback = Stopwatch.StartNew();
+            while (Text(editor) != revised)
+            {
+                if (readback.ElapsedMilliseconds > 2000) throw new InvalidOperationException("Notepad readback failed");
+                await Task.Delay(35);
+            }
+            Mark("Notepad readback verified");
+            await Task.Delay(830);
             if (!GetWindowRect(other,out var bounds)) throw new InvalidOperationException("Lost practice window");
             await ClickAt(practice.Id,bounds.Left+132,bounds.Top+15);
-            await Task.Delay(400);
+            await Task.Delay(280);
             if (GetForegroundWindow() != other) throw new InvalidOperationException("Failed to switch apps");
+            Mark("practice foreground");
             await Wait(home.Id,"OpenBar");
-            await Task.Delay(730);
+            await Task.Delay(180);
             await OpenBar(home.Id,other);
             await Enter(home.Id,"指引 会议主题：先填写会议名称；显示议程：按需勾选；指向 预览：最后查看效果");
-            await Task.Delay(2600);
+            await Wait(home.Id,"Placeholder","3 个位置");
+            Mark("three guidance marks visible");
+            await Task.Delay(2300);
             if (Find(home.Id,"Confirm") != null ||
                 !(await Wait(home.Id,"Placeholder")).Current.Name.Contains("3 个位置"))
                 throw new InvalidOperationException("Expected three passive annotations");
             await Press(home.Id,0x1b);
             await Wait(home.Id,"OpenBar");
-            await Task.Delay(750);
+            Mark("standby");
+            await Task.Delay(350);
             if (Text(editor) != revised || Text(other).Length != 0)
                 throw new InvalidOperationException("Cross-window mutation");
             Console.WriteLine("PASS / packaged floating dock, a corrected preview, real Notepad readback and passive second-window guidance");
@@ -333,9 +380,12 @@ static class FloatingTests
         finally
         {
             finish.Cancel();
-            foreach (var h in parked) ShowWindowAsync(h,9);
-            await record;
-            foreach (var p in new[] { home, practice, note }) if (!p.HasExited) p.Kill();
+            try { await record; }
+            finally
+            {
+                foreach (var h in parked) ShowWindowAsync(h,9);
+                foreach (var p in new[] { home, practice, note }) if (!p.HasExited) p.Kill();
+            }
         }
     }
 }

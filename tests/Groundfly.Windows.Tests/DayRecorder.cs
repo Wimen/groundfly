@@ -32,6 +32,13 @@ sealed class DayRecorder(DesktopTarget day, int home)
         public nint Handle;
         public WindowNavigation.Point Position;
     }
+    [StructLayout(LayoutKind.Sequential)]
+    struct IconInfo
+    {
+        public int IsIcon, HotX, HotY;
+        public nint Mask, Color;
+    }
+    [DllImport("user32.dll")] static extern bool GetIconInfo(nint cursor, out IconInfo icon);
     [DllImport("user32.dll")] static extern bool GetCursorInfo(ref CursorInfo info);
     [DllImport("user32.dll")] static extern bool DrawIconEx(nint dc, int x, int y, nint icon, int width, int height,
         uint step, nint brush, uint flags);
@@ -71,7 +78,8 @@ sealed class DayRecorder(DesktopTarget day, int home)
         string.IsNullOrEmpty(Environment.GetEnvironmentVariable("MOSS_API_KEY")) &&
         string.IsNullOrEmpty(Environment.GetEnvironmentVariable("DASHSCOPE_API_KEY"));
 
-    internal static void Save(WindowNavigation.Point top, Native.Box box, Func<bool> clean, string folder, Stopwatch elapsed)
+    internal static void Save(WindowNavigation.Point top, Native.Box box, Func<bool> clean, string folder,
+        Stopwatch elapsed, RecordingFrames? frames = null)
     {
         if (!Allowed || !clean()) return;
         var screen = GetDC(0);
@@ -82,16 +90,33 @@ sealed class DayRecorder(DesktopTarget day, int home)
         try
         {
             if (dc == 0 || bmp == 0 || (old = SelectObject(dc, bmp)) == 0) return;
-            if (!BitBlt(dc, 0, 0, box.Right, box.Bottom, screen, top.X, top.Y, 0x40CC0020) || !clean()) return;
+            if (!BitBlt(dc, 0, 0, box.Right, box.Bottom, screen, top.X, top.Y, 0x40CC0020)) return;
+            long stamp = elapsed.ElapsedMilliseconds;
+            if (!clean()) return;
             if (folder is "desktop" or "spoken-tour")
             {
                 // BitBlt omits the hardware pointer. Include the Windows cursor
                 // at its live screen position, as in a normal screen recorder.
                 var cursor = new CursorInfo { Size = (uint)Marshal.SizeOf<CursorInfo>() };
-                if (GetCursorInfo(ref cursor) && cursor.Flags == 1)
-                    DrawIconEx(dc,cursor.Position.X-top.X,cursor.Position.Y-top.Y,cursor.Handle,0,0,0,0,3);
+                if (GetCursorInfo(ref cursor) && cursor.Flags == 1 && GetIconInfo(cursor.Handle, out var icon))
+                {
+                    // The cursor position is the hot spot, not its top-left.
+                    try { DrawIconEx(dc,cursor.Position.X-top.X-icon.HotX,cursor.Position.Y-top.Y-icon.HotY,
+                        cursor.Handle,0,0,0,0,3); }
+                    finally
+                    {
+                        if (icon.Mask != 0) DeleteObject(icon.Mask);
+                        if (icon.Color != 0) DeleteObject(icon.Color);
+                    }
+                }
             }
             var source = Imaging.CreateBitmapSourceFromHBitmap(bmp, 0, Int32Rect.Empty, BitmapSizeOptions.FromEmptyOptions());
+            if (frames != null)
+            {
+                source.Freeze();
+                frames.TryAdd(stamp, source);
+                return;
+            }
             var rgb = new FormatConvertedBitmap(source, PixelFormats.Bgr24, null, 0);
             var encoder = new PngBitmapEncoder();
             encoder.Frames.Add(BitmapFrame.Create(rgb));

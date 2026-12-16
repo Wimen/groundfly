@@ -77,12 +77,12 @@ static partial class Program
             long result;
             try
             {
-                await Task.Delay(700);
+                await Task.Delay(360);
                 audioStart = await SpeakMeeting(bar, frame, pcm);
-                await Task.Delay(450);
+                await Task.Delay(220);
                 await PreviewMeeting(bar, target, x, y);
                 result = Clock.ElapsedMilliseconds;
-                await Task.Delay(1800);
+                await Task.Delay(1250);
             }
             finally
             {
@@ -121,8 +121,9 @@ static partial class Program
         async IAsyncEnumerable<byte[]> Mic([EnumeratorCancellation] CancellationToken ct = default)
         {
             var silence = new byte[FrameSize];
-            long start = Clock.ElapsedMilliseconds + 840;
-            for (int ms = -840; ; ms += 40)
+            const int leadMs = 440;
+            long start = Clock.ElapsedMilliseconds + leadMs;
+            for (int ms = -leadMs; ; ms += 40)
             {
                 // Schedule each PCM block from one origin. A slow dispatcher
                 // tick must not add its lateness to every subsequent block.
@@ -177,7 +178,7 @@ static partial class Program
             if (!early || seen != 2 || verified != 2 || wire.Captions != 9 || wire.Images < 2 || !wire.Outcomes.SequenceEqual(["Done"]) ||
                 !bar.Hint.Text.Contains(SpokenMeetingWire.Reply) || !bar.LivePanel.IsVisible)
                 throw new InvalidDataException("Meeting was not completed and acknowledged");
-            await Task.Delay(1550, stop.Token);
+            await Task.Delay(950, stop.Token);
         }
         finally
         {
@@ -198,16 +199,18 @@ static partial class Program
         {
             bar.Command.AppendText(c.ToString());
             bar.Command.CaretIndex = bar.Command.Text.Length;
-            await Task.Delay(135);
+            await Task.Delay(100);
         }
-        await Task.Delay(300);
+        await Task.Delay(150);
         await bar.PreviewAsync();
-        await Task.Delay(800);
+        Mark("preview button highlighted");
+        await Task.Delay(620);
         if (!bar.Ready || !bar.Confirm.IsVisible || !bar.IsActive ||
             bar.CurrentCommand is not { Action: DesktopAction.Click, Value: "预览" })
             throw new InvalidOperationException("Missing button confirmation");
         var center = bar.Confirm.PointToScreen(new Point(bar.Confirm.ActualWidth / 2, bar.Confirm.ActualHeight / 2));
         await FloatingTests.ClickAt(Environment.ProcessId, (int)center.X, (int)center.Y);
+        Mark("confirmed preview button");
         await Task.Delay(200);
         await FloatingTests.MoveTo(target.Pid, x, y);
         await Task.Delay(240);

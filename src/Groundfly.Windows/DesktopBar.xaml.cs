@@ -266,7 +266,7 @@ public partial class DesktopBar : Window
         Confirm.IsEnabled = manual && !match.ReadOnly;
     }
 
-    void ShowGuide(IReadOnlyList<DesktopMatch> marks, string? explanation)
+    void ShowGuide(IReadOnlyList<DesktopMatch> marks, string? explanation, Rect[] occupied)
     {
         Clear();
         pending = marks[0];
@@ -274,7 +274,31 @@ public partial class DesktopBar : Window
         ActionLabel.Text = marks.Count == 1 ? marks[0].Label : $"屏幕指引   ·   {marks.Count} 个位置";
         Hint.Text = explanation ?? "";
         Position();
-        DrawOverlay(marks[0].Frame, new GuideLayer(marks), marks);
+        DrawOverlay(marks[0].Frame, new GuideLayer(marks, occupied), marks);
+    }
+
+    // If the exact action already fits in the editor, reuse that line for
+    // confirmation. A model proposal, fallback, or clipped value always gets
+    // its own complete review. There is only one approval control.
+    void InlineApproval(bool inline)
+    {
+        if (InputRow.Children.Contains(Confirm) == inline) return;
+        (inline ? ReviewRow : InputRow).Children.Remove(Confirm);
+        (inline ? InputRow : ReviewRow).Children.Add(Confirm);
+        Confirm.Margin = inline ? new Thickness(2,0,0,0) : new Thickness(16,0,-6,0);
+        Voice.Visibility = inline ? Visibility.Collapsed : Visibility.Visible;
+        if (inline) ActionLabel.Text = "";
+    }
+
+    bool resetting;
+    void ReadyForText(string message)
+    {
+        resetting = true;
+        try { Command.Clear(); }
+        finally { resetting = false; }
+        Hint.Text = ActionLabel.Text = "";
+        Placeholder.Text = message;
+        if (IsVisible && IsActive && EntryPanel.IsVisible) Command.Focus();
     }
 
     void Clear()
@@ -283,6 +307,7 @@ public partial class DesktopBar : Window
         guard = null;
         pending = null;
         Confirm.IsEnabled = false;
+        InlineApproval(false);
         ActionLabel.Text = "";
         ring?.Close();
         ring = null;
@@ -308,8 +333,13 @@ public partial class DesktopBar : Window
 
     void Changed(object sender, TextChangedEventArgs e)
     {
-        if (Placeholder != null) Placeholder.Visibility = Command.Text.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
-        if (IsLoaded) Cancel("");
+        if (Placeholder == null) return;
+        Placeholder.Visibility = Command.Text.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
+        if (IsLoaded && !resetting)
+        {
+            Placeholder.Text = dayExample ? "输入指令，或按 Ctrl+G 看指引" : "想做什么？";
+            Cancel("");
+        }
     }
 
     async void Apply(object sender, RoutedEventArgs e) => await ConfirmAsync();
@@ -336,7 +366,8 @@ public partial class DesktopBar : Window
             if (guide != null)
             {
                 source.CancelAfter(TimeSpan.FromSeconds(12));
-                await ExecutePlanAsync(guide, false, source.Token);
+                if (await ExecutePlanAsync(guide, false, source.Token) == Outcome.Pointed && request == source)
+                    ReadyForText($"已标出 {guide.Steps.Count} 个位置，继续输入…");
                 return;
             }
             if (day)
@@ -349,6 +380,10 @@ public partial class DesktopBar : Window
             if (match.AlreadySet) { Hint.Text = "已是所需状态，无需切换。"; return; }
             ShowMatch(match);
             Hint.Text = "";
+            if (Ready && match.Label == literal && Command.LineCount is >= 1 and <= 3)
+                InlineApproval(true);
+            else if (match.ReadOnly && match.Id.Length > 0)
+                ReadyForText($"已标出「{match.Command.Value}」");
         }
         catch (Exception)
         {
@@ -380,7 +415,11 @@ public partial class DesktopBar : Window
         try
         {
             var result = await CommitAsync(match, source.Token);
-            if (request == source) Hint.Text = result.Message;
+            if (request == source)
+            {
+                if (result.Outcome == Outcome.Done) ReadyForText(result.Message + "，继续输入…");
+                else Hint.Text = result.Message;
+            }
         }
         catch (Exception)
         {
@@ -398,7 +437,7 @@ public partial class DesktopBar : Window
         guard = null;
         submitting = true;
         Pulse();
-        Hint.Text = "正在复核窗口和控件…";
+        if (!InputRow.Children.Contains(Confirm)) Hint.Text = "正在复核窗口和控件…";
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
         timeout.CancelAfter(TimeSpan.FromSeconds(5));
         var token = timeout.Token;

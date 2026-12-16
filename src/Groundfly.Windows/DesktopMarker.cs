@@ -31,9 +31,10 @@ internal sealed class DesktopMarker(MarkerShape shape, DesktopMatch? match = nul
     {
         if (view.Width < 10 || view.Height < 10) return;
         var blue = new SolidColorBrush(Color.FromRgb(24, 112, 239));
-        var tint = new SolidColorBrush(Color.FromArgb(26, 24, 112, 239));
-        var white = new Pen(Brushes.White, 6);
-        var color = new Pen(blue, 3);
+        var large = view.Width * view.Height > 80_000;
+        var tint = new SolidColorBrush(Color.FromArgb(large ? (byte)0 : (byte)14, 24, 112, 239));
+        var white = new Pen(Brushes.White, large ? 3.5 : 4.5);
+        var color = new Pen(blue, large ? 1.6 : 2.25);
         view.Inflate(-3, -3);
         if (shape == MarkerShape.Circle)
         {
@@ -45,7 +46,7 @@ internal sealed class DesktopMarker(MarkerShape shape, DesktopMatch? match = nul
         if (shape == MarkerShape.Arrow)
         {
             var tip = new Point(view.Left + view.Width / 2, view.Top + view.Height / 2);
-            double size = Math.Min(40, Math.Min(view.Width, view.Height) / 2);
+            double size = Math.Min(24, Math.Min(view.Width, view.Height) / 2);
             var arrow = new StreamGeometry();
             using (var path = arrow.Open())
             {

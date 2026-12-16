@@ -236,6 +236,12 @@ static class DesktopTests
         Check(bar.Highlighted && !bar.Ready && bar.CurrentCommand?.Shape == MarkerShape.Circle, "circle annotation");
         await Preview("arrow Preview");
         Check(bar.Highlighted && !bar.Ready && bar.CurrentCommand?.Shape == MarkerShape.Arrow, "arrow annotation");
+        var testControl = new Rect(28,310,75,38);
+        var neighbour = new Rect(113,310,72,38);
+        var label = GuideLayer.Place(testControl, new Size(128,34), new Rect(0,0,720,490),
+            [testControl, neighbour], true);
+        Check(!label.IsEmpty && !label.IntersectsWith(testControl) && !label.IntersectsWith(neighbour),
+            "a side annotation must clear the adjacent button");
         await Preview("click Duplicate");
         Check(!bar.Highlighted && !bar.Ready, "ambiguous name rejected");
         await TestReview.Guards(bar);

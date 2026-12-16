@@ -3,6 +3,17 @@
  xmlns:local="clr-namespace:Groundfly.Windows">
  <SolidColorBrush x:Key="Ink" Color="#162538"/>
  <SolidColorBrush x:Key="Muted" Color="#516175"/>
+ <Style TargetType="{x:Type ToolTip}">
+  <Setter Property="FontFamily" Value="Segoe UI, Microsoft YaHei UI"/><Setter Property="FontSize" Value="12"/>
+  <Setter Property="Foreground" Value="White"/><Setter Property="MaxWidth" Value="400"/>
+  <Setter Property="Template"><Setter.Value>
+   <ControlTemplate TargetType="ToolTip">
+    <Border CornerRadius="8" Padding="11,7" Margin="3" Background="#F2203041">
+     <ContentPresenter/>
+    </Border>
+   </ControlTemplate>
+  </Setter.Value></Setter>
+ </Style>
  <Style x:Key="Shell" TargetType="Border">
   <Setter Property="HorizontalAlignment" Value="Center"/>
   <Setter Property="CornerRadius" Value="28"/>

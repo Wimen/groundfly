@@ -46,11 +46,11 @@
  <StackPanel Margin="16,8,16,18">
   <Grid HorizontalAlignment="Center">
    <Border x:Name="Capsule" Style="{StaticResource Shell}" Padding="6,6,7,6">
-    <StackPanel Orientation="Horizontal">
-     <Grid x:Name="EntryPanel" Width="330" Height="38">
+    <StackPanel x:Name="InputRow" Orientation="Horizontal">
+     <Grid x:Name="EntryPanel" Width="330" MinHeight="38">
       <Grid Margin="46,0,10,0">
        <TextBox Name="Command" AutomationProperties.Name="桌面指令" TextChanged="Changed" VerticalContentAlignment="Center"
-         MaxLength="800" Padding="0,1" BorderThickness="0" FontSize="15" Background="Transparent"
+         MaxLength="800" TextWrapping="Wrap" MaxLines="3" Padding="0,2" BorderThickness="0" FontSize="15" Background="Transparent"
          CaretBrush="#162538" Foreground="{StaticResource Ink}" SelectionBrush="#80ABDA" VerticalScrollBarVisibility="Hidden"
          ToolTip="Enter 提交 · Ctrl+Enter 用百炼看屏 · Ctrl+Shift+Space 说一句 · Esc 收起"/>
        <TextBlock x:Name="Placeholder" Text="想做什么？" Foreground="#657387" FontSize="15"
@@ -97,7 +97,7 @@
      </Style.Triggers>
     </Style>
    </Border.Style>
-   <StackPanel Orientation="Horizontal">
+   <StackPanel x:Name="ReviewRow" Orientation="Horizontal">
     <StackPanel VerticalAlignment="Center">
      <TextBlock x:Name="ActionLabel" Style="{StaticResource EmptyHides}" FontWeight="SemiBold"
       AutomationProperties.LiveSetting="Assertive"/>

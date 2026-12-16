@@ -109,7 +109,8 @@ static partial class Program
                     if (offset == FrameSize * 4) mock?.Start(correction, !redirect);
                     if (bar.ShowingCue && !early)
                     {
-                        if (bar.EntryPanel.IsVisible || !bar.LivePanel.IsVisible || !bar.HasVirtualPointer)
+                        if (bar.EntryPanel.IsVisible || !bar.LivePanel.IsVisible || !bar.HasVirtualPointer ||
+                            bar.Confirm.IsVisible || bar.Voice.IsChecked != true || bar.LiveState.Text != "正在听")
                             throw new InvalidDataException("Unexpected live layout");
                         early = true;
                         if (seen != 0 || bar.Ready) throw new InvalidDataException("Premature change");
@@ -182,7 +183,7 @@ static partial class Program
         }
         Mark($"connection ended, verified {verified}, approvals {confirmations}, frames {wire.Images}");
         if (!live) Mark($"practice status {string.Join(",", wire.Outcomes)}, visible {bar.IsVisible}, active {bar.IsActive}");
-        if (bar.LivePanel.IsVisible || !bar.EntryPanel.IsVisible)
+        if (bar.LivePanel.IsVisible || !bar.EntryPanel.IsVisible || bar.Voice.IsChecked != false)
             throw new InvalidOperationException("Session did not restore text entry");
         if (!redirect && !live && !early) throw new InvalidDataException("Missing early hint");
         if (!redirect) Mark($"caption updates {wire.Captions}, early read-only hint {early}");

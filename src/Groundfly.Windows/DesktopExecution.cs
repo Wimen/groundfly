@@ -6,6 +6,15 @@ namespace Groundfly.Windows;
 public partial class DesktopBar
 {
     internal event Action<Exception>? StepFailed;
+
+    async Task<Rect[]> FreeSpaceAsync(CancellationToken ct)
+    {
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        timeout.CancelAfter(420);
+        var token = timeout.Token;
+        try { return await Task.Run(() => target.Obstacles(token),token).WaitAsync(token); }
+        catch (Exception) { return []; } // Geometry is optional, the validated marks are not.
+    }
     // Every step resolves a new target. A subsequent user command, microphone
     // onset or focus loss invalidates outstanding confirmations and previews.
     internal async Task<Outcome> ExecutePlanAsync(DesktopPlan plan, bool allowSimple, CancellationToken ct,
@@ -30,6 +39,7 @@ public partial class DesktopBar
             // stale or missing target invalidates all numbers in the guide.
             if (plan.IsGuide)
             {
+                var space = FreeSpaceAsync(ct);
                 var marks = new List<DesktopMatch>();
                 foreach (var point in plan.Steps.Where(s => s.Action == DesktopAction.Point))
                 {
@@ -40,7 +50,9 @@ public partial class DesktopBar
                         throw new InvalidOperationException("Guide targets must be distinct");
                     marks.Add(match);
                 }
-                ShowGuide(marks, plan.Steps.LastOrDefault(s => s.Action == DesktopAction.Explain)?.Value);
+                var occupied = await space;
+                Check();
+                ShowGuide(marks, plan.Steps.LastOrDefault(s => s.Action == DesktopAction.Explain)?.Value, occupied);
                 foreach (var mark in marks) preview?.Invoke(mark);
                 return Outcome.Pointed;
             }

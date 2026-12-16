@@ -284,18 +284,22 @@ static class FloatingTests
             Console.WriteLine("PASS / Voice without a key offers setup, cancel restores typing, Escape restores standby");
             parked.AddRange(ParkRunnerWindows(owners));
             await Task.Delay(400);
+            if (!SetCursorPos((int)(w*.35),(int)(h*.58))) throw new InvalidOperationException();
+            await Task.Delay(300);
             record = Task.Run(() => Record(owners, finish.Token));
             await Task.Delay(1000);
             await OpenBar(home.Id,editor);
             await Task.Delay(530);
             await Enter(home.Id,"输入 周四上午 10 点开设计评审");
             await Wait(home.Id,"Confirm");
-            if (Text(editor).Length!=0) throw new InvalidOperationException("Premature edit");
+            if (Text(editor).Length!=0 || Find(home.Id,"ActionLabel") != null ||
+                Find(home.Id,"Voice") != null) throw new InvalidOperationException("Premature edit or duplicate review");
             await Task.Delay(1350);
             const string revised = "设计评审改到周五下午 3 点，记得带上新版本。";
             await Enter(home.Id,"输入 " + revised);
             await Wait(home.Id,"Confirm");
-            if (Text(editor).Length!=0) throw new InvalidOperationException("Old preview committed");
+            if (Text(editor).Length!=0 || Find(home.Id,"ActionLabel") != null)
+                throw new InvalidOperationException("Old preview committed or repeated next command");
             await Task.Delay(1200);
             await Click(home.Id,"Confirm");
             await Task.Delay(1100);
@@ -310,7 +314,7 @@ static class FloatingTests
             await Enter(home.Id,"指引 会议主题：先填写会议名称；显示议程：按需勾选；指向 预览：最后查看效果");
             await Task.Delay(2600);
             if (Find(home.Id,"Confirm") != null ||
-                !(await Wait(home.Id,"ActionLabel")).Current.Name.Contains("3 个位置"))
+                !(await Wait(home.Id,"Placeholder")).Current.Name.Contains("3 个位置"))
                 throw new InvalidOperationException("Expected three passive annotations");
             await Press(home.Id,0x1b);
             await Wait(home.Id,"OpenBar");

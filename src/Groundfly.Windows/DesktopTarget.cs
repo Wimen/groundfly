@@ -123,7 +123,15 @@ internal sealed class DesktopTarget
     // Optional local matching while partial speech is arriving. Never read
     // an edit's value or send this vocabulary to a cloud service. The match
     // must still resolve to a unique, visible control at display time.
-    internal string[] CueNames(CancellationToken ct)
+    internal string[] CueNames(CancellationToken ct) =>
+        LocalControls(true, ct).Where(c => c.Label != null).Select(c => c.Label!).ToArray();
+
+    // For layout we only query rectangles, including disabled controls.
+    // Keep labels off adjacent buttons without collecting any displayed text.
+    internal Rect[] Obstacles(CancellationToken ct) =>
+        LocalControls(false, ct).Select(c => c.Box).ToArray();
+
+    (string? Label, Rect Box)[] LocalControls(bool labels, CancellationToken ct)
     {
         var frame = Frame;
         if (frame.IsEmpty) return [];
@@ -132,14 +140,14 @@ internal sealed class DesktopTarget
             ControlType.ComboBox, ControlType.MenuItem, ControlType.TabItem, ControlType.RadioButton };
         var query = new OrCondition(types.Select(type =>
             new PropertyCondition(AutomationElement.ControlTypeProperty,type)).ToArray());
-        var names = new List<string>();
+        var controls = new List<(string?, Rect)>();
         var request = new CacheRequest { AutomationElementMode = AutomationElementMode.None, TreeScope = TreeScope.Element };
         request.Add(AutomationElement.ProcessIdProperty);
         request.Add(AutomationElement.IsPasswordProperty);
         request.Add(AutomationElement.IsEnabledProperty);
         request.Add(AutomationElement.IsOffscreenProperty);
         request.Add(AutomationElement.BoundingRectangleProperty);
-        request.Add(AutomationElement.NameProperty);
+        if (labels) request.Add(AutomationElement.NameProperty);
         using var cache = request.Activate();
         var items = root.FindAll(TreeScope.Descendants,query);
         if (items.Count > 120) return [];
@@ -147,11 +155,16 @@ internal sealed class DesktopTarget
         {
             ct.ThrowIfCancellationRequested();
             var info = item.Cached;
-            if (info.ProcessId == Pid && !info.IsPassword && info.IsEnabled && !info.IsOffscreen &&
-                !info.BoundingRectangle.IsEmpty && frame.Contains(info.BoundingRectangle) &&
-                info.Name?.Trim() is { Length: >= 2 and <= 64 } name) names.Add(name);
+            var box = info.BoundingRectangle;
+            if (info.ProcessId != Pid || info.IsOffscreen || box.IsEmpty || !frame.Contains(box)) continue;
+            if (!labels)
+            {
+                if (box.Width * box.Height < frame.Width * frame.Height * .16) controls.Add((null, box));
+            }
+            else if (!info.IsPassword && info.IsEnabled && info.Name?.Trim() is { Length: >= 2 and <= 64 } name)
+                controls.Add((name, box));
         }
-        return frame == Frame ? names.ToArray() : [];
+        return frame == Frame ? controls.ToArray() : [];
     }
 
     // Only read-only highlights may expose a list of ambiguous matches. A

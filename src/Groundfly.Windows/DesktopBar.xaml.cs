@@ -42,7 +42,7 @@ public partial class DesktopBar : Window
         InitializeComponent();
         using var process = Process.GetProcessById(target.Pid);
         app = process.ProcessName;
-        Capsule.ToolTip = $"{app} · 本地 · Esc 收起";
+        Orb.ToolTip = $"当前窗口 {app}，按住浮标移动";
         Voice.ToolTip = $"打开 Voice · 先预览 {app} 的共享范围";
         Loaded += (_, _) =>
         {
@@ -454,11 +454,20 @@ public partial class DesktopBar : Window
             // Wait for a provider's posted focus transfer before restoring
             // the bar. Never take focus back from a third application.
             await Task.Delay(100, token);
-            if (IsVisible && GetForegroundWindow() == target.Handle && !ct.IsCancellationRequested &&
-                before.HasValue && LastInputTick() == before)
+            for (int i=0; IsVisible && i<8 && before.HasValue && LastInputTick() == before; i++)
             {
-                SetForegroundWindow(hwnd);
-                if (GetForegroundWindow() != hwnd || !IsActive) await Task.Delay(120, token);
+                token.ThrowIfCancellationRequested();
+                var owner = GetForegroundWindow();
+                if (owner == hwnd && IsActive) break;
+                if (owner != 0 && owner != hwnd && owner != target.Handle) break;
+                if (owner == target.Handle && target.Frame == match.Frame)
+                {
+                    SetForegroundWindow(hwnd);
+                    if (GetForegroundWindow() == hwnd && !IsActive) Activate();
+                }
+                // Posted activation can arrive one dispatcher tick after
+                // the native ownership change. Never replay an edit here.
+                await Task.Delay(40, token);
             }
             providerTick = IsActive && GetForegroundWindow() == target.Handle && before == LastInputTick() &&
                 match.Method != Mechanism.Navigate ? before : null;

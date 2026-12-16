@@ -251,7 +251,7 @@ static class DayTests
         IRealtimeWire wire = client != null ? client : new PlanWire("""
             {"steps":[{"action":"point","value":"创意评审","shape":"circle","note":"日程"},
             {"action":"point","value":"移到明天","shape":"arrow","note":"改期选项"},
-            {"action":"point","value":"采购清单","shape":"box","note":"录入食材"}]}
+            {"action":"point","value":"采购清单输入框","shape":"box","note":"录入食材"}]}
             """);
         var plan = await new QwenTurn(new SessionWire(wire,Mark)).PlanTextAsync(query,image.Jpeg,deadline.Token,true);
         client?.Dispose();
@@ -266,6 +266,7 @@ static class DayTests
         using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(7));
         var status = await bar.ExecutePlanAsync(plan,false,stop.Token,marks.Add,guidance:true);
         await Task.Delay(450);
+        Mark($"guide result {status}, marks {marks.Count}, exact {marks.Count(m => m.Id.Length>0)}, labels {bar.VisibleGuide?.Labels.Count}, controls {bar.VisibleGuide?.Controls.Count}");
         if (status != Outcome.Pointed || marks.Count != 3 || bar.Ready || bar.Confirm.IsVisible ||
             bar.VisibleGuide is not { Labels.Count:3 } guide || guide.Labels.Any(r => guide.Controls.Any(r.IntersectsWith)))
             throw new InvalidDataException("Invalid guide layout");
@@ -276,6 +277,7 @@ static class DayTests
             {
                 var goal = Field(target.Handle,ids[i]).Current.BoundingRectangle;
                 var mark = marks[i].Bounds;
+                Mark($"guide {i+1} exact name {marks[i].Id.Length>0}, offset in test window {mark.Left+(mark.Width-goal.Width)/2-goal.Left:F0} x {mark.Top+(mark.Height-goal.Height)/2-goal.Top:F0}");
                 if (!goal.Contains(new Point(mark.Left+mark.Width/2,mark.Top+mark.Height/2)))
                     throw new InvalidDataException("Guide is not at the expected control");
             }

@@ -138,6 +138,7 @@ internal sealed class DesktopTarget
         var root = AutomationElement.FromHandle(Handle);
         var types = new[] { ControlType.Edit, ControlType.CheckBox, ControlType.Button, ControlType.Group,
             ControlType.ComboBox, ControlType.MenuItem, ControlType.TabItem, ControlType.RadioButton };
+        if (!labels) types = [..types, ControlType.Text];
         var query = new OrCondition(types.Select(type =>
             new PropertyCondition(AutomationElement.ControlTypeProperty,type)).ToArray());
         var controls = new List<(string?, Rect)>();
@@ -193,6 +194,23 @@ internal sealed class DesktopTarget
         var scroll = command.Action == DesktopAction.Scroll;
         var candidates = root.FindAll(scroll ? TreeScope.Subtree : TreeScope.Descendants, Query(command));
         if (candidates.Count > 80) throw new InvalidOperationException();
+        // Models sometimes append the role to a visible field label.
+        // Only point operations can use this fallback. A click or edit
+        // must still match exactly, including any role in the actual label.
+        if (candidates.Count == 0 && command.Action == DesktopAction.Point)
+        {
+            var label = command.Value;
+            foreach (var suffix in new[] { "输入框", "复选框", "文本框", "编辑框", "按钮", "一栏", "选项", "框", "栏" })
+            {
+                if (!label.EndsWith(suffix,StringComparison.Ordinal) || label.Length - suffix.Length < 2) continue;
+                var candidate = command with { Value = label[..^suffix.Length].TrimEnd() };
+                var alternatives = root.FindAll(TreeScope.Descendants,Query(candidate));
+                if (alternatives.Count is 0 or > 80) continue;
+                candidates = alternatives;
+                command = candidate;
+                break;
+            }
+        }
         AutomationElement? found = null;
         DesktopMatch? match = null;
         foreach (AutomationElement item in candidates)

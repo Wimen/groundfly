@@ -52,7 +52,7 @@
        <TextBox Name="Command" AutomationProperties.Name="桌面指令" TextChanged="Changed" VerticalContentAlignment="Center"
          MaxLength="800" TextWrapping="Wrap" MaxLines="3" Padding="0,2" BorderThickness="0" FontSize="15" Background="Transparent"
          CaretBrush="#162538" Foreground="{StaticResource Ink}" SelectionBrush="#80ABDA" VerticalScrollBarVisibility="Hidden"
-         ToolTip="Enter 提交 · Ctrl+Enter 用百炼看屏 · Ctrl+Shift+Space 说一句 · Esc 收起"/>
+         AutomationProperties.HelpText="Enter 提交，Ctrl+Enter 看屏发送，Ctrl+Shift+Space 说一句，Esc 收起。"/>
        <TextBlock x:Name="Placeholder" Text="想做什么？" Foreground="#657387" FontSize="15"
         Margin="3,0,0,0" IsHitTestVisible="False" VerticalAlignment="Center"/>
       </Grid>

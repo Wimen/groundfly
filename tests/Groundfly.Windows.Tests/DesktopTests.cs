@@ -119,7 +119,7 @@ static class DesktopTests
         using var work = new CancellationTokenSource(TimeSpan.FromSeconds(12));
         var task = bar.ExecutePlanAsync(plan, false, work.Token, applied: r =>
         {
-            Mark($"read back {r.Outcome} active {bar.IsActive}, visible {bar.IsVisible}");
+            Mark($"read back {r.Outcome} active {bar.IsActive}, visible {bar.IsVisible}, foreground {bar.FocusOwner()}");
             if (r.Outcome != Outcome.Done) throw new InvalidDataException("Unverified step");
             completed++;
         });
@@ -242,6 +242,10 @@ static class DesktopTests
             [testControl, neighbour], true);
         Check(!label.IsEmpty && !label.IntersectsWith(testControl) && !label.IntersectsWith(neighbour),
             "a side annotation must clear the adjacent button");
+        await Preview("point Preview按钮");
+        Check(bar.Highlighted && !bar.Ready, "role suffix may only clarify a label for pointing");
+        await Preview("click Preview按钮");
+        Check(!bar.Highlighted && !bar.Ready, "a role suffix cannot select a button for clicking");
         await Preview("click Duplicate");
         Check(!bar.Highlighted && !bar.Ready, "ambiguous name rejected");
         await TestReview.Guards(bar);

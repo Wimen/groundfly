@@ -28,7 +28,7 @@ internal sealed class GuideLayer(IReadOnlyList<DesktopMatch> marks, IReadOnlyLis
 
     internal static Rect Place(Rect target, Size size, Rect area, List<Rect> avoid, bool arrow)
     {
-        double gap = arrow ? 21 : 12;
+        double gap = arrow ? 13 : 11;
         double w = size.Width, h = size.Height;
         if (w > area.Width || h > area.Height) return Rect.Empty;
         var x = target.Left + (target.Width - w) / 2;

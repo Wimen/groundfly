@@ -123,7 +123,7 @@ public partial class DesktopBar
         reviewStatus = "";
         guideOnly = allowSimple = useDecision = captions = false;
         HideMedia();
-        Capsule.ToolTip = $"{app} · 本地 · Esc 收起";
+        Capsule.ToolTip = null;
     }
 
     async Task ShareAsync(ShareMode mode)

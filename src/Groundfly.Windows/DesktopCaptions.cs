@@ -3,7 +3,7 @@ using Groundfly.Core;
 
 namespace Groundfly.Windows;
 
-internal enum CuePhase { Vocabulary, Candidate, Visible, Retained, Removed, Missed }
+internal enum CuePhase { Vocabulary, Candidate, Visible, Retained, Revalidated, HandedOff, Removed, Missed }
 
 public partial class DesktopBar
 {
@@ -64,7 +64,7 @@ public partial class DesktopBar
 
     // Keep only the non-interactive outline between normal speech commit
     // and the first proposal. Never turn this match into an approval.
-    internal void HoldCue(CancellationToken ct)
+    internal void HoldCue(CancellationToken ct, bool recheck = false)
     {
         currentCaption = null;
         Heard.Text = "";
@@ -74,14 +74,57 @@ public partial class DesktopBar
             return;
         }
         CueChanged?.Invoke(CuePhase.Retained);
-        _ = ExpireCue(++cueGeneration,ct);
+        _ = ExpireCue(++cueGeneration,pending,recheck,ct);
     }
 
-    async Task ExpireCue(int generation,CancellationToken ct)
+    static bool SameControl(DesktopMatch old, DesktopMatch current) =>
+        old.Id.Length > 0 && old.Id.SequenceEqual(current.Id) &&
+        old.Bounds == current.Bounds && old.Frame == current.Frame;
+
+    async Task ExpireCue(int generation,DesktopMatch original,bool recheck,CancellationToken ct)
     {
-        try { await Task.Delay(700,ct); }
-        catch (OperationCanceledException) { }
-        if (generation == cueGeneration) RetireCue();
+        // An unchecked hint lives at most 700 ms past speech. A longer
+        // wait can bridge the same visible control only after a fresh read.
+        // Never let a slow or ambiguous UIA lookup keep a stale marker up.
+        try
+        {
+            using var total = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            total.CancelAfter(4200);
+            if (!recheck || original.Id.Length == 0) await Task.Delay(700,total.Token);
+            else while (generation == cueGeneration)
+            {
+                using var interval = CancellationTokenSource.CreateLinkedTokenSource(total.Token);
+                interval.CancelAfter(700);
+                await Task.Delay(430,interval.Token);
+                if (generation != cueGeneration || !ReferenceEquals(original,pending) || !OwnsFocus() ||
+                    !ShowingCue || target.Frame != original.Frame) break;
+                var current = await LocateAsync(original.Command,interval.Token);
+                if (interval.IsCancellationRequested || generation != cueGeneration || !current.ReadOnly ||
+                    !SameControl(original,current) || !OwnsFocus()) break;
+                CueChanged?.Invoke(CuePhase.Revalidated);
+            }
+        }
+        catch (Exception) { /* Losing a hint must not terminate a voice request. */ }
+        finally { if (generation == cueGeneration) RetireCue(); }
+    }
+
+    bool CanHoldFor(DesktopCommand step) =>
+        ShowingCue && earlyPoint != null && earlyPoint.Shape == step.Shape &&
+        approval == null && !submitting && pending?.Frame == target.Frame &&
+        step.Action is DesktopAction.Fill or DesktopAction.Check or DesktopAction.Uncheck &&
+        earlyPoint.Value == (step.Action == DesktopAction.Fill ? step.Target : step.Value);
+
+    // Only the click-through pixels can be reused. The command, target,
+    // confirmation and eventual dispatch all come from the new lookup.
+    bool HandOffCue(DesktopMatch match)
+    {
+        if (!CanHoldFor(match.Command) || pending is not { } previous ||
+            !SameControl(previous,match) || previous.IsCheckbox != match.IsCheckbox)
+            return false;
+        ++cueGeneration;
+        earlyPoint = null;
+        CueChanged?.Invoke(CuePhase.HandedOff);
+        return true;
     }
 
     void RetireCue()

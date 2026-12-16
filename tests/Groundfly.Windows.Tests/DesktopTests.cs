@@ -40,8 +40,15 @@ static class DesktopTests
                 using var child = Process.Start(start)!;
                 try
                 {
-                    var line = await child.StandardOutput.ReadLineAsync().WaitAsync(TimeSpan.FromSeconds(15));
-                    var target = new DesktopTarget((nint)long.Parse(line!));
+                    // Cold Windows PowerShell / WinForms initialization can precede
+                    // the first window by tens of seconds on a hosted runner.
+                    // This happens before any capture, socket or latency clock.
+                    var startup = Stopwatch.StartNew();
+                    using var ready = new CancellationTokenSource(TimeSpan.FromSeconds(45));
+                    var line = await child.StandardOutput.ReadLineAsync(ready.Token);
+                    if (line == null) throw new InvalidOperationException("WinForms fixture exited before showing its window");
+                    Console.WriteLine($"Isolated WinForms fixture ready in {startup.ElapsedMilliseconds} ms");
+                    var target = new DesktopTarget((nint)long.Parse(line));
                     if (target.Pid != child.Id) throw new InvalidOperationException("Test window identity");
                     var expected = await child.StandardOutput.ReadLineAsync().WaitAsync(TimeSpan.FromSeconds(5));
                     if (expected == null || expected.Length != 9 || !expected.StartsWith("NOTE ")) throw new InvalidDataException();

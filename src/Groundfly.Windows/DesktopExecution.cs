@@ -21,7 +21,8 @@ public partial class DesktopBar
         Action<DesktopMatch>? preview = null, Action<Applied>? applied = null, DesktopReview? review = null, bool guidance = false)
     {
         if (plan.Steps.Count is < 1 or > DesktopPlan.Limit) return Outcome.Rejected;
-        InterruptPlan();
+        var carry = !guidance && !dispatch.Busy && CanHoldFor(plan.Steps[0]);
+        if (!carry) InterruptPlan();
         if (guidance && !plan.ReadOnly)
         {
             Hint.Text = "本次仅作指引，未执行操作。";
@@ -77,7 +78,7 @@ public partial class DesktopBar
                     Hint.Text = explanation;
                     continue;
                 }
-                Clear();
+                if (!carry) Clear();
                 Hint.Text = prefix + "正在找目标…";
                 DesktopMatch match;
                 bool mismatch = false;
@@ -91,10 +92,14 @@ public partial class DesktopBar
                     // A verbatim label is preferred. An alternative can only be
                     // offered for explicit review if there is one blank editor.
                     Check();
+                    if (carry) { RetireCue(); carry = false; }
                     match = await LocateAsync(step with { Target = null }, ct);
                     mismatch = true;
                 }
                 Check();
+                bool keepMarker = carry && !match.AlreadySet && HandOffCue(match);
+                if (carry && !keepMarker) RetireCue();
+                carry = false;
                 if (match.AlreadySet)
                 {
                     touched = true;
@@ -104,7 +109,7 @@ public partial class DesktopBar
                 var automatic = !RequireFreshReview && !mismatch && allowSimple && refreshed != i && match.CanRunWithConsent;
                 if (automatic && WindowNavigation.GetCursorPos(out var cursor)) guard = cursor;
                 else automatic = false;
-                ShowMatch(match, prefix, manual: false);
+                ShowMatch(match, prefix, manual: false, keepMarker: keepMarker);
                 preview?.Invoke(match);
                 if (match.ReadOnly)
                 {

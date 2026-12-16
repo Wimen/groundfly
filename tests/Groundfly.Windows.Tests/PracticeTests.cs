@@ -174,9 +174,10 @@ static partial class Program
         };
         if (live && !redirect) bar.CueChanged += state =>
         {
-            if (state == CuePhase.Removed)
+            if (state is CuePhase.Removed or CuePhase.HandedOff)
             {
                 cueEnd = Clock.ElapsedMilliseconds;
+                if (state == CuePhase.HandedOff) Mark("same marker retained across fresh UIA lookup");
                 if (cueStart >= 0) Mark($"title cue lifetime {cueEnd-cueStart} ms");
                 cueStart = -1;
             }
@@ -266,7 +267,7 @@ static partial class Program
                   match.Checked == ToggleState.Off))
                 throw wrong = new PracticeFailure("unexpected practice proposal or target");
             previewAt = Clock.ElapsedMilliseconds;
-            if (live && seen == 0 && cueEnd >= 0) Mark($"cue removal to first preview {previewAt - cueEnd} ms");
+            if (live && seen == 0 && cueEnd >= 0) Mark($"cue transition to first preview {previewAt - cueEnd} ms");
             seen++;
             if (live) Mark($"preview {seen}, speech end to preview {previewAt - speechEnd} ms");
             else Mark($"visible preview {seen}, foreground {bar.FocusOwner()}");

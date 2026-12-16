@@ -323,7 +323,7 @@ public partial class DesktopBar
             NextSkip = token => skips.Reader.ReadAsync(token).AsTask(),
             SpokenRequest = subtitles && decider != null ? value => speech = value : null,
             Caption = subtitles ? text => UpdateCue(text, ct) : null,
-            CaptionCommitted = subtitles ? () => HoldCue(ct) : null,
+            CaptionCommitted = subtitles ? () => HoldCue(ct,recheck:true) : null,
             Level = RenderLevel,
             Phase = SetPhase,
             Usage = tokens => usage += tokens,

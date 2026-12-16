@@ -199,6 +199,31 @@ static class DayTests
                     if (bar.Highlighted || await Task.Run(() => Field(h, "DayLabel").Current.Name.StartsWith("明天")))
                         throw new InvalidOperationException("Early cue committed a change");
                     Console.WriteLine("PASS / partial speech pointed without writing and was revoked");
+                    bool renewed = false, carried = false;
+                    bar.CueChanged += phase =>
+                    {
+                        if (phase == CuePhase.Revalidated) renewed = true;
+                        if (phase == CuePhase.HandedOff) carried = true;
+                    };
+                    bar.UpdateCue("勾选移到明天",limit.Token);
+                    for (int i=0; i<60 && !bar.ShowingCue; i++) await Task.Delay(30);
+                    if (!bar.ShowingCue) throw new InvalidOperationException("Missing checkbox hint");
+                    bar.HoldCue(limit.Token, recheck:true);
+                    await Task.Delay(950,limit.Token);
+                    if (!renewed || !bar.ShowingCue || bar.Ready)
+                        throw new InvalidOperationException("An unchanged hint was not revalidated");
+                    using (var cancel = CancellationTokenSource.CreateLinkedTokenSource(limit.Token))
+                    {
+                        var request = bar.ExecutePlanAsync(new([new(DesktopAction.Check,"移到明天")]),false,cancel.Token);
+                        while (!request.IsCompleted && !bar.Ready) await Task.Delay(20,limit.Token);
+                        if (!carried || !bar.Ready || bar.ShowingCue || bar.CurrentCommand?.Action != DesktopAction.Check)
+                            throw new InvalidOperationException("Failed to promote the same control to a fresh confirmation");
+                        cancel.Cancel();
+                        if (await request != Outcome.Stopped || bar.Ready || bar.Highlighted ||
+                            await Task.Run(() => Field(h,"DayLabel").Current.Name.StartsWith("明天")))
+                            throw new InvalidOperationException("The read-only cue authorized a change");
+                    }
+                    Console.WriteLine("PASS / unchanged marker remained visible across two fresh lookups, approval still required");
                     bar.Command.Text = DesktopBar.DayRequest;
                     var draft = bar.PreviewAsync();
                     while (!draft.IsCompleted && !bar.Ready) await Task.Delay(20, limit.Token);

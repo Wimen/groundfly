@@ -266,15 +266,19 @@ public partial class DesktopBar : Window
         UpdateGuideExclusion();
     }
 
-    void ShowMatch(DesktopMatch match, string prefix = "", bool manual = true, bool showLabel = true)
+    void ShowMatch(DesktopMatch match, string prefix = "", bool manual = true, bool showLabel = true,
+        bool keepMarker = false)
     {
         pending = match;
         ActionLabel.Text = showLabel ? prefix + match.Label : "";
         Position(match.Bounds);
-        if (match.Method is Mechanism.Navigate or Mechanism.Scroll)
-            DrawOverlay(match.Frame, new DesktopMarker(MarkerShape.Box));
-        else
-            DrawOverlay(match.Frame, new DesktopMarker(match.Command.Shape,match), [match]);
+        if (!keepMarker)
+        {
+            if (match.Method is Mechanism.Navigate or Mechanism.Scroll)
+                DrawOverlay(match.Frame, new DesktopMarker(MarkerShape.Box));
+            else
+                DrawOverlay(match.Frame, new DesktopMarker(match.Command.Shape,match), [match]);
+        }
         Confirm.IsEnabled = manual && !match.ReadOnly;
     }
 

@@ -71,6 +71,51 @@ static partial class ConversationTests
         }
     }
 
+    static async Task NoiseBeforeSkip(Action<bool,string> check, CancellationToken timeout)
+    {
+        var wire = new Script();
+        using var stop = CancellationTokenSource.CreateLinkedTokenSource(timeout);
+        var ct = stop.Token;
+        int count = 0, owner = 0;
+        var mic = new PcmStream(Source(wire, _ => { }), () =>
+        {
+            int local = ++count;
+            return () => owner = local;
+        });
+        var listen = mic.ListenAsync(ct);
+        await using var received = mic.ReadAll(ct).GetAsyncEnumerator(ct);
+        async Task Pass(byte[] pcm)
+        {
+            wire.Pcm.Writer.TryWrite(pcm);
+            if (!await received.MoveNextAsync() || !received.Current.SequenceEqual(pcm))
+                throw new InvalidDataException("Onset recovery altered provider audio");
+        }
+        try
+        {
+            for (int i = 0; i < 25; i++) await Pass(SpeechOnsetTests.Background);
+            await mic.NextOnset(ct);
+            mic.SkipStart();
+            await Pass(Sound);
+            await Pass(Sound);
+            await mic.NextOnset(ct);
+            // The server announces the old sound late. The explicit skip
+            // wins without discarding the focus captured for the fresh rise.
+            var old = mic.TakeStart(0);
+            check(old.Skipped && old.Apply == null && count == 2 && owner == 0,
+                "noise recovery cannot rebind F8 to the second sound or change outgoing PCM");
+            mic.ForgetStart();
+            var current = mic.TakeStart(1000);
+            current.Apply?.Invoke();
+            check(!current.Skipped && owner == 2 && mic.TakeStart(1000).Apply == null,
+                "a delayed voice start binds the recovered sound to its own foreground exactly once");
+        }
+        finally
+        {
+            stop.Cancel();
+            try { await listen; } catch (OperationCanceledException) when (stop.IsCancellationRequested) { }
+        }
+    }
+
     static async Task SkipBeforeVad(Action<bool,string> check, CancellationToken ct)
     {
         var wire = new Script();

@@ -3,9 +3,9 @@ on:
   workflow_dispatch:
     inputs:
       scenario:
-        description: Use Qwen for direct, pause, Notepad and board tasks. Pause adds 280 ms mid-sentence. Dual can add 4 reviews.
+        description: Use Qwen for direct, pause, Notepad and board tasks. Redirect-quiet and redirect-ambient test hands-free corrections. Dual can add 4 reviews.
         type: choice
-        options: [guide, meeting, direct, pause, notepad, draft, redirect, dual, vision, move, repeat, switch, gomoku, board-conversation, handoff]
+        options: [guide, meeting, direct, pause, notepad, draft, redirect, redirect-quiet, redirect-ambient, dual, vision, move, repeat, switch, gomoku, board-conversation, handoff]
       provider:
         description: One connection per provider, or two short Qwen requests for Gomoku
         type: choice
@@ -56,6 +56,9 @@ jobs:
       - name: Require Qwen for direct voice cases
         if: ((inputs.scenario == 'direct' || inputs.scenario == 'pause' || inputs.scenario == 'notepad' || inputs.scenario == 'draft') && inputs.provider != 'qwen') || (inputs.scenario == 'pause' && inputs.record_fixture)
         run: throw "Select Qwen. Keep recording off for pause. No sessions started."
+      - name: Keep hands-free corrections on the default Qwen profile without recording
+        if: (inputs.scenario == 'redirect-quiet' || inputs.scenario == 'redirect-ambient') && (inputs.provider != 'qwen' || inputs.record_fixture)
+        run: throw "Select Qwen and keep recording off for hands-free corrections. No sessions started."
       - name: Build and validate offline before using any provider key
         id: fixture
         shell: pwsh
@@ -74,6 +77,8 @@ jobs:
             "direct"   { "--direct" }
             "pause"    { "--pause" }
             "redirect" { "--redirect" }
+            "redirect-quiet"   { "--redirect-quiet" }
+            "redirect-ambient" { "--redirect-ambient" }
             "dual"     { "--dual" }
             "vision"   { "--speech-vision" }
             "move"     { "--speech-move" }

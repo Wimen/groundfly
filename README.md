@@ -17,7 +17,7 @@ Ask Groundfly to point to the center of a Gomoku board in Edge. Check the arrow 
 
 In Notepad, dictate a heading, add a line and change Friday afternoon to Thursday morning. Append a reminder without retyping the note. [Watch the four edits](docs/Groundfly-Notepad-Native.mp4) · [With Mandarin captions](docs/Groundfly-Notepad.mp4) · [Try the same phrases](docs/desktop-editing.md#try-one-document)
 
-Each recording uses one live Qwen 3.8 connection on hosted Windows. You hear four synthetic Mandarin requests at their original pace, with all wait time preserved. No step needs a manual approval after setup in these sessions. The tests send only verified app images. Desktop sharing in the app covers the entire desktop.
+Both recordings are from preview 4. Each uses one live Qwen 3.8 connection on hosted Windows. You hear four synthetic Mandarin requests at their original pace, with all wait time preserved. No step needs a manual approval after setup in these sessions. The tests send only verified app images. Desktop sharing in the app covers the entire desktop.
 
 Across these recordings and two repeats, the [median time from speech end to a preview](docs/qwen-continuation.md#what-a-user-can-expect) was **1.62 seconds** for 16 requests. For the 14 desktop changes, the median from speech end to verified readback was **2.13 seconds**. This small sample excludes connection time.
 
@@ -36,7 +36,11 @@ The floating bar shows the verified result as soon as Windows confirms it. “�
 
 ## Get started
 
-1. Sign in to GitHub. With write access, [download the Windows x64 ZIP for 0.4.0-preview.4](https://github.com/Wimen/groundfly/releases/download/untagged-8724dacc52ed160da087/Groundfly-0.4.0-preview.4-win-x64.zip) and check the [release draft and hashes](https://github.com/Wimen/groundfly/releases/tag/untagged-8724dacc52ed160da087). Other members can find **Groundfly-win-x64** under **Artifacts** in a [recent build](https://github.com/Wimen/groundfly/actions/workflows/windows.yml?query=branch%3Amain+event%3Apush+is%3Asuccess).
+**For the recorded demo**, use [preview 4](docs/validation.md#040-preview4). It passed Windows startup and live Qwen checks.
+
+**For testing corrections and F8**, try [preview 5](docs/validation.md#040-preview5). Its core checks passed. Windows startup and live voice checks on this exact build are pending.
+
+1. Sign in with repository access. [Download the Windows x64 ZIP for 0.4.0-preview.5](https://github.com/Wimen/groundfly/raw/4107d89bb08bd13e7a0f04e4ecb6b35d5f9cc2ba/Groundfly-0.4.0-preview.5-win-x64.zip) or use the download icon on the [GitHub file page](https://github.com/Wimen/groundfly/blob/4107d89bb08bd13e7a0f04e4ecb6b35d5f9cc2ba/Groundfly-0.4.0-preview.5-win-x64.zip). The [private draft](https://github.com/Wimen/groundfly/releases/tag/untagged-6d4784f9009a2aa67887) needs write access. The **Groundfly-win-x64** artifact in a [recent build](https://github.com/Wimen/groundfly/actions/workflows/windows.yml?query=branch%3Amain+event%3Apush+is%3Asuccess) may come from another commit.
 2. Extract the ZIP. Check `SHA256SUMS.txt` and run **Groundfly.exe** as a standard user. The unsigned x64 build includes .NET. Follow your device policy.
 3. Click the wing or press **Ctrl+Alt+G**. The interface is in Chinese. Type `输入 项目复盘` over a blank Notepad document and press **Enter**. The assistant outlines the editor, writes the four characters and reads back the result. This command needs no key.
 
@@ -65,7 +69,9 @@ The floating bar shows the verified result as soon as Windows confirms it. “�
 
 Click **配置** to [set up a model](docs/dock-setup.png). Once configured, the wing collapses. Hover to reveal settings and the microphone. Click the microphone, check the [desktop preview](docs/share-desktop.png) and click **开始语音**. You can switch apps while the session stays open. With Notepad open behind Edge, say “请帮我切换到记事本”. Wait for the editor to come forward and say “请输入开局记录”. Leave the keyboard focus in the app. If Windows refuses activation, use the taskbar to select it. Say “会议主题输入项目复盘，然后勾选显示议程” over the meeting form. Enable live captions to see an outline while you speak. With captions off, Qwen may still [outline a named control](docs/open-skydive.md) as the first complete step arrives.
 
-For more time to intervene, open [settings](docs/settings-qwen.png) and change the default preview from 0.43 s to 0.85 s or 1.5 s. If the wing shows [语音已中断](docs/dock-retry.png), click the microphone to start again.
+**Correcting a request** · Preview 5 can pick up a new utterance over [steady background noise and short taps](docs/microphone-interruptions.md). A correction can stop a pending edit. Once Windows has accepted the edit, check the result before asking for another change. For very quiet speech, use **F8** to skip the current turn. When the shortcut is unavailable, click **跳过本轮** on the bar.
+
+For [spoken corrections](docs/microphone-interruptions.md#is-the-preview-long-enough), try **0.85 s** in [settings](docs/settings-qwen.png) after setup. The default is 0.43 s. The longest wait is 1.5 s. This preference lasts until you exit. If the wing shows [语音已中断](docs/dock-retry.png), click the microphone to start again.
 
 If the wing shows [**没收到麦克风数据**](docs/dock-microphone.png), check the Windows input device and microphone permissions. Groundfly stops sharing after about three seconds without audio packets. A quiet room still produces packets. Hover over the wing to read a recent failure again.
 

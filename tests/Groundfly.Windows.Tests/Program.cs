@@ -77,6 +77,10 @@ static partial class Program
         if (args is ["--notepad-voice"] or ["--notepad-voice-live"]) return SpokenNotepad(args[0] == "--notepad-voice-live");
         if (args is ["--pause"] or ["--pause-live"]) return Practice(args[0] == "--pause-live",direct:true,pause:true);
         if (args is ["--direct"] or ["--direct-live"]) return Practice(args[0] == "--direct-live",direct:true);
+        if (args is ["--redirect-quiet"] or ["--redirect-quiet-live"])
+            return Practice(args[0] == "--redirect-quiet-live", redirect: true, direct: true);
+        if (args is ["--redirect-ambient"] or ["--redirect-ambient-live"])
+            return Practice(args[0] == "--redirect-ambient-live", redirect: true, direct: true, ambient: true);
         if (args is ["--redirect"] or ["--redirect-live"]) return Practice(args[0] == "--redirect-live", true);
         if (args is ["--dual"] or ["--dual-live"]) return Practice(args[0] == "--dual-live", dual:true);
         if (args is ["--practice"] or ["--practice-live"]) return Practice(args[0] == "--practice-live");

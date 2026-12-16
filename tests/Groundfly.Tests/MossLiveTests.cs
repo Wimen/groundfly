@@ -31,6 +31,8 @@ static partial class MossLiveTests
         internal bool Closed, Overlap;
         internal volatile bool Allowed = true;
         internal volatile bool Speaking;
+        internal bool Background;
+        internal int MicBlocks;
         int sending;
         internal int Turns, Interrupts;
         internal void Emit(string action,object data) => messages.Writer.TryWrite(JsonSerializer.Serialize(new {action,data}));
@@ -125,7 +127,8 @@ static partial class MossLiveTests
             {
                 while (true)
                 {
-                    yield return Speaking ? voice : new byte[1280];
+                    yield return Speaking ? voice : Background ? SpeechOnsetTests.Background : new byte[1280];
+                    Interlocked.Increment(ref MicBlocks);
                     await Task.Delay(12,ct);
                 }
             }
@@ -191,6 +194,7 @@ static partial class MossLiveTests
     {
         await WorkerAudio(check);
         await BindingOrders(check);
+        await DelayedSpeech(check);
         await SpokenStop(check);
         await StudyContracts(check);
         check(MossTurn.Screen(16000,Frame,100).AsSpan(0,10).SequenceEqual(new byte[]{6,128,62,0,0,0,0,0,0,1}),
@@ -250,9 +254,10 @@ static partial class MossLiveTests
             check(!wire.Phases.Contains(VoicePhase.Interrupted),
                 "MOSS accepts a follow-up after a completed guide without a false cancellation");
         }
+        foreach (bool noisy in new[] { false, true })
         using (var session=new CancellationTokenSource(6000))
         {
-            var wire=new Script();
+            var wire=new Script { Background = noisy };
             int committed=0;
             var worker=wire.Run(session.Token,async (_,ct)=>
             {
@@ -262,6 +267,7 @@ static partial class MossLiveTests
                 return Outcome.Done;
             });
             await wire.Ready();
+            if (noisy) await Until(() => Volatile.Read(ref wire.MicBlocks) >= 22);
             wire.User(1);
             wire.Tool(1);
             await Until(()=>wire.Turns==1);
@@ -274,7 +280,8 @@ static partial class MossLiveTests
             await Until(()=>wire.Trace.Count(x=>x=="receipt confirmed")==2);
             await End(session,worker);
             check(wire.Turns==2 && committed==1 && wire.Receipt.First().Contains("Stopped") && wire.Receipt.Last().Contains("c2 ") && wire.Interrupts>=2,
-                "MOSS local onset cancels a pending write and a late cancellation cannot revoke the corrected request");
+                "MOSS local onset cancels a pending write and a late cancellation cannot revoke the corrected request" +
+                (noisy ? " over steady background" : " in quiet"));
         }
         using (var session=new CancellationTokenSource(6000))
         {

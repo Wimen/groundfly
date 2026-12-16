@@ -15,6 +15,10 @@ try {
     if ($LASTEXITCODE -ne 0) { $failed.Add("Offline desktop checks") }
     dotnet run --project tests/Groundfly.Windows.Tests -c Release --no-build -- --pause
     if ($LASTEXITCODE -ne 0) { $failed.Add("Two-step meeting across a mid-sentence pause") }
+    foreach ($scenario in @("redirect-quiet", "redirect-ambient")) {
+        dotnet run --project tests/Groundfly.Windows.Tests -c Release --no-build -- "--$scenario"
+        if ($LASTEXITCODE -ne 0) { $failed.Add("Hands-free spoken correction ($scenario)") }
+    }
     dotnet run --project tests/Groundfly.Windows.Tests -c Release --no-build -- --correction
     if ($LASTEXITCODE -ne 0) { $failed.Add("Multi-turn correction") }
     dotnet run --project tests/Groundfly.Windows.Tests -c Release --no-build -- --desktop

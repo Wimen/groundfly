@@ -83,6 +83,7 @@ internal static partial class DesktopFollowTests
                     bar.Activate();
                     await Task.Delay(300);
                     await Follow(bar, note, meeting);
+                    await SkipDelayedInForeground(bar,note,meeting);
                     await DirectInForeground(bar,note,meeting);
                     // The first check deliberately uses matching window bounds.
                     // Now force a difference so a callback retaining the first
@@ -409,6 +410,16 @@ internal static partial class DesktopFollowTests
             while (true) { yield return quiet; await Task.Delay(40, ct); }
         }
 
+        internal void DelayedEdit(int index, int audio_start_ms)
+        {
+            string item_id = $"late-{index}";
+            Emit(new { type = "input_audio_buffer.speech_started", item_id, audio_start_ms });
+            Emit(new { type = "input_audio_buffer.speech_stopped", item_id });
+            Emit(new { type = "input_audio_buffer.committed", item_id });
+            Emit(new { type = "response.created", response = new { id = $"reply-{index}" } });
+            Proposal(index, editor:true);
+        }
+
         internal void Overlap()
         {
             foreach (var item_id in new[] { "first", "second" })
@@ -426,10 +437,10 @@ internal static partial class DesktopFollowTests
             Proposal(0);
         }
 
-        void Proposal(int i)
+        void Proposal(int i, bool editor = false)
         {
             string id = $"reply-{i}", call_id = $"change-{i}", name = "propose_steps";
-            string arguments = i switch
+            string arguments = (editor ? 0 : i) switch
             {
                 0 => """{"steps":[{"action":"type","value":"项目复盘"}]}""",
                 1 => """{"steps":[{"action":"type","target":"会议主题","value":"测试会议"}]}""",

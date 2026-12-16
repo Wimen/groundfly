@@ -17,7 +17,7 @@
 
 还可以在同一份记事本里连续改稿。先写“项目复盘”，另起一行写“周五下午开会”，把时间改成“周四上午”，最后追加“请准时参加”。[看四轮改稿实录](docs/Groundfly-Notepad-Native.mp4) · [中文指令版](docs/Groundfly-Notepad.mp4) · [自己试一遍](docs/desktop-editing.md#try-one-document) · [体验复查与当前限制](docs/review.zh-CN.md)
 
-两段录像都在云端 Windows 上使用真实 Qwen 3.8。每段保持一次连接，四句合成中文语音，保留等待时间，无需逐步点击确认。测试只发送核对过的应用画面。日常使用时，开启桌面共享会发送整个桌面。
+两段录像来自第 4 个预览版，均在云端 Windows 上使用真实 Qwen 3.8。每段保持一次连接，四句合成中文语音，保留等待时间，无需逐步点击确认。测试只发送核对过的应用画面。日常使用时，开启桌面共享会发送整个桌面。
 
 两段实录加上两次不录屏的对照，共 16 轮。从说完到出现箭头或预览，中位数 **1.62 秒**。其中 14 次实际操作，从说完到核对完成的中位数 **2.13 秒**。[查看分段计时](docs/review.zh-CN.md#说完后时间花在哪里)
 
@@ -36,7 +36,11 @@
 
 ## 第一次使用
 
-1. 登录 GitHub。有仓库写入权限可[直接下载 0.4.0-preview.4 的 Windows x64 压缩包](https://github.com/Wimen/groundfly/releases/download/untagged-8724dacc52ed160da087/Groundfly-0.4.0-preview.4-win-x64.zip)，或查看[发布草稿与校验值](https://github.com/Wimen/groundfly/releases/tag/untagged-8724dacc52ed160da087)。其他仓库成员可在[近期构建](https://github.com/Wimen/groundfly/actions/workflows/windows.yml?query=branch%3Amain+event%3Apush+is%3Asuccess)的 **Artifacts** 下下载 **Groundfly-win-x64**。
+**演示用**　[第 4 个预览版](docs/validation.md#040-preview4)通过了云端 Windows 启动和真实 Qwen 联调，适合复现上面的录像。
+
+**测试用**　[第 5 个预览版](docs/validation.md#040-preview5)改善了底噪下的改口和 F8 取消。最终包已通过核心检查，Windows 启动和新版语音联调待验证。
+
+1. 登录有仓库权限的 GitHub 账号。[下载 0.4.0-preview.5 的 Windows x64 压缩包](https://github.com/Wimen/groundfly/raw/4107d89bb08bd13e7a0f04e4ecb6b35d5f9cc2ba/Groundfly-0.4.0-preview.5-win-x64.zip)，或在 [GitHub 文件页](https://github.com/Wimen/groundfly/blob/4107d89bb08bd13e7a0f04e4ecb6b35d5f9cc2ba/Groundfly-0.4.0-preview.5-win-x64.zip)点击下载图标。[私有草稿](https://github.com/Wimen/groundfly/releases/tag/untagged-6d4784f9009a2aa67887)需要仓库写入权限。[近期构建](https://github.com/Wimen/groundfly/actions/workflows/windows.yml?query=branch%3Amain+event%3Apush+is%3Asuccess)里的 **Groundfly-win-x64** 可能来自其他提交。
 2. 解压 ZIP，核对 `SHA256SUMS.txt`，用普通账户运行 **Groundfly.exe**。Windows x64 版本已包含 .NET，预览版尚未签名，请遵循设备管理要求。
 3. 打开一个空白记事本，点桌面上的翼标，或按 **Ctrl+Alt+G**。在浮条里输入 `输入 项目复盘`，按 **Enter**。蓝框会标出编辑区，随后写入“项目复盘”并核对结果。这条指令不需要密钥。
 
@@ -67,7 +71,9 @@
 
 打开会议便笺时试着说“会议主题输入项目复盘，然后勾选显示议程”。打开 **实时字幕与提前定位**，说话时就可能看到蓝框。关闭字幕后，Qwen 在返回第一个完整步骤时仍能尝试[标出目标](docs/open-skydive.md)。
 
-想多留一点时间检查操作，可以在[模型与偏好](docs/settings-qwen.png)里把预览从默认 0.43 秒调到 0.85 秒或 1.5 秒。如果翼标提示[语音已中断](docs/dock-retry.png)，点麦克风重新开始。
+**临时改口**时，第 5 个预览版能在[持续底噪和短促敲击声](docs/review.zh-CN.md#有底噪时能否改口)中重新检测到说话声，尝试撤掉待执行的预览。轻声说话仍可能漏检。按 **F8** 可跳过本轮，快捷键被占用时可点浮条上的“跳过本轮”。操作一旦发给应用，改口无法将它撤回。
+
+要[演示语音改口](docs/review.zh-CN.md#预览应该留多久)，配置完成后在[设置](docs/settings-qwen.png)里选 **标准 0.85 秒**。默认 0.43 秒，最长 1.5 秒，退出程序后恢复默认值。如果翼标提示[语音已中断](docs/dock-retry.png)，点麦克风重新开始。
 
 如果翼标提示 [**没收到麦克风数据**](docs/dock-microphone.png)，请检查 Windows 默认输入设备和麦克风权限。连续约 3 秒没有收到音频包时，Groundfly 会停止共享。安静不说话也有音频包，可以正常等待。错过提示时，把鼠标停在翼标上即可再看。
 

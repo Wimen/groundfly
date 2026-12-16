@@ -1,4 +1,4 @@
-Groundfly 0.4.0-preview.4    Windows x64
+Groundfly 0.4.0-preview.5    Windows x64
 https://github.com/Wimen/groundfly
 
 第一次打开

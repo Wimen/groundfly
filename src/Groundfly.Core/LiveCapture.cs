@@ -1,4 +1,3 @@
-using System.Buffers.Binary;
 using System.Diagnostics;
 using System.Runtime.CompilerServices;
 using System.Threading.Channels;
@@ -141,60 +140,20 @@ internal sealed class FrameReports(Action<FrameTiming>? observer)
     }
 }
 
-// This detector can only cancel work. Interpretation and end-of-speech
-// decisions remain with the remote semantic VAD and multimodal model.
-internal sealed class SpeechOnset
-{
-    int voicedSamples, quietSamples;
-    bool high;
-    double floor = 0.0015;
-    public double Level { get; private set; }
-    internal int VoicedSamples => voicedSamples;
-
-    public bool Push(ReadOnlySpan<byte> pcm)
-    {
-        double sum = 0, squares = 0;
-        var count = pcm.Length / 2;
-        for (int i = 0; i < pcm.Length; i += 2)
-        {
-            var sample = BinaryPrimitives.ReadInt16LittleEndian(pcm[i..]) / 32768d;
-            sum += sample;
-            squares += sample * sample;
-        }
-        // Remove DC so an audio driver offset cannot trigger the interrupt.
-        var rms = Math.Sqrt(Math.Max(0, squares / count - Math.Pow(sum / count, 2)));
-        Level = Math.Clamp(rms * 9, 0, 1);
-        if (rms >= Math.Max(0.012, 3.5 * floor))
-        {
-            voicedSamples += count;
-            quietSamples = 0;
-            if (!high && voicedSamples >= 1280) // 80 ms at 16 kHz
-            {
-                high = true;
-                return true;
-            }
-        }
-        else
-        {
-            voicedSamples = 0;
-            quietSamples += count;
-            if (quietSamples >= 3200)
-            {
-                high = false;
-                floor = 0.95 * floor + 0.05 * Math.Min(rms, 0.015);
-            }
-        }
-        return false;
-    }
-}
-
 // Use the same local speech onset, interruption queue and backpressure
 // for both transports. Count samples at capture, not after network delay.
 internal sealed class PcmStream(LiveCapture input, Func<Action?>? captureStart = null)
 {
     sealed record Onset(long Tick, long Sample, Action? Apply, bool Skipped = false);
-    Onset? pendingStart, nextAfterSkip;
-    long cancelledThrough = -1;
+    internal readonly record struct StartMatch(Action? Apply, bool Skipped)
+    {
+        internal bool Ambiguous { get; init; }
+    }
+    enum CancelledAudio { None, Single, Overlapping }
+    Onset? pendingStart;
+    bool multipleOnsets, keepNextFocus;
+    long cancelledBefore = -1;
+    CancelledAudio unconfirmed;
     readonly Channel<bool> onsets = Channel.CreateBounded<bool>(1);
     readonly Channel<(byte[] Pcm,long Tick,long Read)> samples = Channel.CreateBounded<(byte[],long,long)>(25);
     readonly MicrophoneInput? microphone = input.Audio as MicrophoneInput;
@@ -218,55 +177,69 @@ internal sealed class PcmStream(LiveCapture input, Func<Action?>? captureStart =
     long total;
     public long Captured => Interlocked.Read(ref total);
     // F8, the server and a new local onset can race on different threads.
-    // Own all three parts of the focus latch together. Never call into
+    // Keep the focus and audio boundary under one lock. Never call into
     // the UI, the device or the transport under this lock.
     internal void ForgetStart()
     {
         lock (focusGate)
         {
-            // A late server notification for a skipped turn can follow the
-            // next local voice onset. Keep that newer focus exactly once.
-            pendingStart = nextAfterSkip;
-            nextAfterSkip = null;
-            cancelledThrough = -1;
+            // A late commit can belong to audio before F8, while the next
+            // application's focus has already been captured on the worker.
+            if (!keepNextFocus)
+            {
+                pendingStart = null;
+                multipleOnsets = false;
+            }
+            keepNextFocus = false;
         }
     }
     internal void SkipStart()
     {
         lock (focusGate)
         {
-            if (pendingStart is not { } local) return;
-            cancelledThrough = Captured;
-            pendingStart = local with { Apply=null, Skipped=true };
+            // The server timestamps refer to the whole session. One F8
+            // covers every captured sample up to the key press, even when
+            // two starts are still in flight or the first has not committed.
+            // Captured is a count, so the sample at this offset is the
+            // first one that has not been captured yet.
+            cancelledBefore = Captured;
+            keepNextFocus = true;
+            if (pendingStart == null) return;
+            unconfirmed = multipleOnsets || unconfirmed != CancelledAudio.None
+                ? CancelledAudio.Overlapping : CancelledAudio.Single;
+            pendingStart = null;
+            multipleOnsets = false;
         }
     }
-    internal (Action? Apply,bool Skipped) TakeStart(long? serverMs)
+    internal StartMatch TakeStart(long? serverMs)
     {
         Onset? local;
         lock (focusGate)
         {
+            bool timed = serverMs is >= 0 && serverMs <= Captured / 16;
+            // Pauses and noise can produce several local onsets for one
+            // server utterance. Counting replies cannot resolve that case.
+            if (!timed && unconfirmed == CancelledAudio.Overlapping)
+                return new(null, true) { Ambiguous = true };
+            if (timed ? serverMs * 16 < cancelledBefore : unconfirmed == CancelledAudio.Single)
+            {
+                if (unconfirmed == CancelledAudio.Single) unconfirmed = CancelledAudio.None;
+                keepNextFocus = true;
+                return new(null, true);
+            }
+            unconfirmed = CancelledAudio.None;
+            keepNextFocus = false;
             local = pendingStart;
             pendingStart = null;
-            var cancelled = cancelledThrough;
-            cancelledThrough = -1;
-            // Expiration retires speculative focus, never an explicit F8.
-            if (local?.Skipped == true) return (null,true);
-            // A second local sound can replace the skipped snapshot before
-            // VAD arrives. Without a usable server time it could still be the
-            // cancelled utterance. Consume it without losing the later focus.
-            if (cancelled >= 0 && (serverMs == null || (long)serverMs * 16 <= cancelled ||
-                (long)serverMs * 16 > Captured))
-            {
-                if (local != null && local.Sample >= cancelled) nextAfterSkip = local;
-                return (null,true);
-            }
+            multipleOnsets = false;
+            if (local?.Skipped == true) return new(null, true);
         }
         // Check both clocks so fast replay and a stalled microphone cannot
         // give an old noise event ownership of a later utterance.
         if (local == null || Captured - local.Sample > 16000 * 3 / 2 ||
             Stopwatch.GetElapsedTime(local.Tick).TotalMilliseconds > 1500) return default;
         if (serverMs is { } ms && Math.Abs(ms - local.Sample / 16) > 500) return default;
-        return (local.Apply,false);
+        return new(local.Apply,false);
     }
     public Task<bool> NextOnset(CancellationToken ct) => onsets.Reader.ReadAsync(ct).AsTask();
     // Keep the channel wake-up on the sender's scheduler. ReadAllAsync first
@@ -311,7 +284,11 @@ internal sealed class PcmStream(LiveCapture input, Func<Action?>? captureStart =
                     // while the worker is reading the foreground. A late
                     // callback must not republish focus for a retired sound.
                     var pending = new Onset(tick,sample,null,Skipped:true);
-                    lock (focusGate) pendingStart = pending;
+                    lock (focusGate)
+                    {
+                        multipleOnsets |= pendingStart != null;
+                        pendingStart = pending;
+                    }
                     var apply = captureStart();
                     lock (focusGate)
                         if (ReferenceEquals(pendingStart,pending))
@@ -367,7 +344,7 @@ internal sealed class LiveMedia(IRealtimeWire wire, LiveCapture input) : IDispos
         version == Volatile.Read(ref bufferVersion) && version == Volatile.Read(ref audioVersion);
     public Task<bool> NextOnset(CancellationToken ct) => mic.NextOnset(ct);
     public void SkipStart() => mic.SkipStart();
-    public (Action? Apply,bool Skipped) TakeStart(long? serverMs) => mic.TakeStart(serverMs);
+    public PcmStream.StartMatch TakeStart(long? serverMs) => mic.TakeStart(serverMs);
 
     public async Task<bool> SendAsync(string json, CancellationToken ct, int? frameVersion = null,
         FrameWrite? frame = null, bool audio = false)

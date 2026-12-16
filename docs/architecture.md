@@ -81,7 +81,11 @@ The [decision schema](../src/Groundfly.Core/Decision.cs) has no executable actio
 
 ## Interruptions and partial work
 
-[SpeechOnset](../src/Groundfly.Core/LiveCapture.cs) uses about 80 ms of above-threshold audio. It can withdraw pending work independently of a slow network send. F8 withdraws a live turn and keeps the microphone available. Esc ends the share. Rejected and obsolete steps stay retired.
+[SpeechOnset](../src/Groundfly.Core/SpeechOnset.cs) uses about 80 ms of above-threshold audio. The [microphone reader](../src/Groundfly.Core/LiveCapture.cs) can withdraw pending work independently of a slow network send. With a steady background, the detector can [recognize another onset](microphone-interruptions.md) even when short taps break up the quiet interval. It leaves the audio sent to the provider unchanged. F8 withdraws a live turn and keeps the microphone available. Esc ends the share. Rejected and obsolete steps stay retired.
+
+F8 can arrive after local speech and before the server identifies a turn. [PcmStream](../src/Groundfly.Core/LiveCapture.cs) records the captured sample count. [Qwen](../src/Groundfly.Core/LiveConversation.cs) discards starts before that point, protects a newer focus snapshot from an older commit and asks for a restart if overlapping unconfirmed starts lack a usable time. This can interrupt a later request. The [tests](../tests/Groundfly.Tests/DelayedSpeechTests.cs) vary both the event order and the number of key presses.
+
+[MOSS](../src/Groundfly.Core/MossLive.cs) has a different clock. If F8 cancels a local onset before server acknowledgement, a late speech-start message cannot begin a new turn. The client waits for input completion and retires both the turn and any attached run ID. If the cancelled input never completes, the first new request may be skipped. Edits always require confirmation in this mode.
 
 A complete standalone request such as “先停一下” can also close the pending turn. [SpeechCue](../src/Groundfly.Core/SpeechCue.cs) accepts the final transcript for that utterance only. Qwen needs live captions enabled. Continuous MOSS receives native transcripts. A partial “停” may become “停止播放” or dictated text, so the caption itself can neither dispatch a command nor veto a turn until it is final. The independent acoustic interrupt still runs.
 

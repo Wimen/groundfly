@@ -64,7 +64,7 @@ internal sealed class LiveConversation<T>(
                 {
                     await skip;
                     skip = input.WaitForSkip(ct);
-                    if (speaking == null) media.SkipStart();
+                    media.SkipStart();
                     await SkipTurnAsync(media, ct);
                 }
                 // A new utterance takes priority over a tool finishing in the same tick.
@@ -233,6 +233,7 @@ internal sealed class LiveConversation<T>(
                 long? startMs = e.TryGetProperty("audio_start_ms",out var start) && start.ValueKind == JsonValueKind.Number &&
                     start.TryGetInt32(out int ms) && ms >= 0 ? ms : null;
                 var local = media.TakeStart(startMs);
+                if (local.Ambiguous) return false;
                 await InterruptAsync(media, ct, newSpeech:true);
                 interruptedResponse = null;
                 input.SpokenRequest?.Invoke(null);

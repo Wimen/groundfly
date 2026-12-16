@@ -30,6 +30,7 @@ static partial class ConversationTests
         await DesktopDetectors(check, timeout.Token);
         await LocalStart(check,timeout.Token);
         await SkipBeforeVad(check,timeout.Token);
+        await DelayedSpeech(check,timeout.Token);
         await ImageRecovery(check,timeout.Token);
         await OutOfOrderSpeech(check,timeout.Token);
         await OverlappingReplies(check,timeout.Token);
@@ -44,7 +45,9 @@ static partial class ConversationTests
         await SpokenStop(check,timeout.Token);
         await MissingCorrection(check,timeout.Token);
         await UnverifiedSummary(check, timeout.Token);
-        await SlowSender(check, timeout.Token);
+        await SlowSender(check, timeout.Token, false);
+        await SlowSender(check, timeout.Token, true);
+        await NoiseBeforeSkip(check, timeout.Token);
         await StaticWindowDuringSpeech(check,timeout.Token);
         await PauseDuringResponse(check, timeout.Token);
         await ManyTurns(check, timeout.Token);
@@ -234,7 +237,7 @@ static partial class ConversationTests
         try { await run; } catch (OperationCanceledException) when (stop.IsCancellationRequested) { }
     }
 
-    static async Task SlowSender(Action<bool, string> check, CancellationToken timeout)
+    static async Task SlowSender(Action<bool, string> check, CancellationToken timeout, bool noisy)
     {
         var wire = new Script();
         using var stop = CancellationTokenSource.CreateLinkedTokenSource(timeout);
@@ -247,26 +250,30 @@ static partial class ConversationTests
             finally { revoked.TrySetResult(); }
             return Outcome.Stopped;
         }, stop.Token);
+        var background = noisy ? SpeechOnsetTests.Background : Quiet;
+        var scenario = noisy ? " with steady background" : " in quiet";
         wire.Open();
-        wire.Pcm.Writer.TryWrite(Quiet);
+        int blocks = noisy ? 22 : 1;
+        for (int i = 0; i < blocks; i++) wire.Pcm.Writer.TryWrite(background);
+        await wire.WaitFor("input_audio_buffer.append", blocks, timeout);
         await wire.WaitFor("input_image_buffer.append", 1, timeout);
         wire.Begin("u1");
         wire.End("u1");
         wire.Tool("r1", "c1", FakeWire.Ok);
         await started.Task.WaitAsync(timeout);
         wire.BlockAudio = new(TaskCreationOptions.RunContinuationsAsynchronously);
-        wire.Pcm.Writer.TryWrite(Quiet);
+        wire.Pcm.Writer.TryWrite(background);
         await wire.Blocked.Task.WaitAsync(timeout);
         wire.Pcm.Writer.TryWrite(Sound);
         wire.Pcm.Writer.TryWrite(Sound);
         await revoked.Task.WaitAsync(timeout);
         check(wire.Receipts.IsEmpty && !wire.BlockAudio.Task.IsCompleted,
-            "local speech stops a pending action while the network sender is blocked");
+            "local speech stops a pending action while the network sender is blocked" + scenario);
         wire.BlockAudio.TrySetResult();
         await wire.WaitFor("conversation.item.create", 1, timeout);
         stop.Cancel();
         try { await run; } catch (OperationCanceledException) when (stop.IsCancellationRequested) { }
-        check(wire.MaxWrites == 1 && wire.Receipts.SequenceEqual(["Stopped"]), "no duplicate receipt after recovery");
+        check(wire.MaxWrites == 1 && wire.Receipts.SequenceEqual(["Stopped"]), "no duplicate receipt after recovery" + scenario);
     }
 
     static async Task StaticWindowDuringSpeech(Action<bool,string> check,CancellationToken timeout)

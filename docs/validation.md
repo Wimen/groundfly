@@ -2,6 +2,35 @@
 
 [Windows builds](https://github.com/Wimen/groundfly/actions/workflows/windows.yml?query=branch%3Amain+event%3Apush+is%3Asuccess) · [Realtime trials](voice-trials.md) · [Architecture](architecture.md) · [0.3 archive](https://github.com/Wimen/groundfly/blob/d01ff8bdc51373a76289b347be54851873321d37/docs/validation.md)
 
+## 0.4.0-preview.5
+
+[Download test ZIP](https://github.com/Wimen/groundfly/raw/4107d89bb08bd13e7a0f04e4ecb6b35d5f9cc2ba/Groundfly-0.4.0-preview.5-win-x64.zip) · [GitHub file page](https://github.com/Wimen/groundfly/blob/4107d89bb08bd13e7a0f04e4ecb6b35d5f9cc2ba/Groundfly-0.4.0-preview.5-win-x64.zip) · [Private draft](https://github.com/Wimen/groundfly/releases/tag/untagged-6d4784f9009a2aa67887) · [Local speech measurements](microphone-interruptions.md)
+
+**For a live presentation, use [preview 4](#040-preview4).** The test ZIP above was built for Windows x64 on Linux. Its core tests passed. Windows startup, the new F8 case and real model tests are pending for this exact package. Sign in with repository access to download the file. Only the draft requires write access.
+
+| Revision | What ran | What it establishes |
+| --- | --- | --- |
+| [`bbf2421`](https://github.com/Wimen/groundfly/commit/bbf2421812a9640f19ae5e3169d63aaf33392dad) | [Windows job](https://github.com/Wimen/groundfly/actions/runs/49884032228/job/153727028520) | 730 core checks, 14 comparison tests, packaged startup and real Notepad readback. Two synthetic corrections used a scripted provider. In quiet and over a continuous hum, the client withdrew the first preview before the second speech notification and entered only the revised title. |
+| Same earlier revision | [Edge job](https://github.com/Wimen/groundfly/actions/runs/49884032228/job/153727028149) | The public Gomoku page and Notepad ran with local commands and scripted responses. The four-turn replay pointed at H8, played there, switched windows and wrote text. No provider key was used. |
+| [`4e2c0b6`](https://github.com/Wimen/groundfly/commit/4e2c0b672e78c27ff1d063bc47a9dc6538a08d29) | Local Release build and [Windows package](https://github.com/Wimen/groundfly/blob/4107d89bb08bd13e7a0f04e4ecb6b35d5f9cc2ba/Groundfly-0.4.0-preview.5-win-x64.zip) | The solution compiled without warnings. All 743 core checks passed twice, once against the build output and once using the assembly extracted from the packaged EXE. All 14 comparison tests passed. The [requested Windows run](https://github.com/Wimen/groundfly/actions/runs/49887464368) stopped before any job step ran. |
+
+The [changes since the earlier run](https://github.com/Wimen/groundfly/compare/bbf2421812a9640f19ae5e3169d63aaf33392dad...4e2c0b672e78c27ff1d063bc47a9dc6538a08d29) affect how Qwen and MOSS handle speech events that arrive after cancellation. They also add a [Windows regression case](../tests/Groundfly.Windows.Tests/DelayedFocusTests.cs). The Windows client source was unchanged. The earlier package bundled .NET 10.0.15 and this one bundles .NET 10.0.16. Both contain the same 391 component names. The ZIP was downloaded again from its separate private branch and checked against the local SHA-256.
+
+### Verify the test build
+
+| File | SHA-256 |
+| --- | --- |
+| `Groundfly-0.4.0-preview.5-win-x64.zip` | `9e8d92ced081f0b84a0c931e26edde980875551825725e1d1cf921f63a3f4199` |
+| `Groundfly.exe` | `abff8496751b056141e0385d9ebd37eeb530e7d615ead446948d8f00437adb26` |
+
+The x64 preview is unsigned. Extract it first. From a trusted checkout, use PowerShell 7 and adjust the folder to match your machine.
+
+```powershell
+$exeHash = 'abff8496751b056141e0385d9ebd37eeb530e7d615ead446948d8f00437adb26'
+$revision = '4e2c0b672e78c27ff1d063bc47a9dc6538a08d29'
+./scripts/verify-windows.ps1 -Folder "C:\Groundfly" -ExpectedSha256 $exeHash -Commit $revision -AllowUnsignedPreview
+```
+
 ## 0.4.0-preview.4
 
 [Download the verified Windows x64 archive](https://github.com/Wimen/groundfly/releases/download/untagged-8724dacc52ed160da087/Groundfly-0.4.0-preview.4-win-x64.zip) from the [private draft](https://github.com/Wimen/groundfly/releases/tag/untagged-8724dacc52ed160da087) with repository write access. This archive was built from [`84e5d60`](https://github.com/Wimen/groundfly/commit/84e5d60e4c1a1b18a2edfd5f2247de7692090932). A later build of `main` may contain the same source files with a different revision embedded in the binary. Use the hashes for the build you downloaded. The [private release drafts](https://github.com/Wimen/groundfly/releases) also list the exact source run and SHA-256 values for the archived builds. Each ZIP contains `Groundfly.exe`, `START.txt`, `SHA256SUMS.txt` and `NOTICES.txt`. The build is self-contained for Windows x64 and unsigned. Check the executable from the extracted directory in PowerShell.

@@ -1,5 +1,6 @@
 using Groundfly.Core;
 using Groundfly.Windows;
+using System.Buffers.Binary;
 using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.IO;
@@ -13,7 +14,7 @@ static partial class Program
 {
     const string MeetingHash = "6035F43F838F0A6830538CED9878B15133734A8E634C5E34A504A2DDF3D72923";
 
-    static int Practice(bool live, bool redirect = false, bool stopStep = false, bool dual = false, bool moss = false, bool repeat = false, bool direct = false, bool pause = false)
+    static int Practice(bool live, bool redirect = false, bool stopStep = false, bool dual = false, bool moss = false, bool repeat = false, bool direct = false, bool pause = false, bool ambient = false)
     {
         var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
         app.Startup += async (_, _) =>
@@ -41,7 +42,7 @@ static partial class Program
                     if (target.Pid != child.Id || child.HasExited || !child.MainWindowTitle.Contains("会议便笺"))
                         throw new PracticeFailure("Practice window");
                     await Task.Delay(350);
-                    await Meeting(child, target, live, redirect, stopStep, dual, moss, repeat, direct, pause);
+                    await Meeting(child, target, live, redirect, stopStep, dual, moss, repeat, direct, pause, ambient);
                 }
                 finally { if (!child.HasExited) child.Kill(); }
                 app.Shutdown(0);
@@ -60,8 +61,11 @@ static partial class Program
         return app.Run();
     }
 
-    static async Task Meeting(Process child, DesktopTarget target, bool live, bool redirect, bool stopStep, bool dual, bool moss, bool repeat, bool direct, bool pause)
+    static async Task Meeting(Process child, DesktopTarget target, bool live, bool redirect, bool stopStep, bool dual, bool moss, bool repeat, bool direct, bool pause, bool ambient)
     {
+        if ((ambient && !(redirect && direct)) ||
+            (redirect && direct && (repeat || stopStep || dual || moss || pause || MeetingFilm.Requested)))
+            throw new PracticeFailure("hands-free correction requires an unrecorded Qwen session");
         byte[][] phrases = redirect ?
             [LoadFixture("initial-title.wav", "0AE9A1ED5CFF21E1E748C540765C775BDDD8C27DA978F6BBF76349C2176E39C3"),
              LoadFixture("revised-title.wav", "DB40AFAEFC90B9E2C7F3E0FA0FE7D2FE812DED9374589652B488089520D3F536")] :
@@ -112,7 +116,7 @@ static partial class Program
         // of the practice app's Preview button. All four reviews share a budget.
         Clock.Restart();
         await using var film = record ? new MeetingFilm(target,bar,child,Clock,moss) : null;
-        await ExerciseMeeting(child, target, bar, frame, phrases, live, moss, redirect, stopStep, decisions, film, direct, pause);
+        await ExerciseMeeting(child, target, bar, frame, phrases, live, moss, redirect, stopStep, decisions, film, direct, pause, ambient);
         // Prove the actual application consumed both values via its normal preview command.
         if (decisions != null)
         {
@@ -161,13 +165,39 @@ static partial class Program
             "PASS / meeting title and agenda verified in the separate practice application");
     }
 
+    // Six complete cycles in each 40 ms block. The same bed continues
+    // through both utterances, the wait for a proposal and the final receipt.
+    static byte[] CorrectionBackground()
+    {
+        var block = new byte[FrameSize];
+        for (int i = 0; i < block.Length / 2; i++)
+        {
+            double tone = .016 * Math.Sqrt(2) * Math.Sin(2 * Math.PI * 150 * i / 16000);
+            BinaryPrimitives.WriteInt16LittleEndian(block.AsSpan(2 * i), (short)Math.Round(tone * 32768));
+        }
+        return block;
+    }
+
+    static void MixBackground(Span<byte> part, ReadOnlySpan<byte> bed)
+    {
+        for (int i = 0; i < part.Length; i += 2)
+        {
+            int mix = BinaryPrimitives.ReadInt16LittleEndian(part[i..]) + BinaryPrimitives.ReadInt16LittleEndian(bed[i..]);
+            BinaryPrimitives.WriteInt16LittleEndian(part[i..], (short)Math.Clamp(mix, short.MinValue, short.MaxValue));
+        }
+    }
+
     static async Task ExerciseMeeting(Process child, DesktopTarget target, DesktopBar bar, WindowFrame frame,
-        byte[][] phrases, bool live, bool moss, bool redirect, bool stopStep, FixtureDecider? decisions, MeetingFilm? film, bool direct, bool pause)
+        byte[][] phrases, bool live, bool moss, bool redirect, bool stopStep, FixtureDecider? decisions, MeetingFilm? film, bool direct, bool pause, bool ambient)
     {
         Mark(!live ? "offline fixture" : moss ? "MOSS synthetic voice" : "Qwen synthetic voice");
         using var trial = moss ? new MossTrial(Mark) : null;
         using var client = live && !moss ? new DashScopeWire() : null;
         var repeat = phrases.Length == 3;
+        bool handsFreeCorrection = redirect && direct;
+        if (handsFreeCorrection)
+            Mark(ambient ? "hands-free correction, continuous 150 Hz background at -35.9 dBFS RMS" :
+                "hands-free correction, quiet control");
         using var deadline = moss ? null : new CancellationTokenSource(
             TimeSpan.FromSeconds(!live || repeat ? 25 : decisions != null ? 20 : 14));
         var limit = trial?.Token ?? deadline!.Token;
@@ -201,7 +231,11 @@ static partial class Program
         long revokedAt = -1, firstSignalAt = -1;
         if (redirect) bar.PreviewRevoked += () =>
         {
-            if (revisedAt > 0 && seen == revoked + 1 && revokedAt < 0) revokedAt = Clock.ElapsedMilliseconds;
+            if (revisedAt > 0 && seen == revoked + 1 && revokedAt < 0)
+            {
+                revokedAt = Clock.ElapsedMilliseconds;
+                if (handsFreeCorrection) Mark($"server speech starts seen by revocation {qwen!.SpeechStarts}");
+            }
         };
         if (live && !redirect) bar.CueChanged += state =>
         {
@@ -221,7 +255,7 @@ static partial class Program
         };
         async IAsyncEnumerable<byte[]> Mic([EnumeratorCancellation] CancellationToken token = default)
         {
-            var blank = new byte[FrameSize];
+            var blank = ambient ? CorrectionBackground() : new byte[FrameSize];
             // Both live providers consume exactly the same 40 ms PCM blocks
             // against one clock. Dispatcher jitter must not stretch the clip.
             long next = Clock.ElapsedMilliseconds;
@@ -233,7 +267,7 @@ static partial class Program
                 if (remaining > 0) await Task.Delay((int)remaining, token);
                 token.ThrowIfCancellationRequested();
             }
-            for (int i = 0; i < 5; i++) { yield return blank; await Pace(); }
+            for (int i = 0; i < (handsFreeCorrection ? 25 : 5); i++) { yield return blank; await Pace(); }
             for (int index = 0; index < phrases.Length; index++)
             {
                 var pcm = phrases[index];
@@ -276,8 +310,23 @@ static partial class Program
                         if (energy >= .012 * .012 * (part.Length / 2))
                             firstSignalAt = Clock.ElapsedMilliseconds;
                     }
+                    // Timestamp the clean source before mixing so the background
+                    // never counts as the beginning of a spoken correction.
+                    if (ambient) MixBackground(part, blank);
                     yield return part;
-                    if (offset == FrameSize * 4) mock?.Start(index, !redirect);
+                    if (mock != null && offset == FrameSize * 4)
+                    {
+                        // Withhold the fake server event until the local detector
+                        // has had the chance to revoke this exact pending edit.
+                        if (handsFreeCorrection && correction)
+                        {
+                            for (int i = 0; i < 20 && revokedAt < 0; i++) await Task.Delay(5, token);
+                            if (firstSignalAt < revisedAt || revokedAt < firstSignalAt)
+                                throw new PracticeFailure("local correction did not preempt the server event");
+                            Mark("local correction verified before mock speech start");
+                        }
+                        mock.Start(index, !redirect);
+                    }
                     if (bar.ShowingCue && !early && (!live ||
                         cueStart >= 0 && Clock.ElapsedMilliseconds - cueStart >= 150 && Clock.ElapsedMilliseconds < speechEnd))
                     {
@@ -425,7 +474,7 @@ static partial class Program
                 if (bar.Ready && seen > 0 && verified < seen && (!redirect || seen == phrases.Length && revoked == seen - 1) &&
                     (!paired || Clock.ElapsedMilliseconds - previewAt >= comparisonDwellMs))
                 {
-                    if (!paired && !redirect && !moss && decisions == null)
+                    if (handsFreeCorrection || (!paired && !redirect && !moss && decisions == null))
                         throw new PracticeFailure("unexpected manual step in a direct meeting");
                     if (!bar.Confirm.IsVisible || bar.Heard.Text.Length != 0)
                         throw new PracticeFailure("A visible confirmation must replace any live caption");
@@ -466,7 +515,13 @@ static partial class Program
             throw new PracticeFailure("session did not restore text entry");
         if ((paired || repeat) && confirmations != (redirect ? 1 : 2)) throw new PracticeFailure("unexpected confirmation count");
         if (direct && (confirmations != 0 || ready != 0 || live && claimsSeen != verified))
-            throw new PracticeFailure("expected two direct edits without confirmation");
+            throw new PracticeFailure("expected only direct edits without confirmation");
+        if (handsFreeCorrection)
+        {
+            if (qwen is not { SpeechStarts:2, SpeechCommits:2 } || firstSignalAt < revisedAt || revokedAt < firstSignalAt)
+                throw new PracticeFailure("missing or split hands-free correction");
+            Mark("two spoken requests, one revoked preview, one automatic edit");
+        }
         if (paired && (ready < confirmations || claimsSeen != verified))
             throw new PracticeFailure("missing confirmation or dispatch timing");
         if (!redirect && !live && !early) throw new PracticeFailure("missing early hint");

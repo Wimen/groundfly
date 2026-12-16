@@ -78,7 +78,11 @@ public sealed partial class MossTurn
         MossCall? current;
         T? proposed;
         Outcome? applied;
-        bool finished, ignoreSpeech;
+        // A local onset can start a turn before MOSS acknowledges any
+        // speech. Its late start notification must not undo an earlier F8.
+        enum SkippedInput { None, ServerStarted, AwaitingCompletion }
+        SkippedInput skippedInput;
+        bool finished, localOnly;
 
         void Trace(string text) => owner.Report(text);
 
@@ -186,7 +190,8 @@ public sealed partial class MossTurn
 
         async Task SkipTurn()
         {
-            ignoreSpeech = hearing;
+            if (hearing)
+                skippedInput = localOnly ? SkippedInput.AwaitingCompletion : SkippedInput.ServerStarted;
             if (turn != null) retiredTurns.Add(turn);
             await StopAction(false);
             hearing = false;
@@ -248,6 +253,7 @@ public sealed partial class MossTurn
             drainBeforeSpeech = null;
             awaitingTicket = true;
             hearing = true;
+            localOnly = local;
             input.UtteranceStarted?.Invoke();
             if (interrupted) input.Update(VoicePhase.Interrupted,"听到新声音，已暂停旧操作");
             else input.Update(VoicePhase.Hearing,"听到了 · 正在收音");
@@ -256,12 +262,13 @@ public sealed partial class MossTurn
 
         async Task Caption(MossEvent e,bool done)
         {
-            if (ignoreSpeech) return;
+            if (skippedInput != SkippedInput.None) return;
             var id = e.Field("turn");
             if (!MossCalls.Identifier(id)) { if (done) Trace("missing turn"); return; }
             if (retiredTurns.Contains(id!) || id == turn && completed) return;
             if (!hearing) await Begin(false);
             if (turn != null && turn != id) return;
+            localOnly = false;
             turn = id;
             var text = e.Field("text");
             string? valid = DesktopCommand.Literal(text,256) ? text!.Trim() : null;
@@ -306,7 +313,13 @@ public sealed partial class MossTurn
             {
                 case "session.closed": throw new EndOfStreamException("MOSS session ended");
                 case "input.speech.started":
-                    ignoreSpeech = false;
+                    if (skippedInput == SkippedInput.AwaitingCompletion)
+                    {
+                        input.Status("已跳过这次语音，请重新说");
+                        break;
+                    }
+                    skippedInput = SkippedInput.None;
+                    localOnly = false;
                     await Begin(false);
                     break;
                 case "input.speech.stopped":
@@ -328,13 +341,21 @@ public sealed partial class MossTurn
                 case "input.completed":
                     if (e.Field("turn") is { } retired && retiredTurns.Contains(retired))
                     {
+                        if (skippedInput == SkippedInput.ServerStarted && turn == retired)
+                            skippedInput = SkippedInput.None;
                         if (MossCalls.Identifier(rid)) rejectedRuns.Add(rid!);
                         break;
                     }
-                    if (ignoreSpeech)
+                    if (skippedInput != SkippedInput.None)
                     {
-                        ignoreSpeech = false;
-                        if (rid != null) rejectedRuns.Add(rid);
+                        // Keep both identities retired. A duplicated final
+                        // transcript and an explicit run_id can arrive later.
+                        var skipped = e.Field("turn");
+                        if (MossCalls.Identifier(rid)) rejectedRuns.Add(rid!);
+                        if (!MossCalls.Identifier(skipped)) break;
+                        retiredTurns.Add(skipped!);
+                        skippedInput = SkippedInput.None;
+                        localOnly = false;
                         break;
                     }
                     if (e.Field("outcome") == "no_response")

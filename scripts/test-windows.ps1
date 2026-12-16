@@ -17,6 +17,8 @@ try {
     if ($LASTEXITCODE -ne 0) { $failed.Add("Spoken visual guidance and stale-button swap") }
     dotnet run --project tests/Groundfly.Windows.Tests -c Release --no-build -- --speech-move
     if ($LASTEXITCODE -ne 0) { $failed.Add("Window changes during continuous speech") }
+    dotnet run --project tests/Groundfly.Windows.Tests -c Release --no-build -- --speech-switch
+    if ($LASTEXITCODE -ne 0) { $failed.Add("A different control becomes blue while speaking") }
     $out = Join-Path $repo "artifacts/smoke"
     New-Item -Path $out -ItemType Directory -Force | Out-Null
     dotnet run --project tests/Groundfly.Windows.Tests -c Release --no-build -- --chart-workspace
@@ -80,6 +82,8 @@ try {
         if ($LASTEXITCODE -ne 0) { $failed.Add("Speech plus image decision review") }
         dotnet run --project tests/Groundfly.Windows.Tests -c Release --no-build -- --redirect
         if ($LASTEXITCODE -ne 0) { $failed.Add("Spoken redirection in the practice window") }
+        dotnet run --project tests/Groundfly.Windows.Tests -c Release --no-build -- --redirect-twice
+        if ($LASTEXITCODE -ne 0) { $failed.Add("Two corrections before the only approved edit") }
         dotnet run --project tests/Groundfly.Windows.Tests -c Release --no-build -- --cancel-plan
         if ($LASTEXITCODE -ne 0) { $failed.Add("Cancel pending plan without disconnecting") }
     } finally { $env:GROUNDFLY_PACKAGED_TEST = $null }

@@ -9,6 +9,8 @@ public partial class DesktopBar
 {
     internal event Action<CuePhase>? CueChanged;
     string? currentCaption;
+    CancellationTokenSource? captionHold;
+    const int MaxHoldMs = 8000;
     CancellationTokenSource? cueLookup;
     DesktopCommand? earlyPoint;
     string[] vocabulary = [];
@@ -42,9 +44,9 @@ public partial class DesktopBar
         learning?.Cancel();
         learning = null;
         vocabulary = [];
-        currentCaption = null;
+        SetCaption(null);
         firstSamples = false;
-        Heard.Text = Seconds.Text = screenCount = "";
+        Seconds.Text = screenCount = "";
         LivePanel.Visibility = Visibility.Collapsed;
         Voice.IsChecked = false;
         Voice.ToolTip = $"打开 Voice · 先预览 {app} 的共享范围";
@@ -60,15 +62,52 @@ public partial class DesktopBar
         if (IsVisible && IsActive) Command.Focus();
     }
 
+    void SetCaption(string? text)
+    {
+        var previous = captionHold;
+        captionHold = null;
+        previous?.Cancel();
+        currentCaption = text;
+        if (string.IsNullOrEmpty(text)) { Heard.Text = ""; return; }
+        // Keep the newest words visible within the two-line card, including
+        // on narrow displays. Never cut through a surrogate pair or accent.
+        var width = Math.Min(Heard.MaxWidth, Backing.Width - 60);
+        int limit = Math.Max(2, (int)(width / (Heard.FontSize + 1)) * 2 - 2);
+        if (text.Length > limit)
+        {
+            var starts = System.Globalization.StringInfo.ParseCombiningCharacters(text);
+            if (starts.Length > limit) text = "…" + text[starts[^(limit - 1)]..];
+        }
+        Heard.Text = text;
+    }
+
+    async Task ExpireCaption(CancellationToken ct)
+    {
+        using var hold = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        captionHold = hold;
+        try { await Task.Delay(MaxHoldMs, hold.Token); }
+        catch (OperationCanceledException) when (hold.IsCancellationRequested) { }
+        if (captionHold != hold) return; // a new turn owns the card
+        captionHold = null;
+        Heard.Text = "";
+    }
+
     int cueGeneration;
 
-    // Keep only the non-interactive outline between normal speech commit
-    // and the first proposal. Never turn this match into an approval.
+    // A normal live commit may leave the most recent visible words on
+    // screen. The text is display-only, even if no control was found.
+    // The optional outline has its own, stricter UIA freshness checks.
     internal void HoldCue(CancellationToken ct, bool recheck = false)
     {
-        currentCaption = null;
-        Heard.Text = "";
-        if (!ShowingCue || ct.IsCancellationRequested || !OwnsFocus() || pending?.Frame != target.Frame)
+        bool active = !ct.IsCancellationRequested && OwnsFocus();
+        if (!recheck || !active) SetCaption(null);
+        else if (currentCaption != null)
+        {
+            // A late vocabulary lookup must not act on committed words.
+            currentCaption = null;
+            _ = ExpireCaption(ct);
+        }
+        if (!ShowingCue || !active || pending?.Frame != target.Frame)
         {
             RetireCue();
             return;
@@ -89,7 +128,7 @@ public partial class DesktopBar
         try
         {
             using var total = CancellationTokenSource.CreateLinkedTokenSource(ct);
-            total.CancelAfter(8000);
+            total.CancelAfter(MaxHoldMs);
             if (!recheck || original.Id.Length == 0) await Task.Delay(700,total.Token);
             else while (generation == cueGeneration)
             {
@@ -142,8 +181,8 @@ public partial class DesktopBar
 
     internal void UpdateCue(string? text, CancellationToken ct)
     {
-        currentCaption = text;
-        Heard.Text = text is { Length: > 58 } ? "…" + text[^57..] : text ?? "";
+        if (text != null && (ct.IsCancellationRequested || !OwnsFocus())) text = null;
+        SetCaption(text);
         var point = text == null ? null : SpeechCue.Point(text,vocabulary);
         if (point == earlyPoint) return;
         RetireCue();

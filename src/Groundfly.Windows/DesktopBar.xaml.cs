@@ -397,6 +397,7 @@ public partial class DesktopBar : Window
         dispatch.Revoke(dispatchSession);
         if (pending is { ReadOnly: false }) PreviewRevoked?.Invoke();
         version++;
+        SetCaption(null);
         RetireCue();
         approval?.TrySetCanceled();
         approval = null;

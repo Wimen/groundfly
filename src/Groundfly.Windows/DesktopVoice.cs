@@ -318,8 +318,8 @@ public partial class DesktopBar
             sharedUntil = Environment.TickCount64 + 60_000;
             sharedMode = "窗口与音频";
         }
+        SetCaption(null);
         if (subtitles) _ = LearnControlsAsync(ct);
-        Heard.Text = "";
         var skips = skipRequests = Channel.CreateBounded<bool>(1);
         phase = VoicePhase.Starting;
         var capture = new LiveCapture(audio, Snapshot, CanShare,

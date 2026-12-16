@@ -4,6 +4,7 @@ using System.Text.Json;
 using System.Text.RegularExpressions;
 using System.Windows;
 using System.Windows.Automation;
+using System.Windows.Threading;
 using Groundfly.Core;
 using Groundfly.Windows;
 
@@ -124,6 +125,46 @@ static class DayTests
         }
     }
 
+    static async Task CheckWaitingCaption(DesktopBar bar, WindowFrame frame)
+    {
+        // Use the real live desktop loop with local Qwen events and silence.
+        // The meeting fixture names a field this day window does not have.
+        var replay = new SpokenMeetingWire();
+        var wire = new SessionWire(replay, _ => { });
+        using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(6));
+        var session = bar.RunDesktopSessionAsync(wire, new FakeWire("desktop").Audio(), frame,
+            false, stop.Token, subtitles:true);
+        async Task SendEnd(int captions)
+        {
+            replay.Advance(3960); // final transcript and end of speech
+            replay.Advance(4320); // commit
+            replay.Advance(440);  // deliberately late partial from that turn
+            while (!session.IsCompleted && wire.Captions < captions) await Task.Delay(20, stop.Token);
+            if (session.IsCompleted) throw new InvalidOperationException("Live session ended before review");
+        }
+        try
+        {
+            replay.Advance(200); // speech started
+            await SendEnd(1);
+            await DesktopTests.SaveWindow(bar, "waiting-caption");
+            if (!bar.Heard.Text.Contains("项目复盘") || !bar.CanSkip || bar.Highlighted || bar.Ready || bar.Confirm.IsVisible)
+                throw new InvalidOperationException("Committed speech was lost, overwritten or authorized an edit");
+            bar.CancelLivePlan(); // same path as F8
+            if (bar.Heard.Text != "") throw new InvalidOperationException("F8 did not clear the caption immediately");
+            await SendEnd(2);
+            if (bar.Heard.Text != "" || bar.Highlighted || bar.Ready)
+                throw new InvalidOperationException("Late transcript or commit revived a cancelled turn");
+        }
+        finally
+        {
+            stop.Cancel();
+            try { await session; } catch (OperationCanceledException) when (stop.IsCancellationRequested) { }
+        }
+        if (bar.Heard.Text != "" || bar.LivePanel.IsVisible)
+            throw new InvalidOperationException("Session left a caption visible");
+        Console.WriteLine("PASS / committed caption survives the wait without a marker, F8 and late events cannot revive it");
+    }
+
     public static int Run(bool live, bool guideOnly = false, bool moss = false)
     {
         var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
@@ -159,6 +200,7 @@ static class DayTests
                 bar.Show();
                 bar.Activate();
                 await Task.Delay(350);
+                if (!live) await CheckWaitingCaption(bar, image);
                 using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(15));
                 if (!live)
                 {
@@ -199,6 +241,18 @@ static class DayTests
                     if (bar.Highlighted || await Task.Run(() => Field(h, "DayLabel").Current.Name.StartsWith("明天")))
                         throw new InvalidOperationException("Early cue committed a change");
                     Console.WriteLine("PASS / partial speech pointed without writing and was revoked");
+                    using (var wait = CancellationTokenSource.CreateLinkedTokenSource(limit.Token))
+                    {
+                        bar.UpdateCue("等等，" + new string('长', 185) + "保留最后几个字", wait.Token);
+                        bar.HoldCue(wait.Token, recheck:true);
+                        await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+                        if (!bar.Heard.Text.EndsWith("保留最后几个字") || bar.Heard.ActualHeight is <= 0 or > 43 ||
+                            bar.Heard.ActualWidth > 391 || bar.Highlighted || bar.Ready)
+                            throw new InvalidOperationException("Long waiting caption overflowed or granted approval");
+                        wait.Cancel();
+                        await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+                        if (bar.Heard.Text != "") throw new InvalidOperationException("Cancelled caption remained visible");
+                    }
                     bool renewed = false, carried = false;
                     bar.CueChanged += phase =>
                     {
@@ -210,16 +264,17 @@ static class DayTests
                     if (!bar.ShowingCue) throw new InvalidOperationException("Missing checkbox hint");
                     bar.HoldCue(limit.Token, recheck:true);
                     await Task.Delay(950,limit.Token);
-                    if (!renewed || !bar.ShowingCue || bar.Ready)
-                        throw new InvalidOperationException("An unchanged hint was not revalidated");
+                    if (!renewed || !bar.ShowingCue || bar.Ready || bar.Confirm.IsVisible || bar.Heard.Text != "勾选移到明天")
+                        throw new InvalidOperationException("An unchanged hint and its caption must remain read-only");
                     using (var cancel = CancellationTokenSource.CreateLinkedTokenSource(limit.Token))
                     {
                         var request = bar.ExecutePlanAsync(new([new(DesktopAction.Check,"移到明天")]),false,cancel.Token);
                         while (!request.IsCompleted && !bar.Ready) await Task.Delay(20,limit.Token);
-                        if (!carried || !bar.Ready || bar.ShowingCue || bar.CurrentCommand?.Action != DesktopAction.Check)
+                        if (!carried || !bar.Ready || bar.ShowingCue || bar.Heard.Text != "" ||
+                            bar.CurrentCommand?.Action != DesktopAction.Check)
                             throw new InvalidOperationException("Failed to promote the same control to a fresh confirmation");
                         cancel.Cancel();
-                        if (await request != Outcome.Stopped || bar.Ready || bar.Highlighted ||
+                        if (await request != Outcome.Stopped || bar.Ready || bar.Highlighted || bar.Heard.Text != "" ||
                             await Task.Run(() => Field(h,"DayLabel").Current.Name.StartsWith("明天")))
                             throw new InvalidOperationException("The read-only cue authorized a change");
                     }

@@ -22,7 +22,8 @@ public partial class DesktopBar
     {
         if (plan.Steps.Count is < 1 or > DesktopPlan.Limit) return Outcome.Rejected;
         var carry = !guidance && !dispatch.Busy && CanHoldFor(plan.Steps[0]);
-        if (!carry) InterruptPlan();
+        if (carry) SetCaption(null); // Carry pixels only, never transcript text into a review.
+        else InterruptPlan();
         if (guidance && !plan.ReadOnly)
         {
             Hint.Text = "本次仅作指引，未执行操作。";

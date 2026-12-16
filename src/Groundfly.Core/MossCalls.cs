@@ -65,6 +65,25 @@ internal sealed class MossCalls(string name)
         }
     }
 
+    // A rejected announcement (or an early cancellation) must also consume
+    // its other identities. Otherwise a later revision can resurrect the same
+    // task under a fresh call ID. Never displace a different active review.
+    internal MossCall? Discard(JsonElement data)
+    {
+        var id = Str(data,"call_id");
+        var reply = Str(data,"response_id");
+        var task = Str(data,"task_id");
+        lock (gate)
+        {
+            bool freshCall = Identifier(id) && calls.Add(id!);
+            bool freshReply = Identifier(reply) && responses.Add(reply!);
+            if (!Identifier(task)) return null;
+            bool freshTask = !versions.ContainsKey(task!) && versions.Count < 128;
+            if (freshTask || versions.ContainsKey(task!) && pending?.TaskId != task) versions[task!] = null;
+            return freshCall && freshReply && freshTask ? Read(data,id!,reply!) : null;
+        }
+    }
+
     internal void Announce(JsonElement data)
     {
         var id = Str(data,"call_id");

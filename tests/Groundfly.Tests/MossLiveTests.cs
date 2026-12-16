@@ -5,7 +5,7 @@ using System.Text.Json;
 using System.Threading.Channels;
 using Groundfly.Core;
 
-static class MossLiveTests
+static partial class MossLiveTests
 {
     static readonly byte[] Jpeg = [255,216,255,217];
     static readonly byte[] Frame = [0x10,0,0,0x9d,1,0x2a,12,0,9,0,36];
@@ -22,6 +22,7 @@ static class MossLiveTests
         internal readonly Channel<bool> Skips = Channel.CreateBounded<bool>(1);
         internal readonly ConcurrentQueue<VoicePhase> Phases = [];
         internal readonly ConcurrentQueue<string?> Captions = [];
+        internal readonly ConcurrentQueue<string> Status = [];
         internal readonly ConcurrentQueue<string?> Requests = [];
         internal readonly TaskCompletionSource Picture = new(TaskCreationOptions.RunContinuationsAsynchronously);
         internal TaskCompletionSource? AllowPicture;
@@ -129,7 +130,7 @@ static class MossLiveTests
             finally { Stopped=true; }
         }
 
-        internal LiveCapture Input => new(Mic(),_=>Task.FromResult(Jpeg),()=>Allowed,()=>Interrupts++,_=>{})
+        internal LiveCapture Input => new(Mic(),_=>Task.FromResult(Jpeg),()=>Allowed,()=>Interrupts++,Status.Enqueue)
         {
             Caption=Captions.Enqueue,SpokenRequest=Requests.Enqueue,Phase=Phases.Enqueue,
             NextSkip=token=>Skips.Reader.ReadAsync(token).AsTask()
@@ -164,6 +165,7 @@ static class MossLiveTests
 
     internal static async Task Run(Action<bool,string> check)
     {
+        await BindingOrders(check);
         check(MossTurn.Screen(16000,Frame,100).AsSpan(0,10).SequenceEqual(new byte[]{6,128,62,0,0,0,0,0,0,1}),
             "MOSS screen header uses 16 kHz samples and little-endian flags");
         check(BinaryPrimitives.ReadInt64LittleEndian(MossTurn.Screen(16640,Frame,100).AsSpan(1)) == 16640,
@@ -293,10 +295,14 @@ static class MossLiveTests
             wire.Emit("response.ended",new {run_id="run1",status="aborted"});
             wire.Tool(1,ticketOnly:true);
             wire.Tool(2,ticketOnly:true);
+            await Until(()=>wire.Trace.Count(e=>e=="overlapping unbound proposal ignored")==3);
+            check(wire.Turns==0 && wire.Status.Any(s=>s.Contains("Voice")),
+                "an ambiguous socket blocks both anonymous orders and explains how to reconnect");
+            Ticket(wire,3,run:"run2");
             await Until(()=>wire.Trace.Contains("receipt confirmed"));
             await End(session,worker);
-            check(wire.Turns==1 && wire.Receipt.Single().Contains("c2 "),
-                "an ambiguous MOSS call stays retired after the old inference ends");
+            check(wire.Turns==1 && wire.Receipt.Single().Contains("c3 "),
+                "only a fresh explicitly bound call can proceed after overlapping MOSS replies");
         }
         using (var session=new CancellationTokenSource(6000))
         {

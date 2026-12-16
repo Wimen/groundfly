@@ -64,9 +64,11 @@ public sealed partial class MossTurn
         readonly HashSet<string> retiredTurns = [];
         readonly HashSet<string> seenRuns = [];
         readonly HashSet<string> rejectedRuns = [];
-        // Async tool packets may omit run_id. A cancelled inference with
-        // no ticket can still emit its first call during another reply.
-        readonly HashSet<string> unresolved = [];
+        // Speech and async tool lifetimes are independent. Remember a possible
+        // first ticket even when F8 precedes input.completed and no run exists.
+        // Once two turns overlap, arrival order can no longer resolve ownership.
+        bool awaitingTicket, ambiguous;
+        string? drainBeforeSpeech;
         readonly Dictionary<string,Outcome> receipts = [];
         string? turn, run, startedRun, final, singleAnswer;
         bool hearing, completed, authorized, displayed, captionSeen, stableSeen, hasImage;
@@ -160,6 +162,32 @@ public sealed partial class MossTurn
             }
         }
 
+        void RetireInference()
+        {
+            if (!awaitingTicket) return;
+            awaitingTicket = false;
+            drainBeforeSpeech = !ambiguous && authorized ? run : null;
+            ambiguous = true;
+        }
+
+        void DiscardProposal(MossEvent e)
+        {
+            var ticket = calls.Discard(e.Data);
+            // A single fully validated ticket for the abandoned inference can
+            // be drained ONLY while idle, before the next utterance starts.
+            // A voice reply ending, a duplicate or an arbitrary ID cannot
+            // establish ownership. Never run the discarded proposal.
+            if (drainBeforeSpeech != null && !hearing && !authorized &&
+                ticket is { Revision:1, HashVerified:true } &&
+                MossCalls.Agrees(e.Data,"run_id",drainBeforeSpeech) &&
+                ticket.Mode == (guidance ? "async_query" : "async_effect"))
+            {
+                drainBeforeSpeech = null;
+                ambiguous = false;
+            }
+            Trace("unbound proposal ignored");
+        }
+
         async Task StopAction(bool remote)
         {
             var old = current;
@@ -168,8 +196,7 @@ public sealed partial class MossTurn
             action?.Cancel();
             calls.Clear();
             if (old != null) calls.Retire(old.Id);
-            if (!remote && old == null && pending == null && (startedRun ?? run) is { } open &&
-                !rejectedRuns.Contains(open)) unresolved.Add(open);
+            RetireInference();
             if (run != null) rejectedRuns.Add(run);
             if (startedRun != null) rejectedRuns.Add(startedRun);
             startedRun = run = singleAnswer = null;
@@ -211,6 +238,8 @@ public sealed partial class MossTurn
             await StopAction(false);
             if (turn != null) retiredTurns.Add(turn);
             turn = final = null;
+            drainBeforeSpeech = null;
+            awaitingTicket = true;
             hearing = true;
             if (interrupted) input.Update(VoicePhase.Interrupted,"听到新声音，已暂停旧操作");
             else input.Update(VoicePhase.Hearing,"听到了 · 正在收音");
@@ -279,6 +308,11 @@ public sealed partial class MossTurn
                     finished = single;
                     break;
                 case "input.completed":
+                    if (e.Field("turn") is { } retired && retiredTurns.Contains(retired))
+                    {
+                        if (MossCalls.Identifier(rid)) rejectedRuns.Add(rid!);
+                        break;
+                    }
                     if (ignoreSpeech)
                     {
                         ignoreSpeech = false;
@@ -288,7 +322,9 @@ public sealed partial class MossTurn
                     if (e.Field("outcome") == "no_response")
                     {
                         Trace("no response");
-                        if (turn != null && turn != e.Field("turn")) break;
+                        if (turn != null && turn != e.Field("turn") || run != null || startedRun != null) break;
+                        // A genuine no-response has no associated inference.
+                        awaitingTicket = false;
                         await StopAction(false);
                         hearing = false;
                         input.Update(VoicePhase.Listening,"正在听");
@@ -302,7 +338,7 @@ public sealed partial class MossTurn
                     Bind();
                     break;
                 case "response.created":
-                    if (!MossCalls.Identifier(rid) || !seenRuns.Add(rid!)) break;
+                    if (!MossCalls.Identifier(rid) || rejectedRuns.Contains(rid!) || !seenRuns.Add(rid!)) break;
                     if (e.Field("kind") != "speech" || e.Field("client_event_id") is {Length:>0})
                     {
                         Trace("non-user response");
@@ -336,22 +372,26 @@ public sealed partial class MossTurn
                             current.TaskId != null && e.Field("task_id") == current.TaskId)
                         {
                             calls.Announce(e.Data);
-                            if (calls.Pending != current) await Conflict();
+                            if (calls.Pending != current || !MossCalls.Agrees(e.Data,"run_id",run)) await Conflict();
                         }
+                        else calls.Discard(e.Data);
                         break;
                     }
-                    if (authorized && rid == null && unresolved.Count > 0)
+                    if (!authorized || current != null || !hasImage || e.Data.ValueKind != JsonValueKind.Object ||
+                        !MossCalls.Agrees(e.Data,"run_id",run) ||
+                        e.Field("task_id") is { } taskId && calls.Pending?.TaskId != taskId &&
+                            MossCalls.Number(e.Data,"revision") != 1)
                     {
-                        calls.Retire(e.Field("call_id"));
+                        DiscardProposal(e);
+                        break;
+                    }
+                    if (rid == null && ambiguous)
+                    {
+                        calls.Discard(e.Data);
                         input.Caption?.Invoke(null);
-                        input.Status("上一轮回复尚未结束，无法确认指令来源。请重新说一次。");
+                        input.Update(VoicePhase.Listening);
+                        input.Status("两次指令无法区分，已跳过操作。请关闭再打开 Voice。");
                         Trace("overlapping unbound proposal ignored");
-                        break;
-                    }
-                    if (!authorized || current != null || !hasImage || rid != null && rid != run)
-                    {
-                        calls.Retire(e.Field("call_id"));
-                        Trace("unbound proposal ignored");
                         break;
                     }
                     Trace(e.Field("response_id") == run ? "tool response carries run identity" : "different tool response namespace");
@@ -376,11 +416,17 @@ public sealed partial class MossTurn
                     if (current != null && calls.Pending != null && e.Data.TryGetProperty("response",out var recap) &&
                         Str(recap,"id") == current.ResponseId)
                     {
-                        if (calls.Finish(e.Data) == null) await Conflict();
+                        if (!MossCalls.Agrees(e.Data,"run_id",run) || calls.Finish(e.Data) == null) await Conflict();
                         else Trace("tool pair verified");
                         break;
                     }
-                    if (!authorized) { Trace("unbound tool summary"); break; }
+                    if (!authorized || e.Data.ValueKind != JsonValueKind.Object || !MossCalls.Agrees(e.Data,"run_id",run))
+                    {
+                        // Reserve ignored summary IDs as well as announcements.
+                        if (calls.Pending == null) calls.Finish(e.Data);
+                        Trace("unbound tool summary");
+                        break;
+                    }
                     var call = calls.Finish(e.Data);
                     if (call == null) { Trace("tool pair rejected"); break; }
                     Trace("tool pair verified");
@@ -395,6 +441,7 @@ public sealed partial class MossTurn
                         input.Update(VoicePhase.Interrupted);
                         finished = single;
                     }
+                    else calls.Discard(e.Data);
                     break;
                 case "session.tool_task.updated":
                     var task = current ?? calls.Pending;
@@ -410,10 +457,9 @@ public sealed partial class MossTurn
                     }
                     break;
                 case "response.interrupted":
-                    if (rid != null) unresolved.Remove(rid);
                     Trace("reply interrupted");
                     // An async task is distinct from the spoken acknowledgement.
-                    if (rid != null && rid == run && current == null)
+                    if (rid != null && (rid == run || rid == startedRun) && current == null)
                     {
                         await StopAction(true);
                         input.Update(VoicePhase.Listening);
@@ -430,9 +476,9 @@ public sealed partial class MossTurn
                     }
                     break;
                 case "response.ended":
-                    if (rid != null) unresolved.Remove(rid);
                     Trace(EndStatus(e));
-                    if (rid == null || rid != run || current != null) break;
+                    if (rid == null || rid != run && rid != startedRun || current != null) break;
+                    RetireInference();
                     // Spoken prose is display-only, even when it resembles tool JSON.
                     if (single && !chart && authorized && calls.Pending == null &&
                         e.Field("status") == "completed" && singleAnswer != null)
@@ -468,6 +514,7 @@ public sealed partial class MossTurn
 
         async Task Submit(MossCall call)
         {
+            awaitingTicket = false;
             authorized = false;
             if (run != null) rejectedRuns.Add(run);
             if (current != null || !completed || hearing || !input.CanShare()) return;

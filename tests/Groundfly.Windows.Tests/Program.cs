@@ -25,6 +25,7 @@ static partial class Program
     [STAThread]
     static int Main(string[] args)
     {
+        using var profileIsolation = ProfileStore.UseTemporaryDirectoryForTests();
         if (args is ["--guide"] or ["--offline"]) MossVideoTests.Run();
         if (args is ["--guide-moss"]) return DayTests.Run(true,true,true);
         if (args is ["--guide"] or ["--guide-live"]) return DayTests.Run(args[0] == "--guide-live",true);
@@ -70,6 +71,7 @@ static partial class Program
                 }
                 if (args[0] == "--offline")
                 {
+                    ProfileStoreTests.Run();
                     await SettingsTests.Run(window);
                     await ProviderSettingsTests.Run(window);
                 }

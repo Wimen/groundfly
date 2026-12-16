@@ -1,0 +1,204 @@
+using System.Diagnostics;
+using System.IO;
+using System.Runtime.InteropServices;
+using System.Text;
+using System.Windows.Automation;
+using Groundfly.Windows;
+using static Groundfly.Windows.Native;
+
+// Exercises the actual package through UI Automation on a disposable hosted
+// Windows runner. Only synthetic, unsaved documents. Never called by live jobs.
+static class FloatingTests
+{
+    delegate bool Visit(nint window, nint param);
+    [DllImport("user32.dll")] static extern bool EnumWindows(Visit visit, nint arg);
+    [DllImport("user32.dll")] static extern int GetSystemMetrics(int id);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetClassName(nint h, StringBuilder name, int capacity);
+    [DllImport("user32.dll")] static extern nint GetShellWindow();
+    [DllImport("dwmapi.dll")] static extern int DwmGetWindowAttribute(nint window, int flag, out int value, int length);
+
+    static async Task<Process> Launch(string path, params string[] args)
+    {
+        var start = new ProcessStartInfo(path) { UseShellExecute = false };
+        foreach (var arg in args) start.ArgumentList.Add(arg);
+        start.Environment.Remove("DASHSCOPE_API_KEY");
+        start.Environment.Remove("DASHSCOPE_BASE_URL");
+        var p = Process.Start(start)!;
+        for (int i = 0; i < 160; i++)
+        {
+            p.Refresh();
+            if (p.HasExited) break;
+            if (p.MainWindowHandle != 0 && new DesktopTarget(p.MainWindowHandle).Pid == p.Id)
+            {
+                await Task.Delay(300);
+                return p;
+            }
+            await Task.Delay(100);
+        }
+        throw new InvalidOperationException("No test-owned window");
+    }
+
+    static AutomationElement? Find(int process, string id)
+    {
+        var windows = AutomationElement.RootElement.FindAll(TreeScope.Children,
+            new PropertyCondition(AutomationElement.ProcessIdProperty,process));
+        foreach (AutomationElement w in windows)
+        {
+            try
+            {
+                if (w.Current.IsOffscreen) continue;
+                var item = w.FindFirst(TreeScope.Descendants, new PropertyCondition(AutomationElement.AutomationIdProperty,id));
+                if (item != null && !item.Current.IsOffscreen && item.Current.ProcessId == process) return item;
+            }
+            catch (ElementNotAvailableException) { }
+        }
+        return null;
+    }
+
+    static async Task<AutomationElement> Wait(int pid, string id, bool enabled = true)
+    {
+        for (int i = 0; i < 100; i++)
+        {
+            var item = Find(pid,id);
+            if (item != null && (item.Current.IsEnabled || !enabled)) return item;
+            await Task.Delay(60);
+        }
+        throw new InvalidOperationException($"Missing control: {id}");
+    }
+
+    static async Task Click(int pid, string id)
+    {
+        var el = await Wait(pid, id);
+        ((InvokePattern)el.GetCurrentPattern(InvokePattern.Pattern)).Invoke();
+    }
+
+    static async Task Enter(int pid, string value)
+    {
+        var field = await Wait(pid,"Command");
+        ((ValuePattern)field.GetCurrentPattern(ValuePattern.Pattern)).SetValue(value);
+        await Task.Delay(320);
+        await Click(pid,"LocalButton");
+    }
+
+    static string Text(nint h)
+    {
+        var edit = AutomationElement.FromHandle(h).FindFirst(TreeScope.Descendants,
+            new OrCondition(new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Edit),
+                new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Document)));
+        if (edit == null || edit.Current.IsPassword) throw new InvalidOperationException("Missing edit");
+        return (edit.TryGetCurrentPattern(TextPattern.Pattern, out var p) ?
+            ((TextPattern)p).DocumentRange.GetText(120) : ((ValuePattern)edit.GetCurrentPattern(ValuePattern.Pattern)).Current.Value).TrimEnd();
+    }
+
+    static async Task Front(nint h)
+    {
+        SetForegroundWindow(h);
+        await Task.Delay(400);
+        if (GetForegroundWindow() != h) throw new InvalidOperationException("Focus not on the expected test app");
+    }
+
+    static async Task Record(int[] owners, CancellationToken token)
+    {
+        int width = GetSystemMetrics(0), height = GetSystemMetrics(1);
+        Console.WriteLine($"Hosted desktop dimensions {width} x {height}");
+        if (width is < 700 or > 2560 || height is < 520 or > 1600) return;
+        GetWindowThreadProcessId(GetShellWindow(), out var shell);
+        var clock = Stopwatch.StartNew();
+        var skipped = new HashSet<string>();
+        bool Clean()
+        {
+            GetWindowThreadProcessId(GetForegroundWindow(), out var front);
+            if (!owners.Contains(front)) return false;
+            return EnumWindows((h,_) =>
+            {
+                if (!IsWindowVisible(h) || IsIconic(h)) return true;
+                if (!GetWindowRect(h,out var rect)) return false;
+                if (rect.Right <= 0 || rect.Bottom <= 0 || rect.Left >= width || rect.Top >= height ||
+                    rect.Right <= rect.Left || rect.Bottom <= rect.Top) return true;
+                if (DwmGetWindowAttribute(h,14,out int cloaked,4) == 0 && cloaked != 0) return true;
+                GetWindowThreadProcessId(h,out int pid);
+                if (owners.Contains(pid)) return true;
+                var buf = new StringBuilder(100);
+                GetClassName(h,buf,buf.Capacity);
+                string name = buf.ToString();
+                if (pid == shell && name is "Progman" or "WorkerW" or "Shell_TrayWnd" or "Shell_SecondaryTrayWnd") return true;
+                if (skipped.Add(name)) Console.WriteLine($"Skipped frame with unrelated window class {name}");
+                return false;
+            },0);
+        }
+        var box = new Box { Right=width, Bottom=height };
+        while (!token.IsCancellationRequested && clock.ElapsedMilliseconds < 23000)
+        {
+            DayRecorder.Save(new(),box,Clean,"desktop",clock);
+            await Task.Delay(28);
+        }
+    }
+
+    internal static async Task<int> Run()
+    {
+        if (!DayRecorder.Allowed || Environment.GetEnvironmentVariable("GITHUB_ACTIONS") != "true") return 2;
+        var path = Environment.GetEnvironmentVariable("GROUNDFLY_PACKAGED_TEST")!;
+        using var practice = await Launch(path, "--practice");
+        using var note = await Launch(Path.Combine(Environment.SystemDirectory, "notepad.exe"));
+        using var home = await Launch(path);
+        using var finish = new CancellationTokenSource();
+        Task record = Task.CompletedTask;
+        try
+        {
+            var editor = note.MainWindowHandle;
+            var other = practice.MainWindowHandle;
+            var work = WorkArea(editor);
+            if (Text(editor).Length != 0 || !practice.MainWindowTitle.StartsWith("会议便笺"))
+                throw new InvalidOperationException("Expected blank synthetic windows");
+            int w = (int)work.Width, h = (int)work.Height;
+            SetWindowPos(other,0,Math.Max(2,w - 862),28,Math.Min(w-14,818),Math.Min(h-96,600),0x10);
+            SetWindowPos(editor,0,26,Math.Max(42,(h-475)/2),Math.Min(818,w-58),Math.Min(480,h-120),0x10);
+            await Front(home.MainWindowHandle);
+            await Click(home.Id,"FloatingMode");
+            await Wait(home.Id,"OpenBar");
+            await Front(editor);
+            record = Task.Run(() => Record([home.Id, note.Id, practice.Id], finish.Token));
+            await Task.Delay(1000);
+            var clock = Stopwatch.StartNew();
+            await Click(home.Id,"OpenBar");
+            await Wait(home.Id,"Command");
+            Console.WriteLine($"Dock to controls observed {clock.ElapsedMilliseconds} ms (includes UIA polling)");
+            await Task.Delay(530);
+            await Enter(home.Id,"输入 周四上午 10 点开设计评审");
+            await Wait(home.Id,"Confirm");
+            if (Text(editor).Length!=0) throw new InvalidOperationException("Premature edit");
+            await Task.Delay(1350);
+            const string revised = "设计评审改到周五下午 3 点，记得带上新版本。";
+            await Enter(home.Id,"输入 " + revised);
+            await Wait(home.Id,"Confirm");
+            if (Text(editor).Length!=0) throw new InvalidOperationException("Old preview committed");
+            await Task.Delay(1200);
+            await Click(home.Id,"Confirm");
+            await Task.Delay(1100);
+            if (Text(editor) != revised) throw new InvalidOperationException("Notepad readback failed");
+            await Front(other);
+            await Wait(home.Id,"OpenBar");
+            await Task.Delay(730);
+            await Click(home.Id,"OpenBar");
+            await Wait(home.Id,"Command");
+            await Enter(home.Id,"指引 会议主题：先填写会议名称；显示议程：按需勾选；指向 预览：最后查看效果");
+            await Task.Delay(2600);
+            if ((await Wait(home.Id,"Confirm",false)).Current.IsEnabled ||
+                !(await Wait(home.Id,"ActionLabel")).Current.Name.Contains("3 个位置"))
+                throw new InvalidOperationException("Expected three passive annotations");
+            await Click(home.Id,"StopBar");
+            await Wait(home.Id,"OpenBar");
+            await Task.Delay(750);
+            if (Text(editor) != revised || Text(other).Length != 0)
+                throw new InvalidOperationException("Cross-window mutation");
+            Console.WriteLine("PASS / packaged floating dock, a corrected preview, real Notepad readback and passive second-window guidance");
+            return 0;
+        }
+        finally
+        {
+            finish.Cancel();
+            await record;
+            foreach (var p in new[] { home, practice, note }) if (!p.HasExited) p.Kill();
+        }
+    }
+}

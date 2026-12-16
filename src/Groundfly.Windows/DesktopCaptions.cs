@@ -15,6 +15,7 @@ public partial class DesktopBar
         Heard.Text = ScreenCount.Text = "";
         LivePanel.Visibility = Visibility.Collapsed;
         MicLevel.Value = 0;
+        Orb.Level(null);
     }
 
     void RetireCue()

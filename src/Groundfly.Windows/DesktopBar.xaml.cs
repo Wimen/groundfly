@@ -265,6 +265,7 @@ public partial class DesktopBar : Window
     internal async Task PreviewAsync()
     {
         if (submitting || !IsVisible) return;
+        Orb.Submit();
         Cancel("正在查找当前窗口中的控件…");
         var literal = Command.Text.Trim();
         var guide = DesktopPlan.ParseGuide(Command.Text);
@@ -344,6 +345,7 @@ public partial class DesktopBar : Window
         Confirm.IsEnabled = false;
         guard = null;
         submitting = true;
+        Orb.Submit();
         Hint.Text = "正在复核窗口和控件…";
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
         timeout.CancelAfter(TimeSpan.FromSeconds(5));

@@ -52,6 +52,16 @@ sealed class DayRecorder(DesktopTarget day, int home)
             box.Right is < 500 or > 2000 || box.Bottom is < 400 or > 1400) return;
         var crop = new Rect(top.X, top.Y, box.Right, box.Bottom);
         if (!Clear(crop)) return;
+        Save(top, box, () => Clear(crop), "tour", elapsed);
+    }
+
+    internal static bool Allowed => Environment.GetEnvironmentVariable("RUNNER_ENVIRONMENT") == "github-hosted" &&
+        Environment.GetEnvironmentVariable("GITHUB_WORKFLOW") == "Windows validation" &&
+        string.IsNullOrEmpty(Environment.GetEnvironmentVariable("DASHSCOPE_API_KEY"));
+
+    internal static void Save(WindowNavigation.Point top, Native.Box box, Func<bool> clean, string folder, Stopwatch elapsed)
+    {
+        if (!Allowed || !clean()) return;
         var screen = GetDC(0);
         if (screen == 0) return;
         var dc = CreateCompatibleDC(screen);
@@ -60,13 +70,13 @@ sealed class DayRecorder(DesktopTarget day, int home)
         try
         {
             if (dc == 0 || bmp == 0 || (old = SelectObject(dc, bmp)) == 0) return;
-            if (!BitBlt(dc, 0, 0, box.Right, box.Bottom, screen, top.X, top.Y, 0x40CC0020) || !Clear(crop)) return;
+            if (!BitBlt(dc, 0, 0, box.Right, box.Bottom, screen, top.X, top.Y, 0x40CC0020) || !clean()) return;
             var source = Imaging.CreateBitmapSourceFromHBitmap(bmp, 0, Int32Rect.Empty, BitmapSizeOptions.FromEmptyOptions());
             var rgb = new FormatConvertedBitmap(source, PixelFormats.Bgr24, null, 0);
             var encoder = new PngBitmapEncoder();
             encoder.Frames.Add(BitmapFrame.Create(rgb));
-            Directory.CreateDirectory("artifacts/smoke/tour");
-            using var f = File.Create($"artifacts/smoke/tour/{elapsed.ElapsedMilliseconds:D6}.png");
+            Directory.CreateDirectory($"artifacts/smoke/{folder}");
+            using var f = File.Create($"artifacts/smoke/{folder}/{elapsed.ElapsedMilliseconds:D6}.png");
             encoder.Save(f);
         }
         finally

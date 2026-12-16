@@ -26,6 +26,7 @@ static partial class Program
     static int Main(string[] args)
     {
         if (args is ["--day"] or ["--day-live"]) return DayTests.Run(args[0] == "--day-live");
+        if (args is ["--floating"]) return FloatingTests.Run().GetAwaiter().GetResult();
         if (args is ["--tour"]) return DayTests.Tour().GetAwaiter().GetResult();
         if (args is ["--cancel-plan"]) return Practice(false, true, true);
         if (args is ["--notepad"]) return NotepadTests.Run();

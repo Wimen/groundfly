@@ -13,9 +13,12 @@ public partial class HomeWindow : Window
 {
     const int DesktopKey = 0x4746;
     DesktopBar? bar;
+    FloatingDock? dock;
+    bool floating;
     MainWindow? chart;
     internal sealed record Choice(nint Handle, int Pid, string Title);
 
+    [DllImport("user32.dll")] static extern nint GetShellWindow();
     [DllImport("user32.dll")] static extern bool EnumWindows(EnumProc callback, nint data);
     delegate bool EnumProc(nint hwnd, nint data);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetWindowText(nint hwnd, StringBuilder title, int size);
@@ -27,7 +30,28 @@ public partial class HomeWindow : Window
         SourceInitialized += (_, _) => EnableDesktop();
         Loaded += (_, _) => RefreshWindows();
         Activated += (_, _) => UpdateConnection();
-        Closing += (_, _) => { bar?.Close(); chart?.Close(); };
+        StateChanged += (_,_) =>
+        {
+            if (floating && WindowState != WindowState.Minimized)
+            {
+                floating = false;
+                dock?.Hide();
+            }
+        };
+        Closing += (_, _) => { floating = false; bar?.Close(); dock?.Close(); chart?.Close(); };
+    }
+
+    void Float(object sender, RoutedEventArgs e)
+    {
+        if (bar != null) return;
+        dock ??= new FloatingDock(h => IsEnabled && StartSession(h) != null, () =>
+        {
+            WindowState = WindowState.Normal;
+            Activate();
+        });
+        floating = true;
+        WindowState = WindowState.Minimized;
+        dock.Show();
     }
 
     void UpdateConnection()
@@ -84,13 +108,25 @@ public partial class HomeWindow : Window
         if (bar != null) { bar.Close(); return null; }
         try
         {
+            if (selected == 0 || selected == GetShellWindow() || !GetWindowRect(selected, out var box) ||
+                box.Rect.Width < 100 || box.Rect.Height < 80 || (GetStyle(selected,-20) & 0x80) != 0)
+                throw new InvalidOperationException();
             var target = new DesktopTarget(selected);
             if (pid != null && (target.Pid != pid || (GetForegroundWindow() != selected && !SetForegroundWindow(selected))))
                 throw new InvalidOperationException();
             bar = new DesktopBar(target);
-            bar.Closed += (_, _) => bar = null;
+            bar.Closed += (_, _) =>
+            {
+                bar = null;
+                if (floating && IsVisible) dock?.Show();
+            };
+            dock?.Hide();
             bar.Show();
-            bar.Activate();
+            if (!bar.IsActive && !bar.Activate())
+            {
+                bar.Close();
+                return null;
+            }
             return bar;
         }
         catch

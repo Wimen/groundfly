@@ -138,6 +138,7 @@ public partial class DesktopBar
             sharedMode = mode switch { ShareMode.Text => "仅图文", ShareMode.Once => "单句语音", _ => "窗口与麦克风共享中" };
             AppName.Foreground = Brushes.LightGreen;
             LiveButton.Content = "结束共享";
+            Orb.Submit();
             Hint.Text = "正在连接 Qwen…";
             DesktopPlan? plan;
             using (var wire = new DashScopeWire())
@@ -215,7 +216,7 @@ public partial class DesktopBar
             message => { if (CanShare()) Hint.Text = message; })
         {
             Caption = subtitles ? text => UpdateCue(text, ct) : null,
-            Level = value => MicLevel.Value = value,
+            Level = value => { MicLevel.Value = value; Orb.Level(value); },
             Usage = tokens => usage += tokens,
             Observed = uploaded =>
             {

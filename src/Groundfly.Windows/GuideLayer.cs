@@ -24,7 +24,7 @@ internal sealed class GuideLayer(IReadOnlyList<DesktopMatch> marks) : FrameworkE
         InvalidateVisual();
     }
 
-    static Rect Place(Rect target, Size size, Rect area, List<Rect> avoid)
+    static Rect Place(Rect target, Size size, Rect area, List<Rect> avoid, bool side)
     {
         const double gap = 10;
         double w = size.Width, h = size.Height;
@@ -32,7 +32,8 @@ internal sealed class GuideLayer(IReadOnlyList<DesktopMatch> marks) : FrameworkE
         var x = target.Left + (target.Width - w) / 2;
         var y = target.Top + (target.Height - h) / 2;
         foreach (var near in new Point[] {
-            new(x, target.Top - gap - h), new(x, target.Bottom + gap),
+            side ? new(target.Right + 2 * gap, y) : new(x, target.Top - gap - h),
+            new(x, target.Bottom + gap), new(x, target.Top - gap - h),
             new(target.Right + gap, y), new(target.Left - w - gap, y),
             new(target.Left, target.Top - gap - h), new(target.Right - w, target.Bottom + gap),
             new(target.Right + gap, target.Top - h), new(target.Left - w - gap, target.Top - h)
@@ -79,9 +80,9 @@ internal sealed class GuideLayer(IReadOnlyList<DesktopMatch> marks) : FrameworkE
             title.Trimming = TextTrimming.CharacterEllipsis;
             var target = targets[i];
             if (cmd.Shape == MarkerShape.Circle) target.Inflate(5, 5);
-            var rect = Place(target, new(Math.Ceiling(title.Width) + 46, Math.Max(34, Math.Ceiling(title.Height) + 12)), area, avoid);
+            var rect = Place(target, new(Math.Ceiling(title.Width) + 46, Math.Max(34, Math.Ceiling(title.Height) + 12)), area, avoid, cmd.Shape == MarkerShape.Arrow);
             bool compact = rect.IsEmpty;
-            if (compact) rect = Place(target, new(34, 34), area, avoid);
+            if (compact) rect = Place(target, new(34, 34), area, avoid, cmd.Shape == MarkerShape.Arrow);
             if (rect.IsEmpty) continue; // Keep the shape and command bar clear in a crowded window.
             Labels.Add(rect);
             avoid.Add(Rect.Inflate(rect, 4, 4));

@@ -60,6 +60,8 @@ try {
         if ($env:GITHUB_ACTIONS -eq "true") {
             dotnet run --project tests/Groundfly.Windows.Tests -c Release --no-build -- --tour
             if ($LASTEXITCODE -ne 0) { $failed.Add("Packaged one-click demonstration") }
+            dotnet run --project tests/Groundfly.Windows.Tests -c Release --no-build -- --floating
+            if ($LASTEXITCODE -ne 0) { $failed.Add("Floating companion and Notepad") }
         }
         dotnet run --project tests/Groundfly.Windows.Tests -c Release --no-build -- --practice
         if ($LASTEXITCODE -ne 0) { $failed.Add("Practice voice replay") }

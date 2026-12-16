@@ -120,11 +120,12 @@ public partial class DesktopBar
                 else
                 {
                     guard = null;
-                    Hint.Text = EntryPanel.Visibility == Visibility.Collapsed && !LivePanel.IsVisible ? "正在预览，尚未写入。" :
+                    Hint.Text = demoRunning ? "正在预览，尚未写入" :
                         mismatch ? $"未找到「{step.Target}」。蓝框标出唯一的空白输入框，请核对后确认。" :
                         refreshed == i ? "窗口内容变化，已重新定位。请核对新位置，再次确认。" :
-                        manualReason ?? "请核对本步操作与蓝框。修改指令或按 Esc 可以取消。";
-                    Confirm.IsEnabled = true;
+                        manualReason ?? (LivePanel.IsVisible ? "F8 跳过本轮" : "");
+                    if (LivePanel.IsVisible) LiveState.Text = "等你确认";
+                    Confirm.IsEnabled = !demoRunning;
                     var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
                     approval = gate;
                     await gate.Task.WaitAsync(ct);
@@ -150,7 +151,22 @@ public partial class DesktopBar
                 touched = true;
                 if (review != null && before != null && receipt.Outcome == Outcome.Unverified &&
                     match.Method is Mechanism.Invoke or Mechanism.Navigate)
-                    receipt = await CheckEffect(review, match, before, Check, ct);
+                {
+                    // The provider already received the gesture. Losing focus
+                    // during verification must not report a clean cancellation
+                    // or invite the caller to repeat it.
+                    try { receipt = await CheckEffect(review, match, before, Check, ct); }
+                    catch (Exception ex) when (ProviderErrors.Explain(ex) == null)
+                    {
+                        if (ticket == version)
+                        {
+                            InterruptPlan();
+                            Hint.Text = "已发出操作，无法核对结果。后续步骤已停止。";
+                        }
+                        applied?.Invoke(receipt);
+                        return Outcome.Unverified;
+                    }
+                }
                 applied?.Invoke(receipt);
                 if (receipt.Outcome != Outcome.Done)
                 {

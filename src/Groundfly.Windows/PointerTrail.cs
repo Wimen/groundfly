@@ -20,7 +20,8 @@ internal sealed class PointerTrail : FrameworkElement
         { LineJoin = PenLineJoin.Round };
     readonly IReadOnlyList<DesktopMatch> stops;
     readonly Point start;
-    internal static bool Animated => SystemParameters.ClientAreaAnimation && !SystemParameters.HighContrast;
+    internal static bool? MotionPreference { get; set; }
+    internal static bool Animated => (MotionPreference ?? SystemParameters.ClientAreaAnimation) && !SystemParameters.HighContrast;
 
     internal PointerTrail(Point origin, IReadOnlyList<DesktopMatch> targets)
     {

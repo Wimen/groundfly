@@ -27,6 +27,12 @@ public partial class HomeWindow : Window
     public HomeWindow()
     {
         InitializeComponent();
+        PointerMotion.IsChecked = PointerTrail.Animated;
+        PointerMotion.IsEnabled = !SystemParameters.HighContrast;
+        PointerMotion.Checked += (_,_) => PointerTrail.MotionPreference = true;
+        PointerMotion.Unchecked += (_,_) => PointerTrail.MotionPreference = false;
+        Pace.SelectionChanged += (_,_) => DesktopBar.PreviewMs = Pace.SelectedIndex switch
+            { 1 => 1500, 2 => 430, _ => 850 };
         SourceInitialized += (_, _) => EnableDesktop();
         Loaded += (_, _) => RefreshWindows();
         Activated += (_, _) => UpdateConnection();
@@ -44,7 +50,12 @@ public partial class HomeWindow : Window
     void Float(object sender, RoutedEventArgs e)
     {
         if (bar != null) return;
-        dock ??= new FloatingDock(h => IsEnabled && StartSession(h) != null, () =>
+        dock ??= new FloatingDock((h, voice) =>
+        {
+            if (!IsEnabled || StartSession(h) is not { } active) return false;
+            if (voice) active.BeginVoice();
+            return true;
+        }, () =>
         {
             WindowState = WindowState.Normal;
             Activate();
@@ -114,7 +125,7 @@ public partial class HomeWindow : Window
             var target = new DesktopTarget(selected);
             if (pid != null && (target.Pid != pid || (GetForegroundWindow() != selected && !SetForegroundWindow(selected))))
                 throw new InvalidOperationException();
-            bar = new DesktopBar(target);
+            bar = new DesktopBar(target, floating ? dock?.Anchor : null);
             bar.Closed += (_, _) =>
             {
                 bar = null;
@@ -237,7 +248,7 @@ public partial class HomeWindow : Window
             {
                 session.Command.Text = DesktopBar.DayRequest;
                 session.Command.SelectAll();
-                session.Hint.Text = "按 Enter 离线练习，逐步确认。用百炼时选「看屏发送」或「连续语音」。";
+                session.Hint.Text = "Enter 逐步练习，Ctrl+G 查看三个位置。";
             }
         }
         catch (Exception) { Notice.Text = "无法启动演示，请在日程窗口按 Ctrl+Alt+G 后试试「圈出 创意评审」。"; }

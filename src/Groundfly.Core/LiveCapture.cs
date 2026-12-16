@@ -4,6 +4,8 @@ using System.Threading.Channels;
 
 namespace Groundfly.Core;
 
+public enum VoicePhase { Starting, Hearing, Interrupted, Thinking, Reviewing, Listening }
+
 // A continuous session owns exactly one microphone and one selected surface.
 // Capture and callbacks run on the initiating synchronization context (WPF).
 public sealed record LiveCapture(
@@ -15,6 +17,12 @@ public sealed record LiveCapture(
 {
     // Opt-in live captions are presentation only. A null value retires the hint.
     public Action<string?>? Caption { get; init; }
+    public Action<VoicePhase>? Phase { get; init; }
+    internal void Update(VoicePhase phase, string? fallback = null)
+    {
+        if (Phase != null) Phase(phase);
+        else if (fallback != null) Status(fallback);
+    }
     // Final ASR for the corresponding user turn only. A decision may
     // require human review on this evidence, never initiate an action.
     public Action<string?>? SpokenRequest { get; init; }

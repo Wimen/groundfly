@@ -36,7 +36,7 @@
   <DockPanel LastChildFill="False">
    <Button DockPanel.Dock="Left" Content="清除本次设置" Click="ClearSettings"/>
    <Button DockPanel.Dock="Right" Content="保存设置" Click="Save" IsDefault="True" Background="#235BCB" Foreground="White" Margin="10,0,0,0"/>
-   <Button DockPanel.Dock="Right" Content="取消" IsCancel="True"/>
+   <Button DockPanel.Dock="Right" Content="取消" IsCancel="True" AutomationProperties.AutomationId="CancelSetup"/>
   </DockPanel>
  </StackPanel>
 </Window>

@@ -2,66 +2,111 @@
  xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
  xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
  xmlns:local="clr-namespace:Groundfly.Windows"
- Title="Groundfly · 协作" Width="652" SizeToContent="Height" WindowStyle="None" AllowsTransparency="True"
- Background="Transparent" ResizeMode="NoResize" ShowInTaskbar="False" Topmost="True"
- FontFamily="Segoe UI, Microsoft YaHei UI" FontSize="14" UseLayoutRounding="True">
+ Title="Groundfly · 协作" SizeToContent="WidthAndHeight" WindowStyle="None" AllowsTransparency="True"
+ Background="{x:Null}" ResizeMode="NoResize" ShowInTaskbar="False" Topmost="True"
+ FontFamily="Segoe UI, Microsoft YaHei UI" FontSize="14" Foreground="#162538" UseLayoutRounding="True">
  <Window.Resources>
-  <Style TargetType="Button">
-   <Setter Property="Background" Value="#30455F"/><Setter Property="Foreground" Value="White"/>
-   <Setter Property="Padding" Value="12,7"/><Setter Property="Margin" Value="7,0,0,0"/><Setter Property="Cursor" Value="Hand"/>
-   <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="Button">
-    <Border Background="{TemplateBinding Background}" CornerRadius="7" Padding="{TemplateBinding Padding}">
-     <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
-    </Border>
-    <ControlTemplate.Triggers>
-     <Trigger Property="IsMouseOver" Value="True"><Setter Property="Opacity" Value=".83"/></Trigger>
-     <Trigger Property="IsPressed" Value="True"><Setter Property="Opacity" Value=".65"/></Trigger>
-     <Trigger Property="IsEnabled" Value="False"><Setter Property="Opacity" Value=".46"/></Trigger>
-    </ControlTemplate.Triggers>
-   </ControlTemplate></Setter.Value></Setter>
-  </Style>
+  <ResourceDictionary>
+   <ResourceDictionary.MergedDictionaries>
+    <ResourceDictionary Source="FloatingChrome.xaml"/>
+   </ResourceDictionary.MergedDictionaries>
+   <Style x:Key="Manual" TargetType="Button">
+    <Setter Property="Foreground" Value="White"/>
+    <Setter Property="Background" Value="#192939"/>
+    <Setter Property="Cursor" Value="Hand"/>
+    <Setter Property="VerticalAlignment" Value="Center"/>
+    <Setter Property="IsEnabled" Value="False"/>
+    <Setter Property="Template">
+     <Setter.Value>
+      <ControlTemplate TargetType="Button">
+       <Border CornerRadius="18" Padding="16,8" Background="{TemplateBinding Background}">
+        <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+       </Border>
+       <ControlTemplate.Triggers>
+        <Trigger Property="IsMouseOver" Value="True"><Setter Property="Background" Value="#234D79"/></Trigger>
+        <Trigger Property="IsPressed" Value="True"><Setter Property="Background" Value="#0D2138"/></Trigger>
+       </ControlTemplate.Triggers>
+      </ControlTemplate>
+     </Setter.Value>
+    </Setter>
+    <Style.Triggers>
+     <Trigger Property="IsEnabled" Value="False"><Setter Property="Visibility" Value="Collapsed"/></Trigger>
+    </Style.Triggers>
+   </Style>
+   <Style x:Key="EmptyHides" TargetType="TextBlock">
+    <Setter Property="TextWrapping" Value="Wrap"/>
+    <Setter Property="MaxWidth" Value="340"/>
+    <Setter Property="LineHeight" Value="21"/>
+    <Style.Triggers>
+     <Trigger Property="Text" Value=""><Setter Property="Visibility" Value="Collapsed"/></Trigger>
+    </Style.Triggers>
+   </Style>
+  </ResourceDictionary>
  </Window.Resources>
- <Border Background="#142338" CornerRadius="17" Padding="16,10,16,12" BorderBrush="#48617D" BorderThickness="1">
-  <Grid>
-   <local:SubmissionTrace x:Name="Trace" Height="3" Margin="4,-10,4,0" VerticalAlignment="Top" IsHitTestVisible="False"/>
-   <StackPanel>
-   <DockPanel>
-    <local:PresenceOrb x:Name="Orb" Width="30" Height="30" Margin="0,0,6,0" Cursor="SizeAll" MouseLeftButtonDown="MoveBar"/>
-    <Button DockPanel.Dock="Right" Padding="10,5" FontSize="13" AutomationProperties.AutomationId="StopBar" Click="StopClick" Content="停止  Esc" Background="#603B42" Foreground="#FFEBE5"/>
-    <Button DockPanel.Dock="Right" Name="Pace" Padding="9,5" FontSize="13" Click="NextPace" Content="标准速度" ToolTip="切换操作前的预览时长"/>
-    <Button DockPanel.Dock="Right" x:Name="GuideButton" Visibility="Collapsed" Click="GuideClick" Content="屏幕指引" Background="#176965" Padding="9,5" FontSize="13" ToolTip="在窗口上同时标出三个位置，仅作讲解"/>
-    <TextBlock Text="Groundfly" Foreground="#A2CCFF" FontSize="16" FontWeight="SemiBold" VerticalAlignment="Center" MouseLeftButtonDown="MoveBar" Cursor="SizeAll"/>
-    <TextBlock x:Name="AppName" Foreground="White" Margin="10,0,4,0" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
-   </DockPanel>
-   <DockPanel x:Name="LivePanel" Visibility="Collapsed" Margin="2,8,2,0" Height="23">
-    <Button DockPanel.Dock="Right" x:Name="EndLive" Click="FinishLive" Content="结束共享" Padding="8,2" FontSize="12" Background="#205C65" ToolTip="关麦并停止看屏，返回键盘输入"/>
-    <Button x:Name="SkipPlan" DockPanel.Dock="Right" Content="取消本轮  F8" Padding="8,1" FontSize="12" Visibility="Collapsed" Click="DismissCurrent" ToolTip="取消尚未执行的步骤，保持收音。Esc 结束共享。"/>
-    <TextBlock x:Name="ScreenCount" DockPanel.Dock="Right" ToolTip="当前会话的本地采集次数、已上传图片数、百炼已返回的各次响应 token 合计。实际计费以控制台为准。" Foreground="#AED1EB" VerticalAlignment="Center" FontSize="12"/>
-    <ProgressBar Name="MicLevel" Maximum="1" Width="46" Height="6" BorderThickness="0" Background="#455F79" Foreground="#57D2BD" VerticalAlignment="Center" AutomationProperties.Name="麦克风音量"/>
-    <TextBlock Name="Heard" Margin="10,0" Foreground="#D4F9ED" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
-   </DockPanel>
-   <DockPanel Height="40" Margin="0,10,0,0" x:Name="EntryPanel">
-    <Button DockPanel.Dock="Right" x:Name="LiveButton" Click="ContinuousClick" Content="连续语音" Background="#2969DB"/>
-    <Button DockPanel.Dock="Right" x:Name="VoiceButton" Click="VoiceClick" Content="说一句"/>
-    <Button DockPanel.Dock="Right" x:Name="TextButton" Click="TextClick" Content="看屏发送" ToolTip="发送文字和一张窗口截图，不打开麦克风"/>
-    <Button DockPanel.Dock="Right" x:Name="LocalButton" Click="Locate" Content="预览" ToolTip="本地预览，不联网。可输入「指出 预览」"/>
-    <Border CornerRadius="7" Background="#FAFCFF">
-     <Grid>
-      <TextBox Name="Command" AutomationProperties.Name="桌面指令" TextChanged="Changed" VerticalContentAlignment="Center"
-        MaxLength="800" Padding="8,3" BorderThickness="0" FontSize="15" Background="Transparent" Foreground="#162434"/>
-      <TextBlock x:Name="Placeholder" Text="输入指令，如「指出 预览」" Foreground="#60778D" Margin="11,0" IsHitTestVisible="False" VerticalAlignment="Center"/>
+ <StackPanel Margin="16,8,16,18">
+  <Grid HorizontalAlignment="Center">
+   <Border x:Name="Capsule" Style="{StaticResource Shell}" Padding="6,6,7,6">
+    <StackPanel Orientation="Horizontal">
+     <Grid x:Name="EntryPanel" Width="330" Height="38">
+      <Grid Margin="46,0,10,0">
+       <TextBox Name="Command" AutomationProperties.Name="桌面指令" TextChanged="Changed" VerticalContentAlignment="Center"
+         MaxLength="800" Padding="0,1" BorderThickness="0" FontSize="15" Background="Transparent"
+         CaretBrush="#162538" Foreground="{StaticResource Ink}" SelectionBrush="#80ABDA" VerticalScrollBarVisibility="Hidden"
+         ToolTip="Enter 提交 · Ctrl+Enter 用百炼看屏 · Ctrl+Shift+Space 说一句 · Esc 收起"/>
+       <TextBlock x:Name="Placeholder" Text="想做什么？" Foreground="#657387" FontSize="15"
+        Margin="3,0,0,0" IsHitTestVisible="False" VerticalAlignment="Center"/>
+      </Grid>
      </Grid>
-    </Border>
-   </DockPanel>
-   <DockPanel Margin="0,10,0,0">
-    <Button DockPanel.Dock="Right" x:Name="Confirm" IsEnabled="False" Click="Apply" Content="确认执行"
-      Background="#E0EDFF" Foreground="#104783" Padding="13,8" VerticalAlignment="Center" FontWeight="SemiBold"/>
-    <StackPanel VerticalAlignment="Center">
-     <TextBlock Name="ActionLabel" TextWrapping="Wrap" FontWeight="SemiBold" Foreground="White" Visibility="Collapsed" Margin="0,0,0,3"/>
-     <TextBlock Name="Hint" TextWrapping="Wrap" FontSize="13" Foreground="#D5E4F4" Text="Enter 预览本地指令。Ctrl+Enter 先检查共享画面，再发送。"/>
+     <StackPanel x:Name="LivePanel" Visibility="Collapsed" Orientation="Horizontal" VerticalAlignment="Center" Margin="9,0,4,0">
+      <TextBlock x:Name="LiveState" Text="连接中" FontWeight="SemiBold" VerticalAlignment="Center"/>
+      <TextBlock x:Name="Seconds" FontSize="12" Foreground="{StaticResource Muted}" VerticalAlignment="Center" Margin="7,0,2,0"
+        Typography.NumeralAlignment="Tabular" FontFamily="Consolas"/>
+     </StackPanel>
+     <TextBlock x:Name="DemoState" FontSize="14" FontWeight="SemiBold" Margin="45,5,10,5" Visibility="Collapsed" VerticalAlignment="Center"/>
+     <local:VoiceSwitch x:Name="Voice" Requested="ToggleVoice" VerticalAlignment="Center"/>
     </StackPanel>
-   </DockPanel>
-  </StackPanel>
+   </Border>
+   <local:PresenceOrb x:Name="Orb" Height="40" Width="40" Cursor="SizeAll" MouseLeftButtonDown="MoveBar"
+     HorizontalAlignment="Left" VerticalAlignment="Center" Margin="6,0,0,0" ToolTip="拖动调整位置"/>
+   <local:SubmissionTrace x:Name="Trace" Height="3" Margin="26,0,26,1" VerticalAlignment="Bottom" IsHitTestVisible="False"/>
   </Grid>
- </Border>
+  <Border Padding="14,7" Margin="0,6,0,0">
+   <Border.Style>
+    <Style TargetType="Border" BasedOn="{StaticResource Shell}">
+     <Setter Property="CornerRadius" Value="16"/>
+     <Style.Triggers>
+      <DataTrigger Binding="{Binding Text,ElementName=Heard}" Value=""><Setter Property="Visibility" Value="Collapsed"/></DataTrigger>
+     </Style.Triggers>
+    </Style>
+   </Border.Style>
+   <TextBlock x:Name="Heard" MaxWidth="390" MaxHeight="42" LineHeight="21" TextWrapping="Wrap" TextTrimming="CharacterEllipsis"
+    AutomationProperties.Name="临时字幕" AutomationProperties.LiveSetting="Polite"/>
+  </Border>
+  <Border x:Name="Detail" Margin="0,6,0,0" Padding="15,9,15,9">
+   <Border.Style>
+    <Style TargetType="Border" BasedOn="{StaticResource Shell}">
+     <Setter Property="CornerRadius" Value="18"/>
+     <Style.Triggers>
+      <MultiDataTrigger>
+       <MultiDataTrigger.Conditions>
+        <Condition Binding="{Binding Text,ElementName=ActionLabel}" Value=""/>
+        <Condition Binding="{Binding Text,ElementName=Hint}" Value=""/>
+       </MultiDataTrigger.Conditions>
+       <Setter Property="Visibility" Value="Collapsed"/>
+      </MultiDataTrigger>
+     </Style.Triggers>
+    </Style>
+   </Border.Style>
+   <StackPanel Orientation="Horizontal">
+    <StackPanel VerticalAlignment="Center">
+     <TextBlock x:Name="ActionLabel" Style="{StaticResource EmptyHides}" FontWeight="SemiBold"
+      AutomationProperties.LiveSetting="Assertive"/>
+     <TextBlock x:Name="Hint" Style="{StaticResource EmptyHides}" FontSize="13" Foreground="{StaticResource Muted}"
+       AutomationProperties.LiveSetting="Polite"/>
+    </StackPanel>
+    <Button Name="Confirm" Style="{StaticResource Manual}" Click="Apply" Content="确认" Margin="16,0,-6,0"
+      AutomationProperties.Name="确认执行" ToolTip="确认当前这一步 · Esc 取消"/>
+   </StackPanel>
+  </Border>
+ </StackPanel>
 </Window>

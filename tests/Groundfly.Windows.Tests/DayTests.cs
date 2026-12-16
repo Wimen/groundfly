@@ -68,6 +68,8 @@ static class DayTests
             await Task.Delay(200);
             Console.WriteLine($"Launched with foreground={Native.GetForegroundWindow() == launcher}");
             var old = Process.GetProcessesByName("Groundfly").Select(p => p.Id).ToHashSet();
+            var motion = (TogglePattern)Field(launcher,"PointerMotion").GetCurrentPattern(TogglePattern.Pattern);
+            if (motion.Current.ToggleState == ToggleState.Off) motion.Toggle();
             var start = (InvokePattern)Field(home.MainWindowHandle, "DayDemo").GetCurrentPattern(InvokePattern.Pattern);
             start.Invoke();
             for (int i = 0; i < 130 && day == null; i++)

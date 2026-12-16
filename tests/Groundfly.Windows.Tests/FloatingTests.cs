@@ -22,6 +22,32 @@ static class FloatingTests
     [DllImport("user32.dll")] static extern nint WindowFromPoint(WindowNavigation.Point p);
     [DllImport("user32.dll")] static extern uint SendInput(uint count, MouseInput[] data, int size);
 
+    [DllImport("user32.dll", EntryPoint = "SendInput")]
+    static extern uint SendKeys(uint count, KeyboardInput[] data, int size);
+
+    [StructLayout(LayoutKind.Explicit, Size = 40)]
+    struct KeyboardInput
+    {
+        [FieldOffset(0)] public uint Type;
+        [FieldOffset(8)] public ushort Code;
+        [FieldOffset(12)] public uint Flags;
+    }
+
+    static async Task Press(int owner, ushort key)
+    {
+        if (!DayRecorder.Allowed || !Environment.Is64BitProcess || key is not (0x0d or 0x1b))
+            throw new InvalidOperationException();
+        var field = await Wait(owner, "Command");
+        field.SetFocus();
+        await Task.Delay(45);
+        var focused = AutomationElement.FocusedElement;
+        GetWindowThreadProcessId(GetForegroundWindow(), out var pid);
+        if (pid != owner || focused == null || focused.Current.ProcessId != owner ||
+            focused.Current.AutomationId != "Command" || !focused.Current.HasKeyboardFocus ||
+            SendKeys(2,[new() { Type=1, Code=key }, new() { Type=1, Code=key, Flags=2 }],
+                Marshal.SizeOf<KeyboardInput>()) != 2) throw new InvalidOperationException("Command did not own keyboard focus");
+    }
+
     [StructLayout(LayoutKind.Explicit, Size = 40)]
     struct MouseInput
     {
@@ -32,7 +58,7 @@ static class FloatingTests
     // InvokePattern alone is not a foreground input event. Exercise the
     // non-activating dock with a real mouse click, limited to the two
     // controls under test on a disposable offline runner.
-    static async Task ClickAt(int owner, int x, int y)
+    static async Task ClickAt(int owner, int x, int y, Stopwatch? click = null)
     {
         if (!DayRecorder.Allowed || !Environment.Is64BitProcess) throw new InvalidOperationException();
         var point = new WindowNavigation.Point { X=x, Y=y };
@@ -49,6 +75,7 @@ static class FloatingTests
         }
         await Task.Delay(125);
         GetWindowThreadProcessId(WindowFromPoint(point), out pid);
+        click?.Restart();
         if (pid != owner || !WindowNavigation.GetCursorPos(out var actual) || actual.X != x || actual.Y != y ||
             SendInput(2,[new() { Flags=2 }, new() { Flags=4 }],Marshal.SizeOf<MouseInput>()) != 2)
             throw new InvalidOperationException("No controlled mouse click");
@@ -59,8 +86,12 @@ static class FloatingTests
         var button = await Wait(pid,"OpenBar");
         var bounds = button.Current.BoundingRectangle;
         if (GetForegroundWindow()!=target || bounds.IsEmpty) throw new InvalidOperationException("Missing foreground app");
-        await ClickAt(pid,(int)(bounds.Left+bounds.Width/2),(int)(bounds.Top+bounds.Height/2));
-        await Wait(pid,"Command");
+        var timer = new Stopwatch();
+        await ClickAt(pid,(int)(bounds.Left+bounds.Width/2),(int)(bounds.Top+bounds.Height/2), timer);
+        var input = await Wait(pid,"Command");
+        Console.WriteLine($"Click to keyboard entry observed {timer.ElapsedMilliseconds} ms (includes UIA polling)");
+        if (!input.Current.HasKeyboardFocus || Find(pid, "Confirm") != null || Find(pid, "Voice") == null)
+            throw new InvalidOperationException("Idle keyboard layout or focus failed");
     }
 
     // Minimize runner terminals and startup dialogs, never record their
@@ -136,7 +167,7 @@ static class FloatingTests
     static async Task Click(int pid, string id)
     {
         var el = await Wait(pid, id);
-        if (id is "Confirm" or "LocalButton" or "StopBar")
+        if (id is "Confirm" or "Voice")
         {
             var bounds = el.Current.BoundingRectangle;
             await ClickAt(pid,(int)(bounds.Left+bounds.Width/2),(int)(bounds.Top+bounds.Height/2));
@@ -155,7 +186,7 @@ static class FloatingTests
         }
         edit.SetValue(value);
         await Task.Delay(320);
-        await Click(pid,"LocalButton");
+        await Press(pid,0x0d);
     }
 
     static string Text(nint h)
@@ -235,16 +266,27 @@ static class FloatingTests
             SetWindowPos(other,0,Math.Max(2,w - 862),28,Math.Min(w-14,818),Math.Min(h-96,600),0x10);
             SetWindowPos(editor,0,26,Math.Max(42,(h-475)/2),Math.Min(818,w-58),Math.Min(480,h-120),0x10);
             await Front(home.MainWindowHandle);
+            var motion = (TogglePattern)(await Wait(home.Id,"PointerMotion")).GetCurrentPattern(TogglePattern.Pattern);
+            if (motion.Current.ToggleState == ToggleState.Off) motion.Toggle();
+            Console.WriteLine($"Motion preference for recording: {motion.Current.ToggleState}");
             await Click(home.Id,"FloatingMode");
             await Wait(home.Id,"OpenBar");
             await Front(editor);
+            var mic = (TogglePattern)(await Wait(home.Id, "Voice")).GetCurrentPattern(TogglePattern.Pattern);
+            if (mic.Current.ToggleState != ToggleState.Off) throw new InvalidOperationException("Unexpected capture state");
+            await Click(home.Id,"Voice");
+            await Wait(home.Id,"Key");
+            await Click(home.Id,"CancelSetup");
+            await Wait(home.Id,"Command");
+            await Press(home.Id,0x1b);
+            await Wait(home.Id,"OpenBar");
+            await Front(editor);
+            Console.WriteLine("PASS / Voice without a key offers setup, cancel restores typing, Escape restores standby");
             parked.AddRange(ParkRunnerWindows(owners));
             await Task.Delay(400);
             record = Task.Run(() => Record(owners, finish.Token));
             await Task.Delay(1000);
-            var clock = Stopwatch.StartNew();
             await OpenBar(home.Id,editor);
-            Console.WriteLine($"Dock to controls observed {clock.ElapsedMilliseconds} ms (includes UIA polling)");
             await Task.Delay(530);
             await Enter(home.Id,"输入 周四上午 10 点开设计评审");
             await Wait(home.Id,"Confirm");
@@ -267,10 +309,10 @@ static class FloatingTests
             await OpenBar(home.Id,other);
             await Enter(home.Id,"指引 会议主题：先填写会议名称；显示议程：按需勾选；指向 预览：最后查看效果");
             await Task.Delay(2600);
-            if ((await Wait(home.Id,"Confirm",false)).Current.IsEnabled ||
+            if (Find(home.Id,"Confirm") != null ||
                 !(await Wait(home.Id,"ActionLabel")).Current.Name.Contains("3 个位置"))
                 throw new InvalidOperationException("Expected three passive annotations");
-            await Click(home.Id,"StopBar");
+            await Press(home.Id,0x1b);
             await Wait(home.Id,"OpenBar");
             await Task.Delay(750);
             if (Text(editor) != revised || Text(other).Length != 0)

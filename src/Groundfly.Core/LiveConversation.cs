@@ -35,7 +35,7 @@ internal sealed class LiveConversation<T>(
         var ct = session.Token;
         using var media = new LiveMedia(wire, input);
         await ConfigureAsync(media, ct);
-        input.Status("正在听 · 可随时改口，Esc 停止");
+        input.Update(VoicePhase.Starting, "正在听 · 可随时改口，Esc 停止");
         var audio = media.AudioAsync(ct);
         var listening = media.ListenAsync(ct);
         var screens = media.ScreensAsync(ct);
@@ -62,7 +62,7 @@ internal sealed class LiveConversation<T>(
                     if (speaking == null && (running != null || hasPreview || response != null || awaiting == Awaiting.Proposal))
                     {
                         await InterruptAsync(media, ct);
-                        input.Status("听到新声音，已暂停旧操作");
+                        input.Update(VoicePhase.Interrupted, "听到新声音，已暂停旧操作");
                     }
                 }
                 if (packet.IsCompleted)
@@ -132,6 +132,7 @@ internal sealed class LiveConversation<T>(
         try { result = await running!; }
         catch (OperationCanceledException) when (interrupted && !ct.IsCancellationRequested) { result = Outcome.Stopped; }
         running = null;
+        input.Update(VoicePhase.Listening);
         action!.Dispose();
         action = null;
         ct.ThrowIfCancellationRequested();
@@ -173,7 +174,7 @@ internal sealed class LiveConversation<T>(
                 speaking = speech;
                 captionItem = speech;
                 media.AcceptScreens();
-                input.Status("听到了 · 正在收音");
+                input.Update(VoicePhase.Hearing, "听到了 · 正在收音");
                 break;
             case "conversation.item.input_audio_transcription.delta":
             case "conversation.item.input_audio_transcription.completed":
@@ -199,7 +200,7 @@ internal sealed class LiveConversation<T>(
                 if (captionItem != null && Str(e, "item_id") == captionItem) ClearCaption();
                 break;
             case "input_audio_buffer.speech_stopped":
-                if (Str(e, "item_id") == speaking) input.Status("正在理解这句话…");
+                if (Str(e, "item_id") == speaking) input.Update(VoicePhase.Thinking, "正在理解这句话…");
                 break;
             case "input_audio_buffer.committed":
                 if (Id(e, "item_id") != speaking) break;
@@ -235,6 +236,7 @@ internal sealed class LiveConversation<T>(
                 if (summary || IsTextOnly(end))
                 {
                     if (!IsTextOnly(end)) throw new InvalidDataException("Unexpected continuation");
+                    input.Update(VoicePhase.Listening);
                     var text = Reply(end);
                     if (text != null && (!summary || allowSummary)) input.Status(text);
                     else if (!summary) input.Status("没有明确操作，请继续说");
@@ -244,12 +246,14 @@ internal sealed class LiveConversation<T>(
                 if (args == null || completed.CallId == null || !calls.Add(completed.CallId) ||
                     decode(args) is not { } command || running != null)
                 {
+                    input.Update(VoicePhase.Listening);
                     input.Status("指令无效或已过期，未执行");
                     break;
                 }
                 ct.ThrowIfCancellationRequested();
                 action = CancellationTokenSource.CreateLinkedTokenSource(ct);
                 callId = completed.CallId;
+                input.Update(VoicePhase.Reviewing);
                 running = execute(command, action.Token);
                 break;
         }

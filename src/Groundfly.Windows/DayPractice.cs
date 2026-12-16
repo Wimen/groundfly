@@ -4,7 +4,7 @@ using Groundfly.Core;
 namespace Groundfly.Windows;
 
 // Explicit practice commands are available offline for the specific child
-// launched by the home page. The cloud button always follows the normal
+// launched by the home page. The cloud shortcut always follows the normal
 // consent and image path and never receives the parsed ingredient list.
 public partial class DesktopBar
 {
@@ -12,7 +12,7 @@ public partial class DesktopBar
     internal const string DayGuide = "指引 圈出 创意评审：核对会议时间；指向 移到明天：勾选后改期；采购清单：在这里填写食材";
     bool dayExample;
 
-    async void GuideClick(object sender, System.Windows.RoutedEventArgs e)
+    async Task ShowDayGuideAsync()
     {
         if (!dayExample || submitting || request != null) return;
         Command.Text = DayGuide;
@@ -26,7 +26,7 @@ public partial class DesktopBar
         if (child.HasExited || child.Id != target.Pid || child.MainWindowHandle != target.Handle ||
             !child.MainWindowTitle.StartsWith("日程与食谱", StringComparison.Ordinal)) throw new InvalidOperationException();
         dayExample = true;
-        GuideButton.Visibility = System.Windows.Visibility.Visible;
+        Placeholder.Text = "输入指令，或按 Ctrl+G 看指引";
     }
 
     bool DayCommand(string text) => dayExample &&

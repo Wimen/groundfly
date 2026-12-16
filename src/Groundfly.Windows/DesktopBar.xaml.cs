@@ -22,24 +22,28 @@ public partial class DesktopBar : Window
     WindowNavigation.Point? guard;
     bool submitting;
     uint? providerTick;
-    int version, pace;
-    int PreviewMs => pace switch { 1 => 1500, 2 => 430, _ => 850 };
+    int version;
+    internal static int PreviewMs { get; set; } = 850;
+    Point? anchor;
+    bool dragging, demoRunning;
     internal bool Highlighted => ring?.IsVisible == true;
     internal GuideLayer? VisibleGuide => ring?.Tag as GuideLayer;
     internal bool HasVirtualPointer => ring?.Content is Grid panel && panel.Children.OfType<PointerTrail>().Any();
     Point? lastStop;
     Rect lastWindow;
     long lastPointed;
-    internal bool Ready => pending != null && Confirm.IsEnabled;
+    internal bool Ready => !demoRunning && pending != null && Confirm.IsEnabled;
     internal DesktopCommand? CurrentCommand => pending?.Command;
 
-    internal DesktopBar(DesktopTarget target)
+    internal DesktopBar(DesktopTarget target, Point? anchor = null)
     {
+        this.anchor = anchor;
         this.target = target;
         InitializeComponent();
         using var process = Process.GetProcessById(target.Pid);
         app = process.ProcessName;
-        AppName.Text = app + "    /    本地";
+        Capsule.ToolTip = $"{app} · 本地 · Esc 收起";
+        Voice.ToolTip = $"打开 Voice · 先预览 {app} 的共享范围";
         Loaded += (_, _) =>
         {
             Position();
@@ -68,12 +72,26 @@ public partial class DesktopBar : Window
             if (sharedUntil > 0)
             {
                 var seconds = Math.Max(0, (sharedUntil - Environment.TickCount64 + 999) / 1000);
-                AppName.Text = $"{app}    /    {sharedMode}    {seconds}s{reviewStatus}";
+                Seconds.Text = $"{seconds}s";
+                Capsule.ToolTip = $"{app} · {sharedMode} · 剩余 {seconds} 秒{reviewStatus}\n{screenCount}";
             }
         };
         PreviewKeyDown += async (_, e) =>
         {
             if (e.Key == Key.Escape) { e.Handled = true; Close(); return; }
+            if (demoRunning) { e.Handled = true; return; }
+            if (e.Key == Key.Space && Keyboard.Modifiers == (ModifierKeys.Control | ModifierKeys.Shift))
+            {
+                e.Handled = true;
+                if (!e.IsRepeat && !sharing) await ShareAsync(ShareMode.Once);
+                return;
+            }
+            if (e.Key == Key.G && Keyboard.Modifiers == ModifierKeys.Control && dayExample)
+            {
+                e.Handled = true;
+                if (!e.IsRepeat && !sharing) await ShowDayGuideAsync();
+                return;
+            }
             if (e.Key == Key.F8 && livePlan != null)
             {
                 e.Handled = true;
@@ -83,7 +101,7 @@ public partial class DesktopBar : Window
             if (e.Key == Key.Enter && Command.IsKeyboardFocusWithin)
             {
                 e.Handled = true;
-                if (e.IsRepeat || submitting) return;
+                if (e.IsRepeat || submitting || sharing || string.IsNullOrWhiteSpace(Command.Text)) return;
                 if (!Keyboard.Modifiers.HasFlag(ModifierKeys.Control) && (DayCommand(Command.Text) ||
                     DesktopPlan.GuideRequest(Command.Text) || DesktopCommand.Parse(Command.Text) != null))
                     await PreviewAsync();
@@ -133,13 +151,18 @@ public partial class DesktopBar : Window
 
     void MoveBar(object sender, MouseButtonEventArgs e)
     {
-        if (e.LeftButton == MouseButtonState.Pressed && !submitting) DragMove();
-    }
-
-    void NextPace(object sender, RoutedEventArgs e)
-    {
-        pace = (pace + 1) % 3;
-        Pace.Content = pace switch { 1 => "慢速预览", 2 => "快速预览", _ => "标准速度" };
+        if (e.LeftButton != MouseButtonState.Pressed || submitting || demoRunning) return;
+        dragging = true;
+        try { DragMove(); }
+        finally
+        {
+            dragging = false;
+            if (IsVisible && GetWindowRect(new WindowInteropHelper(this).Handle, out var r))
+            {
+                anchor = new Point((r.Left+r.Right) / 2d, r.Top);
+                Position();
+            }
+        }
     }
 
     void Pulse()
@@ -148,33 +171,41 @@ public partial class DesktopBar : Window
         Trace.Play();
     }
 
-    void StopClick(object sender, RoutedEventArgs e) => Close();
-
     void Position(Rect? avoid = null)
     {
         var frame = target.Frame;
         var hwnd = new WindowInteropHelper(this).Handle;
-        if (frame.IsEmpty || !GetWindowRect(hwnd, out var b)) return;
+        if (dragging || frame.IsEmpty || !GetWindowRect(hwnd, out var b)) return;
         var width = b.Right - b.Left;
         var height = b.Bottom - b.Top;
-        var x = frame.Left + (frame.Width - width) / 2;
-        var y = frame.Bottom - height - 34;
+        var work = Native.WorkArea(target.Handle);
+        if (work.IsEmpty) work = frame;
+        // In the guided sample the entire walkthrough stays in the sample
+        // window. Otherwise keep the same centre as the resting launcher.
+        var area = demoRunning ? Rect.Intersect(frame,work) : work;
+        if (area.IsEmpty) area = work;
+        var x = (anchor?.X ?? area.Left + area.Width / 2) - width / 2d;
+        var y = anchor?.Y ?? area.Top + 2;
+        if (demoRunning) y = area.Bottom - height - 24;
+        x = Math.Clamp(x, work.Left, Math.Max(work.Left, work.Right - width));
+        y = Math.Clamp(y, work.Top, Math.Max(work.Top, work.Bottom - height));
         var obstacles = guideBounds ?? (avoid is { } rect ? [rect] : Array.Empty<Rect>());
         double Overlap(double top)
         {
             var bar = new Rect(x, top, width, height);
             return obstacles.Sum(item =>
             {
-                var shared = Rect.Intersect(item, bar);
+                // A full editor is not a small control. Keep its first lines clear.
+                var focus = item.Height >= area.Height * .42
+                    ? new Rect(item.Left, item.Top, item.Width, Math.Min(item.Height,80)) : item;
+                var shared = Rect.Intersect(focus, bar);
                 return shared.IsEmpty ? 0 : shared.Width * shared.Height;
             });
         }
-        if (Overlap(y) > Overlap(frame.Top + 18)) y = frame.Top + 18;
-        var work = Native.WorkArea(target.Handle);
-        if (!work.IsEmpty)
+        if (anchor == null && Overlap(y) > 0)
         {
-            x = Math.Clamp(x, work.Left, Math.Max(work.Left, work.Right - width));
-            y = Math.Clamp(y, work.Top, Math.Max(work.Top, work.Bottom - height));
+            var opposite = demoRunning ? area.Top + 32 : area.Bottom - height - 2;
+            if (opposite >= work.Top && opposite+height <= work.Bottom && Overlap(opposite) < Overlap(y)) y = opposite;
         }
         SetWindowPos(hwnd, -1, (int)x, (int)y, 0, 0, 0x0011);
         UpdateGuideExclusion();
@@ -227,7 +258,6 @@ public partial class DesktopBar : Window
     {
         pending = match;
         ActionLabel.Text = prefix + match.Label;
-        ActionLabel.Visibility = Visibility.Visible;
         Position(match.Bounds);
         if (match.Method is Mechanism.Navigate or Mechanism.Scroll)
             DrawOverlay(match.Frame, new DesktopMarker(MarkerShape.Box));
@@ -242,8 +272,7 @@ public partial class DesktopBar : Window
         pending = marks[0];
         guideBounds = marks.Select(m => m.Bounds).ToArray();
         ActionLabel.Text = marks.Count == 1 ? marks[0].Label : $"屏幕指引   ·   {marks.Count} 个位置";
-        ActionLabel.Visibility = Visibility.Visible;
-        Hint.Text = explanation ?? "仅标注，未执行操作。修改指令可清除。";
+        Hint.Text = explanation ?? "";
         Position();
         DrawOverlay(marks[0].Frame, new GuideLayer(marks), marks);
     }
@@ -254,7 +283,6 @@ public partial class DesktopBar : Window
         guard = null;
         pending = null;
         Confirm.IsEnabled = false;
-        ActionLabel.Visibility = Visibility.Collapsed;
         ActionLabel.Text = "";
         ring?.Close();
         ring = null;
@@ -281,17 +309,16 @@ public partial class DesktopBar : Window
     void Changed(object sender, TextChangedEventArgs e)
     {
         if (Placeholder != null) Placeholder.Visibility = Command.Text.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
-        if (IsLoaded) Cancel("Enter 提交  ·  Ctrl+Enter 看屏发送  ·  修改指令会停止上一次操作");
+        if (IsLoaded) Cancel("");
     }
 
-    async void Locate(object sender, RoutedEventArgs e) => await PreviewAsync();
     async void Apply(object sender, RoutedEventArgs e) => await ConfirmAsync();
 
     internal async Task PreviewAsync()
     {
-        if (submitting || !IsVisible) return;
+        if (submitting || !IsVisible || demoRunning || sharing) return;
         Pulse();
-        Cancel("正在查找当前窗口中的控件…");
+        Cancel("");
         var literal = Command.Text.Trim();
         var guide = DesktopPlan.ParseGuide(Command.Text);
         if (DesktopPlan.GuideRequest(Command.Text) && guide == null)
@@ -321,7 +348,7 @@ public partial class DesktopBar : Window
             if (request != source || source.IsCancellationRequested || !IsActive || target.Frame != match.Frame) return;
             if (match.AlreadySet) { Hint.Text = "已是所需状态，无需切换。"; return; }
             ShowMatch(match);
-            Hint.Text = Ready ? "请核对蓝框与操作，确认后执行。修改指令可取消。" : "已标出位置，未执行操作。";
+            Hint.Text = "";
         }
         catch (Exception)
         {
@@ -388,7 +415,8 @@ public partial class DesktopBar : Window
             // Wait for a provider's posted focus transfer before restoring
             // the bar. Never take focus back from a third application.
             await Task.Delay(100, token);
-            if (IsVisible && GetForegroundWindow() == target.Handle && !ct.IsCancellationRequested)
+            if (IsVisible && GetForegroundWindow() == target.Handle && !ct.IsCancellationRequested &&
+                before.HasValue && LastInputTick() == before)
             {
                 SetForegroundWindow(hwnd);
                 if (GetForegroundWindow() != hwnd || !IsActive) await Task.Delay(120, token);

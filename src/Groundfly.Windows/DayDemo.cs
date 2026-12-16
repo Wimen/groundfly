@@ -22,8 +22,9 @@ public partial class DesktopBar
         using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(35));
         request = stop;
         var ct = stop.Token;
-        AppName.Foreground = Brushes.LightGreen;
-        EntryPanel.Visibility = Confirm.Visibility = Pace.Visibility = GuideButton.Visibility = Visibility.Collapsed;
+        demoRunning = true;
+        EntryPanel.Visibility = Voice.Visibility = Visibility.Collapsed;
+        DemoState.Visibility = Visibility.Visible;
         bool success = false;
         int stage = 0;
         var frame = target.Frame;
@@ -38,7 +39,7 @@ public partial class DesktopBar
             Check();
             Pulse();
             stage = step;
-            AppName.Text = $"离线演示    {step} / 4     ·     模拟指令    /    未开麦";
+            DemoState.Text = $"离线演示   {step} / 4";
             Hint.Text = text;
         }
         async Task RunStep(DesktopCommand step, Outcome expected)
@@ -83,7 +84,7 @@ public partial class DesktopBar
             await Task.Delay(1500, ct);
             await RunStep(new(DesktopAction.Fill, list, "采购清单"), Outcome.Done);
             success = true;
-            AppName.Text = "离线演示完成    /    未开麦";
+            DemoState.Text = "离线演示完成";
             Hint.Text = "日程已改期，旧指令已撤销，清单已写入。按 Esc 退出，或继续输入指令。";
         }
         catch (Exception)
@@ -93,11 +94,13 @@ public partial class DesktopBar
         finally
         {
             if (request == stop) request = null;
-            EntryPanel.Visibility = Confirm.Visibility = Pace.Visibility = GuideButton.Visibility = Visibility.Visible;
+            demoRunning = false;
+            Voice.Visibility = Visibility.Visible;
+            DemoState.Visibility = Visibility.Collapsed;
             EndSharing();
             if (success)
             {
-                AppName.Text = "离线演示完成    /    本地";
+                Placeholder.Text = "接下来做什么？";
                 Command.Focus();
             }
         }

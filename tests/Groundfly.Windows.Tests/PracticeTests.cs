@@ -148,10 +148,10 @@ static partial class Program
         {
             while (!session.IsCompleted && !deadline.IsCancellationRequested && !wrong)
             {
-                if (stopStep && seen == 1 && revisedAt == 0 && bar.Ready && bar.SkipPlan.IsVisible)
+                if (stopStep && seen == 1 && revisedAt == 0 && bar.Ready && bar.CanSkip)
                 {
                     revisedAt = Clock.ElapsedMilliseconds;
-                    bar.SkipPlan.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Button.ClickEvent, bar.SkipPlan));
+                    bar.CancelLivePlan();
                     if (bar.Ready || bar.Highlighted || !bar.LivePanel.IsVisible || !bar.IsActive)
                         throw new InvalidOperationException("Cancel step failed to preserve the session");
                     Mark("user cancelled the pending plan with the microphone still on");

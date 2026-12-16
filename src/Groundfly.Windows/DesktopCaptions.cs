@@ -33,10 +33,21 @@ public partial class DesktopBar
         learning?.Cancel();
         learning = null;
         vocabulary = [];
-        Heard.Text = ScreenCount.Text = "";
+        firstSamples = false;
+        Heard.Text = Seconds.Text = screenCount = "";
         LivePanel.Visibility = Visibility.Collapsed;
-        MicLevel.Value = 0;
+        Voice.IsChecked = false;
+        Voice.ToolTip = $"打开 Voice · 先预览 {app} 的共享范围";
+        System.Windows.Automation.AutomationProperties.SetName(Voice, "启用 Voice 语音");
+        Capsule.Margin = new Thickness(0);
+        Capsule.Padding = new Thickness(6,6,7,6);
+        Orb.HorizontalAlignment = HorizontalAlignment.Left;
+        Orb.VerticalAlignment = VerticalAlignment.Center;
+        Orb.Margin = new Thickness(6,0,0,0);
+        Orb.Width = Orb.Height = 40;
         Orb.Level(null);
+        EntryPanel.Visibility = Visibility.Visible;
+        if (IsVisible && IsActive) Command.Focus();
     }
 
     void RetireCue()
@@ -49,7 +60,7 @@ public partial class DesktopBar
 
     internal void UpdateCue(string? text, CancellationToken ct)
     {
-        Heard.Text = text == null ? "正在听" : "听到  " + text;
+        Heard.Text = text is { Length: > 58 } ? "…" + text[^57..] : text ?? "";
         var point = text == null ? null : SpeechCue.Point(text,vocabulary);
         if (point == earlyPoint) return;
         RetireCue();
@@ -71,7 +82,8 @@ public partial class DesktopBar
             if (source != cueLookup || source.IsCancellationRequested || ticket != version ||
                 !OwnsFocus() || pending != null || submitting || frame != match.Frame ||
                 target.Frame != frame || !match.ReadOnly) return;
-            ShowMatch(match, "正在听   ·   仅定位    ", manual: false);
+            ShowMatch(match, manual: false);
+            ActionLabel.Text = "";
         }
         catch (Exception)
         {

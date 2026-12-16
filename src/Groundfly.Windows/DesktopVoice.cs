@@ -26,20 +26,73 @@ public partial class DesktopBar
         };
     CancellationTokenSource? livePlan;
 
-    void FinishLive(object sender, RoutedEventArgs e)
+    string screenCount = "";
+    bool firstSamples;
+    internal bool CanSkip => livePlan != null;
+
+    internal async void BeginVoice()
     {
-        if (!sharing || request == null) return;
-        Cancel("已结束共享并关闭麦克风。已完成的修改会保留。");
+        await System.Windows.Threading.Dispatcher.Yield(System.Windows.Threading.DispatcherPriority.Loaded);
+        if (IsVisible && IsActive && !sharing) await ShareAsync(ShareMode.Live);
     }
 
-    void DismissCurrent(object sender, RoutedEventArgs e) => CancelLivePlan();
+    async void ToggleVoice(object? sender, EventArgs e)
+    {
+        if (demoRunning) return;
+        if (sharing)
+        {
+            Cancel("已停止共享");
+            if (LivePanel.IsVisible) LiveState.Text = "正在结束";
+            return;
+        }
+        await ShareAsync(ShareMode.Live);
+    }
+
+    void ShowSession(string text, bool voice)
+    {
+        EntryPanel.Visibility = Visibility.Collapsed;
+        LivePanel.Visibility = Visibility.Visible;
+        LiveState.Text = text;
+        Voice.IsChecked = true;
+        Voice.ToolTip = voice ? "停止语音和窗口共享 · F8 取消本轮 · Esc 退出" : "停止本次共享";
+        System.Windows.Automation.AutomationProperties.SetName(Voice, voice ? "关闭 Voice 并停止共享" : "结束本次共享");
+        Capsule.Padding = new Thickness(4,2,2,2);
+        Capsule.Margin = new Thickness(0,40,0,0);
+        Orb.HorizontalAlignment = HorizontalAlignment.Center;
+        Orb.VerticalAlignment = VerticalAlignment.Top;
+        Orb.Margin = new Thickness(0);
+        Orb.Height = Orb.Width = 48;
+        Hint.Text = "";
+        if (IsActive) Voice.Focus();
+    }
+
+    void SetPhase(VoicePhase phase)
+    {
+        if (phase == VoicePhase.Starting) LiveState.Text = "准备中";
+        if (phase is VoicePhase.Hearing or VoicePhase.Interrupted or VoicePhase.Listening)
+            LiveState.Text = firstSamples ? "正在听" : "准备中";
+        if (phase == VoicePhase.Thinking) LiveState.Text = "思考中";
+        if (phase == VoicePhase.Reviewing) LiveState.Text = "核对中";
+        if (phase == VoicePhase.Interrupted) Hint.Text = "已停下，正在听";
+        if (phase is VoicePhase.Starting or VoicePhase.Hearing) Hint.Text = "";
+    }
+
+    void RenderLevel(double value)
+    {
+        if (!firstSamples)
+        {
+            firstSamples = true;
+            LiveState.Text = "正在听";
+        }
+        Orb.Level(value);
+    }
 
     internal void CancelLivePlan()
     {
         if (livePlan == null) return;
         livePlan.Cancel();
         InterruptPlan();
-        Hint.Text = "已取消后续步骤，仍在听。已完成的修改会保留。";
+        Hint.Text = "本轮已停止，仍在听";
     }
     long sharedUntil;
     string sharedMode = "";
@@ -123,40 +176,41 @@ public partial class DesktopBar
         finally { consent = null; }
     }
 
-    async void VoiceClick(object sender, RoutedEventArgs e) => await ShareAsync(ShareMode.Once);
-    async void ContinuousClick(object sender, RoutedEventArgs e) => await ShareAsync(ShareMode.Live);
-    async void TextClick(object sender, RoutedEventArgs e) => await ShareAsync(ShareMode.Text);
-
     void EndSharing()
     {
         sharedUntil = 0;
         reviewStatus = "";
         HideMedia();
-        AppName.Text = app + "    /    本地";
-        AppName.Foreground = Brushes.White;
-        LiveButton.Content = "连续语音";
+        Capsule.ToolTip = $"{app} · 本地 · Esc 收起";
     }
 
     async Task ShareAsync(ShareMode mode)
     {
-        if (submitting || !IsVisible) return;
+        if (submitting || demoRunning || !IsVisible) return;
         if (sharing) { Cancel("已停止共享和待执行的操作"); return; }
         Cancel("准备窗口预览…");
         var text = Command.Text.Trim();
         if (mode == ShareMode.Text && string.IsNullOrWhiteSpace(text))
         {
-            Hint.Text = "请输入想让助手做的事，然后点击「看屏发送」。";
+            Hint.Text = "请输入想让助手做的事";
             return;
         }
         var profile = CloudProfile.Current(out var problem);
-        if (profile == null) { Hint.Text = problem; return; }
+        if (profile == null)
+        {
+            consent = new ConnectionDialog { Owner = this, Topmost = true, ShowInTaskbar = false };
+            try { if (consent.ShowDialog() != true) { Hint.Text = ""; return; } }
+            finally { consent = null; }
+            if (!OwnsFocus()) return;
+            profile = CloudProfile.Current(out problem);
+            if (profile == null) { Hint.Text = problem; return; }
+        }
         var options = profile.Options;
         using var source = new CancellationTokenSource(TimeSpan.FromSeconds(5));
         request = source;
         var ct = source.Token;
         sharing = true;
-        TextButton.IsEnabled = VoiceButton.IsEnabled = LocalButton.IsEnabled = GuideButton.IsEnabled = false;
-        LiveButton.Content = "取消";
+        Command.IsReadOnly = true;
         try
         {
             var frame = await Task.Run(() => WindowFrame.Capture(target), ct).WaitAsync(ct);
@@ -173,10 +227,8 @@ public partial class DesktopBar
             source.CancelAfter(TimeSpan.FromSeconds(seconds));
             sharedUntil = Environment.TickCount64 + seconds * 1000;
             sharedMode = mode switch { ShareMode.Text => "仅图文", ShareMode.Once => "单句语音", _ => "窗口与麦克风共享中" };
-            AppName.Foreground = Brushes.LightGreen;
-            LiveButton.Content = "结束共享";
+            ShowSession(mode == ShareMode.Text ? "发送中" : "连接中", mode != ShareMode.Text);
             Pulse();
-            Hint.Text = "正在连接 Qwen…";
             DesktopPlan? plan;
             using (var wire = new DashScopeWire())
             {
@@ -202,10 +254,14 @@ public partial class DesktopBar
             if (decider == null)
             {
                 EndSharing();
-                LiveButton.Content = "取消操作";
+                Command.IsReadOnly = false;
                 source.CancelAfter(TimeSpan.FromMinutes(2));
             }
-            else sharedMode = "复核共享中 · 麦克风已关";
+            else
+            {
+                sharedMode = "复核共享中 · 麦克风已关";
+                ShowSession("复核中", false);
+            }
             ct.ThrowIfCancellationRequested();
             if (request != source || !IsActive || target.Frame != frame.Bounds) throw new InvalidOperationException();
             if (plan == null) { Hint.Text = "没有收到可用步骤，请换个说法。未执行操作。"; return; }
@@ -221,7 +277,7 @@ public partial class DesktopBar
         {
             if (request == source) request = null;
             sharing = false;
-            TextButton.IsEnabled = VoiceButton.IsEnabled = LocalButton.IsEnabled = GuideButton.IsEnabled = true;
+            Command.IsReadOnly = false;
             EndSharing();
         }
     }
@@ -245,7 +301,6 @@ public partial class DesktopBar
         {
             using var current = CancellationTokenSource.CreateLinkedTokenSource(token);
             livePlan = current;
-            SkipPlan.Visibility = Visibility.Visible;
             try
             {
                 var review = decider == null ? null : ReviewFor(decider, speech, subtitles);
@@ -253,30 +308,33 @@ public partial class DesktopBar
             }
             finally
             {
-                SkipPlan.Visibility = Visibility.Collapsed;
                 livePlan = null;
             }
         }
         int observed = 0, sent = 0;
         long usage = 0;
-        EntryPanel.Visibility = Visibility.Collapsed;
-        LivePanel.Visibility = Visibility.Visible;
-        EndLive.IsEnabled = sharing;
+        ShowSession("准备中", true);
+        if (sharedUntil == 0)
+        {
+            sharedUntil = Environment.TickCount64 + 60_000;
+            sharedMode = "窗口与音频";
+        }
         if (subtitles) _ = LearnControlsAsync(ct);
-        Heard.Text = subtitles ? "等待实时字幕" : "麦克风已启用";
+        Heard.Text = "";
         var capture = new LiveCapture(audio, Snapshot, CanShare,
             () => { if (!ct.IsCancellationRequested) InterruptPlan(); },
             message => { if (CanShare()) Hint.Text = message; })
         {
             SpokenRequest = subtitles && decider != null ? value => speech = value : null,
             Caption = subtitles ? text => UpdateCue(text, ct) : null,
-            Level = value => { MicLevel.Value = value; Orb.Level(value); },
+            Level = RenderLevel,
+            Phase = SetPhase,
             Usage = tokens => usage += tokens,
             Observed = uploaded =>
             {
                 if (uploaded) sent++;
                 var count = usage == 0 ? "" : $"   ·   {usage:N0} tokens";
-                ScreenCount.Text = $"看屏 {++observed}   ·   已发 {sent} 张" + count;
+                screenCount = $"看屏 {++observed}   ·   已发 {sent} 张" + count;
             }
         };
         try
@@ -285,9 +343,7 @@ public partial class DesktopBar
         }
         finally
         {
-            HideMedia();
-            EntryPanel.Visibility = Visibility.Visible;
-            if (IsVisible && IsActive) Command.Focus();
+            EndSharing();
         }
     }
 }

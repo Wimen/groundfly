@@ -87,7 +87,11 @@ public sealed partial class MossTurn(IMossWire wire, Action<string>? trace = nul
         try { raw = await incoming.WaitAsync(ct); }
         finally { if (incoming.IsCompleted) incoming = null; }
         var packet = MossEvent.Parse(raw);
-        if (packet.Name == "session.closed") closed = true;
+        if (packet.Name == "session.closed")
+        {
+            closed = true;
+            RecordUsage(packet);
+        }
         return packet;
     }
 

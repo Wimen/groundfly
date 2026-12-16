@@ -16,6 +16,9 @@ sealed class PracticeTrace(SessionWire? qwen, Action<string> log)
     {
         switch (eventName)
         {
+            case "MOSS usage unavailable": break;
+            case string s when System.Text.RegularExpressions.Regex.IsMatch(s,
+                @"\AMOSS usage audio_ms=[0-9]{1,10} video_ms=[0-9]{1,10} searches=[0-9]{1,10}\z"): break;
             case "first caption" or "first stable caption": caption = true; break;
             case "tool proposal received": proposed = true; break;
             case "tool pair verified" or "async ticket verified": paired = true; break;

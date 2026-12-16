@@ -76,7 +76,11 @@ jobs:
           DASHSCOPE_API_KEY: ${{ inputs.scenario == 'dual' && secrets.DASHSCOPE_API_KEY || '' }}
           DASHSCOPE_BASE_URL: ${{ inputs.scenario == 'dual' && vars.DASHSCOPE_BASE_URL || '' }}
           GROUNDFLY_REGION: cn
-        run: dotnet tests/Groundfly.Windows.Tests/bin/Release/net10.0-windows/Groundfly.Windows.Tests.dll $env:FIXTURE
+        run: |
+          dotnet tests/Groundfly.Windows.Tests/bin/Release/net10.0-windows/Groundfly.Windows.Tests.dll $env:FIXTURE
+          $code = $LASTEXITCODE
+          if ($code -eq 0) { Write-Host 'MOSS task verified' } else { Write-Host 'MOSS task failed' }
+          exit $code
       - name: Save the verified synthetic window and timing only
         if: ${{ !cancelled() && inputs.record_fixture && hashFiles('artifacts/verified-meeting/*/timing.json') != '' && (inputs.scenario == 'meeting' || inputs.scenario == 'redirect' || inputs.scenario == 'dual') }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

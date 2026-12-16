@@ -68,8 +68,14 @@ public sealed record DesktopPlan(IReadOnlyList<DesktopCommand> Steps)
 {
     public const int Limit = 5;
 
-    public bool IsGuide => Steps.Any(s => s.Action == DesktopAction.Point) &&
-        Steps.All(s => s.Action is DesktopAction.Point or DesktopAction.Explain);
+    public bool ReadOnly => Steps.All(s => s.Action is DesktopAction.Point or DesktopAction.Explain);
+    public bool IsGuide => ReadOnly && Steps.Any(s => s.Action == DesktopAction.Point);
+
+    public static DesktopPlan? DecodeForSession(string json, bool guideOnly)
+    {
+        var plan = Decode(json);
+        return guideOnly && plan?.ReadOnly != true ? null : plan;
+    }
 
     public static bool GuideRequest(string text) => text.TrimStart().StartsWith("指引", StringComparison.Ordinal) ||
         text.TrimStart().StartsWith("guide ", StringComparison.OrdinalIgnoreCase);

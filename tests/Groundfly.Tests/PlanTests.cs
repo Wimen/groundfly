@@ -64,6 +64,19 @@ static class PlanTests
             """{"steps":[{"action":"point","value":"OK","note":"  "}]}""",
             """{"steps":[{"action":"point","value":"OK","note":"a","note":"b"}]}""" })
             check(DesktopPlan.Decode(bad) == null, "caption cannot authorize a change");
+        foreach (var action in new[] {"click","type","check","uncheck","key","scroll"})
+        {
+            var value = action switch { "key" => "tab", "scroll" => "down", _ => "Item" };
+            var mixed = JsonSerializer.Serialize(new { steps = new[] { new {action="point",value="Item"}, new {action,value} } });
+            check(DesktopPlan.DecodeForSession(mixed,false) != null && DesktopPlan.DecodeForSession(mixed,true) == null,
+                "guide permission refuses the complete plan if a later step can act");
+        }
+        var restricted = new PlanWire();
+        check(await new QwenTurn(restricted).PlanTextAsync("Guide me",[255,216,255,217],CancellationToken.None,true) == null &&
+            restricted.Actions.SequenceEqual(["point","explain"]), "request only guidance tools and recheck model reply");
+        var allowed = new PlanWire("""{"steps":[{"action":"point","value":"Review"},{"action":"explain","value":"Start here"}]}""");
+        check(await new QwenTurn(allowed).PlanTextAsync("Guide me",[255,216,255,217],CancellationToken.None,true)
+            is { ReadOnly:true,IsGuide:true }, "keep multi-step guidance and a spoken-language explanation");
         var fake = new PlanWire();
         var result = await new QwenTurn(fake).PlanTextAsync("Hello", [255,216,255,217], CancellationToken.None);
         check(result?.Steps.Count == 2 && fake.Sent.SequenceEqual(["session.update","input_audio_buffer.append",
@@ -75,6 +88,7 @@ static class PlanTests
 sealed class PlanWire(string args = PlanTests.Good) : IRealtimeWire
 {
     internal readonly List<string> Sent = [];
+    internal string?[] Actions = [];
     int stage;
     public Task SendAsync(string json, CancellationToken token)
     {
@@ -86,6 +100,9 @@ sealed class PlanWire(string args = PlanTests.Good) : IRealtimeWire
         {
             case "session.update":
                 var config = e.GetProperty("session");
+                Actions = config.GetProperty("tools")[0].GetProperty("function").GetProperty("parameters")
+                    .GetProperty("properties").GetProperty("steps").GetProperty("items").GetProperty("properties")
+                    .GetProperty("action").GetProperty("enum").EnumerateArray().Select(v => v.GetString()).ToArray();
                 if (config.GetProperty("turn_detection").ValueKind != JsonValueKind.Null ||
                     config.GetProperty("tools")[0].GetProperty("function").GetProperty("name").GetString() != "propose_steps")
                     throw new Exception("Unexpected manual session config");

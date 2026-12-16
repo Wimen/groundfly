@@ -123,7 +123,7 @@ static class DayTests
         }
     }
 
-    public static int Run(bool live)
+    public static int Run(bool live, bool guideOnly = false)
     {
         var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
         app.Startup += async (_, _) =>
@@ -142,6 +142,12 @@ static class DayTests
                 var image = await Task.Run(() => WindowFrame.Capture(target));
                 Directory.CreateDirectory("artifacts/smoke");
                 if (!live) File.WriteAllBytes("artifacts/smoke/day-before.jpg", image.Jpeg);
+                if (guideOnly)
+                {
+                    await VerifyGuide(live,target,image);
+                    app.Shutdown(0);
+                    return;
+                }
                 var plan = await GetPlan(live, expected, image);
                 if (plan?.Steps.Count != 2 || plan.Steps[0] is not { Action: DesktopAction.Check or DesktopAction.Click, Value: "移到明天" }
                     || plan.Steps[1].Action != DesktopAction.Fill || !Items(plan.Steps[1].Value).SequenceEqual(expected))
@@ -231,6 +237,53 @@ static class DayTests
             finally { if (!child.HasExited) child.Kill(); }
         };
         return app.Run();
+    }
+
+    static async Task VerifyGuide(bool live, DesktopTarget target, WindowFrame image)
+    {
+        const string query = "请按顺序给我三个指引：圈出今天上午的会议，用箭头指向改期选项，最后框出填写食材的输入框。每项只配一句简短注释。";
+        using var client = live ? new DashScopeWire() : null;
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(14));
+        using var hardStop = deadline.Token.Register(() => client?.Dispose());
+        var clock = Stopwatch.StartNew();
+        void Mark(string message) => Console.WriteLine($"{clock.ElapsedMilliseconds} ms  {message}");
+        if (client != null) await Program.ConnectForTest(client, deadline.Token);
+        IRealtimeWire wire = client != null ? client : new PlanWire("""
+            {"steps":[{"action":"point","value":"创意评审","shape":"circle","note":"日程"},
+            {"action":"point","value":"移到明天","shape":"arrow","note":"改期选项"},
+            {"action":"point","value":"采购清单","shape":"box","note":"录入食材"}]}
+            """);
+        var plan = await new QwenTurn(new SessionWire(wire,Mark)).PlanTextAsync(query,image.Jpeg,deadline.Token,true);
+        client?.Dispose();
+        Mark("connection ended");
+        if (plan is not { IsGuide:true } || plan.Steps.Count(s=>s.Action == DesktopAction.Point) != 3)
+            throw new InvalidDataException("Expected three read-only targets");
+        var marks = new List<DesktopMatch>();
+        var bar = new DesktopBar(target);
+        bar.Show();
+        bar.Activate();
+        await Task.Delay(250);
+        using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(7));
+        var status = await bar.ExecutePlanAsync(plan,false,stop.Token,marks.Add,guidance:true);
+        await Task.Delay(450);
+        if (status != Outcome.Pointed || marks.Count != 3 || bar.Ready || bar.Confirm.IsVisible ||
+            bar.VisibleGuide is not { Labels.Count:3 } guide || guide.Labels.Any(r => guide.Controls.Any(r.IntersectsWith)))
+            throw new InvalidDataException("Invalid guide layout");
+        await Task.Run(() =>
+        {
+            string[] ids = ["Meeting","Move","Shopping"];
+            for (int i = 0; i < ids.Length; i++)
+            {
+                var goal = Field(target.Handle,ids[i]).Current.BoundingRectangle;
+                var mark = marks[i].Bounds;
+                if (!goal.Contains(new Point(mark.Left+mark.Width/2,mark.Top+mark.Height/2)))
+                    throw new InvalidDataException("Guide is not at the expected control");
+            }
+            if (Edit(target.Handle).Length!=0 || !Field(target.Handle,"DayLabel").Current.Name.StartsWith("今天"))
+                throw new InvalidDataException("Read-only exercise changed the application");
+        });
+        Mark($"PASS / three correct guide positions, {marks.Count(m=>m.Id.Length>0)} exact names, {marks.Count(m=>m.Command.Note != null)} captions, no writes");
+        bar.Close();
     }
 
     static async Task<DesktopPlan?> GetPlan(bool live, string[] expected, WindowFrame image)

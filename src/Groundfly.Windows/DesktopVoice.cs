@@ -11,7 +11,7 @@ internal enum ShareMode { Text, Once, Live }
 public partial class DesktopBar
 {
     Window? consent;
-    bool sharing, allowSimple, captions, useDecision;
+    bool sharing, allowSimple, captions, useDecision, guideOnly;
     int decisions;
     string reviewStatus = "";
 
@@ -53,6 +53,7 @@ public partial class DesktopBar
         EntryPanel.Visibility = Visibility.Collapsed;
         LivePanel.Visibility = Visibility.Visible;
         LiveState.Text = text;
+        LiveState.ToolTip = guideOnly ? "只做指引" : allowSimple ? "简单操作预览后执行" : "每一步都问我";
         Voice.IsChecked = true;
         Voice.ToolTip = voice ? "停止语音和窗口共享 · F8 取消本轮 · Esc 退出" : "停止本次共享";
         System.Windows.Automation.AutomationProperties.SetName(Voice, voice ? "关闭 Voice 并停止共享" : "结束本次共享");
@@ -99,78 +100,18 @@ public partial class DesktopBar
 
     internal bool Review(WindowFrame frame, string region, string model, ShareMode mode = ShareMode.Once, bool dedicated = false)
     {
-        captions = allowSimple = useDecision = false;
+        captions = allowSimple = useDecision = guideOnly = false;
         decisions = 0;
         reviewStatus = "";
-        var panel = new StackPanel { Margin = new Thickness(22) };
-        var location = region == "cn" ? "北京" : "新加坡";
-        var details = mode switch
-        {
-            ShareMode.Text => "只发送这一张窗口截图和输入的文字。不会打开麦克风。",
-            ShareMode.Once => "发送这一张窗口截图和接下来的一句语音，最长 25 秒。",
-            _ => "持续发送此窗口画面、麦克风声音和执行状态，最长 60 秒。每秒最多一张图，窗口内随后出现的内容也会共享。"
-        };
-        panel.Children.Add(new TextBlock { Text = $"与阿里云百炼共享 · {location}", FontSize = 20, FontWeight = FontWeights.SemiBold });
-        panel.Children.Add(new TextBlock
-        {
-            Text = $"{details}请检查隐私信息。调用 {model} 可能产生费用。",
-            TextWrapping = TextWrapping.Wrap, FontSize = 14, LineHeight = 23, Margin = new Thickness(0, 8, 0, 14)
-        });
-        panel.Children.Add(new Image { Source = frame.Preview, MaxHeight = 260, Stretch = Stretch.Uniform });
-        var automatic = new CheckBox
-        {
-            Content = "本次允许预览后自动填写空白框、切换复选框和滚动",
-            Margin = new Thickness(0, 17, 0, 4), FontSize = 14
-        };
-        panel.Children.Add(automatic);
-        panel.Children.Add(new TextBlock
-        {
-            Text = "默认每一步先确认。按钮点击和快捷键始终需要确认。", Foreground = Brushes.SlateGray, FontSize = 13
-        });
-        var partialSpeech = new CheckBox
-        {
-            Content = "实时字幕和提前定位（启用百炼 Qwen ASR，可能额外计费）",
-            Margin = new Thickness(0, 12, 0, 0), FontSize = 14
-        };
-        if (mode == ShareMode.Live) panel.Children.Add(partialSpeech);
-        var decision = new CheckBox
-        {
-            Name = "DecisionOptIn",
-            Content = "附加百炼决策复核  ·  decision-model，单独计费",
-            IsEnabled = dedicated, Margin = new Thickness(0, 12, 0, 3), FontSize = 14
-        };
-        panel.Children.Add(decision);
-        panel.Children.Add(new TextBlock
-        {
-            Text = dedicated ?
-                "勾选后，另发送本窗口的后续截图、请求文字或字幕、步骤及候选位置。最长 60 秒，最多 8 次，每次 1 至 2 张图。不会自动重试。" :
-                "使用决策复核需在百炼设置中粘贴工作空间的按量付费 Base URL。",
-            TextWrapping = TextWrapping.Wrap, Foreground = Brushes.SlateGray, FontSize = 13, LineHeight = 20
-        });
-        var actions = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right,
-            Margin = new Thickness(0, 16, 0, 0) };
-        var cancel = new Button { Content = "取消", IsCancel = true, Padding = new Thickness(16, 7, 16, 7) };
-        var allow = new Button
-        {
-            Content = mode switch { ShareMode.Text => "发送图片和文字", ShareMode.Once => "共享并说一句", _ => "开始连续共享" },
-            Padding = new Thickness(16, 7, 16, 7), Margin = new Thickness(10, 0, 0, 0)
-        };
-        actions.Children.Add(cancel);
-        actions.Children.Add(allow);
-        panel.Children.Add(actions);
-        consent = new Window { Owner = this, Title = "Groundfly · 确认本次共享", WindowStartupLocation = WindowStartupLocation.CenterScreen,
-            Width = 600, SizeToContent = SizeToContent.Height, ResizeMode = ResizeMode.NoResize,
-            ShowInTaskbar = false, Topmost = true, Background = Brushes.White,
-            MaxHeight = Math.Max(240, SystemParameters.WorkArea.Height - 36),
-            Content = new ScrollViewer { Content = panel, VerticalScrollBarVisibility = ScrollBarVisibility.Auto },
-            FontFamily = new FontFamily("Segoe UI, Microsoft YaHei UI") };
-        allow.Click += (_, _) => consent.DialogResult = true;
+        var dialog = new ShareDialog(this,frame,app,region,model,mode,dedicated);
+        consent = dialog;
         try
         {
-            if (consent.ShowDialog() != true) return false;
-            allowSimple = automatic.IsChecked == true;
-            useDecision = dedicated && decision.IsChecked == true;
-            captions = mode == ShareMode.Live && partialSpeech.IsChecked == true;
+            if (dialog.ShowDialog() != true) return false;
+            allowSimple = dialog.ModeChoice == Permission.Preview;
+            guideOnly = dialog.ModeChoice == Permission.Guide;
+            useDecision = dedicated && dialog.DecisionOptIn.IsChecked == true;
+            captions = mode == ShareMode.Live && dialog.PartialSpeech.IsChecked == true;
             return true;
         }
         finally { consent = null; }
@@ -180,6 +121,7 @@ public partial class DesktopBar
     {
         sharedUntil = 0;
         reviewStatus = "";
+        guideOnly = allowSimple = useDecision = captions = false;
         HideMedia();
         Capsule.ToolTip = $"{app} · 本地 · Esc 收起";
     }
@@ -222,6 +164,8 @@ public partial class DesktopBar
                 if (request == source) Cancel("已取消共享或窗口发生变化");
                 return;
             }
+            var readOnly = guideOnly;
+            var automatic = allowSimple;
             var decider = useDecision ? new BailianDecider(options, profile.Key) : null;
             var seconds = mode == ShareMode.Live || useDecision ? 60 : 25;
             source.CancelAfter(TimeSpan.FromSeconds(seconds));
@@ -239,15 +183,15 @@ public partial class DesktopBar
                 if (request != source || !IsActive || target.Frame != frame.Bounds) throw new InvalidOperationException();
                 if (mode == ShareMode.Live)
                 {
-                    await RunDesktopSessionAsync(wire, MainWindow.Record(), frame, allowSimple, ct, subtitles: captions, decider: decider);
+                    await RunDesktopSessionAsync(wire, MainWindow.Record(), frame, automatic, ct, subtitles: captions, decider: decider, guidance: readOnly);
                     return;
                 }
                 var turn = new QwenTurn(wire);
-                plan = mode == ShareMode.Text ? await turn.PlanTextAsync(text, frame.Jpeg, omni.Token) :
+                plan = mode == ShareMode.Text ? await turn.PlanTextAsync(text, frame.Jpeg, omni.Token, readOnly) :
                     await turn.ListenPlanAsync(MainWindow.Record(), frame.Jpeg, message =>
                     {
                         if (request == source) Hint.Text = message;
-                    }, omni.Token);
+                    }, omni.Token, readOnly);
             }
             // Omni is disconnected. Extra observation is possible only when
             // separately approved, within the original 60-second deadline.
@@ -265,8 +209,8 @@ public partial class DesktopBar
             ct.ThrowIfCancellationRequested();
             if (request != source || !IsActive || target.Frame != frame.Bounds) throw new InvalidOperationException();
             if (plan == null) { Hint.Text = "没有收到可用步骤，请换个说法。未执行操作。"; return; }
-            await ExecutePlanAsync(plan, allowSimple, ct, review: decider == null ? null :
-                ReviewFor(decider, mode == ShareMode.Text ? text : null));
+            await ExecutePlanAsync(plan, automatic, ct, review: decider == null ? null :
+                ReviewFor(decider, mode == ShareMode.Text ? text : null), guidance:readOnly);
         }
         catch (Exception ex)
         {
@@ -284,7 +228,7 @@ public partial class DesktopBar
 
     internal async Task RunDesktopSessionAsync(IRealtimeWire wire, IAsyncEnumerable<byte[]> audio, WindowFrame frame,
         bool automatic, CancellationToken ct, Action<DesktopMatch>? preview = null, Action<Applied>? applied = null,
-        bool subtitles = false, IDecider? decider = null)
+        bool subtitles = false, IDecider? decider = null, bool guidance = false)
     {
         var first = true;
         string? speech = null;
@@ -304,7 +248,7 @@ public partial class DesktopBar
             try
             {
                 var review = decider == null ? null : ReviewFor(decider, speech, subtitles);
-                return await ExecutePlanAsync(plan, automatic, current.Token, preview, applied, review);
+                return await ExecutePlanAsync(plan, automatic, current.Token, preview, applied, review, guidance);
             }
             finally
             {
@@ -339,7 +283,7 @@ public partial class DesktopBar
         };
         try
         {
-            await new QwenTurn(wire).ConverseDesktopAsync(capture, RunPlan, ct);
+            await new QwenTurn(wire).ConverseDesktopAsync(capture, RunPlan, ct, guidance);
         }
         finally
         {

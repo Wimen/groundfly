@@ -57,6 +57,8 @@ try {
     try {
         dotnet run --project tests/Groundfly.Windows.Tests -c Release --no-build -- --day
         if ($LASTEXITCODE -ne 0) { $failed.Add("Day tasks and early pointing") }
+        dotnet run --project tests/Groundfly.Windows.Tests -c Release --no-build -- --guide
+        if ($LASTEXITCODE -ne 0) { $failed.Add("Read-only guidance") }
         if ($env:GITHUB_ACTIONS -eq "true") {
             dotnet run --project tests/Groundfly.Windows.Tests -c Release --no-build -- --tour
             if ($LASTEXITCODE -ne 0) { $failed.Add("Packaged one-click demonstration") }

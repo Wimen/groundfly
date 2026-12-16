@@ -245,6 +245,9 @@ static class DesktopTests
         await Preview("click Duplicate");
         Check(!bar.Highlighted && !bar.Ready, "ambiguous name rejected");
         await TestReview.Guards(bar);
+        var forbidden = new DesktopPlan([new(DesktopAction.Point,"Preview"),new(DesktopAction.Click,"Gridlines")]);
+        Check(await bar.ExecutePlanAsync(forbidden,true,CancellationToken.None,guidance:true) == Outcome.Rejected &&
+            !bar.Ready && !bar.Highlighted, "guide permission also enforced at the local dispatcher");
         await Preview("point Private");
         Check(!bar.Highlighted, "password excluded");
         var capture = await Task.Run(() => WindowFrame.Capture(target));
@@ -265,6 +268,26 @@ static class DesktopTests
             Check(dialogClosed && result == choice && bar.IsVisible && bar.IsActive,
                 choice ? "preview accepted locally, no model connection" : "preview rejected locally, no model connection");
         }
+        var verifyConsent = bar.Dispatcher.InvokeAsync(async () =>
+        {
+            var dialog = bar.OwnedWindows.OfType<ShareDialog>().Single();
+            try
+            {
+                Check(dialog.ModeChoice == Permission.Ask && !dialog.More.IsExpanded &&
+                    dialog.DecisionOptIn.IsChecked != true && dialog.PartialSpeech.IsChecked != true,
+                    "voice consent starts with manual review and no extra services");
+                await SaveWindow(dialog, "share");
+                dialog.Mode.SelectedIndex = 1;
+                dialog.More.IsExpanded = true;
+                await SaveWindow(dialog, "guide-options");
+                Check(dialog.ModeChoice == Permission.Guide && dialog.Approve.IsVisible,
+                    "guide-only selection does not hide the share action");
+            }
+            finally { dialog.DialogResult = false; }
+        },DispatcherPriority.ApplicationIdle);
+        var denied = bar.Review(capture, "cn", DashScopeWire.DefaultModel, ShareMode.Live, true);
+        await verifyConsent.Task.Unwrap();
+        Check(!denied && bar.IsActive, "canceling advanced options returns without capture");
         using var modelTimeout = new CancellationTokenSource(TimeSpan.FromSeconds(8));
         var model = new FakeWire("desktop");
         var modelPlan = await new QwenTurn(model).ListenPlanAsync(model.Audio(), capture.Jpeg, _ => { }, modelTimeout.Token);

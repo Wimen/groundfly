@@ -18,10 +18,15 @@ public partial class DesktopBar
     // Every step resolves a new target. A subsequent user command, microphone
     // onset or focus loss invalidates outstanding confirmations and previews.
     internal async Task<Outcome> ExecutePlanAsync(DesktopPlan plan, bool allowSimple, CancellationToken ct,
-        Action<DesktopMatch>? preview = null, Action<Applied>? applied = null, DesktopReview? review = null)
+        Action<DesktopMatch>? preview = null, Action<Applied>? applied = null, DesktopReview? review = null, bool guidance = false)
     {
         if (plan.Steps.Count is < 1 or > DesktopPlan.Limit) return Outcome.Rejected;
         InterruptPlan();
+        if (guidance && !plan.ReadOnly)
+        {
+            Hint.Text = "本次仅作指引，未执行操作。";
+            return Outcome.Rejected;
+        }
         int ticket = version;
         var frame = target.Frame;
         bool touched = false;

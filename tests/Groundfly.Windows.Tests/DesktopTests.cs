@@ -285,7 +285,11 @@ static class DesktopTests
             }
         }
         var content = (FrameworkElement)window.Content;
-        var bitmap = new RenderTargetBitmap((int)Math.Ceiling(content.ActualWidth), (int)Math.Ceiling(content.ActualHeight),
+        // The dock root has a leading inset and room for hover controls.
+        // RenderTargetBitmap preserves that offset, so capturing only the
+        // measured capsule loses the right and bottom edges of the text.
+        var size = window is FloatingDock ? window.RenderSize : content.RenderSize;
+        var bitmap = new RenderTargetBitmap((int)Math.Ceiling(size.Width), (int)Math.Ceiling(size.Height),
             96, 96, PixelFormats.Pbgra32);
         bitmap.Render(content);
         var encoder = new PngBitmapEncoder();
@@ -319,7 +323,8 @@ static class DesktopTests
             var notice = ProviderErrors.Brief(new MicrophoneStalledException());
             dock.ShowNotice(notice);
             await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
-            if (dock.IsActive || Native.GetForegroundWindow() == new System.Windows.Interop.WindowInteropHelper(dock).Handle ||
+            var textBounds = dock.FirstHint.TransformToAncestor(dock).TransformBounds(new Rect(dock.FirstHint.RenderSize));
+            if (!new Rect(dock.RenderSize).Contains(textBounds) || dock.IsActive || Native.GetForegroundWindow() == new System.Windows.Interop.WindowInteropHelper(dock).Handle ||
                 !dock.FirstHint.IsVisible || dock.Voice.IsVisible || dock.ConfigDock.IsVisible ||
                 dock.Wing.PointToScreen(new Point()) != wing || dock.FirstHint.Text != notice ||
                 dock.FirstHint.ActualHeight is < 31 or > 34 ||
@@ -394,7 +399,9 @@ static class DesktopTests
 
     static async Task CheckCompactBar(DesktopBar bar)
     {
-        bar.StepFailed += error => Console.WriteLine($"desktop fixture: {error}");
+        Exception? failure = null;
+        void Observe(Exception error) => failure = error;
+        bar.StepFailed += Observe;
         await CheckLiveLayout(bar);
         var previousWidth = bar.Backing.Width;
         bar.FitWidth(328);
@@ -424,13 +431,14 @@ static class DesktopTests
             false, deadline.Token);
         while (!plan.IsCompleted && !bar.Ready) await Task.Delay(20, deadline.Token);
         await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+        bar.StepFailed -= Observe;
         var label = Bounds(bar.ActionLabel);
         var button = Bounds(bar.Confirm);
         if (!bar.Ready || !bar.Confirm.IsVisible || label.Height <= 21 || label.Right >= button.Left ||
             !new Rect(bar.Backing.RenderSize).Contains(Rect.Union(label, button)))
             throw new InvalidOperationException($"Review and confirmation must both fit: {label}, {button}; " +
                 $"ready={bar.Ready}, active={bar.IsActive}, owner={bar.FocusOwner()}, hint={bar.Hint.Text}, " +
-                $"outcome={(plan.IsCompletedSuccessfully ? plan.Result.ToString() : plan.Status.ToString())}");
+                $"outcome={(plan.IsCompletedSuccessfully ? plan.Result.ToString() : plan.Status.ToString())}",failure);
         await SaveWindow(bar, "compact-review");
         bar.Command.Text = "point Preview";
         if (await plan != Outcome.Stopped) throw new InvalidOperationException("Unexpected compact review result");

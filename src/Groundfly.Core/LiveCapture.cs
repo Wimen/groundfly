@@ -37,6 +37,11 @@ public sealed record LiveCapture(
     // Latch the user's current application at speech onset, independently of
     // caption availability. Never reroute a pending plan after a focus change.
     public Action? UtteranceStarted { get; init; }
+    // Opt in only if the approved surface can be checked without UI
+    // objects. This check runs after the socket gate on every mic write.
+    // Images, receipts, onset detection and level callbacks stay on the
+    // original context. Other audio sources keep their existing scheduler.
+    public Func<bool>? CanSendAudioOffThread { get; init; }
     // Optionally snapshot the foreground on a local onset. This must have no
     // visible effect. A matching server start consumes the returned callback
     // instead of UtteranceStarted. Unconfirmed snapshots may be discarded.
@@ -186,6 +191,10 @@ internal sealed class PcmStream(LiveCapture input, Func<Action?>? captureStart =
     readonly Channel<bool> onsets = Channel.CreateBounded<bool>(1);
     readonly Channel<(byte[] Pcm,long Tick)> samples = Channel.CreateBounded<(byte[],long)>(25);
     readonly MicrophoneInput? microphone = input.Audio as MicrophoneInput;
+    bool Worker => microphone != null && input.CanSendAudioOffThread != null;
+    internal Task StartSender(Func<CancellationToken,Task> send, CancellationToken ct) =>
+        Worker ? Task.Run(() => send(ct),ct) : send(ct);
+    internal bool CanSend() => Worker ? input.CanSendAudioOffThread!() : input.CanShare();
     internal void BeginWrite() => microphone?.BeginWrite();
     long total;
     public long Captured => Interlocked.Read(ref total);
@@ -319,7 +328,8 @@ internal sealed class LiveMedia(IRealtimeWire wire, LiveCapture input) : IDispos
         try
         {
             ct.ThrowIfCancellationRequested();
-            if (!input.CanShare()) throw new InvalidOperationException("Capture permission ended");
+            if (!(audio ? mic.CanSend() : input.CanShare())) throw new InvalidOperationException("Capture permission ended");
+            ct.ThrowIfCancellationRequested();
             if (frameVersion is { } version && !ReadyForImage(version)) return false;
             if (frame != null && !frame.Begin()) return false;
             if (audio) mic.BeginWrite();
@@ -337,7 +347,9 @@ internal sealed class LiveMedia(IRealtimeWire wire, LiveCapture input) : IDispos
 
     public Task ListenAsync(CancellationToken ct) => mic.ListenAsync(ct);
 
-    public async Task AudioAsync(CancellationToken ct)
+    public Task AudioAsync(CancellationToken ct) => mic.StartSender(WriteAudio,ct);
+
+    async Task WriteAudio(CancellationToken ct)
     {
         await foreach (var pcm in mic.ReadAll(ct))
         {

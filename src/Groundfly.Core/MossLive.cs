@@ -89,7 +89,7 @@ public sealed partial class MossTurn
             var mic = new PcmStream(input);
             var media = capture.Token;
             input.Update(VoicePhase.Starting,single ? "请说一句，按 Esc 停止" : "正在听 · 可随时改口，Esc 停止");
-            var sending = owner.Audio(mic,media);
+            var sending = mic.StartSender(token => owner.Audio(mic,token),media);
             var listening = mic.ListenAsync(media);
             // A short utterance can end while the one approved frame is being
             // encoded. End PCM immediately without cancelling that frame.

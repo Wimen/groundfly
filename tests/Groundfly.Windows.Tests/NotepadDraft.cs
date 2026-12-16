@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Text.Json;
+using System.Windows.Threading;
 using Groundfly.Core;
 using Groundfly.Windows;
 using static Groundfly.Windows.Native;
@@ -41,6 +42,12 @@ static partial class Program
         await using var film = online && MeetingFilm.Requested ?
             new MeetingFilm(note,bar,child,Clock,false,draft:true) : null;
         if (film != null) PointerTrail.MotionPreference = true;
+        // Reproduce software-render pressure only in the offline rehearsal.
+        // The failed hosted recording occupied the WPF thread for 29/43 ms
+        // (p50/p95), with short idle gaps. Do not capture any extra pixels.
+        int paints = 0;
+        var paint = new DispatcherTimer(DispatcherPriority.SystemIdle) { Interval=TimeSpan.FromMilliseconds(8) };
+        paint.Tick += (_,_) => Thread.Sleep(++paints % 10 == 0 ? 43 : 29);
         var exchange = new VerifiedExchange(client,empty.Jpeg,Trial.Draft,() => film?.Speech());
         var wire = new SessionWire(exchange,Mark);
         int previews=0, approvals=0, edits=0, dispatches=0, completed=0;
@@ -88,6 +95,7 @@ static partial class Program
         {
             if (!bar.Following || !SetForegroundWindow(note.Handle))
                 throw new PracticeFailure("initial editor foreground");
+            if (!online) paint.Start();
             for (int turn=1; turn<=NoteSteps.Length; turn++)
             {
                 while (!session.IsCompleted && completed < turn)
@@ -122,12 +130,18 @@ static partial class Program
         }
         finally
         {
+            paint.Stop();
             stop.Cancel();
             try { await session; }
             catch (OperationCanceledException) when (stop.IsCancellationRequested) { }
             finally { client?.Dispose(); }
         }
         ct.ThrowIfCancellationRequested();
+        if (!online)
+        {
+            if (paints < 20) throw new PracticeFailure("missing dispatcher contention");
+            Mark($"replayed with {paints} simulated WPF draws");
+        }
         if (film != null) await film.Complete();
         Console.WriteLine("PASS / four editing turns, title retained, new line corrected and extended, zero approvals");
     }

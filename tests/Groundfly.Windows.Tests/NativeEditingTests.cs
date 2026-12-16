@@ -32,6 +32,23 @@ static class NativeEditingTests
     [DllImport("user32.dll", EntryPoint="SendMessageW")]
     static extern nint ReadSelection(nint hwnd, uint message, nint unused, out Selection selection);
 
+    delegate nint Subclass(nint hwnd, uint message, nuint w, nint l, nuint id, nuint apply);
+    [DllImport("comctl32.dll")] static extern bool SetWindowSubclass(nint hwnd, Subclass proc, nuint id, nuint data);
+    [DllImport("comctl32.dll")] static extern bool RemoveWindowSubclass(nint hwnd, Subclass proc, nuint id);
+    [DllImport("comctl32.dll")] static extern nint DefSubclassProc(nint hwnd, uint message, nuint w, nint l);
+
+    // Only the fixture's own UI thread installs this callback on its freshly
+    // created control. Keep the delegate rooted until that process exits.
+    static int replacements;
+    static readonly Subclass DelayedReply = (hwnd,message,w,l,_,apply) =>
+    {
+        if (message != 0xC2) return DefSubclassProc(hwnd,message,w,l);
+        if (++replacements != 1) return 0;
+        var result = apply != 0 ? DefSubclassProc(hwnd,message,w,l) : 0;
+        Thread.Sleep(850); // Exceed the 650 ms reply deadline after handling the input.
+        return result;
+    };
+
     static string Digest(string text) => Convert.ToHexString(SHA256.HashData(Encoding.Unicode.GetBytes(text)));
 
     // Only this process creates the test fields or changes their state. The
@@ -77,6 +94,16 @@ static class NativeEditingTests
                     case "limit": SendMessage(edit,0xC5,Title.Length+1,0); break;
                     case "reset": SendMessage(edit,0xC5,32767,0); break;
                     case "undo": SendMessage(edit,0xC7,0,0); break;
+                    case "delay-write" or "delay-drop" when rich:
+                        replacements = 0;
+                        if (Native.GetWindowThreadProcessId(edit,out var pid)==0 || pid!=Environment.ProcessId ||
+                            !SetWindowSubclass(edit,DelayedReply,1,command=="delay-write" ? 1u : 0u))
+                        { app.Shutdown(1); return; }
+                        break;
+                    case "release" when rich:
+                        if (!RemoveWindowSubclass(edit,DelayedReply,1)) { app.Shutdown(1); return; }
+                        Console.WriteLine(replacements);
+                        break;
                     case "foreign":
                         SetWindowText(edit,Foreign);
                         Caret(Units());
@@ -144,6 +171,8 @@ static class NativeEditingTests
             async Task State(string command, string value, int? a=null, int? b=null)
             {
                 await child.StandardInput.WriteLineAsync(command);
+                if (command=="release")
+                    Require(await child.StandardOutput.ReadLineAsync(ct)=="1","exactly one EM_REPLACESEL");
                 var response = (await child.StandardOutput.ReadLineAsync(ct))?.Split(' ');
                 if (response is not [var length,var digest,var selection,var focus] || !int.TryParse(length,out var end))
                     throw new InvalidOperationException("Invalid fixture response");
@@ -164,10 +193,13 @@ static class NativeEditingTests
             if (rich) Require(formatted!=0 && !ClassicEdit.Supported(target,formatted,true),"default rich text rejection");
             var dispatch = new DesktopDispatch();
             async Task Write(string before, int index, string insert, Outcome? expected=Outcome.Done, bool fill=false,
-                Func<Task>? race=null)
+                Func<Task>? race=null, bool timeout=false)
             {
                 var input = Native.LastInputTick();
                 int claims = 0;
+                bool? acknowledged = null;
+                int error = 0;
+                void Sent(bool ok, int code) { acknowledged=ok; error=code; }
                 Applied? result = null;
                 try
                 {
@@ -179,8 +211,8 @@ static class NativeEditingTests
                             ticket.Token.ThrowIfCancellationRequested();
                             Require(!child.HasExited && Native.GetForegroundWindow()==root,"foreground");
                         }
-                        bool done = fill ? ClassicEdit.Fill(target,element,insert,Check,ticket) :
-                            ClassicEdit.Change(target,element,before,index,insert,Check,ticket);
+                        bool done = fill ? ClassicEdit.Fill(target,element,insert,Check,ticket,Sent) :
+                            ClassicEdit.Change(target,element,before,index,insert,Check,ticket,Sent);
                         return done ? new Applied(Outcome.Done,"") : Applied.Unknown;
                     },ct,onClaim:() =>
                     {
@@ -189,6 +221,9 @@ static class NativeEditingTests
                     });
                 }
                 catch (InvalidOperationException) when (expected==null) { }
+                if (timeout || acknowledged==false || result?.Outcome!=expected)
+                    Console.WriteLine($"EM_REPLACESEL acknowledged {acknowledged}, error {error}, result {result?.Outcome}");
+                if (timeout) Require(acknowledged==false && error is 0 or 1460,"missing native reply");
                 if (result?.Outcome!=expected)
                 {
                     int Read(uint message, int param=0) => (int)SendMessage(edit,message,param,0);
@@ -255,6 +290,19 @@ static class NativeEditingTests
             await State("inspect",full);
             await Write(full,0,Revised);
             await State("inspect",Revised);
+            if (rich)
+            {
+                // Same lost reply, opposite document outcomes. The second
+                // case even has an existing undo entry from the earlier edit.
+                await State("delay-write",Revised);
+                await Write(Revised,Revised.Length,"!",timeout:true);
+                await State("release",Revised+"!");
+                await Write(Revised+"!",Revised.Length,"");
+                await State("delay-drop",Revised);
+                await Write(Revised,Revised.Length,"?",Outcome.Unverified,timeout:true);
+                await State("release",Revised);
+                Console.WriteLine("PASS / two delayed replies, one replacement each, only the verified change accepted");
+            }
             await Write(Revised,0,"attempt",Outcome.Unverified,race:()=>State("foreign",Foreign));
             await State("inspect",Foreign);
             await Write(Revised,0,"attempt",null);

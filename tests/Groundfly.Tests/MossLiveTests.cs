@@ -166,8 +166,30 @@ static partial class MossLiveTests
         catch (OperationCanceledException) when (session.IsCancellationRequested) { }
     }
 
+    static async Task WorkerAudio(Action<bool,string> check)
+    {
+        using var session = new CancellationTokenSource(6000);
+        var wire = new Script();
+        var mic = new ConversationTests.Device();
+        int consultations = 0;
+        var input = wire.Input with
+        {
+            Audio = mic,
+            CanSendAudioOffThread = () => Interlocked.Increment(ref consultations) <= 2
+        };
+        var worker = new MossTurn(wire,wire.Trace.Enqueue).ConverseDesktopAsync(input,
+            (_,_)=>Task.FromResult(Outcome.Done),(_,_,_)=>Frame,session.Token);
+        for (int i=0; i<3; i++) mic.Push(new byte[1280]);
+        bool rejected = false;
+        try { await worker.WaitAsync(TimeSpan.FromSeconds(4)); }
+        catch (OperationCanceledException) when (!session.IsCancellationRequested) { rejected = true; }
+        check(rejected && consultations==3 && !wire.Overlap && mic.Closed==1 &&
+            wire.Media.Count(x=>x[0]==0)==2, "MOSS checks desktop permission on each queued audio block");
+    }
+
     internal static async Task Run(Action<bool,string> check)
     {
+        await WorkerAudio(check);
         await BindingOrders(check);
         await SpokenStop(check);
         await StudyContracts(check);

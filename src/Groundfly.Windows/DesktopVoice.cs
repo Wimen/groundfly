@@ -348,6 +348,15 @@ public partial class DesktopBar
         DesktopTarget? spokenOver = null;
         bool CanShare() => !ct.IsCancellationRequested && IsVisible && FrameCurrent(frame) &&
             (Following || OwnsFocus() || (submitting && GetForegroundWindow() == target.Handle));
+        // The desktop is the one scope where a foreground change is
+        // explicitly allowed. Check the same consent instance, native bar
+        // visibility, interactive session and exact monitor layout without
+        // waiting for WPF to paint. Never opt a single-window share into it.
+        var owner = new System.Windows.Interop.WindowInteropHelper(this).Handle;
+        bool CanSendDesktopAudio() =>
+            !ct.IsCancellationRequested && ReferenceEquals(desktopFrame,frame) &&
+            IsWindowVisible(owner) && !IsIconic(owner) && DesktopScreen.IsCurrent(frame) &&
+            ReferenceEquals(desktopFrame,frame) && !ct.IsCancellationRequested;
         async Task<byte[]> Snapshot(CancellationToken token)
         {
             if (!FrameCurrent(frame)) throw new InvalidOperationException("Source changed");
@@ -404,6 +413,8 @@ public partial class DesktopBar
         {
             ScreenRevision = () => dispatch.ScreenRevision,
             CompleteEditsLocally = true,
+            CanSendAudioOffThread = target.Desktop && frame.Scope == null && frame.Screen?.Bounds == frame.Bounds
+                ? CanSendDesktopAudio : null,
             FrameSent = frameSent,
             ReplyCompleted = replyCompleted,
             CaptureUtteranceStart = () =>

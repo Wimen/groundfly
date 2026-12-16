@@ -17,7 +17,7 @@ public partial class DesktopBar
     [DllImport("user32.dll")] static extern bool UnhookWinEvent(nint hook);
     [DllImport("user32.dll")] static extern bool SetWindowDisplayAffinity(nint handle,uint affinity);
 
-    WindowFrame? desktopFrame;
+    volatile WindowFrame? desktopFrame;
     ForegroundHandler? foregroundHandler;
     nint foregroundHook, hotkeyHandle;
     bool stopKey, skipKey, excluded, followingCaptions;

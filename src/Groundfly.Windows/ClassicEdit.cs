@@ -37,7 +37,7 @@ internal static class ClassicEdit
     static extern nint Send(nint hwnd, uint msg, nuint arg, nint data, uint flags, uint timeout, out nuint result);
     [DllImport("user32.dll", EntryPoint = "SendMessageTimeoutW", CharSet = CharSet.Unicode)]
     static extern nint Query(nint hwnd, uint msg, nuint count, [Out] StringBuilder buffer, uint flags, uint timeout, out nuint result);
-    [DllImport("user32.dll", EntryPoint = "SendMessageTimeoutW", CharSet = CharSet.Unicode)]
+    [DllImport("user32.dll", EntryPoint = "SendMessageTimeoutW", CharSet = CharSet.Unicode, SetLastError = true)]
     static extern nint Replace(nint hwnd, uint msg, nuint undo, string value, uint flags, uint timeout, out nuint result);
 
     static bool Read(nint hwnd, uint msg, out nuint result, nuint arg = 0) =>
@@ -186,13 +186,14 @@ internal static class ClassicEdit
         return end >= 0 && Selected(hwnd,end,end);
     }
 
-    internal static bool Fill(DesktopTarget target, AutomationElement item, string value, Action check, DesktopDispatch.Ticket dispatch) =>
-        Change(target,item,"",0,value,check,dispatch);
+    internal static bool Fill(DesktopTarget target, AutomationElement item, string value, Action check,
+        DesktopDispatch.Ticket dispatch, Action<bool,int>? delivery = null) =>
+        Change(target,item,"",0,value,check,dispatch,delivery);
 
     // expected is the entire document last written and verified by this session.
     // No attempt to merge foreign edits, assume ownership of a selection, or retry.
     internal static bool Change(DesktopTarget target, AutomationElement item, string expected, int start,
-        string replacement, Action check, DesktopDispatch.Ticket dispatch)
+        string replacement, Action check, DesktopDispatch.Ticket dispatch, Action<bool,int>? delivery = null)
     {
         if (!Valid(expected) || !Valid(replacement) || (uint)start > expected.Length || start+replacement.Length > Limit ||
             start < expected.Length && (expected[start]=='\n' || char.IsLowSurrogate(expected[start])) ||
@@ -243,13 +244,28 @@ internal static class ClassicEdit
                 return false;
             }
         }
-        if (Replace(hwnd,ReplaceSelection,1,replacement,Flags,650,out _) == 0) return false;
+        // A receiver already processing EM_REPLACESEL can finish after the
+        // sender times out. A missing acknowledgement never authorizes retry.
+        bool acknowledged = Replace(hwnd,ReplaceSelection,1,replacement,Flags,650,out _) != 0;
+        int error = acknowledged ? 0 : Marshal.GetLastPInvokeError();
+        delivery?.Invoke(acknowledged,error);
+        if (!acknowledged && error is not (0 or 1460)) return false; // ERROR_TIMEOUT or unspecified
         // Rich Edit may finish updating its selection or undo queue
         // after EM_REPLACESEL. Read only. Never resend the replacement.
         for (int attempt=0; attempt<7; attempt++)
         {
             if (dispatch.Token.IsCancellationRequested || !Focus()) return false;
-            if (Matches(target,hwnd,result) && Read(hwnd,CanUndo,out var undo) && undo != 0) return Focus();
+            if (Matches(target,hwnd,result) && Read(hwnd,CanUndo,out var undo) && undo != 0)
+            {
+                if (!acknowledged)
+                {
+                    check();
+                    if (item.Current.NativeWindowHandle != hwnd || !Automation.Compare(item,AutomationElement.FromHandle(hwnd)) ||
+                        !Matches(target,hwnd,result))
+                        return false;
+                }
+                return !dispatch.Token.IsCancellationRequested && Focus();
+            }
             if (attempt == 6 || dispatch.Token.WaitHandle.WaitOne(20)) return false;
         }
         return false;

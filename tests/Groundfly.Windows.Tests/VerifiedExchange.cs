@@ -26,7 +26,8 @@ static partial class Program
         byte[] image = initial;
         volatile int current;
         readonly Channel<string> events = Channel.CreateUnbounded<string>();
-        int blocks, utterances, images;
+        volatile int blocks;
+        int utterances, images;
         bool created;
         string? pending;
         Task upload = Task.CompletedTask;

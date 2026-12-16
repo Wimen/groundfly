@@ -4,7 +4,7 @@ using Groundfly.Core;
 
 static partial class ConversationTests
 {
-    sealed class Device : MicrophoneInput
+    internal sealed class Device : MicrophoneInput
     {
         public int Closed;
         public bool FailOnStop;
@@ -22,6 +22,8 @@ static partial class ConversationTests
     static async Task MicrophoneClock(Action<bool,string> check,CancellationToken ct)
     {
         await MissingMicrophone(check,ct);
+        await IndependentAudio(check,ct);
+        await AudioPermissionAfterWait(check,ct);
         var device = new Device();
         await using (var reader = device.GetAsyncEnumerator(ct))
         {
@@ -108,6 +110,90 @@ static partial class ConversationTests
                 ProviderErrors.Brief(ProviderErrors.Reject(cause)).Split('\n') is
                     [{Length: > 0 and <= 8},{Length: > 0 and <= 8}]),
             "compact voice errors contain only two short lines of local guidance");
+    }
+
+    sealed class CountPosts : SynchronizationContext
+    {
+        internal int Posted;
+        public override void Post(SendOrPostCallback callback,object? state)
+        {
+            Interlocked.Increment(ref Posted);
+            base.Post(callback,state);
+        }
+    }
+
+    static async Task IndependentAudio(Action<bool,string> check,CancellationToken ct)
+    {
+        var wire = new Script();
+        var device = new Device();
+        using var stop = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        int permitted = 0, levels = 0;
+        var source = Source(wire,_=>{}) with
+        {
+            Audio = device,
+            CanShare = () => throw new InvalidOperationException("Desktop sender called the WPF permission callback"),
+            CanSendAudioOffThread = () => { Interlocked.Increment(ref permitted); return true; },
+            Level = _ => Interlocked.Increment(ref levels)
+        };
+        using var media = new LiveMedia(wire,source);
+        var context = new CountPosts();
+        var saved = SynchronizationContext.Current;
+        Task sender;
+        try
+        {
+            SynchronizationContext.SetSynchronizationContext(context);
+            sender = media.AudioAsync(stop.Token);
+        }
+        finally { SynchronizationContext.SetSynchronizationContext(saved); }
+        var capture = media.ListenAsync(stop.Token);
+        try
+        {
+            for (int i=0; i<6; i++) device.Push(Quiet);
+            await wire.WaitFor("input_audio_buffer.append",6,stop.Token).WaitAsync(TimeSpan.FromSeconds(2));
+            check(context.Posted==0 && permitted==6 && levels==6 && wire.MaxWrites==1,
+                "six paced microphone writes bypass rendering, checking audio permission on each write");
+        }
+        finally
+        {
+            stop.Cancel();
+            try { await Task.WhenAll(sender,capture); }
+            catch (OperationCanceledException) when (stop.IsCancellationRequested) { }
+        }
+        check(device.Closed==1,"off-thread audio cancellation releases the device exactly once");
+    }
+
+    static async Task AudioPermissionAfterWait(Action<bool,string> check,CancellationToken ct)
+    {
+        var wire = new Script { BlockAudio = new(TaskCreationOptions.RunContinuationsAsynchronously) };
+        var mic = new Device();
+        int allowed = 1, consultations = 0, samples = 0;
+        using var stop = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        using var media = new LiveMedia(wire,Source(wire,_=>{}) with
+        {
+            Audio=mic, Level=_=>Interlocked.Increment(ref samples),
+            CanSendAudioOffThread=()=>{ Interlocked.Increment(ref consultations); return Volatile.Read(ref allowed)==1; }
+        });
+        var capture = media.ListenAsync(stop.Token);
+        var sender = media.AudioAsync(stop.Token);
+        try
+        {
+            mic.Push(Quiet);
+            await wire.Blocked.Task.WaitAsync(ct);
+            mic.Push(Quiet);
+            await wire.WaitUntil(()=>Volatile.Read(ref samples)==2,ct);
+            Volatile.Write(ref allowed,0);
+            wire.BlockAudio.TrySetResult();
+            bool denied = false;
+            try { await sender.WaitAsync(TimeSpan.FromSeconds(2),ct); }
+            catch (InvalidOperationException) { denied = true; }
+            check(denied && wire.Sent.Count==1 && consultations==2,
+                "revoking desktop audio while a write is in flight prevents the next captured block");
+        }
+        finally
+        {
+            stop.Cancel();
+            try { await capture; } catch (OperationCanceledException) when (stop.IsCancellationRequested) { }
+        }
     }
 
     static async Task DelayedMicrophone(Action<bool,string> check, CancellationToken ct, bool expire)

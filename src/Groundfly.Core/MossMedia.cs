@@ -60,7 +60,8 @@ public sealed partial class MossTurn
         try
         {
             ct.ThrowIfCancellationRequested();
-            if (allowed?.Invoke() != true) throw new OperationCanceledException("Capture permission ended");
+            if (allowed == null || !(mic?.CanSend() ?? allowed())) throw new OperationCanceledException("Capture permission ended");
+            ct.ThrowIfCancellationRequested();
             if (frame != null && !frame.Begin()) return false;
             mic?.BeginWrite();
             await wire.SendBinaryAsync(data,ct).ConfigureAwait(false);

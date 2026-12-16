@@ -22,6 +22,9 @@ public partial class FloatingDock : Window
     Rect startRect;
     bool moved;
     bool? configured;
+    bool introduced;
+    (object? Tip, string Help)? previousHelp;
+    readonly DispatcherTimer introduction = new() { Interval = TimeSpan.FromSeconds(3) };
     readonly DispatcherTimer retract = new() { Interval = TimeSpan.FromMilliseconds(145) };
     string status = "待机";
     internal Point? Anchor { get; private set; }
@@ -47,6 +50,7 @@ public partial class FloatingDock : Window
             UpdateActions();
         };
         IsKeyboardFocusWithinChanged += (_,_) => UpdateActions();
+        introduction.Tick += (_,_) => EndIntroduction();
         retract.Tick += (_,_) =>
         {
             retract.Stop();
@@ -59,6 +63,13 @@ public partial class FloatingDock : Window
                 origin = null;
                 pressed = null;
                 retract.Stop();
+                if (previousHelp is { } original)
+                {
+                    InputButton.ToolTip = original.Tip;
+                    AutomationProperties.SetHelpText(InputButton,original.Help);
+                    previousHelp = null;
+                }
+                EndIntroduction();
                 Expand(false);
                 return;
             }
@@ -98,6 +109,17 @@ public partial class FloatingDock : Window
                 Shell.BorderBrush = Brushes.White;
             }
         }
+        if (!introduced && ready)
+        {
+            introduced = true;
+            // A saved profile at launch needs no tutorial. The first
+            // explicit setup returns here without activating the dock.
+            if (configured == false)
+            {
+                FirstHint.Visibility = Visibility.Visible;
+                introduction.Start();
+            }
+        }
         configured = ready;
         ConfigLabel.Text = ready ? "设置" : "配置";
         PreferencesItem.Header = ready ? "模型与偏好" : "配置模型";
@@ -106,6 +128,31 @@ public partial class FloatingDock : Window
         ConfigDock.Visibility = ready ? Visibility.Collapsed : Visibility.Visible;
         Voice.Visibility = Visibility.Collapsed;
         UpdateActions();
+    }
+
+    // Do not take focus away from the app on a voice failure. Reuse the
+    // space reserved for hover controls, keeping the wing stationary. The
+    // message remains accessible on hover until the next use of the dock.
+    internal void ShowNotice(string message)
+    {
+        if (configured != true || !IsVisible) return;
+        previousHelp ??= (InputButton.ToolTip,AutomationProperties.GetHelpText(InputButton));
+        var label = message.Replace("\n","，");
+        AutomationProperties.SetHelpText(InputButton,label + "。" + previousHelp.Value.Help);
+        InputButton.ToolTip = label + "\n" + previousHelp.Value.Tip;
+        if (Voice.IsVisible || Capsule.IsMouseOver || IsKeyboardFocusWithin) return;
+        introduction.Stop();
+        FirstHint.Text = message;
+        AutomationProperties.SetName(FirstHint,label);
+        FirstHint.Visibility = Visibility.Visible;
+        introduction.Interval = TimeSpan.FromSeconds(5);
+        introduction.Start();
+    }
+
+    void EndIntroduction()
+    {
+        introduction.Stop();
+        FirstHint.Visibility = Visibility.Collapsed;
     }
 
     // Delay only dismissal. During a quick diagonal pass to the microphone,
@@ -121,6 +168,7 @@ public partial class FloatingDock : Window
     void Expand(bool show)
     {
         if (configured != true || show == (Voice.Visibility == Visibility.Visible)) return;
+        EndIntroduction();
         Voice.Visibility = ConfigDock.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
         var fade = show && PointerTrail.Animated
             ? new DoubleAnimation(.12,1,TimeSpan.FromMilliseconds(105)) { FillBehavior = FillBehavior.Stop }
@@ -158,7 +206,9 @@ public partial class FloatingDock : Window
 
     void Open(bool voice)
     {
-        if (!start(GetForegroundWindow(),voice)) status = State.Text = "重试";
+        if (start(GetForegroundWindow(),voice)) return;
+        if (configured == true) ShowNotice("暂时无法打开\n请回到应用再试");
+        else status = State.Text = "重试";
     }
 
     void Restore(object sender, RoutedEventArgs e) => restore();

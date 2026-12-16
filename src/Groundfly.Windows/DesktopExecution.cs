@@ -88,7 +88,9 @@ public partial class DesktopBar
         {
             ct.ThrowIfCancellationRequested();
             if (ticket != version || selected != target) throw new OperationCanceledException();
-            if (!OwnsFocus() || frame.IsEmpty || frame != target.Frame) throw new InvalidOperationException();
+            if (!OwnsFocus()) throw new InvalidOperationException($"No foreground consent ({FocusOwner()})");
+            if (frame.IsEmpty) throw new InvalidOperationException("Target unavailable");
+            if (frame != target.Frame) throw new InvalidOperationException("Target frame changed");
         }
         try
         {
@@ -148,7 +150,7 @@ public partial class DesktopBar
                     match = step.Action == DesktopAction.Point ? await ResolvePoint(step, review, Check, ct) :
                         await LocateAsync(step, ct);
                 }
-                catch (InvalidOperationException) when (step.Action == DesktopAction.Fill && step.Target != null)
+                catch (InvalidOperationException ex) when (ex is not EditorIssue && step.Action == DesktopAction.Fill && step.Target != null)
                 {
                     // A verbatim label is preferred. An alternative can only be
                     // offered for explicit review if there is one blank editor.
@@ -167,7 +169,7 @@ public partial class DesktopBar
                 if (match.AlreadySet)
                 {
                     touched = true;
-                    Hint.Text = prefix + "已是所需状态，无需切换。";
+                    Hint.Text = prefix + match.SatisfiedLabel;
                     continue;
                 }
                 var automatic = allowSimple && !mismatch && refreshed != i && match.CanRunWithConsent && ArmPreview();
@@ -181,7 +183,8 @@ public partial class DesktopBar
                     continue;
                 }
                 WindowFrame? before = null;
-                string? manualReason = null;
+                string? manualReason = allowSimple && !automatic && InputSinceSpeech(Native.GetForegroundWindow(),Native.LastInputTick())
+                    ? "刚才有新输入，请核对当前页面后确认。" : null;
                 var previewDelay = automatic ? Task.Delay(PreviewMs, ct) : Task.CompletedTask;
                 if (review != null)
                 {
@@ -207,7 +210,7 @@ public partial class DesktopBar
                 if (automatic)
                 {
                     if (LivePanel.IsVisible) ShowPhase("预览中");
-                    Hint.Text = "即将执行 · Esc 停止";
+                    Hint.Text = LivePanel.IsVisible ? "即将执行" : "即将执行 · Esc 停止";
                     await previewDelay;
                 }
                 else
@@ -217,7 +220,7 @@ public partial class DesktopBar
                         mismatch ? $"未找到「{step.Target}」。蓝框标出唯一的空白输入框，请核对后确认。" :
                         refreshed == i ? "窗口内容变化，已重新定位。请核对新位置，再次确认。" :
                         RequireFreshReview ? "此前的操作可能已生效。请核对当前窗口，再确认这一步。" :
-                        manualReason ?? (CanSkip ? "F8 跳过本轮" : "");
+                        manualReason ?? "";
                     if (LivePanel.IsVisible) ShowPhase("等你确认");
                     Confirm.IsEnabled = !demoRunning;
                     var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -325,6 +328,7 @@ public partial class DesktopBar
                 Hint.Text = failure is ResultGate.Unchanged
                     ? (issued ? "已输入，未能确认新结果。请核对列表，尚未点击。" : "未能核对候选列表，请重新指示。")
                     : failure is BoardException board ? board.Message :
+                    failure is EditorIssue edit ? edit.Message :
                     failure is LocalMiss absent ? absent.Message :
                     "窗口或控件已变化，或找不到唯一目标。已停止后续操作，请核对结果。";
             }

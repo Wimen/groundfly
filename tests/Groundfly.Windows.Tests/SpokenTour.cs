@@ -171,8 +171,7 @@ static partial class Program
         }, subtitles: true);
         try
         {
-            while (!session.IsCompleted && (wire.Responses < 2 ||
-                wire.Outcomes.SequenceEqual(["Done"]) && !bar.Hint.Text.Contains(SpokenMeetingWire.Reply)))
+            while (!session.IsCompleted && wire.Receipts < 1)
             {
                 if (bar.Ready || bar.Confirm.IsVisible)
                     throw new InvalidDataException($"Unexpected manual step, owner {bar.FocusOwner()}, active {bar.IsActive}");
@@ -180,7 +179,7 @@ static partial class Program
             }
             if (session.IsCompleted) await session;
             if (!early || seen != 2 || verified != 2 || wire.Captions != 9 || wire.Images < 2 || !wire.Outcomes.SequenceEqual(["Done"]) ||
-                !bar.Hint.Text.Contains(SpokenMeetingWire.Reply) || !bar.LivePanel.IsVisible)
+                wire.Responses != 1 || !bar.Hint.Text.Contains("已核对勾选状态") || !bar.LivePanel.IsVisible)
                 throw new InvalidDataException("Meeting was not completed and acknowledged");
             await Task.Delay(950, stop.Token);
         }
@@ -236,7 +235,6 @@ static partial class Program
 // the pinned recording, timed to the end of the corresponding spoken words.
 sealed class SpokenMeetingWire : IRealtimeWire
 {
-    internal const string Reply = "「项目复盘」已填好，也勾选了「显示议程」。";
     const string Transcript = "会议主题输入项目复盘，然后勾选显示议程。";
     readonly Channel<string> queue = Channel.CreateUnbounded<string>();
     internal SpokenMeetingWire() => Emit(new { type = "session.created" });
@@ -278,11 +276,7 @@ sealed class SpokenMeetingWire : IRealtimeWire
         switch (doc.RootElement.GetProperty("type").GetString())
         {
             case "session.update": Emit(new { type = "session.updated" }); break;
-            case "response.create":
-                Emit(new { type = "response.created", response = new { id = "summary" } });
-                var answer = new { type = "message", content = new[] { new { type = "text", text = Reply } } };
-                Emit(new { type = "response.done", response = new { id = "summary", status = "completed", output = new[] { answer } } });
-                break;
+            case "response.create": throw new InvalidDataException("Redundant summary after a verified edit");
         }
         return Task.CompletedTask;
     }

@@ -25,6 +25,7 @@ public partial class DesktopBar
     {
         var selected = target;
         var marked = lastPoint;
+        var prior = lastWrite;
         var scrolled = lastScroll;
         ForgetReference();
         long now = Environment.TickCount64;
@@ -45,7 +46,7 @@ public partial class DesktopBar
                 now - scrolled.When > ContextLifetimeMs || scrolled.After.Command.Value != command.Value))
                 throw new LocalMiss("没有可接续的滚动位置，请重新指定方向。");
 
-            var match = selected.Locate(command, ct);
+            var match = selected.Locate(command, ct, prior);
             if (intent?.PopupOnly == true && match.Origin?.Popup == null)
                 throw new LocalMiss("没有在当前弹窗找到这个控件。");
             if (intent?.RepeatScroll == true && !SameScroll(scrolled!.After, match))

@@ -43,7 +43,7 @@ public partial class ShareDialog : Window
             };
             Scope.Text = $"整个桌面 · {screen.Count} 块屏幕";
             AppName.Text = "包括其他应用和通知。";
-            ScopeNote.Text = mode == ShareMode.Live ? "按 Esc 随时结束。" : "仅发送这一帧桌面画面。";
+            ScopeNote.Text = mode == ShareMode.Live ? "点右侧按钮或按 Esc（如可用）结束共享。" : "仅发送这一帧桌面画面。";
             Summary.Text = mode switch
             {
                 ShareMode.Text => $"{destination}将收到预览中的桌面画面和你输入的文字。麦克风保持关闭。",
@@ -108,7 +108,7 @@ public partial class ShareDialog : Window
     void Describe() => Explanation.Text = ModeChoice switch
     {
         Permission.Guide => "只在屏幕上标注和解释。不会点击、输入、滚动或按键。",
-        Permission.Preview => "填空、勾选、滚动、切换到唯一窗口和棋盘落子会在预览后执行。其他操作先询问。",
+        Permission.Preview => "填空、续写或改上一句、勾选、滚动、切到唯一窗口及落子会在预览后执行。其他操作先询问。",
         _ => "可以直接标出位置。每次修改前先预览，等你确认。"
     };
 

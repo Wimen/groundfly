@@ -95,6 +95,7 @@ static class FloatingTests
         if (!DayRecorder.Allowed || !Environment.Is64BitProcess) throw new InvalidOperationException();
         var clean = FrameGuard(owners,GetSystemMetrics(0),GetSystemMetrics(1));
         var location = (await Wait(owner,"OpenBar")).Current.BoundingRectangle;
+        bool introduced = false;
 
         async Task CheckDock(bool configured)
         {
@@ -114,7 +115,8 @@ static class FloatingTests
                 if (Find(owner,"ConfigDock") != null)
                     throw new InvalidOperationException("Settings remained exposed after collapse");
             }
-            if (Find(owner,"Voice") != null) throw new InvalidOperationException("Voice must be hidden at rest");
+            if (Find(owner,"Voice") != null || Find(owner,"DockGuide") != null)
+                throw new InvalidOperationException("Unexpected microphone or setup hint at rest");
         }
 
         async Task<AutomationElement> Setup()
@@ -142,8 +144,25 @@ static class FloatingTests
             if (pid!=owner || !field.Current.HasKeyboardFocus ||
                 SendKeys((uint)strokes.Length,strokes,Marshal.SizeOf<KeyboardInput>())!=strokes.Length)
                 throw new InvalidOperationException("First-run setup must own keyboard focus");
+            // InvokePattern does not move the pointer off the old Config
+            // button. A real hover there immediately replaces the hint.
+            if (!SetCursorPos((int)location.Left, (int)(location.Bottom + location.Height * 2)))
+                throw new InvalidOperationException("Could not move clear of the returning dock");
             await Task.Delay(160);
             await Click(owner,"SaveSetup");
+            if (!introduced)
+            {
+                introduced = true;
+                var wing = await Wait(owner,"OpenBar");
+                var guide = await Wait(owner,"DockGuide","悬停显示麦克风");
+                var text = guide.Current.BoundingRectangle;
+                if (wing.Current.BoundingRectangle != location || text.Left < location.Right ||
+                    text.IsEmpty || text.Bottom > location.Bottom + 1 || Find(owner,"Voice") != null ||
+                    Find(owner,"Command") != null || Find(owner,"Key") != null)
+                    throw new InvalidOperationException("Setup hint moved the dock or opened a command");
+                await Snapshot(owner,clean,"dock-guide",wing,guide);
+                for (int i=0; i<50 && Find(owner,"DockGuide") != null; i++) await Task.Delay(80);
+            }
             await CheckDock(true);
         }
 

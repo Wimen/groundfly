@@ -4,6 +4,23 @@
 
 “切回浏览器” changes which app the user sees. A subsequent request to edit that app needs a fresh request and a new look at the new screen. Groundfly applies this rule to local commands, local dictation and both cloud providers.
 
+## December 16 review
+
+The links below pin the reviewed revisions. A later commit in a monorepo can concern a different package.
+
+| Source | Observation and Groundfly decision |
+| --- | --- |
+| [Freefall capture](https://github.com/walidboulanouar/freefall/blob/df37774d3d7c7da9dc87eb2af8f74bdb2ba6e594/app/Sources/FreefallClient/Capture.swift) and [Live tool limits](https://github.com/walidboulanouar/freefall/blob/2c67a77efcbe2b9241bc88e3819b78595f016530/src/freefall/live/agent.py) | The Mac client and server tightened handling of unavailable frames. Live bounds the number of action lines. Groundfly requires a first upload before a live Qwen desktop proposal can execute, limits a plan to five steps and accepts continuation edits only on their own. A completed socket write cannot prove which image the model attended to. Desktop sharing can include private pixels. |
+| [OpenSky click feedback](https://github.com/saadkamal/opensky/blob/a0eab1ae52380d5a20ff2f8cadf282f932c38510/app/controls/guard.js), [package checks](https://github.com/saadkamal/opensky/blob/60b678e792ddf727f4cf95ad22f8a927dc86d45f/scripts/verify-windows.ps1) and [permission labels](https://github.com/saadkamal/opensky/blob/1919bbbf687c1ec266aede9c9228afb0b065ebb6/app/bar.html) | Uncertain local effects deserve explicit feedback. Groundfly reports verified native results immediately, keeps uncertain dispatches visible and does not repeat a gesture. Its sharing prompt lists operations eligible for automatic preview. A [single-file check](../scripts/verify-windows.ps1) matches the version, revision and digest and surfaces unsigned status. |
+| [Open Skydive](https://github.com/Valen-Team/open-skydive/tree/cc2df15feb91a208e3a26856192dd4387dd3fad4) and [Qwen Live Harness](https://github.com/QwenLM/Qwen-Live-Harness/tree/b2d17b8706b226ff7792683ecd8f050f18f9752e) | Keep visual context, streamed hints and approved action execution separate. [Foreground tests](../tests/Groundfly.Windows.Tests/ForegroundGuardTests.cs) cover a document switch inside the same HWND. [Conversation tests](../tests/Groundfly.Tests/LiveBoundaryTests.cs) cover voice onsets, late cancellations and overlapping replies. |
+| [Windows MCP](https://github.com/cursortouch/windows-mcp/tree/b4733e65edf49b401cb3dd507e6a8ef1daa4284d) and [DeepSeek Windows CUA](https://github.com/deepseek-ai/deepseek-harness/tree/d87fa15ef2c744cab21b4684eb7bd3d882c36a39/packages/computer-use/cua-windows) | The [CUA input changes](https://github.com/deepseek-ai/deepseek-harness/pull/10506) track which window received each press and release. Groundfly sends bounded foreground gestures, releases the accepted prefix after partial input and leaves the foreground alone if the user acts during dispatch. It has no background typing mode. |
+
+[OpenSky #164](https://github.com/saadkamal/opensky/pull/164) now explains a reset to stricter permissions after a connection changes. Groundfly [rebuilds the choices](../src/Groundfly.Windows/ShareDialog.xaml.cs) for each session. Saving a model profile does not save a standing approval to operate the desktop. A Qwen desktop share defaults to preview, while MOSS keeps edits under manual confirmation.
+
+### Open proposals checked separately
+
+A [Freefall proposal](https://github.com/walidboulanouar/freefall/pull/1177) describes a device that stays in listening mode after audio callbacks stop. Groundfly now checks incoming PCM on the device clock, including silent samples. A full interruption ends the session and surfaces the cause on the wing. Compare the [offline device tests](../tests/Groundfly.Tests/MicrophoneInputTests.cs). [OpenSky #170](https://github.com/saadkamal/opensky/pull/170) discusses visual stability during speech. The [layout cases](../tests/Groundfly.Windows.Tests/DesktopTests.cs) check stop position, text wrapping, failure recovery and hit testing. [Open Skydive #43](https://github.com/Valen-Team/open-skydive/pull/43) explains a Windows focus handoff hazard. The Groundfly harness checks the native foreground owner separately from WPF activation.
+
 ## What happens when the active app changes
 
 1. **Follow the user.** The [floating control](../src/Groundfly.Windows/DesktopHost.cs) opens over the foreground app. A live desktop share listens for foreground events and checks the active window every 100 ms as a fallback. [DesktopFocus](../src/Groundfly.Windows/DesktopFocus.cs) retires the old preview and its control vocabulary. An individual window share cannot expand into a desktop share.

@@ -9,7 +9,7 @@ public enum VoicePhase { Starting, Hearing, Interrupted, Thinking, Reviewing, Li
 
 // Emitted only after matching a complete Qwen reply to the active request.
 // An interrupted proposal, an unrelated response and a late summary are silent.
-public enum QwenReply { Proposal, Explanation, Empty, Invalid, Summary }
+public enum QwenReply { Proposal, Explanation, Empty, Invalid, Summary, LocalReceipt }
 
 // Local Stopwatch ticks only. Sequence starts at one per connection and counts
 // successful socket writes. The provider does not report which image it used.
@@ -37,6 +37,10 @@ public sealed record LiveCapture(
     // Latch the user's current application at speech onset, independently of
     // caption availability. Never reroute a pending plan after a focus change.
     public Action? UtteranceStarted { get; init; }
+    // Optionally snapshot the foreground on a local onset. This must have no
+    // visible effect. A matching server start consumes the returned callback
+    // instead of UtteranceStarted. Unconfirmed snapshots may be discarded.
+    public Func<Action?>? CaptureUtteranceStart { get; init; }
     // A read-only, locally matched marker, independent of caption consent.
     public Action<TargetHint?>? ToolHint { get; init; }
     // Opt-in live captions are presentation only. A null value retires the hint.
@@ -44,6 +48,12 @@ public sealed record LiveCapture(
     // Only for normal end of speech. Corrections, cancellations and lost
     // focus must still clear the cue synchronously via Caption(null).
     public Action? CaptionCommitted { get; init; }
+    // A final ASR result may follow the audio commit. Refresh only the
+    // displayed words of this still-pending turn, never initiate another cue.
+    public Action<string?>? CaptionCorrected { get; init; }
+    // A verified desktop change already has a local status. Return the
+    // function result to Qwen but need no second, generated acknowledgment.
+    public bool CompleteEditsLocally { get; init; }
     // A separate F8 channel can withdraw an utterance before a proposal
     // exists. The sender and microphone remain connected for the next turn.
     public Func<CancellationToken,Task>? NextSkip { get; init; }
@@ -127,6 +137,7 @@ internal sealed class SpeechOnset
     bool high;
     double floor = 0.0015;
     public double Level { get; private set; }
+    internal int VoicedSamples => voicedSamples;
 
     public bool Push(ReadOnlySpan<byte> pcm)
     {
@@ -167,33 +178,95 @@ internal sealed class SpeechOnset
 
 // Use the same local speech onset, interruption queue and backpressure
 // for both transports. Count samples at capture, not after network delay.
-internal sealed class PcmStream(LiveCapture input)
+internal sealed class PcmStream(LiveCapture input, Func<Action?>? captureStart = null)
 {
+    sealed record Onset(long Tick, long Sample, Action? Apply, bool Skipped = false);
+    Onset? pendingStart, nextAfterSkip;
+    long cancelledThrough = -1;
     readonly Channel<bool> onsets = Channel.CreateBounded<bool>(1);
-    readonly Channel<byte[]> samples = Channel.CreateBounded<byte[]>(25);
+    readonly Channel<(byte[] Pcm,long Tick)> samples = Channel.CreateBounded<(byte[],long)>(25);
+    readonly MicrophoneInput? microphone = input.Audio as MicrophoneInput;
+    internal void BeginWrite() => microphone?.BeginWrite();
     long total;
     public long Captured => Interlocked.Read(ref total);
+    internal void ForgetStart()
+    {
+        // A late server notification for a skipped turn can follow the
+        // next local voice onset. Keep that newer focus exactly once.
+        Interlocked.Exchange(ref pendingStart,Interlocked.Exchange(ref nextAfterSkip,null));
+        Interlocked.Exchange(ref cancelledThrough,-1);
+    }
+    internal void SkipStart()
+    {
+        // Withdraw only the sound already detected at the time of F8.
+        // Never arm a veto for a future utterance if the room is quiet.
+        if (Volatile.Read(ref pendingStart) is { } local)
+        {
+            Interlocked.Exchange(ref cancelledThrough,Captured);
+            Interlocked.CompareExchange(ref pendingStart,local with { Apply=null, Skipped=true },local);
+        }
+    }
+    internal (Action? Apply,bool Skipped) TakeStart(long? serverMs)
+    {
+        // Allow the measured sub-second VAD delay plus dispatcher jitter.
+        // Check both clocks so fast replay and a stalled microphone cannot
+        // give an old noise event ownership of a later utterance.
+        var local = Interlocked.Exchange(ref pendingStart, null);
+        var cancelled = Interlocked.Exchange(ref cancelledThrough,-1);
+        // Time limits retire speculative focus hints, never a deliberate F8.
+        // Even if a new sound has arrived, an explicit offset in the
+        // cancelled audio belongs to the old utterance.
+        if (local?.Skipped == true) return (null,true);
+        if (cancelled >= 0 && serverMs is { } at && at*16 <= cancelled)
+        {
+            if (local != null && local.Sample >= cancelled) nextAfterSkip = local;
+            return (null,true);
+        }
+        if (local == null || Captured - local.Sample > 16000 * 3 / 2 ||
+            Stopwatch.GetElapsedTime(local.Tick).TotalMilliseconds > 1500) return default;
+        // VAD timestamps can include the provider's speech prefix.
+        if (serverMs is { } ms && Math.Abs(ms - local.Sample / 16) > 500) return default;
+        return (local.Apply,false);
+    }
     public Task<bool> NextOnset(CancellationToken ct) => onsets.Reader.ReadAsync(ct).AsTask();
     // Keep the channel wake-up on the sender's scheduler. ReadAllAsync first
     // resumes its own wait on the thread pool, which can be busy encoding frames.
     public async IAsyncEnumerable<byte[]> ReadAll([EnumeratorCancellation] CancellationToken ct)
     {
         while (await samples.Reader.WaitToReadAsync(ct))
-            while (samples.Reader.TryRead(out var pcm)) yield return pcm;
+            while (samples.Reader.TryRead(out var block))
+            {
+                if (microphone != null) await microphone.Pace(block.Tick,block.Pcm.Length,ct);
+                yield return block.Pcm;
+            }
     }
     // Keep local interruption independent of a slow WebSocket or JPEG upload.
     // A backlog of one second of normal 40 ms blocks ends the session.
     public async Task ListenAsync(CancellationToken ct)
     {
         var detector = new SpeechOnset();
-        await foreach (var pcm in input.Audio.WithCancellation(ct))
+        var source = microphone?.Read(direct:false,ct) ?? input.Audio;
+        await foreach (var pcm in source.WithCancellation(ct))
         {
             ct.ThrowIfCancellationRequested();
             QwenTurn.CheckAudio(pcm);
             Interlocked.Add(ref total,pcm.Length / 2);
-            if (detector.Push(pcm)) onsets.Writer.TryWrite(true);
+            if (detector.Push(pcm))
+            {
+                if (captureStart != null)
+                {
+                    var tick = Stopwatch.GetTimestamp();
+                    var sample = Captured - detector.VoicedSamples;
+                    Interlocked.Exchange(ref pendingStart,new Onset(tick, sample, captureStart()));
+                }
+                onsets.Writer.TryWrite(true);
+            }
             input.Level?.Invoke(detector.Level);
-            if (!samples.Writer.TryWrite(pcm)) throw new InvalidDataException("Audio sender fell behind");
+            if (!samples.Writer.TryWrite((pcm,microphone?.CaptureTick ?? 0)))
+            {
+                if (microphone != null) throw new AudioDelayException();
+                throw new InvalidDataException("Audio sender fell behind");
+            }
             // After a dispatcher pause, several microphone reads can complete
             // synchronously. Give the sender a turn as soon as blocks queue up.
             // Never wait for the socket or drop PCM to make room.
@@ -209,15 +282,18 @@ internal sealed class PcmStream(LiveCapture input)
 internal sealed class LiveMedia(IRealtimeWire wire, LiveCapture input) : IDisposable
 {
     readonly SemaphoreSlim sender = new(1, 1);
-    readonly PcmStream mic = new(input);
+    readonly PcmStream mic = new(input,()=>input.CaptureUtteranceStart?.Invoke());
     readonly TaskCompletionSource firstAudio = new(TaskCreationOptions.RunContinuationsAsynchronously);
     int bufferVersion, audioVersion = -1;
+    bool sentImage;
+    public bool HasSentImage => Volatile.Read(ref sentImage);
 
     // Do not race an image for a new turn against the previous turn's
     // response. PCM remains live so interruption detection still works.
     int responsePending;
     public void NewAudioBuffer()
     {
+        mic.ForgetStart();
         Volatile.Write(ref responsePending, 1);
         Interlocked.Increment(ref bufferVersion);
     }
@@ -232,8 +308,11 @@ internal sealed class LiveMedia(IRealtimeWire wire, LiveCapture input) : IDispos
     bool ReadyForImage(int version) => Volatile.Read(ref responsePending) == 0 &&
         version == Volatile.Read(ref bufferVersion) && version == Volatile.Read(ref audioVersion);
     public Task<bool> NextOnset(CancellationToken ct) => mic.NextOnset(ct);
+    public void SkipStart() => mic.SkipStart();
+    public (Action? Apply,bool Skipped) TakeStart(long? serverMs) => mic.TakeStart(serverMs);
 
-    public async Task<bool> SendAsync(string json, CancellationToken ct, int? frameVersion = null, FrameWrite? frame = null)
+    public async Task<bool> SendAsync(string json, CancellationToken ct, int? frameVersion = null,
+        FrameWrite? frame = null, bool audio = false)
     {
         if (frame == null) await sender.WaitAsync(ct);
         else if (!await frame.WaitAsync(sender, ct)) return false;
@@ -243,9 +322,14 @@ internal sealed class LiveMedia(IRealtimeWire wire, LiveCapture input) : IDispos
             if (!input.CanShare()) throw new InvalidOperationException("Capture permission ended");
             if (frameVersion is { } version && !ReadyForImage(version)) return false;
             if (frame != null && !frame.Begin()) return false;
+            if (audio) mic.BeginWrite();
             // Record completion and release the sender without a UI round trip.
             await wire.SendAsync(json, ct).ConfigureAwait(false);
-            frame?.Complete();
+            if (frame != null)
+            {
+                frame.Complete();
+                Volatile.Write(ref sentImage, true);
+            }
             return true;
         }
         finally { sender.Release(); }
@@ -258,7 +342,7 @@ internal sealed class LiveMedia(IRealtimeWire wire, LiveCapture input) : IDispos
         await foreach (var pcm in mic.ReadAll(ct))
         {
             int version = Volatile.Read(ref bufferVersion);
-            await SendAsync(QwenTurn.Packet("input_audio_buffer.append", "audio", Convert.ToBase64String(pcm)), ct);
+            await SendAsync(QwenTurn.Packet("input_audio_buffer.append", "audio", Convert.ToBase64String(pcm)), ct, audio:true);
             Volatile.Write(ref audioVersion, version);
             firstAudio.TrySetResult();
         }

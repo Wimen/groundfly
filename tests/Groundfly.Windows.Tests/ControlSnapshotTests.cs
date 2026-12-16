@@ -314,6 +314,17 @@ internal static class ControlSnapshotTests
                 // cross-process UIA provider has published the new grid.
                 await Published(target, "overflow-end", ct);
                 var partial = target.Controls(ct);
+                // Discovering runtime IDs for the entire cold WPF grid can
+                // itself exhaust the label deadline before any name is read.
+                // Check rejection on that empty snapshot too, then require
+                // a separate, useful bounded prefix from the published grid.
+                if (!partial.Complete && partial.Visited == 0 && partial.Elapsed.TotalMilliseconds >= 1550)
+                {
+                    Reject(() => partial.Ordinal(Point, 1, true));
+                    Console.WriteLine($"Cold grid timed out before names at {partial.Elapsed.TotalMilliseconds:F0} ms, no selection");
+                    await Published(target, "overflow-end", ct);
+                    partial = target.Controls(ct);
+                }
                 Console.WriteLine($"Truncated table {partial.Visited} visited, {partial.Names.Length} labels, " +
                     $"{partial.Obstacles.Length} obstacles, {partial.Elapsed.TotalMilliseconds:F0} ms, complete {partial.Complete}");
                 if (partial.Complete || partial.Visited > ControlReader.NodeLimit || partial.Names.Length == 0 ||
@@ -321,7 +332,7 @@ internal static class ControlSnapshotTests
                 Reject(() => partial.Ordinal(Point, 1, true));
                 await Change("close");
                 Console.WriteLine("PASS / inline popup, ordered controls, hidden duplicate, desktop scope, " +
-                    "stale marks withdrawn, one truncated traversal, zero writes");
+                    "stale marks withdrawn, truncated traversal rejected, zero writes");
             }, ct).WaitAsync(ct);
         }
         finally

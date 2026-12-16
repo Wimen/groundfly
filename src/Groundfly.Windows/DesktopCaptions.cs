@@ -200,10 +200,28 @@ public partial class DesktopBar
         earlyPoint = null;
     }
 
+    // The transcript can settle after audio commit. Update text without
+    // starting a fresh lookup or replacing a streamed tool marker.
+    void CorrectCaption(string? text, CancellationToken ct)
+    {
+        if (ct.IsCancellationRequested || !OwnsFocus()) text = null;
+        if (!toolCue && earlyPoint != null && CaptionTarget(text) != (earlyPoint,earlyRank,earlyPopup))
+            RetireCue();
+        SetCaption(text);
+        currentCaption = null;
+        if (text != null) _ = ExpireCaption(ct);
+    }
+
     internal void UpdateCue(string? text, CancellationToken ct)
     {
         if (text != null && (ct.IsCancellationRequested || !OwnsFocus())) text = null;
         SetCaption(text);
+        var (point,rank,popup) = CaptionTarget(text);
+        StartCue(point,rank,popup,ct);
+    }
+
+    (DesktopCommand? Point,int? Rank,bool Popup) CaptionTarget(string? text)
+    {
         // A partial caption may ask for the second of two identical controls.
         // Only geometry is speculative. Do not echo unfinished notes or act.
         var intent = InstantCommand.Parse(text);
@@ -212,7 +230,7 @@ public partial class DesktopBar
             text == null ? null : SpeechCue.Point(text,vocabulary);
         var rank = explicitMark ? intent!.Ordinal : null;
         bool popup = explicitMark && intent!.PopupOnly;
-        StartCue(point, rank, popup, ct);
+        return (point,rank,popup);
     }
 
     internal void UpdateToolCue(TargetHint? hint, CancellationToken ct)

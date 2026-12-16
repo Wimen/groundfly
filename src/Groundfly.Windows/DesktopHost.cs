@@ -97,6 +97,7 @@ internal sealed class DesktopHost
             {
                 bar = null;
                 ShowDock();
+                if (!quitting && current.DockNotice is { } notice) dock.ShowNotice(notice);
             };
             dock.Hide();
             current.Show();

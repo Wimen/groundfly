@@ -24,6 +24,7 @@ internal sealed class PointerTrail : FrameworkElement
     static readonly Pen Shade = new(new SolidColorBrush(Color.FromArgb(88,0,28,54)),3.4)
         { LineJoin = PenLineJoin.Round };
     readonly IReadOnlyList<DesktopMatch> stops;
+    readonly Point[] anchors;
     readonly Point start;
     internal static bool? MotionPreference { get; set; }
     internal static bool Animated => (MotionPreference ?? SystemParameters.ClientAreaAnimation) && !SystemParameters.HighContrast;
@@ -32,6 +33,9 @@ internal sealed class PointerTrail : FrameworkElement
     {
         start = origin;
         stops = targets;
+        // Resolve the visible caret once per preview, never per animation
+        // frame. User input cannot redirect a pointer already in flight.
+        anchors = targets.Select(t => Anchor(t, ClassicEdit.Caret(t))).ToArray();
         ClipToBounds = true;
         IsHitTestVisible = false;
         // A first render may precede Loaded on a layered window. Keep that
@@ -49,11 +53,27 @@ internal sealed class PointerTrail : FrameworkElement
         Unloaded += (_,_) => BeginAnimation(TravelProperty,null);
     }
 
-    // Park at the lower trailing edge, clear of the freshly inserted text.
-    // A checkbox points at the square itself, never the adjacent caption.
-    internal static Point Anchor(DesktopMatch target)
+    // An empty document starts at the upper left. Point just below its
+    // first line, not at the far edge of an otherwise blank editor. For
+    // a short field stay clear of the text and its leading caret.
+    internal static Point Anchor(DesktopMatch target, Rect? caret = null)
     {
         var b = target.Bounds;
+        var scale = (target.Scope?.Dpi ?? 96) / 96d;
+        if (target.Command.WritesText && target.Method is Mechanism.StandardEdit or Mechanism.Fill &&
+            b.Height >= 96 * scale && b.Width >= 200 * scale)
+        {
+            // This is the observed pre-edit caret, not a prediction of
+            // the next line or the length of the replacement. Stay below
+            // the current text where possible. An invisible or stale caret
+            // falls back to the same document landmark as the first fill.
+            if (target.Command.ContinuesText && target.Method == Mechanism.StandardEdit &&
+                caret is { IsEmpty: false } c && c.Height > 0 && c.Height <= 80 * scale &&
+                c.Width <= 24 * scale && b.Contains(c) && target.Frame.Contains(c))
+                return new(Math.Clamp(c.Left, b.Left + 6 * scale, b.Right - 24 * scale),
+                    Math.Min(c.Bottom + 8 * scale, b.Bottom - 6 * scale));
+            return new(b.Left + 28 * scale, b.Top + 32 * scale);
+        }
         var x = target.IsCheckbox ? b.Left + Math.Min(b.Width / 2,b.Height * .46) :
             target.Method is Mechanism.Fill or Mechanism.StandardEdit || b.Width > 190 ?
                 b.Right - Math.Min(32, b.Width * .15) : b.Right - Math.Min(8, b.Width * .18);
@@ -76,7 +96,7 @@ internal sealed class PointerTrail : FrameworkElement
     {
         var t = (double)GetValue(TravelProperty) * stops.Count;
         int index = Math.Min((int)t,stops.Count-1);
-        return (index, t-index, index == 0 ? start : Anchor(stops[index-1]), Anchor(stops[index]));
+        return (index, t-index, index == 0 ? start : anchors[index-1], anchors[index]);
     }
 
     internal Point Tip

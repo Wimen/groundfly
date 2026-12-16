@@ -1,5 +1,3 @@
-using System.Runtime.CompilerServices;
-using System.Threading.Channels;
 using System.Windows;
 using Groundfly.Core;
 using NAudio.Wave;
@@ -91,27 +89,29 @@ public partial class MainWindow
 
     // The audio callback must never wait for the network. Abort instead of
     // silently losing the start or a negation when the sender falls behind.
-    internal static async IAsyncEnumerable<byte[]> Record([EnumeratorCancellation] CancellationToken ct = default)
+    internal static IAsyncEnumerable<byte[]> Record(CancellationToken ct = default) => new DeviceInput(ct);
+
+    sealed class DeviceInput(CancellationToken ct) : MicrophoneInput(ct)
     {
-        var queue = Channel.CreateBounded<byte[]>(50);
-        using var mic = new WaveInEvent
+        WaveInEvent? mic;
+
+        protected override void Start()
         {
-            WaveFormat = new WaveFormat(16000, 16, 1),
-            BufferMilliseconds = 40,
-            NumberOfBuffers = 3
-        };
-        mic.DataAvailable += (_, data) =>
-        {
-            if (data.BytesRecorded > 0 && !queue.Writer.TryWrite(data.Buffer[..data.BytesRecorded]))
-                queue.Writer.TryComplete(new InvalidOperationException("Audio queue full"));
-        };
-        mic.RecordingStopped += (_, data) => queue.Writer.TryComplete(data.Exception);
-        ct.ThrowIfCancellationRequested();
-        mic.StartRecording();
-        try
-        {
-            await foreach (var block in queue.Reader.ReadAllAsync(ct)) yield return block;
+            mic = new WaveInEvent
+            {
+                WaveFormat = new WaveFormat(16000, 16, 1),
+                BufferMilliseconds = 40,
+                NumberOfBuffers = 3
+            };
+            mic.DataAvailable += (_, data) => Capture(data.Buffer.AsSpan(0,data.BytesRecorded));
+            mic.RecordingStopped += (_, data) => Stopped(data.Exception);
+            mic.StartRecording();
         }
-        finally { mic.StopRecording(); }
+
+        protected override void Stop()
+        {
+            if (mic == null) return;
+            using (mic) mic.StopRecording();
+        }
     }
 }

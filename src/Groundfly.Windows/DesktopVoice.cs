@@ -13,6 +13,7 @@ internal enum ShareMode { Text, Once, Live }
 public partial class DesktopBar
 {
     Window? consent;
+    internal string? DockNotice { get; private set; }
     bool sharing, allowSimple, captions, useDecision, guideOnly;
     int decisions;
     string reviewStatus = "";
@@ -32,8 +33,10 @@ public partial class DesktopBar
     bool firstSamples;
     Channel<bool>? skipRequests;
     VoicePhase phase;
+    long localSkipUntil;
     internal bool CanSkip => livePlan != null || skipRequests != null &&
-        (phase is VoicePhase.Hearing or VoicePhase.Thinking or VoicePhase.Reviewing || Highlighted);
+        (phase is VoicePhase.Hearing or VoicePhase.Thinking or VoicePhase.Reviewing || Highlighted ||
+            localSkipUntil > Environment.TickCount64);
 
     internal async void BeginVoice()
     {
@@ -79,10 +82,11 @@ public partial class DesktopBar
         Voice.IsChecked = true;
         Voice.ToolTip = mode switch
         {
-            ShareMode.Live => "停止语音和画面共享 · F8 取消本轮 · Esc 退出",
-            ShareMode.Once => "停止单句语音 · Esc 退出",
+            ShareMode.Live => "停止语音和画面共享",
+            ShareMode.Once => "停止单句语音",
             _ => "停止本次共享"
         };
+        ShowStopControls();
         System.Windows.Automation.AutomationProperties.SetName(Voice,
             mode is ShareMode.Live or ShareMode.Once ? "关闭 Voice 并停止共享" : "结束本次共享");
         ShareScope.Text = target.Desktop ? "整个桌面" : "窗口";
@@ -90,9 +94,32 @@ public partial class DesktopBar
         if (IsActive) Voice.Focus();
     }
 
+    // RegisterHotKey can fail independently for either key. Leave the
+    // existing stop switch available; offer a click to skip only as needed.
+    void ShowStopControls()
+    {
+        var canEscape = !Following || stopKey;
+        StopShortcut.Text = canEscape ? "  ·  Esc 结束" : "  ·  点右侧按钮结束";
+        System.Windows.Automation.AutomationProperties.SetHelpText(Confirm, canEscape ?
+            "仅确认当前这一步，Esc 退出协作" : "仅确认当前这一步，点右侧按钮结束共享");
+        ShowSkipControl();
+    }
+
+    void ShowSkipControl()
+    {
+        bool skip = CanSkip && LivePanel.IsVisible;
+        bool key = !Following || skipKey;
+        SkipShortcut.Visibility = skip && key ? Visibility.Visible : Visibility.Collapsed;
+        SkipNow.Visibility = skip && !key ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    void SkipTurn(object sender, RoutedEventArgs e) => CancelLivePlan();
+
     void SetPhase(VoicePhase phase)
     {
+        if (phase is VoicePhase.Hearing or VoicePhase.Thinking or VoicePhase.Starting) localSkipUntil = 0;
         this.phase = phase;
+        ShowSkipControl();
         if (phase == VoicePhase.Starting) ShowPhase("准备中", working: true);
         if (phase is VoicePhase.Hearing or VoicePhase.Interrupted or VoicePhase.Listening)
             ShowPhase(firstSamples ? "正在听" : "准备中", working: !firstSamples);
@@ -109,6 +136,11 @@ public partial class DesktopBar
             firstSamples = true;
             ShowPhase("正在听");
         }
+        if (localSkipUntil != 0 && Environment.TickCount64 >= localSkipUntil)
+        {
+            localSkipUntil = 0;
+            ShowSkipControl();
+        }
         Waveform.Level(value);
     }
 
@@ -119,6 +151,7 @@ public partial class DesktopBar
     internal void CancelLivePlan()
     {
         if (!CanSkip) return;
+        localSkipUntil = 0;
         if (livePlan != null) livePlan.Cancel();
         else skipRequests?.Writer.TryWrite(true);
         InterruptPlan();
@@ -270,15 +303,27 @@ public partial class DesktopBar
                 ShowSession("复核中", null);
             }
             ct.ThrowIfCancellationRequested();
-            if (request != source || !IsActive || !FrameCurrent(frame)) throw new InvalidOperationException();
+            if (request != source) throw new OperationCanceledException(ct);
+            if (!OwnsFocus() || !FrameCurrent(frame))
+            {
+                Hint.Text = "前台或画面已经变化，请回到目标应用再试。";
+                return;
+            }
             if (plan == null) { Hint.Text = "没有收到可用步骤，请换个说法。未执行操作。"; return; }
             await ExecutePlanAsync(plan, automatic, ct, review: decider == null ? null :
                 ReviewFor(decider, mode == ShareMode.Text ? text : null), guidance:readOnly);
         }
         catch (Exception ex)
         {
-            if (request == source) Cancel(ProviderErrors.Explain(ex) ?? (ct.IsCancellationRequested ? "本次会话已结束。请核对窗口中已完成的操作。" :
-                "已停止。请检查窗口是否可见、模型设置、网络及麦克风权限。"));
+            if (request == source)
+            {
+                // A passive desktop session returns to the wing. Its normal bar
+                // closes immediately, so a failure hint there would disappear.
+                if (target.Desktop && IsVisible && !IsActive && !ct.IsCancellationRequested)
+                    DockNotice = ProviderErrors.Brief(ex);
+                Cancel(ProviderErrors.Explain(ex) ?? (ct.IsCancellationRequested ? "本次会话已结束。请核对窗口中已完成的操作。" :
+                    "已停止。请检查窗口是否可见、模型设置、网络及麦克风权限。"));
+            }
         }
         finally
         {
@@ -358,8 +403,26 @@ public partial class DesktopBar
             message => { if (CanShare()) Hint.Text = message; })
         {
             ScreenRevision = () => dispatch.ScreenRevision,
+            CompleteEditsLocally = true,
             FrameSent = frameSent,
             ReplyCompleted = replyCompleted,
+            CaptureUtteranceStart = () =>
+            {
+                if (phase != VoicePhase.Hearing)
+                {
+                    localSkipUntil = Environment.TickCount64 + 1500;
+                    ShowSkipControl();
+                }
+                if (!Following) return null;
+                // Local onset is only a candidate. Do not disturb an active
+                // preview until the service confirms the utterance.
+                var origin = SpeechOrigin(GetForegroundWindow());
+                return () =>
+                {
+                    if (Following) FollowForeground();
+                    spokenOver = BindSpeech(origin);
+                };
+            },
             UtteranceStarted = () =>
             {
                 if (Following) FollowForeground();
@@ -373,6 +436,7 @@ public partial class DesktopBar
                 UpdateToolCue(hint, ct);
             },
             Caption = subtitles ? text => UpdateCue(!Following || spokenOver == target ? text : null, ct) : null,
+            CaptionCorrected = subtitles ? text => CorrectCaption(!Following || spokenOver == target ? text : null, ct) : null,
             CaptionCommitted = subtitles ? () => HoldCue(ct,recheck:true) : null,
             Level = RenderLevel,
             Phase = SetPhase,
@@ -397,6 +461,7 @@ public partial class DesktopBar
         {
             skips.Writer.TryComplete();
             skipRequests = null;
+            localSkipUntil = 0;
             EndSharing();
         }
     }

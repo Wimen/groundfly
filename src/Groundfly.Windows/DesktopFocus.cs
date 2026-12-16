@@ -76,6 +76,7 @@ public partial class DesktopBar
         HwndSource.FromHwnd(hotkeyHandle).AddHook(HandleStopKeys);
         stopKey = RegisterHotKey(hotkeyHandle,StopShareKey,0x4000,0x1b);
         skipKey = RegisterHotKey(hotkeyHandle,StopTurnKey,0x4000,0x77);
+        ShowStopControls();
         foregroundHandler = (_,_,window,_,_,_,_) =>
         {
             if (!Following || window == 0 || !IsVisible || Activating(window)) return;
@@ -93,8 +94,8 @@ public partial class DesktopBar
     nint HandleStopKeys(nint hwnd,int message,nint id,nint l,ref bool handled)
     {
         if (message != 0x0312 || !Following) return 0;
-        if (id == StopShareKey) { handled = true; Close(); }
-        else if (id == StopTurnKey) { handled = true; CancelLivePlan(); }
+        if (stopKey && id == StopShareKey) { handled = true; Close(); }
+        else if (skipKey && id == StopTurnKey) { handled = true; CancelLivePlan(); }
         return 0;
     }
 
@@ -109,16 +110,21 @@ public partial class DesktopBar
     // Following can retain the last application while Windows transfers
     // foreground ownership. That cache is not an utterance target. A later
     // recovery of the previous window cannot retroactively bind this turn.
-    internal DesktopTarget? TargetAtSpeechStart(nint owner)
+    (DesktopTarget? Target, nint Owner, uint? Tick) SpeechOrigin(nint owner) =>
+        !Following || target.Visible && OwnsFocus(owner) ? (target,owner,LastInputTick()) : default;
+
+    internal DesktopTarget? TargetAtSpeechStart(nint owner) => BindSpeech(SpeechOrigin(owner));
+
+    DesktopTarget? BindSpeech((DesktopTarget? Target, nint Owner, uint? Tick) origin)
     {
-        // A late voice switch cannot inherit focus or keyboard input that
-        // arrived while the model was deciding. Store no actual keystrokes.
-        speechFocus = default;
-        if (!Following) return target;
-        if (!target.Visible || !OwnsFocus(owner)) return null;
-        speechFocus = (owner, LastInputTick());
-        return target;
+        speechFocus = (origin.Owner, origin.Tick);
+        return origin.Target;
     }
+
+    // Switching tabs or replacing a document can leave HWND, process and
+    // geometry unchanged. Only retain the OS input timestamp, never key data.
+    bool InputSinceSpeech(nint owner, uint? tick) => Following &&
+        (owner != speechFocus.Owner || tick == null || tick != speechFocus.Tick);
 
     void FollowForeground()
     {
@@ -142,6 +148,7 @@ public partial class DesktopBar
         learning?.Cancel();
         learning = null;
         vocabulary = [];
+        lastWrite = null;
         target = next;
         dispatch.InvalidateScreen();
         DescribeTarget();
@@ -155,6 +162,7 @@ public partial class DesktopBar
         desktopFrame = null;
         speechFocus = default;
         followingCaptions = false;
+        ShowStopControls();
         if (foregroundHook != 0) UnhookWinEvent(foregroundHook);
         foregroundHook = 0;
         foregroundHandler = null;

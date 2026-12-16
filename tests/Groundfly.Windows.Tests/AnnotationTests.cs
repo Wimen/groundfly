@@ -26,9 +26,62 @@ static class AnnotationTests
             Render(false, 1);
             Render(true, 1.5);
             CheckEdges();
+            foreach (var scale in new[] { 1, 1.25, 1.5 }) CheckPlacement(scale);
         }
         finally { PointerTrail.MotionPreference = old; }
         Console.WriteLine("PASS / numbered annotations, arrow, circle, box, negative origin, 150% scale and reduced motion");
+    }
+
+    static void CheckPlacement(double scale)
+    {
+        // Negative coordinates, a top taskbar and a user-dragged position.
+        Rect Area(int x, int y, int w, int h) => new(-1800 + scale*x, -260 + scale*y, scale*w, scale*h);
+        var work = Area(0, 40, 1024, 680);
+        var home = Area(272, 44, 480, 120);
+        var field = Area(440, 80, 160, 36);
+        var next = Area(440, 184, 160, 36);
+        var moved = BarPlacement.Place(work, home, [field], scale);
+        var visible = new Rect(moved, home.Size);
+        if (visible.IntersectsWith(field) || !work.Contains(visible) || moved.X != home.X ||
+            Math.Abs(moved.Y - field.Bottom - 8 * scale) > 1 ||
+            BarPlacement.Place(work,home,[],scale,moved) != home.TopLeft)
+            throw new InvalidOperationException("The floating bar crossed the display or failed to return");
+        var smaller = Area(272, 44, 480, 84);
+        var multiple = new Rect(BarPlacement.Place(work,home,[field,next],scale),home.Size);
+        if (BarPlacement.Place(work,smaller,[field],scale,moved) != moved ||
+            !work.Contains(multiple) || multiple.IntersectsWith(field) || multiple.IntersectsWith(next))
+            throw new InvalidOperationException("The floating bar bounced or covered another annotation");
+        var dragged = Area(64, 304, 480, 120);
+        var edge = Area(524, 320, 40, 32);
+        var beside = new Rect(BarPlacement.Place(work,dragged,[edge],scale),dragged.Size);
+        if (!work.Contains(beside) || beside.IntersectsWith(edge) || beside.Top != dragged.Top ||
+            BarPlacement.Place(work,dragged,[],scale,beside.TopLeft) != dragged.TopLeft)
+            throw new InvalidOperationException("A dragged bar lost its preferred position");
+
+        var doc = Area(68, 152, 888, 448);
+        var mark = new DesktopMatch(new(DesktopAction.Fill, "开局记录"), work, doc, [1], Mechanism.StandardEdit)
+            { Scope = new ControlScope(1, 1, 1, false, work, doc, (uint)(96 * scale)) };
+        var trail = new PointerTrail(work.TopLeft, [mark]);
+        var at = trail.Tip;
+        if (!Area(76, 176, 56, 24).Contains(at) || trail.IsHitTestVisible ||
+            PointerTrail.Anchor(mark with { Method = Mechanism.Fill }) != at ||
+            PointerTrail.Anchor(mark with { Bounds = field }).X < field.Left + field.Width / 2)
+            throw new InvalidOperationException("The pointer missed the first line or covered a short field");
+
+        // The same native insertion position on a second line, in absolute
+        // screen pixels. No text-width estimate or HWND is used in this test.
+        var caret = Area(180, 184, 1, 16);
+        foreach (var action in new[] { DesktopAction.NewLine, DesktopAction.ReplaceLast, DesktopAction.Append })
+        {
+            var edit = mark with { Command = new(action, "会议记录") };
+            if (PointerTrail.Anchor(edit, caret) != new Point(caret.Left, caret.Bottom + 8 * scale) ||
+                PointerTrail.Anchor(edit) != at || PointerTrail.Anchor(edit, field) != at ||
+                PointerTrail.Anchor(edit, Rect.Empty) != at || PointerTrail.Anchor(edit, doc) != at ||
+                PointerTrail.Anchor(edit with { Method = Mechanism.Fill }, caret) != at)
+                throw new InvalidOperationException("A continuation pointed away from the editor or trusted an invalid caret");
+        }
+        if (PointerTrail.Anchor(mark, caret) != at)
+            throw new InvalidOperationException("A stale caret overrode an initial fill");
     }
 
     static void CheckEdges()

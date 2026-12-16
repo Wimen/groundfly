@@ -18,9 +18,11 @@ internal sealed class LiveConversation<T>(
     enum Awaiting { Nothing, Proposal, Summary, Obsolete }
 
     readonly HashSet<string> inputs = [], responses = [], calls = [];
-    string? speaking, skipped;
+    string? speaking, skipped, interruptedResponse;
     string? captionItem, reviewItem;
     Awaiting awaiting;
+    int unbound;
+    Task? drainDeadline;
     RealtimeResponse? response;
     ProposalHint? hint;
     bool summary, allowSummary, replacing;
@@ -49,17 +51,24 @@ internal sealed class LiveConversation<T>(
             {
                 ct.ThrowIfCancellationRequested();
                 packet ??= wire.ReceiveAsync(ct);
-                if (running == null) await Task.WhenAny(listening, audio, screens, onset, skip, packet);
-                else await Task.WhenAny(listening, audio, screens, onset, skip, packet, running);
+                var pending = drainDeadline ?? running;
+                if (pending == null) await Task.WhenAny(listening, audio, screens, onset, skip, packet);
+                else await Task.WhenAny(listening, audio, screens, onset, skip, packet, pending);
                 ct.ThrowIfCancellationRequested();
                 if (listening.IsCompleted) await listening;
                 if (audio.IsCompleted) await audio;
                 if (screens.IsCompleted) await screens;
                 if (!input.CanShare()) throw new InvalidOperationException("Capture ended");
+                if (drainDeadline?.IsCompleted == true)
+                {
+                    input.Status("语音回复重叠，已停止共享。请重新开启语音再试。");
+                    return;
+                }
                 if (skip.IsCompleted)
                 {
                     await skip;
                     skip = input.WaitForSkip(ct);
+                    if (speaking == null) media.SkipStart();
                     await SkipTurnAsync(media, ct);
                 }
                 // A new utterance takes priority over a tool finishing in the same tick.
@@ -139,6 +148,7 @@ internal sealed class LiveConversation<T>(
         ClearCaption();
         input.Interrupt();
         hasPreview = false;
+        if (response != null && !summary) interruptedResponse = response.Id;
         response = null;
         // Only a response.created supplies the server's response ID. If it is
         // still in flight we must consume it before binding a later response.
@@ -170,7 +180,14 @@ internal sealed class LiveConversation<T>(
         if (interrupted || result == Outcome.Stopped) return result;
         // A conversational summary must not override a local warning about
         // a failed, stale or unverified action.
-        allowSummary = result is Outcome.Done or Outcome.Pointed;
+        if (result == Outcome.Done && input.CompleteEditsLocally)
+        {
+            // Keep the conversation history accurate via the receipt above.
+            // Leave the next response slot free for the next VAD commit.
+            input.ReplyCompleted?.Invoke(QwenReply.LocalReceipt);
+            return result;
+        }
+        allowSummary = result == Outcome.Pointed || result == Outcome.Done;
         awaiting = Awaiting.Summary;
         await media.SendAsync(QwenTurn.Packet("response.create"), ct);
         return result;
@@ -202,19 +219,29 @@ internal sealed class LiveConversation<T>(
             case "input_audio_buffer.speech_started":
                 var speech = Id(e, "item_id");
                 if (!inputs.Add(speech)) break;
+                long? startMs = e.TryGetProperty("audio_start_ms",out var start) && start.ValueKind == JsonValueKind.Number &&
+                    start.TryGetInt32(out int ms) && ms >= 0 ? ms : null;
+                var local = media.TakeStart(startMs);
                 await InterruptAsync(media, ct, newSpeech:true);
-                reviewItem = speech;
+                interruptedResponse = null;
                 input.SpokenRequest?.Invoke(null);
                 speaking = speech;
-                input.UtteranceStarted?.Invoke();
+                if (local.Skipped)
+                {
+                    skipped = speech;
+                    reviewItem = null;
+                    break;
+                }
+                reviewItem = speech;
+                (local.Apply ?? input.UtteranceStarted)?.Invoke();
                 captionItem = speech;
                 media.AcceptScreens(newUtterance: true);
                 input.Update(VoicePhase.Hearing, "听到了 · 正在收音");
                 break;
             case "conversation.item.input_audio_transcription.delta":
             case "conversation.item.input_audio_transcription.completed":
-                if (reviewItem != null && Str(e,"item_id") == reviewItem &&
-                    Str(e,"type") == "conversation.item.input_audio_transcription.completed")
+                if (reviewItem == null || Str(e,"item_id") != reviewItem) break;
+                if (Str(e,"type") == "conversation.item.input_audio_transcription.completed")
                 {
                     var final = Str(e, "transcript");
                     reviewItem = null;
@@ -226,13 +253,18 @@ internal sealed class LiveConversation<T>(
                         await SkipTurnAsync(media,ct);
                         break;
                     }
-                    input.SpokenRequest?.Invoke(DesktopCommand.Literal(final, 256) ? final!.Trim() : null);
+                    var words = DesktopCommand.Literal(final, 256) ? final!.Trim() : null;
+                    input.SpokenRequest?.Invoke(words);
+                    if (captionItem == null && input.Caption != null &&
+                        (awaiting == Awaiting.Proposal || response != null && !summary))
+                        input.CaptionCorrected?.Invoke(words);
+                    else if (captionItem != null) input.Caption?.Invoke(words);
+                    break;
                 }
                 if (input.Caption == null || captionItem == null || Str(e, "item_id") != captionItem) break;
                 // Qwen sends a complete stable prefix and a revisable suffix, not
                 // append-only chunks. Never pass either to the tool dispatcher.
-                var heard = Str(e,"type") == "conversation.item.input_audio_transcription.completed"
-                    ? Str(e,"transcript") : (Str(e,"text") ?? "") + Str(e,"stash");
+                var heard = (Str(e,"text") ?? "") + Str(e,"stash");
                 input.Caption(DesktopCommand.Literal(heard, 256) ? heard!.Trim() : null);
                 break;
             case "conversation.item.input_audio_transcription.failed":
@@ -240,35 +272,72 @@ internal sealed class LiveConversation<T>(
                 {
                     reviewItem = null;
                     input.SpokenRequest?.Invoke(null);
+                    if (captionItem != null) ClearCaption();
                 }
-                if (captionItem != null && Str(e, "item_id") == captionItem) ClearCaption();
                 break;
             case "input_audio_buffer.speech_stopped":
                 if (speaking != skipped && Str(e, "item_id") == speaking) input.Update(VoicePhase.Thinking, "正在理解这句话…");
                 break;
             case "input_audio_buffer.committed":
                 if (Id(e, "item_id") != speaking) break;
-                if (captionItem != null && input.CaptionCommitted != null)
+                // A response ID carries no originating audio item ID. Once two
+                // starts are outstanding, neither arrival order is trustworthy.
+                // Retire both IDs, or close the session if one never arrives.
+                bool overlap = awaiting != Awaiting.Nothing;
+                bool blind = typeof(T) == typeof(DesktopPlan) && !media.HasSentImage;
+                if (overlap || blind || speaking == skipped)
                 {
-                    input.CaptionCommitted();
-                    captionItem = null;
+                    if (overlap)
+                    {
+                        unbound = unbound == 0 ? 2 : unbound + 1;
+                        drainDeadline ??= Task.Delay(TimeSpan.FromSeconds(2),ct);
+                        input.Update(VoicePhase.Interrupted);
+                        input.Status("语音回复重叠，已跳过操作，请稍候。");
+                    }
+                    else if (blind && speaking != skipped)
+                    {
+                        input.Update(VoicePhase.Listening);
+                        input.Status("第一张画面还未传完，未执行操作。请稍后再说一次。");
+                    }
+                    ClearCaption();
+                    reviewItem = null;
+                    replacing = false;
+                    input.SpokenRequest?.Invoke(null);
+                    awaiting = Awaiting.Obsolete;
                 }
-                else ClearCaption();
-                if (awaiting != Awaiting.Nothing)
-                    throw new InvalidDataException("Unresolved response at turn boundary");
-                awaiting = speaking == skipped ? Awaiting.Obsolete : Awaiting.Proposal;
+                else
+                {
+                    if (captionItem != null && input.CaptionCommitted != null)
+                    {
+                        input.CaptionCommitted();
+                        captionItem = null;
+                    }
+                    else ClearCaption();
+                    awaiting = Awaiting.Proposal;
+                }
                 skipped = speaking = null;
                 media.NewAudioBuffer();
                 break;
             case "response.created":
                 var id = Id(e.GetProperty("response"), "id");
                 if (!responses.Add(id)) break;
+                if (unbound != 0)
+                {
+                    if (--unbound != 0) break;
+                    drainDeadline = null;
+                    if (speaking == null)
+                    {
+                        input.Update(VoicePhase.Listening);
+                        input.Status("已跳过重叠的语音，请重新说一次。");
+                    }
+                }
                 if (awaiting is Awaiting.Proposal or Awaiting.Summary)
                 {
                     response = new RealtimeResponse(id, tool);
                     summary = awaiting == Awaiting.Summary;
                     if (!summary && showHint != null) hint = new(tool,showHint);
                 }
+                else if (awaiting == Awaiting.Obsolete && speaking == null) interruptedResponse = id;
                 awaiting = Awaiting.Nothing;
                 break;
             case "response.function_call_arguments.delta":
@@ -284,6 +353,16 @@ internal sealed class LiveConversation<T>(
                 break;
             case "response.done":
                 var end = e.GetProperty("response");
+                // F8 or local noise can retire an in-flight proposal without
+                // another server speech event. End its image pause only once
+                // that exact reply drains. Never process its text or tools.
+                if (interruptedResponse != null && Str(end,"id") == interruptedResponse)
+                {
+                    interruptedResponse = null;
+                    if (speaking == null && response == null && awaiting == Awaiting.Nothing)
+                        media.AcceptScreens();
+                    break;
+                }
                 if (response == null || Str(end, "id") != response.Id) break;
                 if (end.TryGetProperty("usage", out var usage) && usage.ValueKind == JsonValueKind.Object &&
                     usage.TryGetProperty("total_tokens", out var count) && count.ValueKind == JsonValueKind.Number &&

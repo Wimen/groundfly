@@ -53,7 +53,7 @@ public sealed partial class MossTurn
         return profile;
     }
 
-    async Task<bool> SendBinary(byte[] data, CancellationToken ct, FrameWrite? frame = null)
+    async Task<bool> SendBinary(byte[] data, CancellationToken ct, FrameWrite? frame = null, PcmStream? mic = null)
     {
         if (frame == null) await gate.WaitAsync(ct);
         else if (!await frame.WaitAsync(gate, ct)) return false;
@@ -62,6 +62,7 @@ public sealed partial class MossTurn
             ct.ThrowIfCancellationRequested();
             if (allowed?.Invoke() != true) throw new OperationCanceledException("Capture permission ended");
             if (frame != null && !frame.Begin()) return false;
+            mic?.BeginWrite();
             await wire.SendBinaryAsync(data,ct).ConfigureAwait(false);
             frame?.Complete();
             return true;
@@ -76,7 +77,7 @@ public sealed partial class MossTurn
             // tagged-v1 microphone prefix 0, PCM S16LE, including silence.
             var data = new byte[pcm.Length+1];
             pcm.CopyTo(data,1);
-            await SendBinary(data,ct);
+            await SendBinary(data,ct,mic:mic);
         }
     }
 

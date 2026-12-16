@@ -3,13 +3,20 @@ using System.Text.Json;
 
 namespace Groundfly.Core;
 
-public enum DesktopAction { Point, Click, Fill, Scroll, Key, Explain, Check, Uncheck, Switch }
+public enum DesktopAction
+{
+    Point, Click, Fill, Scroll, Key, Explain, Check, Uncheck, Switch,
+    Append, NewLine, ReplaceLast
+}
 public enum MarkerShape { Box, Circle, Arrow }
 public readonly record struct ImagePoint(int X, int Y);
 
 public sealed record DesktopCommand(DesktopAction Action, string Value, string? Target = null, ImagePoint? Point = null,
     MarkerShape Shape = MarkerShape.Box, string? Note = null)
 {
+    public bool ContinuesText => Action is DesktopAction.Append or DesktopAction.NewLine or DesktopAction.ReplaceLast;
+    public bool WritesText => Action == DesktopAction.Fill || ContinuesText;
+
     public string Label => Action switch
     {
         DesktopAction.Point => (Shape switch { MarkerShape.Circle => "圈出 ", MarkerShape.Arrow => "指向 ", _ => "指出 " }) + Value,
@@ -18,6 +25,9 @@ public sealed record DesktopCommand(DesktopAction Action, string Value, string? 
         DesktopAction.Check => "勾选 " + Value,
         DesktopAction.Uncheck => "取消勾选 " + Value,
         DesktopAction.Fill => (Target == null ? "输入 " : $"在「{Target}」输入 ") + Value,
+        DesktopAction.Append => "追加 " + Value,
+        DesktopAction.NewLine => "另起一行 " + Value,
+        DesktopAction.ReplaceLast => "上一句改成 " + Value,
         DesktopAction.Scroll => Value == "up" ? "向上滚动" : "向下滚动",
         DesktopAction.Key => "按键 " + Value,
         _ => Value
@@ -48,6 +58,11 @@ public sealed record DesktopCommand(DesktopAction Action, string Value, string? 
         foreach (var (verb, action) in new[]
         {
             ("指出", DesktopAction.Point), ("点击", DesktopAction.Click), ("输入", DesktopAction.Fill),
+            ("在末尾追加", DesktopAction.Append), ("追加", DesktopAction.Append),
+            ("另起一行", DesktopAction.NewLine), ("换行输入", DesktopAction.NewLine),
+            ("把刚才那句改成", DesktopAction.ReplaceLast),
+            ("把上一句改成", DesktopAction.ReplaceLast), ("上一句改成", DesktopAction.ReplaceLast),
+            ("append ", DesktopAction.Append), ("new line ", DesktopAction.NewLine), ("replace last ", DesktopAction.ReplaceLast),
             ("勾选", DesktopAction.Check), ("取消勾选", DesktopAction.Uncheck),
             ("check ", DesktopAction.Check), ("uncheck ", DesktopAction.Uncheck),
             ("point ", DesktopAction.Point), ("click ", DesktopAction.Click), ("type ", DesktopAction.Fill),
@@ -58,7 +73,7 @@ public sealed record DesktopCommand(DesktopAction Action, string Value, string? 
             var literal = text[verb.Length..].Trim();
             if (action == DesktopAction.Key)
                 return AllowedKey(literal.ToLowerInvariant()) ? new(action, literal.ToLowerInvariant()) : null;
-            if (literal.Length == 0 || (action != DesktopAction.Fill && literal.Length > 80)) return null;
+            if (literal.Length == 0 || (action is not (DesktopAction.Fill or DesktopAction.Append or DesktopAction.NewLine or DesktopAction.ReplaceLast) && literal.Length > 80)) return null;
             return new(action, literal);
         }
         return null;
@@ -121,7 +136,9 @@ public sealed record DesktopPlan(IReadOnlyList<DesktopCommand> Steps)
             }
             // A foreground change consumes the action. Further steps require
             // an observation made after the new window has actually activated.
-            if (parsed.Count > 1 && parsed.Any(c => c.Action == DesktopAction.Switch)) return null;
+            // A continuation refers to the last verified text, never a
+            // speculative step in the same plan or a different editor.
+            if (parsed.Count > 1 && parsed.Any(c => c.Action == DesktopAction.Switch || c.ContinuesText)) return null;
             return new DesktopPlan(parsed.ToArray());
         }
         catch (JsonException) { return null; }
@@ -178,6 +195,9 @@ public sealed record DesktopPlan(IReadOnlyList<DesktopCommand> Steps)
             "check" when v.Length <= 80 => new(DesktopAction.Check, v),
             "uncheck" when v.Length <= 80 => new(DesktopAction.Uncheck, v),
             "type" => new(DesktopAction.Fill, value, target),
+            "append" => new(DesktopAction.Append, value),
+            "new_line" => new(DesktopAction.NewLine, value),
+            "replace_last" => new(DesktopAction.ReplaceLast, value),
             "scroll" when v is "up" or "down" => new(DesktopAction.Scroll, v),
             "key" when DesktopCommand.AllowedKey(v.ToLowerInvariant()) => new(DesktopAction.Key, v.ToLowerInvariant()),
             "explain" => new(DesktopAction.Explain, v),

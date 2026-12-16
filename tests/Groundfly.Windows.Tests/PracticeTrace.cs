@@ -78,7 +78,7 @@ sealed class PracticeTrace(SessionWire? qwen, Action<string> log)
                 QwenReply.Empty => throw new PracticeFailure("empty reply without an operation"),
                 QwenReply.Explanation => throw new PracticeFailure("text reply without an operation"),
                 QwenReply.Invalid => throw new PracticeFailure("unusable reply"),
-                QwenReply.Summary => qwen.Receipts == turns,
+                QwenReply.Summary or QwenReply.LocalReceipt => qwen.Receipts == turns,
                 _ => false
             };
         }

@@ -73,9 +73,9 @@ static partial class Program
         using var stop = CancellationTokenSource.CreateLinkedTokenSource(limit);
         using var client = online ? new DashScopeWire() : null;
         using var hardStop = limit.Register(() => client?.Dispose());
-        var exchange = new BoardExchange(client,empty,handoff:true,clipStarted:() => film?.Speech());
+        var exchange = new VerifiedExchange(client,empty,Trial.Handoff,clipStarted:() => film?.Speech());
         var wire = new SessionWire(exchange,Mark);
-        int previews=0, prompts=0, dispatches=0, edits=0, summaries=0;
+        int previews=0, prompts=0, dispatches=0, edits=0, completed=0;
         DesktopMatch? editor = null;
         uint? inputAtPreview=null;
         string? lastFailure=null;
@@ -119,14 +119,14 @@ static partial class Program
         }
         void Reply(QwenReply kind)
         {
-            if (kind==QwenReply.Summary) summaries++;
+            if (kind==(completed==0 ? QwenReply.Summary : QwenReply.LocalReceipt)) completed++;
             else if (kind!=QwenReply.Proposal) throw new BoardException("missing action");
         }
         if (client!=null) await ConnectForTest(client,limit);
         Mark(online ? "one Qwen connection, four synthetic requests" : "one offline desktop session, four replayed requests");
         // Use normal desktop focus tracking, action policy and dispatch.
         // The media source serves only pre-checked, isolated client pixels.
-        // BoardExchange independently compares every upload byte for byte.
+        // VerifiedExchange independently compares every upload byte for byte.
         var session = bar.RunDesktopSessionAsync(wire,exchange.Audio(),layout,true,stop.Token,
             Preview,Verified,replyCompleted:Reply,scopedSource:exchange.Snapshot);
         try
@@ -137,7 +137,7 @@ static partial class Program
                 throw new BoardException("initial browser foreground");
             for (int turn=1;turn<=4;turn++)
             {
-                while (!session.IsCompleted && summaries<turn)
+                while (!session.IsCompleted && completed<turn)
                 {
                     // A stopped tool has no follow-up summary. Report it at
                     // once instead of waiting for the connection deadline.
@@ -157,7 +157,7 @@ static partial class Program
                     await Task.Delay(20,limit);
                 }
                 if (session.IsCompleted) { await session; throw new BoardException("ended early"); }
-                if (previews!=turn || dispatches!=turn-1 || edits!=dispatches || summaries!=turn || wire.Responses!=turn*2 ||
+                if (previews!=turn || dispatches!=turn-1 || edits!=dispatches || completed!=turn || wire.Responses!=turn+1 ||
                     wire.Receipts!=turn || wire.Outcomes[^1]!=(turn==1?"Pointed":"Done") || prompts!=0 ||
                     !InFront(turn<=2?browser:note))
                     throw new BoardException("unexpected receipt or foreground");

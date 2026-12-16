@@ -28,6 +28,13 @@ static partial class ConversationTests
                 ProviderErrors.Explain(ex) is { Length: > 0 } text && !text.Contains("do not echo"), $"safe error class {expected}");
         }
         await DesktopDetectors(check, timeout.Token);
+        await LocalStart(check,timeout.Token);
+        await SkipBeforeVad(check,timeout.Token);
+        await ImageRecovery(check,timeout.Token);
+        await OverlappingReplies(check,timeout.Token);
+        await FirstImage(check,timeout.Token);
+        await MicrophoneClock(check,timeout.Token);
+        await VerifiedSummary(check,timeout.Token);
         await Captions(check, timeout.Token);
         await RetainedCue(check, timeout.Token);
         HintParser(check);
@@ -128,10 +135,12 @@ static partial class ConversationTests
         var wire = new Script();
         var changes = new ConcurrentQueue<string?>();
         var finals = new ConcurrentQueue<string?>();
+        var corrected = new ConcurrentQueue<string?>();
         using var stop = CancellationTokenSource.CreateLinkedTokenSource(timeout);
         int actions = 0;
         var run = new QwenTurn(wire).ConverseDesktopAsync(Source(wire, _ => { }) with
-            { Caption = changes.Enqueue, SpokenRequest = finals.Enqueue }, (_, _) => { actions++; return Task.FromResult(Outcome.Done); }, stop.Token);
+            { Caption = changes.Enqueue, CaptionCorrected = corrected.Enqueue, SpokenRequest = finals.Enqueue },
+            (_, _) => { actions++; return Task.FromResult(Outcome.Done); }, stop.Token);
         wire.Open();
         wire.Pcm.Writer.TryWrite(Quiet);
         await wire.WaitFor("input_image_buffer.append", 1, timeout);
@@ -155,6 +164,8 @@ static partial class ConversationTests
             "stale captions retired without dispatch on commit or change of speaker turn");
         check(finals.SequenceEqual([null,"会议主题输入项目复盘",null]),
             "only a final, once per matching turn, can reach the decision gate");
+        check(corrected.SequenceEqual(["会议主题输入项目复盘"]),
+            "a late matching final corrects committed text once without issuing another cue");
         stop.Cancel();
         try { await run; } catch (OperationCanceledException) when (stop.IsCancellationRequested) { }
         check(changes.Last() == null && finals.Count == 4 && finals.Last() == null && wire.MicClosed,
@@ -461,6 +472,7 @@ static partial class ConversationTests
         int writes;
         internal bool AskedForCaptions;
         internal TaskCompletionSource? BlockAudio;
+        internal Action<long>? AudioWrite;
         internal TaskCompletionSource Blocked = new(TaskCreationOptions.RunContinuationsAsynchronously);
         internal void Final(string id, string transcript) =>
             Emit(new { type = "conversation.item.input_audio_transcription.completed", item_id = id, transcript });
@@ -479,6 +491,7 @@ static partial class ConversationTests
         {
             int concurrency = Interlocked.Increment(ref writes);
             MaxWrites = Math.Max(MaxWrites, concurrency);
+            long tick = AudioWrite != null ? System.Diagnostics.Stopwatch.GetTimestamp() : 0;
             try
             {
                 await Task.Yield();
@@ -491,6 +504,7 @@ static partial class ConversationTests
                     AskedForCaptions = config.TryGetProperty("input_audio_transcription", out var a) &&
                         a.ValueKind == JsonValueKind.Object && a.GetProperty("model").GetString() == "qwen3-asr-flash-realtime";
                 }
+                if (type == "input_audio_buffer.append") AudioWrite?.Invoke(tick);
                 if (type == "input_audio_buffer.append" && BlockAudio != null)
                 {
                     Blocked.TrySetResult();

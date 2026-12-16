@@ -45,7 +45,9 @@ internal static class WindowNavigation
             ? match.Command.Value == "up" ? "pageup" : "pagedown" : match.Command.Value;
         if (!DesktopCommand.AllowedKey(key) || !Environment.Is64BitProcess) throw new InvalidOperationException();
         ct.ThrowIfCancellationRequested();
-        if (GetForegroundWindow() != bar || target.Frame != match.Frame ||
+        var before = LastInputTick();
+        uint? sent = null;
+        if (before == null || GetForegroundWindow() != bar || target.Frame != match.Frame ||
             !InputSurface.Available(target.Handle) || !SetForegroundWindow(target.Handle))
             throw new InvalidOperationException();
         try
@@ -59,18 +61,27 @@ internal static class WindowNavigation
             }
             var receipt = Deliver(key, dispatch, static k => GetAsyncKeyState(k) < 0,
                 () => target.Frame == match.Frame && InputSurface.Available(target.Handle) &&
-                    GetForegroundWindow() == target.Handle,
+                    GetForegroundWindow() == target.Handle && LastInputTick() == before,
                 static inputs => SendInput((uint)inputs.Length, inputs, Marshal.SizeOf<Input>()));
             // Let the selected app consume a complete gesture before returning focus.
-            if (receipt.CanReview) ct.WaitHandle.WaitOne(140);
-            return receipt;
+            if (!receipt.CanReview) return receipt;
+            sent = LastInputTick();
+            ct.WaitHandle.WaitOne(140);
+            return receipt with { GestureTick = sent };
         }
         finally
         {
-            if (!ct.IsCancellationRequested && InputSurface.Available(target.Handle) &&
-                GetForegroundWindow() == target.Handle) SetForegroundWindow(bar);
+            if (bar != target.Handle && sent is { } tick) ReturnFocus(target,match,bar,tick,ct);
         }
     }
+
+    // A user can resume typing in the very same application while Windows
+    // consumes the gesture. Foreground ownership alone is insufficient.
+    internal static bool ReturnFocus(DesktopTarget target, DesktopMatch match, nint bar, uint tick, CancellationToken ct) =>
+        !ct.IsCancellationRequested && LastInputTick() == tick && GetForegroundWindow() == target.Handle &&
+        InputSurface.Available(target.Handle) && InputSurface.Available(bar) && ControlScope.Read(target) == match.Scope &&
+        GetForegroundWindow() == target.Handle && LastInputTick() == tick && !ct.IsCancellationRequested &&
+        SetForegroundWindow(bar);
 
     internal static Applied Deliver(string key, DesktopDispatch.Ticket dispatch, Func<int, bool> held,
         Func<bool> stillTarget, Func<Input[], uint> send)

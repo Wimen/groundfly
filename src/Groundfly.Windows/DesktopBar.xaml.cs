@@ -27,6 +27,7 @@ public partial class DesktopBar : Window
     string app = "";
     Window? ring;
     DesktopMatch? pending;
+    EditorDraft? lastWrite;
     CancellationTokenSource? request;
     TaskCompletionSource? approval;
     WindowNavigation.Point? guard;
@@ -64,22 +65,13 @@ public partial class DesktopBar : Window
             Command.Focus();
             watch.Start();
         };
-        DpiChanged += (_, args) => FitDisplay(args.NewDpi.DpiScaleX);
-        bool scheduled = false;
-        void Reposition(object sender, SizeChangedEventArgs args)
+        DpiChanged += (_, args) =>
         {
-            // WPF can resize both the cards and the backing in one layout pass.
-            // Position once, using the final physical pixels for this display.
-            if (!IsLoaded || scheduled) return;
-            scheduled = true;
-            Dispatcher.BeginInvoke(DispatcherPriority.Loaded, () =>
-            {
-                scheduled = false;
-                if (IsVisible) Position(pending?.Method == Mechanism.Switch ? null : pending?.Bounds);
-            });
-        }
-        Cards.SizeChanged += Reposition;
-        SizeChanged += Reposition;
+            FitDisplay(args.NewDpi.DpiScaleX);
+            SchedulePosition();
+        };
+        Cards.SizeChanged += (_, _) => SchedulePosition();
+        SizeChanged += (_, _) => SchedulePosition();
         LocationChanged += (_, _) => UpdateGuideExclusion();
         watch.Tick += (_, _) =>
         {
@@ -88,7 +80,11 @@ public partial class DesktopBar : Window
                 Close();
                 return;
             }
-            if (Following) FollowForeground();
+            if (Following)
+            {
+                FollowForeground();
+                ShowSkipControl();
+            }
             else if (!target.Visible) { Close(); return; }
             if (providerTick != null && !submitting && consent == null)
             {
@@ -208,8 +204,11 @@ public partial class DesktopBar : Window
         var owner = GetForegroundWindow();
         if (RequireFreshReview || !OwnsFocus(owner) || !WindowNavigation.GetCursorPos(out var cursor)) return false;
         var input = LastInputTick();
-        if (switchingWindow && Following && (owner != speechFocus.Owner || input == null || input != speechFocus.Tick))
-            throw new OperationCanceledException();
+        if (InputSinceSpeech(owner,input))
+        {
+            if (switchingWindow) throw new OperationCanceledException();
+            return false; // Even a small pointer movement may accompany a tab change. Ask instead of losing the request.
+        }
         if (owner != new WindowInteropHelper(this).Handle)
         {
             if (target.Background || owner != target.Handle || input is not { } stamp) return false;
@@ -240,14 +239,18 @@ public partial class DesktopBar : Window
     void MoveBar(object sender, MouseButtonEventArgs e)
     {
         if (e.LeftButton != MouseButtonState.Pressed || submitting || demoRunning) return;
+        var hwnd = new WindowInteropHelper(this).Handle;
+        if (!GetWindowRect(hwnd, out var before)) return;
         dragging = true;
         try { DragMove(); }
         finally
         {
             dragging = false;
-            if (IsVisible && GetWindowRect(new WindowInteropHelper(this).Handle, out var r))
+            if (IsVisible && GetWindowRect(hwnd, out var r) && (before.Left != r.Left || before.Top != r.Top))
             {
                 anchor = new Point((r.Left+r.Right) / 2d, r.Top);
+                parked = null;
+                FitDisplay(VisualTreeHelper.GetDpi(this).DpiScaleX);
                 Position();
             }
         }
@@ -259,9 +262,13 @@ public partial class DesktopBar : Window
         Trace.Play();
     }
 
+    // Both the dock and DragMove supply physical screen coordinates. A
+    // deliberate drag onto another display takes priority over app focus.
+    Rect BarWorkArea() => !demoRunning && anchor is { } at ? Native.WorkArea(at) : Native.WorkArea(target.Handle);
+
     void FitDisplay(double scale)
     {
-        var work = Native.WorkArea(target.Handle);
+        var work = BarWorkArea();
         if (!work.IsEmpty) FitWidth(work.Width / scale);
     }
 
@@ -282,14 +289,30 @@ public partial class DesktopBar : Window
         return new(host.X + (host.Width - width) / 2, host.Y, width, height);
     }
 
-    void Position(Rect? avoid = null)
+    bool scheduled;
+    Point? parked;
+
+    // DPI, cards and backing can change together. Place once, after layout,
+    // using the current proposal, including when the last one was removed.
+    void SchedulePosition()
+    {
+        if (!IsLoaded || scheduled) return;
+        scheduled = true;
+        Dispatcher.BeginInvoke(DispatcherPriority.Loaded, () =>
+        {
+            scheduled = false;
+            if (IsVisible) Position();
+        });
+    }
+
+    void Position()
     {
         var frame = target.Frame;
         var hwnd = new WindowInteropHelper(this).Handle;
         if (dragging || frame.IsEmpty || !GetWindowRect(hwnd, out var b)) return;
         var width = b.Right - b.Left;
         var height = b.Bottom - b.Top;
-        var work = Native.WorkArea(target.Handle);
+        var work = BarWorkArea();
         if (work.IsEmpty) work = frame;
         // In the guided sample the entire walkthrough stays in the sample
         // window. Otherwise keep the same centre as the resting launcher.
@@ -299,28 +322,15 @@ public partial class DesktopBar : Window
         var x = (anchor?.X ?? area.Left + area.Width / 2) - width / 2d;
         var y = anchor?.Y ?? area.Top + 2;
         if (demoRunning) y = area.Bottom - footprint.Height - 24;
-        x = Math.Clamp(x, work.Left - footprint.X, Math.Max(work.Left - footprint.X, work.Right - width + footprint.X));
-        y = Math.Clamp(y, work.Top, Math.Max(work.Top, work.Bottom - footprint.Height));
-        var obstacles = guideBounds ?? (avoid is { } rect ? [rect] : Array.Empty<Rect>());
-        double Overlap(double top)
-        {
-            var bar = new Rect(x + footprint.X, top, footprint.Width, footprint.Height);
-            return obstacles.Sum(item =>
-            {
-                // A full editor is not a small control. Keep its first lines clear.
-                var focus = item.Height >= area.Height * .42
-                    ? new Rect(item.Left, item.Top, item.Width, Math.Min(item.Height,80)) : item;
-                var shared = Rect.Intersect(focus, bar);
-                return shared.IsEmpty ? 0 : shared.Width * shared.Height;
-            });
-        }
-        if (anchor == null && Overlap(y) > 0)
-        {
-            var opposite = demoRunning ? area.Top + 32 : area.Bottom - footprint.Height - 2;
-            if (opposite >= work.Top && opposite + footprint.Height <= work.Bottom && Overlap(opposite) < Overlap(y)) y = opposite;
-        }
-        if (b.Left != (int)x || b.Top != (int)y)
-            SetWindowPos(hwnd, -1, (int)x, (int)y, 0, 0, 0x0011);
+        var obstacles = guideBounds ?? (pending is { Method: not Mechanism.Switch } ? [pending.Bounds] : Array.Empty<Rect>());
+        var preferred = new Rect(new Point(x + footprint.X, y), footprint.Size);
+        var scale = VisualTreeHelper.GetDpi(Cards).DpiScaleY;
+        var limit = demoRunning && area.Width >= footprint.Width && area.Height >= footprint.Height ? area : work;
+        var placed = BarPlacement.Place(limit, preferred, obstacles, scale, parked);
+        parked = obstacles.Length != 0 && placed != BarPlacement.Place(limit, preferred, [], scale) ? placed : null;
+        int left = (int)Math.Round(placed.X - footprint.X), top = (int)placed.Y;
+        if (b.Left != left || b.Top != top)
+            SetWindowPos(hwnd, -1, left, top, 0, 0, 0x0011);
         UpdateGuideExclusion();
     }
 
@@ -391,7 +401,7 @@ public partial class DesktopBar : Window
     {
         pending = match;
         ActionLabel.Text = showLabel ? prefix + match.Label : "";
-        Position(match.Bounds);
+        Position();
         if (!keepMarker)
         {
             if (match.Method is Mechanism.Navigate or Mechanism.Scroll)
@@ -464,6 +474,7 @@ public partial class DesktopBar : Window
         InlineApproval(false);
         ActionLabel.Text = "";
         CloseOverlay();
+        if (parked != null) SchedulePosition();
     }
 
     internal event Action? PreviewRevoked;
@@ -561,7 +572,7 @@ public partial class DesktopBar : Window
             }
             var match = await LocateLocal(command!, intent, source.Token);
             if (request != source || source.IsCancellationRequested || !IsActive || target.Frame != match.Frame) return;
-            if (match.AlreadySet) { Hint.Text = "已是所需状态，无需切换。"; return; }
+            if (match.AlreadySet) { Hint.Text = match.SatisfiedLabel; return; }
             if (match.ReadOnly)
             {
                 await ShowLocalPoint(match, source, intent?.PopupOnly == true);
@@ -580,6 +591,10 @@ public partial class DesktopBar : Window
                 InlineApproval(true);
         }
         catch (BoardException ex)
+        {
+            if (request == source) Cancel(ex.Message);
+        }
+        catch (EditorIssue ex)
         {
             if (request == source) Cancel(ex.Message);
         }
@@ -621,9 +636,20 @@ public partial class DesktopBar : Window
         timeout.CancelAfter(TimeSpan.FromSeconds(5));
         var token = timeout.Token;
         var selected = target;
-        var match = await Task.Run(() => selected.Locate(command, token), token).WaitAsync(token);
-        if (selected != target) throw new OperationCanceledException();
-        return match;
+        var prior = lastWrite;
+        try
+        {
+            var match = await Task.Run(() => selected.Locate(command, token, prior), token).WaitAsync(token);
+            if (selected != target) throw new OperationCanceledException();
+            return match;
+        }
+        catch (EditorIssue ex) when (ex.InvalidatesDraft)
+        {
+            // A document which changed and changed back must not silently
+            // regain an earlier continuation. Do not retire a newer edit.
+            if (ReferenceEquals(prior,lastWrite)) lastWrite = null;
+            throw;
+        }
     }
 
     internal async Task ConfirmAsync()
@@ -667,6 +693,8 @@ public partial class DesktopBar : Window
         if (submitting || (!IsActive && retained == null) || !ReferenceEquals(pending,match) ||
             MouseTakenOver()) throw new InvalidOperationException();
         DisarmPreview();
+        if (match.Edit?.Prior is { } draft && !ReferenceEquals(draft,lastWrite))
+            throw EditorIssue.Changed();
         if (match.Destination is { } next) return await ActivateWindow(match,next,retained,ct);
         int generation = version;
         var hwnd = new WindowInteropHelper(this).Handle;
@@ -698,13 +726,30 @@ public partial class DesktopBar : Window
             }
             var selected = target;
             var source = retained != null && match.Board != null ? selected.Handle : hwnd;
+            // A cancelled worker may finish after the bar has moved on. Only
+            // publish a new text context from an accepted, verified receipt.
+            lastWrite = null;
             var result = await dispatch.RunAsync(step => selected.Commit(match, source, inherited, step),
                 token, dispatchSession, DispatchStarted is { } started ? () => started(match) : null);
             RequireFreshReview = result.Outcome != Outcome.Done;
             // Cancellation may stop foreground recovery but cannot change a
             // completed readback into a report that nothing was dispatched.
             if (generation != version || token.IsCancellationRequested) return result;
+            if (result.Outcome == Outcome.Done && selected == target)
+                lastWrite = match.Edit?.Verified(match);
             RememberScroll(selected,match,result);
+            if (match.Method == Mechanism.Navigate)
+            {
+                // Navigation owns its one foreground handoff. Never take it
+                // back a second time after the user resumes typing.
+                providerTick = null;
+                // Allow the posted WPF activation to drain in text mode.
+                if (!Following && !IsActive && IsVisible) await Task.Delay(100);
+                if (result.CanReview && result.GestureTick is { } tick && tick == LastInputTick() &&
+                    Following && livePlan != null && speechFocus == (hwnd,before) && GetForegroundWindow() == hwnd)
+                    speechFocus = (hwnd,tick);
+                return result;
+            }
             if (retained.HasValue) return result;
             try
             {

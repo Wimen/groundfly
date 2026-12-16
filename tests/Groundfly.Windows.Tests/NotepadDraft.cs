@@ -1,0 +1,134 @@
+using System.Diagnostics;
+using System.Text.Json;
+using Groundfly.Core;
+using Groundfly.Windows;
+using static Groundfly.Windows.Native;
+
+static partial class Program
+{
+    // Keep the expected document independent of TextDraft and the UI's receipt.
+    static readonly (string Tool, DesktopAction Action, string Literal, string Document)[] NoteSteps =
+    [
+        ("type",         DesktopAction.Fill,        "项目复盘",    "项目复盘"),
+        ("new_line",     DesktopAction.NewLine,     "周五下午开会","项目复盘\r\n周五下午开会"),
+        ("replace_last", DesktopAction.ReplaceLast, "周四上午开会","项目复盘\r\n周四上午开会"),
+        ("append",       DesktopAction.Append,      "请准时参加",  "项目复盘\r\n周四上午开会请准时参加")
+    ];
+
+    static bool ExpectedEdit(int i, DesktopCommand command) =>
+        command == new DesktopCommand(NoteSteps[i].Action, NoteSteps[i].Literal);
+
+    // Used only by offline replay. Live suggestions must pass ExpectedEdit
+    // on their own before either preview or dispatch.
+    static string EditProposal(int i) => JsonSerializer.Serialize(new
+    {
+        steps = new[] { new { action = NoteSteps[i].Tool, value = NoteSteps[i].Literal } }
+    });
+
+    static async Task DraftTurns(Process child, DesktopTarget note, DesktopBar bar, DesktopMatch editor,
+        WindowFrame empty, bool online)
+    {
+        Clock.Restart();
+        if (editor.Method != Mechanism.StandardEdit || !bar.CurrentTarget.Desktop || !DesktopScreen.Exclude(bar))
+            throw new PracticeFailure("expected desktop bar and native editor");
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(48));
+        var ct = deadline.Token;
+        using var stop = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        var layout = await Task.Run(DesktopScreen.Capture,ct).WaitAsync(ct);
+        using var client = online ? new DashScopeWire() : null;
+        using var hardStop = ct.Register(() => client?.Dispose());
+        if (client != null) await ConnectForTest(client,ct);
+        await using var film = online && MeetingFilm.Requested ?
+            new MeetingFilm(note,bar,child,Clock,false,draft:true) : null;
+        if (film != null) PointerTrail.MotionPreference = true;
+        var exchange = new VerifiedExchange(client,empty.Jpeg,Trial.Draft,() => film?.Speech());
+        var wire = new SessionWire(exchange,Mark);
+        int previews=0, approvals=0, edits=0, dispatches=0, completed=0;
+        string? failure=null;
+        bool InNote() => bar.IsVisible && bar.Following && note.Visible && !child.HasExited &&
+            bar.CurrentTarget.Handle == note.Handle && bar.CurrentTarget.Pid == child.Id &&
+            GetForegroundWindow() == note.Handle && empty.IsClientCurrent(note);
+
+        bar.StepFailed += error => failure = error.GetType().Name;
+        bar.ConfirmationAvailable += _ => approvals++;
+        bar.DispatchStarted += _ =>
+        {
+            int n = Interlocked.Increment(ref dispatches);
+            if (n <= NoteSteps.Length) RecordClaim(n,exchange.End[n-1]);
+        };
+        void Preview(DesktopMatch match)
+        {
+            int i = previews++;
+            if (exchange.Calls != i+1 || approvals != 0 || bar.Ready || !InNote() || dispatches != i ||
+                !ExpectedEdit(i,match.Command) || match != bar.CurrentMatch || match.Method != editor.Method ||
+                !match.Id.SequenceEqual(editor.Id) || match.Bounds != editor.Bounds || match.Scope != editor.Scope ||
+                match.Edit?.After != NoteSteps[i].Document)
+                throw new PracticeFailure($"turn {i+1} editor preview");
+            Mark($"turn {i+1}, speech end to preview {Clock.ElapsedMilliseconds-exchange.End[i]} ms");
+            if (i>0) Mark($"turn {i+1}, native caret visible {ClassicEdit.Caret(match)!=null}");
+        }
+        void Verified(Applied result)
+        {
+            if (++edits != dispatches || previews != edits || result.Outcome != Outcome.Done)
+                throw new PracticeFailure($"turn {edits} native edit not verified");
+            Mark($"turn {edits}, speech end to verified readback {Clock.ElapsedMilliseconds-exchange.End[edits-1]} ms");
+        }
+        void Reply(QwenReply kind)
+        {
+            if (kind == QwenReply.LocalReceipt) completed++;
+            else if (kind != QwenReply.Proposal) throw new PracticeFailure("missing proposal");
+        }
+        Mark(online ? "one Qwen connection, four synthetic editing requests" :
+            "one offline desktop session, four replayed editing requests");
+        // Keep ordinary foreground tracking and execution, but send only the client
+        // crop of this process's new document. Never transmit the desktop bitmap.
+        var session = bar.RunDesktopSessionAsync(wire,exchange.Audio(),layout,true,stop.Token,Preview,Verified,
+            replyCompleted:Reply,scopedSource:exchange.Snapshot);
+        try
+        {
+            if (!bar.Following || !SetForegroundWindow(note.Handle))
+                throw new PracticeFailure("initial editor foreground");
+            for (int turn=1; turn<=NoteSteps.Length; turn++)
+            {
+                while (!session.IsCompleted && completed < turn)
+                {
+                    if (approvals != 0 || bar.Ready || !bar.IsVisible)
+                        throw new PracticeFailure($"turn {turn} unexpected prompt or hidden bar");
+                    if (wire.Receipts == turn && wire.Outcomes[^1] != "Done")
+                        throw new PracticeFailure($"turn {turn} {wire.Outcomes[^1]}, {failure ?? "no error"}, focus {bar.FocusOwner()}");
+                    await Task.Delay(20,ct);
+                }
+                if (session.IsCompleted) { await session; throw new PracticeFailure("session ended early"); }
+                if (exchange.Calls != turn || previews != turn || dispatches != turn || edits != turn ||
+                    completed != turn || wire.Responses != turn || wire.Receipts != turn || wire.Outcomes[^1] != "Done" ||
+                    approvals != 0 || !InNote()) throw new PracticeFailure($"turn {turn} receipt or foreground");
+                var app = bar.CurrentTarget;
+                var expected = NoteSteps[turn-1].Document;
+                var hwnd = FindNoteEdit(note.Handle,0,"Edit",null);
+                if (!await Task.Run(() => NoteMatches(app,editor,expected) && ClassicEdit.Matches(app,hwnd,expected),ct).WaitAsync(ct))
+                    throw new PracticeFailure($"turn {turn} document or caret mismatch");
+                Mark($"turn {turn} verified, foreground Notepad, native text, UIA and caret agree");
+                if (turn < NoteSteps.Length)
+                {
+                    var fresh = await Task.Run(() => WindowFrame.Capture(note),ct).WaitAsync(ct);
+                    if (!empty.SameSource(fresh) || !InNote() ||
+                        !await Task.Run(() => NoteMatches(app,editor,expected) && ClassicEdit.Matches(app,hwnd,expected),ct).WaitAsync(ct))
+                        throw new PracticeFailure($"turn {turn} changed before next input");
+                    exchange.Advance(fresh.Jpeg);
+                }
+            }
+            if (wire.Images < 4 || wire.Captions != 0) throw new PracticeFailure("unexpected media");
+            Mark($"verified native text, {wire.Images} checked images, {wire.Receipts} receipts");
+        }
+        finally
+        {
+            stop.Cancel();
+            try { await session; }
+            catch (OperationCanceledException) when (stop.IsCancellationRequested) { }
+            finally { client?.Dispose(); }
+        }
+        ct.ThrowIfCancellationRequested();
+        if (film != null) await film.Complete();
+        Console.WriteLine("PASS / four editing turns, title retained, new line corrected and extended, zero approvals");
+    }
+}

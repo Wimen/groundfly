@@ -2,7 +2,7 @@
 
 [Windows builds](https://github.com/Wimen/groundfly/actions/workflows/windows.yml?query=branch%3Amain+event%3Apush+is%3Asuccess) · [Realtime trials](voice-trials.md) · [Architecture](architecture.md) · [0.3 archive](https://github.com/Wimen/groundfly/blob/d01ff8bdc51373a76289b347be54851873321d37/docs/validation.md)
 
-## 0.4.0-preview.3
+## 0.4.0-preview.4
 
 Download **Groundfly-win-x64** from a successful push build on `main`. The [private release drafts](https://github.com/Wimen/groundfly/releases) also list the exact source run and SHA-256 values for the archived builds. Each ZIP contains `Groundfly.exe`, `START.txt`, `SHA256SUMS.txt` and `NOTICES.txt`. The build is self-contained for Windows x64 and unsigned. Check the executable from the extracted directory in PowerShell.
 
@@ -13,6 +13,14 @@ if ((Get-FileHash -LiteralPath .\Groundfly.exe -Algorithm SHA256).Hash -ne $expe
 }
 .\Groundfly.exe
 ```
+
+To compare the executable against an independent release entry, run the [verification script](../scripts/verify-windows.ps1) from a trusted checkout in PowerShell 7 on Windows. Use the **executable** hash from the release entry or the Windows build log. The ZIP has a different hash.
+
+```powershell
+./scripts/verify-windows.ps1 -Folder "C:\Groundfly" -ExpectedSha256 $publishedExeHash -AllowUnsignedPreview
+```
+
+The script checks the x64 header, product, version, package manifest and Authenticode status. CI also checks the source revision. Preview builds are unsigned. A matching digest establishes byte equality with the supplied reference. It cannot certify a publisher.
 
 ### What the recordings establish
 
@@ -34,7 +42,7 @@ The earlier [66-second walkthrough](https://github.com/Wimen/groundfly/blob/ca18
 
 The [third preview browser check](https://github.com/Wimen/groundfly/actions/runs/49801097774/job/153433178439) played ten moves, pointed and played in a two-turn replay, then followed four requests into Notepad. The [recorded rehearsal](https://github.com/Wimen/groundfly/actions/runs/49801056962/job/153433036972) repeated the last task on another hosted desktop. Both used simulated model events. The maximum duration error across the four synthetic phrases was 15 ms and 60 ms respectively.
 
-An [earlier recording](https://github.com/Wimen/groundfly/actions/runs/49799850970) passed application checks despite replaying a 3.2-second clip in under a second after a dispatcher stall. Exclude it from timing comparisons. Each utterance now starts its own pacing clock, with the recorder yielding to input and application work. The handoff test fails if a clip differs in duration by over 120 ms or a 40 ms block misses its scheduled start by over 240 ms. These are fixture limits, independent of the microphone and the model.
+An [earlier recording](https://github.com/Wimen/groundfly/actions/runs/49799850970) passed application checks despite replaying a 3.2-second clip in under a second after a dispatcher stall. Exclude it from timing comparisons. Each utterance now starts its own pacing clock, with the recorder yielding to input and application work. The [handoff and draft tests](../tests/Groundfly.Windows.Tests/VerifiedExchange.cs) check the timing of capture and transport separately. Either a final-block deviation over 120 ms or a 40 ms block missing its scheduled start by over 240 ms fails the test. These limits measure the replay before network transit. They give no estimate of the physical microphone or server latency.
 
 The [first preview candidate](https://github.com/Wimen/groundfly/actions/runs/49776837100) passed the Windows suite and the independent Edge game check. Its [Windows log](https://github.com/Wimen/groundfly/actions/runs/49776837100/job/153349546944) includes 559 cross-platform checks, a verified WinForms edit and checkbox change, a lost-peer simulation with no second toggle, and a no-caption Notepad replay. Three partial instructions located the intended popup control in 647, 655 and 621 ms. Packaging for distribution uses the subsequent successful push build on `main`.
 
@@ -73,6 +81,10 @@ The [Windows workflow](../.github/workflows/windows.yml) has three optional chec
 - `browser` runs the public same-device game in Edge, a two-turn voice replay and a four-turn replay across Edge and Notepad. The site needs network access.
 - `handoff_only` runs the four-turn replay and records its test windows. An [earlier run with differently sized windows](https://github.com/Wimen/groundfly/actions/runs/49795935742) exposed a stale bounds check. The [fixed run](https://github.com/Wimen/groundfly/actions/runs/49796713756/job/153417988515) verified four receipts and three dispatches without a confirmation. The first arrow made no move. See [how we fixed the issue](open-skydive.md#what-happens-when-windows-changes-focus-mid-sentence).
 - `capture_probe` measures Windows Graphics Capture on a dedicated test window.
+
+## Four-turn voice checks
+
+See [continuous editing](desktop-editing.md) for the exact spoken phrases and log measurements. The `draft` test expects a verified dispatch on all four turns. The `handoff` test requires a read-only guide in Edge followed by one stone, one foreground transfer and one verified entry in Notepad. Both start with an offline rehearsal. The independent browser check reads the public site's visible move list.
 
 ## Optional live checks
 

@@ -11,11 +11,11 @@ using SkiaSharp;
 
 // Hosted offline only. Two real processes remain open in identical bounds.
 // Neither the desktop nor microphone data leaves this test process.
-internal static class DesktopFollowTests
+internal static partial class DesktopFollowTests
 {
     static Process Launch(string file, params string[] args)
     {
-        var start = new ProcessStartInfo(file) { UseShellExecute = false };
+        var start = new ProcessStartInfo(file) { UseShellExecute = false, CreateNoWindow = true };
         foreach (var arg in args) start.ArgumentList.Add(arg);
         foreach (var key in new[] { "MOSS_API_KEY", "DASHSCOPE_API_KEY", "DASHSCOPE_BASE_URL", "GROUNDFLY_PROVIDER" })
             start.Environment.Remove(key);
@@ -59,6 +59,7 @@ internal static class DesktopFollowTests
             Console.WriteLine("SKIP / cross-application input requires a hosted Windows desktop");
             return;
         }
+        await SameWindowIntervention();
         using var practice = Launch(Path.Combine(AppContext.BaseDirectory, "Groundfly.exe"), "--practice");
         try
         {
@@ -360,6 +361,8 @@ internal static class DesktopFollowTests
     {
         readonly Channel<string> events = Channel.CreateUnbounded<string>();
         int next = -1;
+        internal Task? BeforeFirstProposal { get; init; }
+        internal Task? DelayThirdStart { get; init; }
         internal int Configurations { get; private set; }
         internal List<string> Receipts { get; } = [];
         readonly int firstTurn;
@@ -377,12 +380,17 @@ internal static class DesktopFollowTests
             var quiet = new byte[block];
             for (int i = firstTurn; i < 4; i++)
             {
-                var pcm = i < 2 ? Program.FollowSpeech(i) : new byte[block * 15];
+                bool late = i == 2 && DelayThirdStart != null;
+                var pcm = late ? Program.FollowSpeech(0) : i < 2 ? Program.FollowSpeech(i) : new byte[block * 15];
                 while (next != i) { yield return quiet; await Task.Delay(40, ct); }
                 var item_id = $"input-{i}";
                 for (int offset = 0; offset < pcm.Length; offset += block)
                 {
-                    if (offset == 4 * block) Emit(new { type = "input_audio_buffer.speech_started", item_id });
+                    if (offset == (late ? 16 : 4) * block)
+                    {
+                        if (late) await DelayThirdStart!.WaitAsync(ct);
+                        Emit(new { type = "input_audio_buffer.speech_started", item_id });
+                    }
                     if (i == 1 && offset == 18 * block)
                         Emit(new { type = "conversation.item.input_audio_transcription.delta", item_id, text = "在会议主题里输入", stash = "" });
                     var part = new byte[block];
@@ -394,6 +402,7 @@ internal static class DesktopFollowTests
                     Emit(new { type = "conversation.item.input_audio_transcription.completed", item_id, transcript = "切换到记事本" });
                 Emit(new { type = "input_audio_buffer.speech_stopped", item_id });
                 Emit(new { type = "input_audio_buffer.committed", item_id });
+                if (i == 0 && BeforeFirstProposal != null) await BeforeFirstProposal.WaitAsync(ct);
                 Emit(new { type = "response.created", response = new { id = $"reply-{i}" } });
                 Proposal(i);
             }

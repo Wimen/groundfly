@@ -46,6 +46,13 @@
       </Grid>
      </Grid>
     </Button>
+    <!-- Reuse the space reserved for hover actions for one short hint.
+         Moving onto the wing immediately exposes the real controls. -->
+    <TextBlock x:Name="FirstHint" Visibility="Collapsed" Width="100" Margin="0,0,2,0"
+      VerticalAlignment="Center" IsHitTestVisible="False" Foreground="{StaticResource Ink}" FontSize="12"
+      LineHeight="16" LineStackingStrategy="BlockLineHeight"
+      AutomationProperties.AutomationId="DockGuide" AutomationProperties.LiveSetting="Polite"
+      AutomationProperties.Name="点击翼标打字，悬停显示麦克风">点击翼标打字<LineBreak/>悬停显示麦克风</TextBlock>
     <TextBlock Width="54" x:Name="State" Text="待机" AutomationProperties.LiveSetting="Polite"
       Foreground="{StaticResource Ink}" FontSize="14" VerticalAlignment="Center" TextAlignment="Center"
       Cursor="Hand" Background="Transparent" Padding="0,9"

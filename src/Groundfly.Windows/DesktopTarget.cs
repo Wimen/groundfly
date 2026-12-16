@@ -23,11 +23,16 @@ internal static class Native
         public uint Flags;
     }
     [DllImport("user32.dll")] static extern nint MonitorFromWindow(nint hwnd, uint flags);
+    [DllImport("user32.dll")] static extern nint MonitorFromPoint(WindowNavigation.Point point, uint flags);
     [DllImport("user32.dll", EntryPoint = "GetMonitorInfoW")] static extern bool GetMonitorInfo(nint monitor, ref MonitorInfo info);
-    internal static Rect WorkArea(nint hwnd)
+    internal static Rect WorkArea(nint hwnd) => MonitorWork(MonitorFromWindow(hwnd, 2));
+    internal static Rect WorkArea(Point screen) => MonitorWork(MonitorFromPoint(new WindowNavigation.Point
+        { X = (int)Math.Round(screen.X), Y = (int)Math.Round(screen.Y) }, 2));
+
+    static Rect MonitorWork(nint monitor)
     {
         var info = new MonitorInfo { Size = Marshal.SizeOf<MonitorInfo>() };
-        return GetMonitorInfo(MonitorFromWindow(hwnd, 2), ref info) ? info.Work.Rect : Rect.Empty;
+        return GetMonitorInfo(monitor, ref info) ? info.Work.Rect : Rect.Empty;
     }
 
     [StructLayout(LayoutKind.Sequential)]
@@ -66,8 +71,10 @@ internal sealed record DesktopMatch(DesktopCommand Command, Rect Frame, Rect Bou
     internal double? ScrollViewSize { get; init; }
     internal bool BrowserOnly { get; init; }
     internal bool SearchInput { get; init; }
+    internal EditorChange? Edit { get; init; }
+    internal string SatisfiedLabel => Edit == null ? "已是所需状态，无需切换。" : "内容已经相同，没有重复输入。";
     internal bool ReadOnly => Method == Mechanism.Highlight;
-    internal bool AlreadySet => Method == Mechanism.Toggle && (Command.Action, Checked) is
+    internal bool AlreadySet => Edit is { } edit && edit.Before == edit.After || Method == Mechanism.Toggle && (Command.Action, Checked) is
         (DesktopAction.Check, ToggleState.On) or (DesktopAction.Uncheck, ToggleState.Off);
     internal bool CanRunWithConsent => Method is Mechanism.Fill or Mechanism.StandardEdit or Mechanism.Scroll or Mechanism.BoardMove ||
         Method == Mechanism.Toggle && (Command.Action != DesktopAction.Click || Checked == ToggleState.Off);
@@ -82,7 +89,7 @@ internal sealed record DesktopMatch(DesktopCommand Command, Rect Frame, Rect Bou
     };
 }
 
-internal sealed class DesktopTarget
+internal sealed partial class DesktopTarget
 {
     public readonly nint Handle;
     public readonly int Pid;
@@ -125,7 +132,7 @@ internal sealed class DesktopTarget
 
     static System.Windows.Automation.Condition Query(DesktopCommand command) => command.Action switch
     {
-        DesktopAction.Fill => new OrCondition(
+        DesktopAction.Fill or DesktopAction.Append or DesktopAction.NewLine or DesktopAction.ReplaceLast => new OrCondition(
             new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Edit),
             new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Document)),
         DesktopAction.Scroll => new PropertyCondition(AutomationElement.IsScrollPatternAvailableProperty, true),
@@ -196,7 +203,7 @@ internal sealed class DesktopTarget
     }
 
     // Run UI Automation on a worker. Only inspect descendants of the selected window.
-    (DesktopMatch Match, AutomationElement? Element) Find(DesktopCommand command, CancellationToken ct, List<DesktopMatch>? points = null)
+    (DesktopMatch Match, AutomationElement? Element) Find(DesktopCommand command, CancellationToken ct, List<DesktopMatch>? points = null, EditorDraft? prior = null)
     {
         ct.ThrowIfCancellationRequested();
         var frame = Frame;
@@ -240,6 +247,7 @@ internal sealed class DesktopTarget
         var scroll = command.Action == DesktopAction.Scroll;
         var candidates = root.FindAll(scroll ? TreeScope.Subtree : TreeScope.Descendants, Query(command));
         if (candidates.Count > 80) throw new InvalidOperationException();
+        if (command.WritesText) return FindEditor(command,ct,candidates,frame,prior);
         AutomationElement? found = null;
         DesktopMatch? match = null;
         foreach (AutomationElement item in candidates)
@@ -253,19 +261,7 @@ internal sealed class DesktopTarget
             ToggleState? state = null;
             double? percent = null, viewSize = null;
             Mechanism method;
-            if (command.Action == DesktopAction.Fill)
-            {
-                if (command.Target != null && !Named(info, command.Target)) continue;
-                if (item.TryGetCurrentPattern(ValuePattern.Pattern, out var p))
-                {
-                    var value = ((ValuePattern)p).Current;
-                    if (value.IsReadOnly || value.Value.Length != 0) continue;
-                    method = Mechanism.Fill;
-                }
-                else if (ClassicEdit.Empty(this, info.NativeWindowHandle)) method = Mechanism.StandardEdit;
-                else continue;
-            }
-            else if (scroll)
+            if (scroll)
             {
                 if (!item.TryGetCurrentPattern(ScrollPattern.Pattern, out var pattern)) continue;
                 var view = ((ScrollPattern)pattern).Current;
@@ -297,8 +293,7 @@ internal sealed class DesktopTarget
             found = item;
             match = new DesktopMatch(command, frame, bounds, item.GetRuntimeId(), method, state, percent, type == ControlType.CheckBox)
                 {
-                    ScrollViewSize = viewSize,
-                    SearchInput = command.Action == DesktopAction.Fill && ResultGate.Search(info.Name)
+                    ScrollViewSize = viewSize
                 };
         }
         if (Frame != frame) throw new InvalidOperationException();
@@ -307,11 +302,13 @@ internal sealed class DesktopTarget
         throw new InvalidOperationException();
     }
 
-    public DesktopMatch Locate(DesktopCommand command, CancellationToken ct)
+    public DesktopMatch Locate(DesktopCommand command, CancellationToken ct) => Locate(command,ct,null);
+
+    internal DesktopMatch Locate(DesktopCommand command, CancellationToken ct, EditorDraft? prior)
     {
         if (command.Action == DesktopAction.Point) return Find(command,ct).Match;
         var scope = ControlScope.Read(this);
-        var result = Find(command,ct).Match;
+        var result = Find(command,ct,prior:prior).Match;
         if (ControlScope.Read(this) != scope) throw new InvalidOperationException("Window changed during lookup");
         return result with { Scope = scope };
     }
@@ -322,7 +319,7 @@ internal sealed class DesktopTarget
         if (expected.ReadOnly || expected.AlreadySet) throw new InvalidOperationException();
         if (expected.Method == Mechanism.BoardMove)
             return BoardMove.Play(this,expected,bar,providerTick,dispatch);
-        var (current, element) = Find(expected.Command, ct);
+        var (current, element) = Find(expected.Command, ct, prior:expected.Edit?.Prior);
         if (!current.Id.SequenceEqual(expected.Id)) throw new InvalidOperationException("Control identity changed");
         if (current.Bounds != expected.Bounds || current.Frame != expected.Frame)
             throw new InvalidOperationException("Control moved");
@@ -365,15 +362,8 @@ internal sealed class DesktopTarget
         switch (expected.Method)
         {
             case Mechanism.StandardEdit:
-                return ClassicEdit.Fill(this, element, expected.Command.Value, Check, dispatch)
-                    ? new(Outcome.Done, "已核对输入内容") : new(Outcome.Unverified, "已请求输入，请核对结果");
             case Mechanism.Fill:
-                var edit = (ValuePattern)element.GetCurrentPattern(ValuePattern.Pattern);
-                if (edit.Current.IsReadOnly || edit.Current.Value.Length != 0) throw new InvalidOperationException();
-                Check();
-                dispatch.Claim();
-                edit.SetValue(expected.Command.Value);
-                return Result(() => edit.Current.Value == expected.Command.Value, "已核对输入内容");
+                return WriteEditor(expected,current,element,Check,dispatch);
             case Mechanism.Toggle:
                 var toggle = (TogglePattern)element.GetCurrentPattern(TogglePattern.Pattern);
                 if (toggle.Current.ToggleState != expected.Checked) throw new InvalidOperationException();

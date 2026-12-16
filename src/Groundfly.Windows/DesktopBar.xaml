@@ -90,10 +90,11 @@
       <local:PresenceOrb x:Name="Orb" Cursor="SizeAll" MouseLeftButtonDown="MoveBar" ToolTip="拖动调整位置">
        <local:PresenceOrb.Style>
         <Style TargetType="{x:Type local:PresenceOrb}" BasedOn="{StaticResource {x:Type local:PresenceOrb}}">
+         <Setter Property="VerticalAlignment" Value="Top"/>
          <Setter Property="Margin" Value="0,0,11,0"/>
          <Style.Triggers>
           <DataTrigger Binding="{Binding Width,ElementName=Backing,Converter={StaticResource Compact}}" Value="True">
-           <Setter Property="Width" Value="34"/><Setter Property="Height" Value="34"/><Setter Property="Margin" Value="0,0,7,0"/>
+           <Setter Property="Width" Value="34"/><Setter Property="Height" Value="34"/><Setter Property="Margin" Value="0,4,7,0"/>
           </DataTrigger>
          </Style.Triggers>
         </Style>
@@ -111,7 +112,8 @@
       <TextBlock Grid.Column="1" x:Name="DemoState" FontWeight="SemiBold" Visibility="Collapsed" VerticalAlignment="Center"/>
       <!-- Manual inline review moves the same Confirm button into this
            reserved slot. Its width cannot change the editor or move the orb. -->
-      <Grid Grid.Column="2" x:Name="EntryAction" VerticalAlignment="Center">
+      <!-- Keep the stop hit area under the pointer as live text wraps below. -->
+      <Grid Grid.Column="2" x:Name="EntryAction" MinHeight="42" VerticalAlignment="Top">
        <Grid.Style>
         <Style TargetType="Grid">
          <Style.Triggers>
@@ -234,19 +236,14 @@
          </TextBlock>
          <TextBlock x:Name="Heard" Style="{StaticResource Lead}" MaxWidth="286" HorizontalAlignment="Left"
            MaxHeight="42" TextTrimming="CharacterEllipsis" AutomationProperties.Name="临时字幕" AutomationProperties.LiveSetting="Polite"/>
-         <TextBlock x:Name="ActionLabel" Style="{StaticResource Lead}" AutomationProperties.LiveSetting="Assertive"/>
+         <local:BalancedProposal>
+          <TextBlock x:Name="ActionLabel" Style="{StaticResource Lead}" AutomationProperties.LiveSetting="Assertive"/>
+         </local:BalancedProposal>
          <TextBlock x:Name="Hint" TextWrapping="Wrap" FontSize="13" Foreground="{StaticResource Muted}" AutomationProperties.LiveSetting="Polite">
           <TextBlock.Style>
            <Style TargetType="TextBlock">
             <Style.Triggers>
              <Trigger Property="Text" Value=""><Setter Property="Visibility" Value="Collapsed"/></Trigger>
-             <MultiDataTrigger>
-              <MultiDataTrigger.Conditions>
-               <Condition Binding="{Binding Visibility,ElementName=LivePanel}" Value="Visible"/>
-               <Condition Binding="{Binding Text,RelativeSource={RelativeSource Self}}" Value="F8 跳过本轮"/>
-              </MultiDataTrigger.Conditions>
-              <Setter Property="Visibility" Value="Collapsed"/>
-             </MultiDataTrigger>
             </Style.Triggers>
            </Style>
           </TextBlock.Style>
@@ -279,17 +276,11 @@
        Stroke="{StaticResource Muted}" StrokeThickness="1.1" StrokeLineJoin="Round" VerticalAlignment="Center" Margin="0,0,6,0"/>
      <TextBlock Text="共享中"/>
      <TextBlock x:Name="Seconds" Margin="6,0,0,0" MinWidth="20" Typography.NumeralAlignment="Tabular"/>
-     <TextBlock Text="  ·  F8 跳过本轮">
-      <TextBlock.Style>
-       <Style TargetType="TextBlock">
-        <Setter Property="Visibility" Value="Collapsed"/>
-        <Style.Triggers>
-         <DataTrigger Binding="{Binding Text,ElementName=Hint}" Value="F8 跳过本轮"><Setter Property="Visibility" Value="Visible"/></DataTrigger>
-        </Style.Triggers>
-       </Style>
-      </TextBlock.Style>
-     </TextBlock>
-     <TextBlock Text="  ·  Esc 结束"/>
+     <TextBlock x:Name="SkipShortcut" Visibility="Collapsed" Text="  ·  F8 跳过本轮"/>
+     <Button x:Name="SkipNow" Visibility="Collapsed" Content="跳过本轮" Click="SkipTurn"
+       Margin="8,-3,0,-3" Padding="6,3" FontSize="12" Foreground="{StaticResource Ink}"
+       Background="#EFF3F7" BorderThickness="0" Cursor="Hand" ToolTip="F8 已被占用，点击跳过本轮"/>
+     <TextBlock x:Name="StopShortcut" Text="  ·  Esc 结束"/>
     </WrapPanel>
    </Border>
   </StackPanel>

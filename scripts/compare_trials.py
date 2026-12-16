@@ -38,7 +38,7 @@ TIMINGS = ("first_annotation", "first_preview", "first_ready", "first_dispatch",
 REVISIONS = ("revoke", "revoke_from_audible", "preview_gone", "recovery")
 INCIDENTS = ("no_tool_reply", "empty_reply", "text_only_reply", "invalid_reply", "timeout",
              "wrong_annotation", "wrong_proposal", "wrong_write", "unverified_write",
-             "stale_dispatch", "unbound_tool", "billing_or_limit")
+             "stale_dispatch", "unbound_tool", "billing_or_limit", "ambiguous_timing", "replay_timing")
 
 
 def split_job(text):
@@ -102,7 +102,7 @@ def trial(source, scenario, provider, events, markers, sequenced):
     # A late packet belonging to a cancelled turn can appear in the
     # transport log. Prefer replies bound by the desktop session if present.
     matched = provider == "qwen" and any(re.fullmatch(
-        r"matched Qwen reply (Proposal|Empty|Explanation|Invalid|Summary)", event) for event in events)
+        r"matched Qwen reply (Proposal|Empty|Explanation|Invalid|Summary|LocalReceipt)", event) for event in events)
     for marker in markers:
         if provider == "moss" and (m := re.fullmatch(r"GROUNDFLY_FIXTURE_STUDY: (shipping|concise|normal|sync)", marker)):
             profile = m[1]
@@ -218,13 +218,115 @@ def summary(rows):
                 corrections_ms={k: stats(c[k] for c in corrections) for k in REVISIONS})
 
 
+def four_turn(source, text):
+    """Match the live connection only. A rehearsal can include the same terminal lines."""
+    lines = []
+    for raw in text.splitlines():
+        raw = re.sub(r"\x1b\[[0-9;]*m", "", raw).lstrip("\ufeff")
+        lines.append(re.sub(r"^(?:[^\n]*\t)?\d{4}-\d\d-\d\dT[\d:.]+Z\s+", "", raw).strip())
+    start = re.compile(r"\d+ ms +#\d+ +one Qwen connection, four synthetic (editing )?requests")
+    matches = [(n, bool(m[1])) for n, line in enumerate(lines) if (m := start.fullmatch(line))]
+    if not matches:
+        return None
+    if len(matches) != 1:
+        raise ValueError("Expected a single four-turn session")
+    pos, draft = matches[0]
+    case = "draft" if draft else "handoff"
+    if any(s.startswith("CASE: ") and s != "CASE: " + case for s in lines[:pos]):
+        raise ValueError("Four-turn scenario mismatch")
+    lines = lines[pos:]
+    ticks = [(int(m[1]), int(m[2]), m[3]) for line in lines
+             if (m := re.fullmatch(r"(\d+) ms +#(\d+) +(.+)", line))]
+    turns, issues, vad = [], set(), None
+    done, tokens, receipts, dispatched = [], [], [], []
+    images = None
+    for tick, _, msg in sorted(ticks):
+        if m := re.fullmatch(r"Qwen voice activity detection (\w+)", msg):
+            vad = QWEN_VAD.get(m[1])
+        elif m := re.fullmatch(r"turn ([1-4]), unpadded speech end at (\d+) ms, clip drift (-?\d+) ms, maximum block slip (\d+) ms", msg):
+            turns.append(dict(turn=int(m[1]), end=int(m[2]), clip_drift_ms=int(m[3]), capture_slip_ms=int(m[4])))
+            if abs(int(m[3])) > 120 or int(m[4]) > 240:
+                issues.add("replay_timing")
+        elif m := re.fullmatch(r"turn ([1-4]), maximum transport block slip (\d+) ms, final block slip (-?\d+) ms", msg):
+            if not turns or turns[-1]["turn"] != int(m[1]) or "transport_slip_ms" in turns[-1]:
+                issues.add("ambiguous_timing")
+                continue
+            turns[-1].update(transport_slip_ms=int(m[2]), final_block_slip_ms=int(m[3]))
+            if int(m[2]) > 240 or abs(int(m[3])) > 120:
+                issues.add("replay_timing")
+        elif m := re.fullmatch(r"(?:turn|dispatch) ([1-4]), speech end to (proposal|arrow|preview|dispatch|verified readback) (-?\d+) ms", msg):
+            key = {"arrow": "preview", "verified readback": "readback"}.get(m[2], m[2]) + "_ms"
+            if not turns or turns[-1]["turn"] != int(m[1]) or key in turns[-1]:
+                issues.add("ambiguous_timing")
+                continue
+            turns[-1][key] = int(m[3])
+            if key == "dispatch_ms":
+                dispatched.append(int(m[1]))
+        elif m := re.fullmatch(r"receipt ([1-4])", msg):
+            receipts.append(int(m[1]))
+            if turns and turns[-1]["turn"] == int(m[1]):
+                turns[-1]["receipt"] = tick
+                turns[-1]["receipt_ms"] = tick - turns[-1]["end"]
+        elif m := re.fullmatch(r"turn ([1-4]) verified, foreground (Edge|Notepad), (\d+ dispatches|native text, UIA and caret agree)", msg):
+            n = int(m[1])
+            if (turns and turns[-1]["turn"] == n and "receipt" in turns[-1] and
+                    m[2] == ("Notepad" if draft or n >= 3 else "Edge") and
+                    m[3] == ("native text, UIA and caret agree" if draft else f"{n-1} dispatches")):
+                turns[-1]["after_receipt_ms"] = tick - turns[-1]["receipt"]
+                done.append(n)
+        elif m := re.fullmatch(r"verified native text, (\d+) checked images, 4 receipts", msg):
+            images = int(m[1])
+        elif m := re.search(r"tokens this reply (\d+), input \d+, output \d+$", msg):
+            tokens.append(int(m[1]))
+    for line in lines:
+        if line.startswith("FAIL / "):
+            if "BillingOrLimit" in line:
+                issues.add("billing_or_limit")
+            if "unexpected edit" in line or "unexpected application" in line:
+                issues.add("wrong_proposal")
+    failed = any(s.startswith(("FAIL / ", "##[error]")) or s == "Qwen task failed" for s in lines)
+    terminal = ("PASS / four editing turns, title retained, new line corrected and extended, zero approvals" in lines
+                and "Qwen task verified" in lines) if draft else (
+        any(s.endswith("PASS / one session, H8 arrow, one stone, one foreground switch, one verified Notepad edit, no approvals")
+            for s in lines) and "GF:DONE" in lines)
+    expected = [1, 2, 3, 4]
+    complete = (terminal and not issues and images is not None and images >= 4 and
+                [t["turn"] for t in turns] == receipts == done == expected and
+                dispatched == (expected if draft else expected[1:]))
+    # Older handoff logs predate the transport clock. Once present,
+    # require it on every turn so a truncated trace cannot look healthy.
+    transport_count = sum("transport_slip_ms" in t for t in turns)
+    complete &= transport_count in (0, 4)
+    for t in turns:
+        t.pop("receipt", None)
+        t.pop("end")
+        fields = ["proposal_ms", "preview_ms"]
+        if draft or t["turn"] > 1:
+            fields += ["dispatch_ms", "readback_ms"]
+        fields.append("receipt_ms")
+        observed = [t[x] for x in fields if x in t]
+        complete &= len(observed) == len(fields) and observed == sorted(observed) and t.get("after_receipt_ms", -1) >= 0
+    times = dict.fromkeys(TIMINGS)
+    if turns:
+        times["first_preview"] = turns[0].get("preview_ms")
+        times["first_dispatch"] = turns[0].get("dispatch_ms")
+        if turns[-1]["turn"] == 4:
+            times["final_readback"] = turns[-1].get("readback_ms")
+    return dict(source=source, scenario=case, provider="qwen", study=None, vad=vad, turns=turns,
+                reported_tokens=sum(tokens) if tokens else None, responses_with_usage=len(tokens), images=images,
+                status="failed" if failed else "verified" if complete else "incomplete",
+                correct_previews=sum("preview_ms" in t for t in turns), observed_issues=sorted(issues),
+                timings_ms=times, corrections_ms=[])
+
+
 def report(logs):
     trials, groups = [], defaultdict(list)
     for source, text in enumerate(logs, 1):
-        for block in split_job(text):
-            row = trial(source, *block)
+        session = four_turn(source, text)
+        rows = [session] if session else [trial(source, *block) for block in split_job(text)]
+        for row in rows:
             trials.append(row)
-            groups[(*block[:2], row["vad"] or "", row["study"] or "")].append(row)
+            groups[(row["scenario"], row["provider"], row["vad"] or "", row["study"] or "")].append(row)
     return dict(trials=trials, groups=[
         dict(scenario=s, provider=p, vad=vad or None, study=study or None, **summary(rows))
         for (s, p, vad, study), rows in sorted(groups.items())

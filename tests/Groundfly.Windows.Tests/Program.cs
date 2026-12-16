@@ -55,7 +55,11 @@ static partial class Program
         if (args is ["--browser-handoff"] or ["--browser-handoff-qwen"]) return Browser(args[0] == "--browser-handoff-qwen", handoff:true);
         if (args is ["--browser-conversation"] or ["--browser-conversation-qwen"]) return Browser(args[0] == "--browser-conversation-qwen", conversation:true);
         if (args is ["--autocomplete-fixture"]) return AutocompleteTests.Fixture();
+        if (args is ["--focus-fixture"]) return DesktopFollowTests.PageFixture();
         if (args is ["--controls-fixture"]) return ControlSnapshotTests.Fixture();
+        if (args is ["--editor-guard-fixture"]) return EditorGuardTests.Fixture();
+        if (args is ["--native-edit-fixture"]) return NativeEditingTests.Fixture();
+        if (args is ["--native-edit"]) return NativeEditingTests.Run().GetAwaiter().GetResult();
         if (args is ["--guide"] or ["--offline"]) MossVideoTests.Run();
         if (args is ["--guide-moss"]) return DayTests.Run(true,true,true);
         if (args is ["--guide"] or ["--guide-live"]) return DayTests.Run(args[0] == "--guide-live",true);
@@ -69,6 +73,7 @@ static partial class Program
             return Practice(args[0] != "--redirect-twice", redirect: true, moss: args[0] == "--redirect-twice-moss", repeat: true);
         if (args is ["--cancel-plan"]) return Practice(false, true, true);
         if (args is ["--notepad"]) return NotepadTests.Run();
+        if (args is ["--notepad-draft"] or ["--notepad-draft-live"]) return SpokenNotepad(args[0] == "--notepad-draft-live",draft:true);
         if (args is ["--notepad-voice"] or ["--notepad-voice-live"]) return SpokenNotepad(args[0] == "--notepad-voice-live");
         if (args is ["--direct"] or ["--direct-live"]) return Practice(args[0] == "--direct-live",direct:true);
         if (args is ["--redirect"] or ["--redirect-live"]) return Practice(args[0] == "--redirect-live", true);
@@ -123,6 +128,7 @@ static partial class Program
                     await CheckOffline(nameof(ClientGeometryTests), () => { ClientGeometryTests.Run(); return Task.CompletedTask; });
                     await CheckOffline(nameof(InputSurfaceTests), () => InputSurfaceTests.Run(window));
                     await CheckOffline(nameof(ControlSnapshotTests), () => ControlSnapshotTests.Run());
+                    await CheckOffline(nameof(EditorGuardTests), EditorGuardTests.Run);
                     await CheckOffline(nameof(AutocompleteTests), AutocompleteTests.Run);
                     await CheckOffline(nameof(ControlWatchTests), () => ControlWatchTests.Run());
                     await CheckOffline(nameof(ScreenCaptureTests), () => ScreenCaptureTests.Run());

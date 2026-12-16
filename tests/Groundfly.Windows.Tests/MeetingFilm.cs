@@ -28,6 +28,7 @@ sealed partial class MeetingFilm : IAsyncDisposable
     const uint ClientOnly = 1, RenderFullContent = 2;
     readonly CancellationTokenSource done = new();
     readonly List<long> speech = [];
+    readonly bool draft;
     readonly DesktopTarget target;
     readonly DesktopBar bar;
     readonly Stopwatch clock;
@@ -71,15 +72,16 @@ sealed partial class MeetingFilm : IAsyncDisposable
         return notepad ? "notepad" : moss ? "moss" : "qwen";
     }
 
-    internal MeetingFilm(DesktopTarget target, DesktopBar bar, Process child, Stopwatch clock, bool moss, bool notepad = false)
-        : this(target, bar, clock, PracticeFolder(target, child, moss, notepad), null) { }
+    internal MeetingFilm(DesktopTarget target, DesktopBar bar, Process child, Stopwatch clock, bool moss, bool notepad = false, bool draft = false)
+        : this(target, bar, clock, PracticeFolder(target, child, moss, notepad || draft), null, draft) { }
 
-    MeetingFilm(DesktopTarget target, DesktopBar bar, Stopwatch clock, string name, Handoff? handoff)
+    MeetingFilm(DesktopTarget target, DesktopBar bar, Stopwatch clock, string name, Handoff? handoff, bool draft = false)
     {
         this.target = target;
         this.bar = bar;
         this.clock = clock;
         this.handoff = handoff;
+        this.draft = draft;
         expected = target.Frame;
         client = ClientArea(target);
         folder = Path.Combine("artifacts", "recording-in-progress", name);
@@ -135,10 +137,14 @@ sealed partial class MeetingFilm : IAsyncDisposable
         // An in-flight read may straddle the foreground switch. Wait for the
         // correct native layer rather than compositing a stale foreground.
         if (handoff != null && !handoff.Current(frame.Note != null)) return (timestamp, null);
+        // The dedicated blank Notepad process may contribute its native
+        // frame to a verified movie. Model input remains client-only.
+        var origin = draft ? expected.TopLeft : new Point(client.X,client.Y);
+        int width = frame.Pixels.PixelWidth, height = frame.Pixels.PixelHeight;
         var scene = new DrawingVisual();
         using (var context = scene.RenderOpen())
         {
-            context.DrawImage(frame.Pixels, new Rect(0, 0, client.Width, client.Height));
+            context.DrawImage(frame.Pixels, new Rect(0, 0, width, height));
             if (handoff != null && frame.Note != null)
                 handoff.DrawNote(context, frame.Note);
             foreach (Window overlay in Application.Current.Windows)
@@ -158,11 +164,11 @@ sealed partial class MeetingFilm : IAsyncDisposable
                     ViewboxUnits = BrushMappingMode.Absolute,
                     Viewbox = new Rect(0, 0, root.ActualWidth, root.ActualHeight)
                 };
-                context.DrawRectangle(brush, null, new Rect(top.X - client.X, top.Y - client.Y, bottom.X - top.X, bottom.Y - top.Y));
+                context.DrawRectangle(brush, null, new Rect(top.X - origin.X, top.Y - origin.Y, bottom.X - top.X, bottom.Y - top.Y));
                 return true;
             }
         }
-        var bitmap = new RenderTargetBitmap(client.Width, client.Height, 96, 96, PixelFormats.Pbgra32);
+        var bitmap = new RenderTargetBitmap(width, height, 96, 96, PixelFormats.Pbgra32);
         bitmap.Render(scene);
         bitmap.Freeze();
         return (timestamp, bitmap);
@@ -199,7 +205,7 @@ sealed partial class MeetingFilm : IAsyncDisposable
     ClientFrame Capture()
     {
         var before = clock.ElapsedMilliseconds;
-        var (pixels, note) = handoff == null ? (ReadPixels(target, expected, client), null) : handoff.Capture(client);
+        var (pixels, note) = handoff == null ? (ReadPixels(target, expected, client, wholeWindow:draft), null) : handoff.Capture(client);
         var ready = clock.ElapsedMilliseconds;
         return new(pixels, note, ready, ready - before);
     }
@@ -215,7 +221,7 @@ sealed partial class MeetingFilm : IAsyncDisposable
         var ages = new List<long>();
         Task<ClientFrame>? pending = null;
         long next = clock.Elapsed.Ticks * FramesPerSecond;
-        var deadline = handoff == null ? 30_000 : clock.ElapsedMilliseconds + 60_000;
+        var deadline = handoff == null && !draft ? 30_000 : clock.ElapsedMilliseconds + 60_000;
         try
         {
             while (!ct.IsCancellationRequested && clock.ElapsedMilliseconds < deadline)
@@ -280,7 +286,8 @@ sealed partial class MeetingFilm : IAsyncDisposable
         await Task.Delay(1100);
         done.Cancel();
         try { await frames; } catch (OperationCanceledException) when (done.IsCancellationRequested) { }
-        if (count < 10 || (handoff == null ? speech.Count is < 1 or > 2 : !handoff.Verified(speech, checkedAt)) ||
+        if (count < 10 || (handoff != null ? !handoff.Verified(speech, checkedAt) :
+                draft ? speech.Count != 4 : speech.Count is < 1 or > 2) ||
             first >= speech[0] || last <= speech[^1])
             throw new PracticeFailure("incomplete synthetic recording");
         var timing = new { firstFrameMs = first, lastFrameMs = last, frameCount = count, audioOffsetsMs = speech.Select(t => t - first).ToArray() };

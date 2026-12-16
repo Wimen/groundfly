@@ -144,6 +144,10 @@ static class DayTests
         }
         try
         {
+            // This test commits with no spoken delay. The desktop session
+            // must have delivered the first picture before it accepts the turn.
+            while (!session.IsCompleted && wire.Images == 0) await Task.Delay(15,stop.Token);
+            if (session.IsCompleted) throw new InvalidOperationException("No image before speech");
             replay.Advance(200); // speech started
             await SendEnd(1);
             await DesktopTests.SaveWindow(bar, "waiting-caption");

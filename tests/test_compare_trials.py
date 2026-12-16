@@ -132,6 +132,76 @@ FAIL / Qwen practice, missing interruption or revised receipt"""
         self.assertEqual(group["corrections_ms"]["recovery"], dict(n=2, median=865, min=820, max=910))
         self.assertIsNone(group["timings_ms"]["first_ready"])
 
+    @staticmethod
+    def four_turn_log(draft):
+        # The rehearsal, including any billing and timing markers in it,
+        # must contribute nothing to the live comparison.
+        case = "draft" if draft else "handoff"
+        log = [f"CASE: {case}", "1 ms #001 turn 4, speech end to preview 9100 ms",
+               "2 ms #002 local id 1, status completed, output tool, tokens this reply 999, input 900, output 99",
+               "3 ms #003 one Qwen connection, four synthetic " + ("editing " if draft else "") + "requests",
+               "4 ms #004 Qwen voice activity detection SemanticEc"]
+        for i in range(1,5):
+            base = 1000*i
+            log += [f"{base} ms #010 turn {i}, unpadded speech end at {base} ms, clip drift -4 ms, maximum block slip 10 ms",
+                    f"{base+100} ms #011 turn {i}, speech end to proposal 100 ms",
+                    f"{base+200} ms #012 turn {i}, speech end to preview 200 ms",
+                    f"{base+205} ms #013 local id {i}, status completed, output tool, tokens this reply 117, input 91, output 26"]
+            if draft or i > 1:
+                log += [f"{base+620} ms #014 dispatch {i}, speech end to dispatch 620 ms",
+                        f"{base+680} ms #015 turn {i}, speech end to verified readback 680 ms"]
+            surface = "Notepad" if draft or i > 2 else "Edge"
+            result = "native text, UIA and caret agree" if draft else f"{i-1} dispatches"
+            log += [f"{base+690} ms #016 receipt {i}",
+                    f"{base+715} ms #017 turn {i} verified, foreground {surface}, {result}"]
+        log += ["4770 ms #018 verified native text, 12 checked images, 4 receipts"]
+        if draft:
+            log += ["PASS / four editing turns, title retained, new line corrected and extended, zero approvals",
+                    "Qwen task verified"]
+        else:
+            log += ["4780 ms #019 PASS / one session, H8 arrow, one stone, one foreground switch, one verified Notepad edit, no approvals",
+                    "GF:DONE"]
+        return "\n".join(log)
+
+    def test_four_turn_clocks_and_rehearsal_exclusion(self):
+        for draft in (True, False):
+            log = self.four_turn_log(draft)
+            row, = compare_trials.report([log])["trials"]
+            self.assertEqual((row["status"],row["reported_tokens"],row["images"]),("verified",468,12))
+            self.assertEqual([t["after_receipt_ms"] for t in row["turns"]], [25]*4)
+            self.assertEqual(row["timings_ms"]["first_dispatch"],620 if draft else None)
+            self.assertEqual(row["timings_ms"]["final_readback"],680)
+            self.assertNotIn("Notepad",json.dumps(row))
+            with self.assertRaises(ValueError):
+                compare_trials.report([log+"\n"+log])
+
+    def test_four_turn_progress_needs_all_receipts_and_dispatches(self):
+        draft = self.four_turn_log(True)
+        bad = [draft.replace("receipt 3","lost receipt"), draft.replace("dispatch 1,",""),
+               draft.replace("Qwen task verified",""), draft.replace("foreground Notepad","foreground Edge")]
+        for row in compare_trials.report(bad)["trials"]:
+            self.assertEqual(row["status"], "incomplete")
+        row, = compare_trials.report([draft+"\nFAIL / spoken Notepad, BillingOrLimit"])["trials"]
+        self.assertEqual(row["status"], "failed")
+        self.assertIn("billing_or_limit",row["observed_issues"])
+
+    def test_four_turn_timing_limits_apply_to_capture_and_transport(self):
+        handoff = self.four_turn_log(False)
+        for i in range(1, 5):
+            tag = f"{1000*i + 100} ms #011"
+            handoff = handoff.replace(tag, f"{1000*i + 1} ms #011 turn {i}, maximum transport block slip 28 ms, final block slip 4 ms\n{tag}")
+        good, = compare_trials.report([handoff])["trials"]
+        self.assertEqual(good["status"], "verified")
+        self.assertEqual([t["receipt_ms"] for t in good["turns"]], [690]*4)
+        self.assertEqual([t["transport_slip_ms"] for t in good["turns"]], [28]*4)
+        for metric in ("transport block slip 28", "maximum block slip 10", "final block slip 4", "clip drift -4"):
+            bad, = compare_trials.report([handoff.replace(metric, metric.rsplit(" ", 1)[0] + " 315", 1)])["trials"]
+            self.assertEqual(bad["status"], "incomplete")
+            self.assertIn("replay_timing", bad["observed_issues"])
+        for key in ("turn 3, maximum transport", "3 dispatches", "1690 ms #016 receipt"):
+            bad, = compare_trials.report([handoff.replace(key, "missing")])["trials"]
+            self.assertEqual(bad["status"], "incomplete")
+
     def test_visual_correctness_requires_target_check(self):
         start = """CASE: switch
 1 ms connecting to dedicated endpoint

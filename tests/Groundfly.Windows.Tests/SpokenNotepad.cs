@@ -45,7 +45,7 @@ static partial class Program
     internal static bool CanRecordNotepad(Process child, DesktopTarget target) =>
         NotepadJob(true) && MeetingFilm.Requested && BlankNote(child,target);
 
-    static int SpokenNotepad(bool live)
+    static int SpokenNotepad(bool live, bool draft = false)
     {
         if (!NotepadJob(live)) return 2;
         var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
@@ -53,12 +53,12 @@ static partial class Program
         {
             try
             {
-                await RunNote(live);
+                await RunNote(live,draft);
                 app.Shutdown(0);
             }
             catch (Exception ex)
             {
-                var reason = ex is PracticeFailure ? ex.Message : MossTrial.Category(ex);
+                var reason = ex is PracticeFailure or BoardException ? ex.Message : MossTrial.Category(ex);
                 Console.Error.WriteLine($"FAIL / spoken Notepad, {reason}, stage {phase}");
                 app.Shutdown(1);
             }
@@ -66,31 +66,33 @@ static partial class Program
         return app.Run();
     }
 
-    static async Task RunNote(bool live)
+    static async Task RunNote(bool live, bool draft)
     {
-        var pcm = FollowSpeech(0); // Hash-pinned initial-title.wav, “请输入项目复盘”.
         using var child = FreshNote();
         noteFixture = child;
         DesktopBar? bar = null;
         try
         {
             var target = await PlaceNote(child);
-            bar = new DesktopBar(target,MeetingFilm.Anchor(target));
+            var app = draft ? DesktopTarget.ForDesktop(target.Handle) : target;
+            bar = new DesktopBar(app,MeetingFilm.Anchor(target));
             bar.Show();
             bar.Activate();
             await Task.Delay(300);
             using var lookup = new CancellationTokenSource(TimeSpan.FromSeconds(5));
             var token = lookup.Token;
-            var expected = await Task.Run(() => target.Locate(new(DesktopAction.Fill,NoteText),token),token).WaitAsync(token);
+            var expected = await Task.Run(() => app.Locate(new(DesktopAction.Fill,NoteText),token),token).WaitAsync(token);
             var frame = await Task.Run(() => WindowFrame.Capture(target),token).WaitAsync(token);
             if (!bar.IsActive || !BlankNote(child,target)) throw new PracticeFailure("editor focus or value changed during setup");
             if (expected.Method is not (Mechanism.StandardEdit or Mechanism.Fill) || expected.Scope is not { } scope)
                 throw new PracticeFailure("expected exactly one writable editor");
-            if (!frame.Matches(scope) || scope.Client.Top <= scope.Frame.Top)
+            if (!(draft ? frame.Scope?.Client == scope.Client && frame.IsClientCurrent(target) : frame.Matches(scope)) ||
+                scope.Client.Top <= scope.Frame.Top)
                 throw new PracticeFailure("unexpected editor client crop");
-            if (!await Task.Run(() => NoteMatches(target,expected,""),token).WaitAsync(token))
+            if (!await Task.Run(() => NoteMatches(app,expected,""),token).WaitAsync(token))
                 throw new PracticeFailure("editor not empty at first readback");
-            await NoteTurn(child,target,bar,expected,frame,pcm,live);
+            if (draft) await DraftTurns(child,target,bar,expected,frame,live);
+            else await NoteTurn(child,target,bar,expected,frame,FollowSpeech(0),live);
         }
         finally
         {
@@ -149,7 +151,7 @@ static partial class Program
         // ranges in TextPattern can be null or carry a trailing line break.
         if (text.Length == 0) return ClassicEdit.Empty(target,edit);
         if (field.TryGetCurrentPattern(TextPattern.Pattern,out var doc))
-            return ((TextPattern)doc).DocumentRange.GetText(32)?.TrimEnd('\r','\n') == text;
+            return ((TextPattern)doc).DocumentRange.GetText(64)?.TrimEnd('\r','\n').ReplaceLineEndings("\r\n") == text;
         return field.TryGetCurrentPattern(ValuePattern.Pattern,out var value) &&
             ((ValuePattern)value).Current.Value == text;
     }
@@ -238,7 +240,7 @@ static partial class Program
             preview:Observe,applied:Verify,subtitles:false,frameSent:frames.Enqueue);
         try
         {
-            while (!session.IsCompleted && wire.Responses < 2)
+            while (!session.IsCompleted && wire.Receipts < 1)
             {
                 if (bar.Ready || approvals != 0) throw new PracticeFailure("unexpected confirmation request");
                 if (wire.Responses == 1 && !wire.LastWasTool) throw new PracticeFailure("no tool proposal");
@@ -257,7 +259,7 @@ static partial class Program
         for (int i=0; i<50 && frames.Count<wire.Images; i++) await Task.Delay(10,limit);
         if (!transport.AudioComplete || transport.Calls != 1 || previews != 1 || approvals != 0 || claimsSeen != 1 || applied != 1 ||
             transport.Proposed > preview || preview > sent || sent > readback ||
-            wire.Responses != 2 || wire.LastWasTool || wire.Captions != 0 || !wire.Outcomes.SequenceEqual(["Done"]) ||
+            wire.Responses != 1 || !wire.LastWasTool || wire.Captions != 0 || !wire.Outcomes.SequenceEqual(["Done"]) ||
             wire.Images < 2 || wire.Images != frames.Count || bar.Ready || bar.Highlighted || !Source() ||
             !await Task.Run(() => NoteMatches(target,expected,NoteText),limit).WaitAsync(limit))
             throw new PracticeFailure("final Notepad state, receipt or frame count");

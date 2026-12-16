@@ -75,6 +75,7 @@ await MonthlyTests.Run(Check);
 WorkbookTests.Run(Check);
 ExcelObjectTests.Run(Check);
 await VoiceTests.Run(Check);
+TextDraftTests.Run(Check);
 await PlanTests.Run(Check);
 await MossUsageTests.Run(Check);
 await MossTests.Run(Check);

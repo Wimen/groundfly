@@ -46,6 +46,9 @@ try {
     Add-Content -Path $notices -Value ""
     Get-Content -Raw $noticeSource | Add-Content -Path $notices
     Write-Host "Windows x64 executable SHA256 $sum"
+    $revision = (git rev-parse --verify HEAD)
+    if ($LASTEXITCODE -ne 0) { throw "Missing source revision" }
+    ./scripts/verify-windows.ps1 -Folder "artifacts/app" -ExpectedSha256 $sum -Commit $revision -AllowUnsignedPreview
     # Launch the exact packaged executable with no test switches first.
     # A WPF tool window may have an invisible owner. MainWindowHandle excludes it.
     Add-Type -TypeDefinition @'
@@ -131,6 +134,10 @@ public static class ResidentWindow {
             $env:GITHUB_REPOSITORY -eq "Wimen/groundfly" -and !$env:DASHSCOPE_API_KEY -and !$env:MOSS_API_KEY) {
             dotnet run --project tests/Groundfly.Windows.Tests -c Release --no-build -- --notepad-voice
             if ($LASTEXITCODE -ne 0) { $failed.Add("Direct voice Notepad replay") }
+            dotnet run --project tests/Groundfly.Windows.Tests -c Release --no-build -- --native-edit
+            if ($LASTEXITCODE -ne 0) { $failed.Add("Native editor integration") }
+            dotnet run --project tests/Groundfly.Windows.Tests -c Release --no-build -- --notepad-draft
+            if ($LASTEXITCODE -ne 0) { $failed.Add("Four-turn Notepad replay") }
         }
     }
     if ($failed.Count) { throw "Failed suites: $($failed -join ', ')" }

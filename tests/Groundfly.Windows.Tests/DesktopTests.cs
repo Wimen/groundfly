@@ -22,6 +22,7 @@ static class DesktopTests
                 {
                     await DesktopDispatchTests.Run();
                     await KeyDeliveryTests.Run();
+                    await CheckDockNotice();
                 }
                 var start = new ProcessStartInfo("powershell.exe")
                 {
@@ -87,6 +88,25 @@ static class DesktopTests
         return app.Run();
     }
 
+    static async Task EnsureCommandFocus(DesktopBar bar, bool live = false, CancellationToken ct = default)
+    {
+        if (!live && DayRecorder.Allowed && bar.IsVisible && bar.Command.IsVisible &&
+            bar.FocusOwner() is "target" or "target process")
+        {
+            // A WinForms provider may leave its own helper HWND in front
+            // after completing a toggle. This is a new user request. Click
+            // only our own text box on the isolated, offline hosted runner.
+            var at = bar.Command.PointToScreen(new Point(bar.Command.ActualWidth/2,bar.Command.ActualHeight/2));
+            await FloatingTests.ClickAt(Environment.ProcessId,(int)at.X,(int)at.Y);
+            Console.WriteLine($"clicked fixture command input, foreground {bar.FocusOwner()}");
+        }
+        var started = Stopwatch.StartNew();
+        while (bar.IsVisible && (!bar.IsActive || bar.FocusOwner() != "bar") && started.ElapsedMilliseconds < 1800)
+            await Task.Delay(25,ct);
+        if (!bar.IsVisible || !bar.IsActive || bar.FocusOwner() != "bar")
+            throw new InvalidOperationException($"Command input lost native foreground to {bar.FocusOwner()}");
+    }
+
     static async Task TestVision(Process child, DesktopTarget target, string expected, bool live)
     {
         const string query = "请点击画面中唯一蓝底白字的按钮。只返回一步 click。value 必须抄写按钮上完整的英文和数字，保留原空格。";
@@ -113,6 +133,7 @@ static class DesktopTests
         bar.Activate();
         await Task.Delay(300);
         using var work = new CancellationTokenSource(TimeSpan.FromSeconds(8));
+        await EnsureCommandFocus(bar, live, work.Token);
         var attempt = bar.ExecutePlanAsync(plan, true, work.Token);
         while (!attempt.IsCompleted && !bar.Ready) await Task.Delay(20, work.Token);
         if (!bar.Ready || !bar.Highlighted || bar.CurrentCommand?.Value != expected || target.Pid != child.Id)
@@ -127,7 +148,7 @@ static class DesktopTests
             "PASS / offline random button and manual confirmation verified");
     }
 
-    static async Task TestPlan(Process child, DesktopTarget target, bool live)
+    static async Task TestPlan(Process child, DesktopTarget target, bool live, DesktopBar? launched = null)
     {
         // Only the test-owned WinForms client area can be submitted.
         if (target.Pid != child.Id || child.HasExited) throw new InvalidOperationException();
@@ -146,10 +167,13 @@ static class DesktopTests
         if (plan == null || plan.Steps.Count != 2 || plan.Steps[0].Action != DesktopAction.Fill ||
             plan.Steps[0].Value != "Groundfly" || plan.Steps[1].Action != DesktopAction.Click ||
             plan.Steps[1].Value != "Gridlines") throw new InvalidDataException("Wrong plan");
-        var bar = new DesktopBar(target);
-        bar.Show();
-        bar.Activate();
-        await Task.Delay(250);
+        // Keep the bar launched from Home. Destroying the foreground
+        // window and immediately creating a substitute can leave a different
+        // process in front even while WPF still reports IsActive.
+        var bar = launched ?? new DesktopBar(target);
+        if (launched == null) { bar.Show(); bar.Activate(); }
+        if (live || launched == null) await Task.Delay(250,deadline.Token);
+        await EnsureCommandFocus(bar, live, deadline.Token);
         int completed = 0;
         if (!live)
         {
@@ -157,6 +181,7 @@ static class DesktopTests
             observed.Deactivated += (_,_) => Mark($"plan deactivated, owner {observed.FocusOwner()}");
             observed.Closed += (_,_) => Mark($"plan closed after {completed} readbacks");
             observed.DispatchStarted += m => Mark($"plan issued {m.Method}");
+            observed.StepFailed += error => Mark($"local fixture failed: {error}");
         }
         using var work = new CancellationTokenSource(TimeSpan.FromSeconds(12));
         var task = bar.ExecutePlanAsync(plan, false, work.Token, applied: r =>
@@ -171,7 +196,7 @@ static class DesktopTests
             var step = plan.Steps[i];
             if (!bar.Ready || !bar.Highlighted || bar.CurrentCommand is not { } candidate ||
                 candidate.Action != step.Action || candidate.Value != step.Value || completed != i)
-                throw new InvalidOperationException($"No preview at step {i + 1}");
+                throw new InvalidOperationException($"No preview at step {i + 1}, ready {bar.Ready}, active {bar.IsActive}, marker {bar.Highlighted}, outcome {(task.IsCompletedSuccessfully ? task.Result.ToString() : "pending")}");
             await bar.ConfirmAsync();
             while (!task.IsCompleted && completed <= i) await Task.Delay(25, work.Token);
             await Task.Delay(100);
@@ -187,11 +212,14 @@ static class DesktopTests
         {
             async Task EnsureBar()
             {
-                if (bar.IsVisible) return;
-                bar = new DesktopBar(target);
-                bar.Show();
-                bar.Activate();
-                await Task.Delay(200);
+                if (!bar.IsVisible)
+                {
+                    bar = new DesktopBar(target);
+                    bar.Show();
+                    bar.Activate();
+                    await Task.Delay(200);
+                }
+                await EnsureCommandFocus(bar);
             }
             await EnsureBar();
             await CancelAfterFirstEdit(bar,child);
@@ -270,8 +298,104 @@ static class DesktopTests
     [System.Runtime.InteropServices.DllImport("user32.dll")]
     static extern nint WindowFromPoint(WindowNavigation.Point point);
 
+    // Layout fixtures only. No live request, microphone or desktop capture.
+    static async Task CheckDockNotice()
+    {
+        var app = Native.GetForegroundWindow();
+        var dock = new FloatingDock((_,_) => false, () => { });
+        try
+        {
+            dock.SetConfigured(true);
+            dock.ShortcutUnavailable();
+            var tip = dock.InputButton.ToolTip;
+            var help = System.Windows.Automation.AutomationProperties.GetHelpText(dock.InputButton);
+            // Place away from the cursor. Hover deliberately exposes the
+            // microphone and transfers the message to accessible help text.
+            if (WindowNavigation.GetCursorPos(out var cursor) && cursor.Y < 160)
+                dock.Top = SystemParameters.WorkArea.Bottom - dock.Height - 10;
+            dock.Show();
+            await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+            var wing = dock.Wing.PointToScreen(new Point());
+            var notice = ProviderErrors.Brief(new MicrophoneStalledException());
+            dock.ShowNotice(notice);
+            await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+            if (dock.IsActive || Native.GetForegroundWindow() == new System.Windows.Interop.WindowInteropHelper(dock).Handle ||
+                !dock.FirstHint.IsVisible || dock.Voice.IsVisible || dock.ConfigDock.IsVisible ||
+                dock.Wing.PointToScreen(new Point()) != wing || dock.FirstHint.Text != notice ||
+                dock.FirstHint.ActualHeight is < 31 or > 34 ||
+                !System.Windows.Automation.AutomationProperties.GetHelpText(dock.InputButton).Contains("麦克风"))
+                throw new InvalidOperationException($"Passive dock notice was not available, previous app still active={Native.GetForegroundWindow()==app}");
+            await SaveWindow(dock,"dock-microphone");
+            dock.Hide();
+            dock.Show();
+            await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+            if (dock.FirstHint.IsVisible || !Equals(dock.InputButton.ToolTip,tip) ||
+                System.Windows.Automation.AutomationProperties.GetHelpText(dock.InputButton) != help)
+                throw new InvalidOperationException("Stale dock notice survived the next use");
+            Console.WriteLine("PASS / microphone failure returns to the wing without activation, movement or stale help");
+        }
+        finally { dock.Close(); }
+    }
+
+    // Layout fixtures only. No live request, microphone or desktop capture.
+    static async Task CheckLiveLayout(DesktopBar bar)
+    {
+        var width = bar.Backing.Width;
+        var state = bar.LiveState.Text;
+        Point Center(FrameworkElement item) => item.PointToScreen(new Point(item.ActualWidth/2, item.ActualHeight/2));
+        Rect Bounds(FrameworkElement item) => item.TransformToAncestor(bar.Backing).TransformBounds(new Rect(item.RenderSize));
+        try
+        {
+            bar.EntryPanel.Visibility = Visibility.Collapsed;
+            bar.LivePanel.Visibility = Visibility.Visible;
+            bar.Voice.IsChecked = true;
+            foreach (var available in new[] { 488, 328 })
+            {
+                bar.FitWidth(available);
+                bar.LiveState.Text = "正在听";
+                bar.Hint.Text = bar.ActionLabel.Text = "";
+                await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+                var stop = Center(bar.Voice);
+                var wing = Center(bar.Orb);
+                if (available == 488) await SaveWindow(bar, "layout-listening");
+                bar.LiveState.Text = "预览中";
+                bar.ActionLabel.Text = "在「会议主题」输入 项目复盘";
+                bar.Hint.Text = "请核对目标和操作内容。";
+                await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+                var capsule = Bounds(bar.Capsule);
+                var label = Bounds(bar.ActionLabel);
+                if ((Center(bar.Voice) - stop).Length > 1 || (Center(bar.Orb) - wing).Length > 1 ||
+                    !capsule.Contains(Bounds(bar.Voice)) || !capsule.Contains(Bounds(bar.Hint)) ||
+                    !capsule.Contains(label) || label.Right > Bounds(bar.Voice).Left ||
+                    available == 328 && label.Height <= 21)
+                    throw new InvalidOperationException("Stop or wing moved, or wrapped proposal was clipped");
+                if (available == 328)
+                {
+                    var end = bar.ActionLabel.ContentEnd;
+                    var lastLine = new System.Windows.Documents.TextRange(end.GetLineStartPosition(0),end).Text.Trim();
+                    if (lastLine.Length < 3 || !bar.ActionLabel.Text.EndsWith(lastLine, StringComparison.Ordinal))
+                        throw new InvalidOperationException($"Orphaned proposal suffix: {lastLine}");
+                }
+                await SaveWindow(bar, available == 488 ? "layout-preview" : "layout-preview-narrow");
+            }
+        }
+        finally
+        {
+            bar.FitWidth(width + 8);
+            bar.LiveState.Text = state;
+            bar.Hint.Text = bar.ActionLabel.Text = "";
+            bar.LivePanel.Visibility = Visibility.Collapsed;
+            bar.Voice.IsChecked = false;
+            bar.EntryPanel.Visibility = Visibility.Visible;
+            bar.Command.Focus();
+        }
+        Console.WriteLine("PASS / fixed live stop button and wing at normal and compact widths");
+    }
+
     static async Task CheckCompactBar(DesktopBar bar)
     {
+        bar.StepFailed += error => Console.WriteLine($"desktop fixture: {error}");
+        await CheckLiveLayout(bar);
         var previousWidth = bar.Backing.Width;
         bar.FitWidth(328);
         bar.Command.Text = "输入 项目复盘";
@@ -293,6 +417,7 @@ static class DesktopTests
             Bounds(bar.Orb) != origin || !before.Contains(Bounds(bar.Confirm)))
             throw new InvalidOperationException($"Inline confirmation shifted or clipped the command bar: {before} → {Bounds(bar.Capsule)}");
         bar.Command.Clear();
+        await EnsureCommandFocus(bar);
 
         using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(8));
         var plan = bar.ExecutePlanAsync(new([new(DesktopAction.Fill, "设计评审改到周五下午三点，请带上最新的原型。")]),
@@ -303,7 +428,9 @@ static class DesktopTests
         var button = Bounds(bar.Confirm);
         if (!bar.Ready || !bar.Confirm.IsVisible || label.Height <= 21 || label.Right >= button.Left ||
             !new Rect(bar.Backing.RenderSize).Contains(Rect.Union(label, button)))
-            throw new InvalidOperationException($"Review and confirmation must both fit: {label}, {button}");
+            throw new InvalidOperationException($"Review and confirmation must both fit: {label}, {button}; " +
+                $"ready={bar.Ready}, active={bar.IsActive}, owner={bar.FocusOwner()}, hint={bar.Hint.Text}, " +
+                $"outcome={(plan.IsCompletedSuccessfully ? plan.Result.ToString() : plan.Status.ToString())}");
         await SaveWindow(bar, "compact-review");
         bar.Command.Text = "point Preview";
         if (await plan != Outcome.Stopped) throw new InvalidOperationException("Unexpected compact review result");
@@ -323,14 +450,14 @@ static class DesktopTests
         var session = home.StartSession(trial.Handle, trial.Pid);
         await Task.Delay(300);
         if (session?.IsActive != true) throw new InvalidOperationException("Home window session");
-        session.Close();
-        home.Close();
         Console.WriteLine("PASS / desktop: window picker and launch");
-        await TestPlan(child, target, false);
+        await TestPlan(child, target, false,session);
+        home.Close();
         var bar = new DesktopBar(target);
         bar.Show();
         bar.Activate();
         await Task.Delay(350);
+        await EnsureCommandFocus(bar);
         void Check(bool ok, string name)
         {
             if (!ok) throw new InvalidOperationException($"{name} failed. Active={bar.IsActive}, visible={bar.IsVisible}, status={bar.Hint.Text}");
@@ -356,6 +483,7 @@ static class DesktopTests
                 bar.Show();
                 bar.Activate();
                 await Task.Delay(250);
+                await EnsureCommandFocus(bar);
                 Check(bar.IsActive, "fresh session after focus returned to target");
             }
             bar.Command.Text = text;

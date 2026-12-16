@@ -54,7 +54,7 @@ public sealed partial class MossTurn(IMossWire wire, Action<string>? trace = nul
         // A short command to a foreground window does not need a spoken
         // preamble. Keep semantic turn-taking and the same validated tool path.
         var desktopVoice = realtime && !chart;
-        var instructions = study.Concise ? ConciseDesktop : Str(spec,"instructions") + (desktopVoice
+        var instructions = study.Concise ? ConciseDesktop + " " + QwenTurn.ContinueWriting : Str(spec,"instructions") + (desktopVoice
             ? " 只响应用户明确发给当前应用的指令。等本句说完整，第一件事是直接提交一次工具调用。简短回应放在提交之后，省略复述、开场白和参数。"
             : " 请直接调用唯一提供的工具，不要把工具的参数或代码说给用户。不要主动发起操作。");
         return new

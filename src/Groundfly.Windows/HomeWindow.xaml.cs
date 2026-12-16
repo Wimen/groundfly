@@ -141,8 +141,11 @@ public partial class HomeWindow : Window
                 box.Rect.Width < 100 || box.Rect.Height < 80 || (GetStyle(selected,-20) & 0x80) != 0)
                 throw new InvalidOperationException();
             var target = new DesktopTarget(selected);
-            if (pid != null && (target.Pid != pid || (GetForegroundWindow() != selected && !SetForegroundWindow(selected))))
-                throw new InvalidOperationException();
+            // The optional window picker owns the foreground. Put its
+            // selection on top without sending focus there and then racing
+            // to take it back into the command bar.
+            if (pid != null && (target.Pid != pid || GetForegroundWindow() != selected &&
+                !SetWindowPos(selected,0,0,0,0,0,0x0013))) throw new InvalidOperationException();
             bar = new DesktopBar(target, floating ? dock?.Anchor : null, dispatch);
             bar.Closed += (_, _) =>
             {

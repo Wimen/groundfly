@@ -7,7 +7,7 @@
     <RootNamespace>Groundfly.Windows</RootNamespace>
     <Product>Groundfly</Product>
     <Description>Windows desktop assistant with optional Qwen Omni and MOSS-Live voice sessions</Description>
-    <Version>0.4.0-preview.3</Version>
+    <Version>0.4.0-preview.4</Version>
     <ApplicationIcon>Assets/Groundfly.ico</ApplicationIcon>
     <ApplicationManifest>app.manifest</ApplicationManifest>
   </PropertyGroup>

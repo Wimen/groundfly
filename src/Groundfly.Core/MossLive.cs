@@ -276,6 +276,13 @@ public sealed partial class MossTurn
                     if (!completed || startedRun != null || current != null)
                     {
                         rejectedRuns.Add(rid!);
+                        if (startedRun != null && current == null)
+                        {
+                            rejectedRuns.Add(startedRun);
+                            calls.Clear();
+                            authorized = false;
+                            Trace("too many unresolved responses");
+                        }
                         break;
                     }
                     startedRun = rid;
@@ -283,14 +290,48 @@ public sealed partial class MossTurn
                     break;
                 case "response.function_call_arguments.done":
                     Trace("tool proposal received");
-                    if (!authorized || current != null || !hasImage) { Trace("unbound proposal ignored"); break; }
+                    if (current != null && calls.Pending != null)
+                    {
+                        if (e.Field("call_id") == current.Id || e.Field("response_id") == current.ResponseId ||
+                            current.TaskId != null && e.Field("task_id") == current.TaskId)
+                        {
+                            calls.Announce(e.Data);
+                            if (calls.Pending != current) await Conflict();
+                        }
+                        break;
+                    }
+                    if (!authorized || current != null || !hasImage || rid != null && rid != run)
+                    {
+                        calls.Retire(e.Field("call_id"));
+                        Trace("unbound proposal ignored");
+                        break;
+                    }
                     Trace(e.Field("response_id") == run ? "tool response carries run identity" : "different tool response namespace");
                     Trace(e.Field("run_id") == run ? "explicit run binding" : "missing explicit run binding");
                     if (e.Field("task_id") == null) Trace("tool without task");
                     calls.Announce(e.Data);
                     Trace(calls.Pending == null ? "tool announcement rejected" : "tool announcement accepted");
+                    // MOSS-Live may emit only the complete, versioned async
+                    // function event. A later optional summary can invalidate
+                    // the pending review, never invoke the same plan twice.
+                    if (calls.Pending is { TaskId: not null } ticket)
+                    {
+                        Trace(ticket.HashVerified == true ? "async digest verified" : "no async digest");
+                        if (ticket.HashVerified == true || guidance)
+                        {
+                            Trace("async ticket verified");
+                            await Submit(ticket);
+                        }
+                    }
                     break;
                 case "response.done":
+                    if (current != null && calls.Pending != null && e.Data.TryGetProperty("response",out var recap) &&
+                        Str(recap,"id") == current.ResponseId)
+                    {
+                        if (calls.Finish(e.Data) == null) await Conflict();
+                        else Trace("tool pair verified");
+                        break;
+                    }
                     if (!authorized) { Trace("unbound tool summary"); break; }
                     var call = calls.Finish(e.Data);
                     if (call == null) { Trace("tool pair rejected"); break; }
@@ -359,6 +400,15 @@ public sealed partial class MossTurn
             }
         }
 
+        async Task Conflict()
+        {
+            Trace("tool pair rejected");
+            await StopAction(true);
+            input.Update(VoicePhase.Interrupted);
+            input.Status("操作信息有冲突，本轮已停止。请核对窗口");
+            finished = single;
+        }
+
         async Task Submit(MossCall call)
         {
             authorized = false;
@@ -368,6 +418,10 @@ public sealed partial class MossTurn
             activeEpoch = epoch;
             proposed = chart ? QwenTurn.Decode(call.Arguments) as T :
                 DesktopPlan.DecodeForSession(call.Arguments,guidance) as T;
+            if (proposed is DesktopPlan plan)
+            {
+                foreach (var step in plan.Steps) Trace($"proposal step {step.Action}");
+            }
             if (proposed == null || guidance && proposed is not DesktopPlan {ReadOnly:true} ||
                 !single && (call.TaskId == null || call.Mode != (guidance ? "async_query" : "async_effect")))
             {
@@ -395,6 +449,7 @@ public sealed partial class MossTurn
             if (current == null || activeEpoch != epoch) return;
             ct.ThrowIfCancellationRequested();
             var id = current.Id;
+            calls.Retire(id);
             current = null;
             applied = result;
             displayed = result == Outcome.Pointed;

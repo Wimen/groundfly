@@ -18,7 +18,7 @@ sealed class PracticeTrace(SessionWire? qwen, Action<string> log)
         {
             case "first caption" or "first stable caption": caption = true; break;
             case "tool proposal received": proposed = true; break;
-            case "tool pair verified": paired = true; break;
+            case "tool pair verified" or "async ticket verified": paired = true; break;
             case "cancel sent" or "cancel received": cancelled = true; break;
             case "receipt confirmed":
                 if (confirmed < outcomes.Count) confirmed++;
@@ -36,7 +36,11 @@ sealed class PracticeTrace(SessionWire? qwen, Action<string> log)
                 break;
             default:
                 const string receipt = "receipt outcome ";
-                if (eventName.StartsWith("frame ", StringComparison.Ordinal) &&
+                const string step = "proposal step ";
+                if (eventName.StartsWith(step,StringComparison.Ordinal) &&
+                    Enum.TryParse<DesktopAction>(eventName.AsSpan(step.Length),out var act) && Enum.IsDefined(act))
+                    log($"proposal step {act}");
+                else if (eventName.StartsWith("frame ", StringComparison.Ordinal) &&
                     int.TryParse(eventName.AsSpan(6), out int n) && n > 0)
                 {
                     frames++;
@@ -71,7 +75,7 @@ sealed class PracticeTrace(SessionWire? qwen, Action<string> log)
         if (qwen == null)
         {
             if (!proposed) throw new PracticeFailure("no tool proposal");
-            if (!paired) throw new PracticeFailure("unverified tool pair");
+            if (!paired) throw new PracticeFailure("unverified tool ticket");
             if (confirmed < outcomes.Count) throw new PracticeFailure("missing receipt confirmation");
         }
         if (Receipts.Count == 0) throw new PracticeFailure("no action receipt");

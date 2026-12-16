@@ -248,7 +248,10 @@ public partial class DesktopBar
             try
             {
                 var review = decider == null ? null : ReviewFor(decider, speech, subtitles);
-                return await ExecutePlanAsync(plan, automatic, current.Token, preview, applied, review, guidance);
+                // Only explicit step approval can authorize a MOSS desktop edit.
+                // MOSS run IDs and tool response IDs are separate namespaces.
+                return await ExecutePlanAsync(plan, automatic && wire is not IMossWire,
+                    current.Token, preview, applied, review, guidance);
             }
             finally
             {

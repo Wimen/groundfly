@@ -39,11 +39,19 @@ static class MossLiveTests
             Emit("input.completed",new {turn,outcome=valid ? "response" : "no_response",run_id});
             Emit("response.created",new {kind="speech",run_id});
         }
-        internal void Tool(int i,string args=Edit,bool guide=false,bool single=false,string name="propose_steps")
+        internal void Tool(int i,string args=Edit,bool guide=false,bool single=false,string name="propose_steps",bool ticketOnly=false)
         {
             string response_id="tool"+i,call_id="c"+i;
             if (single)
                 Emit("response.function_call_arguments.done",new {response_id,call_id,name,arguments=args});
+            else if (ticketOnly)
+            {
+                var hash = System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(args));
+                Emit("response.function_call_arguments.done",new {response_id,call_id,name,arguments=args,
+                    task_id="task"+i,revision=1,execution_mode=guide ? "async_query" : "async_effect",
+                    arguments_sha256=Convert.ToHexString(hash).ToLowerInvariant()});
+                return;
+            }
             else
                 Emit("response.function_call_arguments.done",new {response_id,call_id,name,arguments=args,
                     task_id="task"+i,revision=1,execution_mode=guide ? "async_query" : "async_effect"});
@@ -170,12 +178,15 @@ static class MossLiveTests
             wire.User(1,false);
             wire.Tool(1);
             wire.User(2);
-            wire.Tool(2);
-            wire.Tool(2);
+            wire.Tool(2,ticketOnly:true);
+            wire.Tool(2,ticketOnly:true);
+            wire.Emit("response.ended",new {run_id="run2",status="completed"});
             await Until(()=>wire.Trace.Contains("receipt confirmed"));
             await End(session,worker);
             check(wire.Turns==1 && wire.Receipt.Count==1 && wire.Receipt.Single().Contains("c2 "),
                 "MOSS ignores unprompted, no-response and duplicate tools");
+            check(wire.Trace.Contains("async ticket verified") && !wire.Trace.Contains("tool pair verified"),
+                "MOSS verified async event is complete without the optional response.done");
             check(!wire.Overlap && wire.Media.Any(b=>b.Length==1281 && b[0]==0) &&
                 wire.Media.Any(b=>b[0]==6 && b[9]==1 && b[10..].SequenceEqual(Frame)),
                 "MOSS tagged PCM and screen packets share a single sender");

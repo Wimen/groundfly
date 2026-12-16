@@ -239,7 +239,11 @@ static partial class Program
                 $"speech end to edit {Clock.ElapsedMilliseconds - speechEnd} ms");
             else Mark($"verified practice edit {verified}, foreground {bar.FocusOwner()}");
         }
-        var session = bar.RunDesktopSessionAsync(wire, Mic(), frame, !stopStep, stop.Token, Observe, Verify,
+        // Compare both providers with the same Ask policy and fixed dwell.
+        // The standalone Qwen regression continues to exercise Preview mode.
+        bool paired = live && Environment.GetEnvironmentVariable("GITHUB_WORKFLOW") == "Groundfly model comparison";
+        if (paired) Mark($"per-step confirmation, minimum preview {DesktopBar.PreviewMs} ms");
+        var session = bar.RunDesktopSessionAsync(wire, Mic(), frame, !stopStep && !paired, stop.Token, Observe, Verify,
             subtitles: !redirect, decider: decisions, trace: moss ? trace.Moss : null);
         try
         {
@@ -262,7 +266,8 @@ static partial class Program
                     Mark("blank field verified after interruption");
                 }
                 if (trace.Finished(phrases.Length)) break;
-                if (bar.Ready && seen > 0 && verified < seen && (!redirect || seen == 2))
+                if (bar.Ready && seen > 0 && verified < seen && (!redirect || seen == 2) &&
+                    (!paired || Clock.ElapsedMilliseconds - previewAt >= DesktopBar.PreviewMs))
                 {
                     Mark($"test approved the reviewed practice control {++confirmations}");
                     await bar.ConfirmAsync();
@@ -283,6 +288,7 @@ static partial class Program
         limit.ThrowIfCancellationRequested();
         if (bar.LivePanel.IsVisible || !bar.EntryPanel.IsVisible || bar.Voice.IsChecked != false)
             throw new PracticeFailure("session did not restore text entry");
+        if (paired && confirmations != (redirect ? 1 : 2)) throw new PracticeFailure("unexpected confirmation count");
         if (!redirect && !live && !early) throw new PracticeFailure("missing early hint");
         if (!redirect) Mark($"captions observed {trace.Caption}, early read-only title cue {early}");
         if (seen != 2 || verified != (redirect ? 1 : 2))

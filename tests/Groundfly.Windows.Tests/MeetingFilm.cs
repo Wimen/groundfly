@@ -44,7 +44,7 @@ sealed class MeetingFilm : IAsyncDisposable
         this.bar=bar;
         this.clock=clock;
         expected=target.Frame;
-        folder=Path.Combine("artifacts","verified-meeting",moss ? "moss" : "qwen");
+        folder=Path.Combine("artifacts","recording-in-progress",moss ? "moss" : "qwen");
         Directory.CreateDirectory(folder);
         frames=Collect(done.Token);
     }
@@ -109,6 +109,8 @@ sealed class MeetingFilm : IAsyncDisposable
             throw new PracticeFailure("incomplete synthetic recording");
         var timing=new { firstFrameMs=first,lastFrameMs=last,frameCount=count,audioOffsetsMs=speech.Select(t=>t-first).ToArray() };
         File.WriteAllText(Path.Combine(folder,"timing.json"),JsonSerializer.Serialize(timing));
+        Directory.CreateDirectory("artifacts/verified-meeting");
+        Directory.Move(folder,Path.Combine("artifacts","verified-meeting",Path.GetFileName(folder)));
         verified=true;
         Console.WriteLine($"PASS / recorded {count} client and WPF overlay frames, {last-first} ms");
     }

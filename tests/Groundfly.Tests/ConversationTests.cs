@@ -28,6 +28,7 @@ static class ConversationTests
                 ProviderErrors.Explain(ex) is { Length: > 0 } text && !text.Contains("do not echo"), $"safe error class {expected}");
         }
         await Captions(check, timeout.Token);
+        await SkipWaiting(check,timeout.Token);
         await UnverifiedSummary(check, timeout.Token);
         await SlowSender(check, timeout.Token);
         await PauseDuringResponse(check, timeout.Token);
@@ -35,6 +36,42 @@ static class ConversationTests
         await SharingEnds(check, timeout.Token);
         await StaleResponse(check, timeout.Token);
         await CloseDuringAction(check, timeout.Token);
+    }
+
+    static async Task SkipWaiting(Action<bool,string> check,CancellationToken timeout)
+    {
+        var wire=new Script();
+        var skip=Channel.CreateBounded<bool>(1);
+        var phases=new ConcurrentQueue<VoicePhase>();
+        using var stop=CancellationTokenSource.CreateLinkedTokenSource(timeout);
+        int actions=0;
+        var capture=Source(wire,_=>{}) with {
+            NextSkip=token=>skip.Reader.ReadAsync(token).AsTask(), Phase=phases.Enqueue
+        };
+        var run=new QwenTurn(wire).ConverseAsync(capture,(_,_)=>{actions++;return Task.FromResult(Outcome.Done);},stop.Token);
+        wire.Open();
+        wire.Pcm.Writer.TryWrite(Quiet);
+        await wire.WaitFor("input_image_buffer.append",1,timeout);
+        wire.Begin("u1");
+        await wire.WaitUntil(()=>phases.Contains(VoicePhase.Hearing),timeout);
+        skip.Writer.TryWrite(true);
+        await wire.WaitUntil(()=>phases.Contains(VoicePhase.Interrupted),timeout);
+        wire.End("u1");
+        wire.Tool("r1","c1",FakeWire.Ok);
+        wire.Begin("u2");
+        wire.End("u2");
+        await wire.WaitUntil(()=>phases.Contains(VoicePhase.Thinking),timeout);
+        skip.Writer.TryWrite(true);
+        await wire.WaitUntil(()=>phases.Count(p=>p==VoicePhase.Interrupted)==2,timeout);
+        wire.Tool("r2","c2",FakeWire.Ok);
+        wire.Begin("u3");
+        wire.End("u3");
+        wire.Tool("r3","c3",FakeWire.Ok);
+        await wire.WaitFor("response.create",1,timeout);
+        check(actions==1 && wire.Receipts.Count==1 && !wire.MicClosed,
+            "F8 while speaking or waiting prevents a late Qwen proposal and preserves the next turn");
+        stop.Cancel();
+        try { await run; } catch (OperationCanceledException) when (stop.IsCancellationRequested) { }
     }
 
     static async Task Captions(Action<bool, string> check, CancellationToken timeout)

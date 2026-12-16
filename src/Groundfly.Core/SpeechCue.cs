@@ -19,7 +19,7 @@ public static class SpeechCue
         if (text.StartsWith("输入",StringComparison.Ordinal) || text.StartsWith("填写",StringComparison.Ordinal)) return null;
         var matches = labels.Where(s => DesktopCommand.Literal(s,64)).Select(s => (name:s, key:Compact(s)))
             .Where(s => s.key.Length >= 2 && text.StartsWith(s.key,StringComparison.OrdinalIgnoreCase) &&
-                (text.Length == s.key.Length || "，。？！、,.:：!?里的中处框栏填输改移挪项选设文位按点打勾然并再".Contains(text[s.key.Length])))
+                (text.Length == s.key.Length || "，。？！、,.:：!?里的中处框栏填输改移挪项选设文位按点打勾然并再是为写录请要".Contains(text[s.key.Length])))
             .OrderByDescending(s => s.key.Length).ToArray();
         if (matches.Length == 0 || matches.Length > 1 && matches[0].key.Length == matches[1].key.Length)
             return null;

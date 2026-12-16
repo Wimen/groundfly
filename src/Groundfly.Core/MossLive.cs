@@ -73,7 +73,7 @@ public sealed partial class MossTurn
         MossCall? current;
         T? proposed;
         Outcome? applied;
-        bool finished;
+        bool finished, ignoreSpeech;
 
         void Trace(string text) => owner.Report(text);
 
@@ -88,6 +88,7 @@ public sealed partial class MossTurn
             var listening = mic.ListenAsync(media);
             var screens = owner.Screens(input,mic,video,encode,single,media,()=>hasImage=true);
             var onset = mic.NextOnset(media);
+            var skip = input.WaitForSkip(scope.Token);
             Task<MossEvent>? packet = null;
             try
             {
@@ -95,12 +96,22 @@ public sealed partial class MossTurn
                 {
                     ct.ThrowIfCancellationRequested();
                     packet ??= owner.Read(scope.Token);
-                    var pending = new List<Task>(6) { packet };
+                    var pending = new List<Task>(7) { packet, skip };
                     if (!media.IsCancellationRequested) pending.AddRange([listening,sending,screens,onset]);
                     if (active != null) pending.Add(active);
                     await Task.WhenAny(pending);
                     ct.ThrowIfCancellationRequested();
                     if (!input.CanShare()) throw new InvalidOperationException("Capture ended");
+                    if (skip.IsCompleted)
+                    {
+                        await skip;
+                        skip = input.WaitForSkip(scope.Token);
+                        ignoreSpeech = hearing;
+                        if (turn != null) retiredTurns.Add(turn);
+                        await StopAction(false);
+                        hearing = false;
+                        input.Update(VoicePhase.Interrupted,"本轮已取消，仍在听");
+                    }
                     if (!media.IsCancellationRequested)
                     {
                         if (listening.IsCompleted) await listening;
@@ -134,7 +145,7 @@ public sealed partial class MossTurn
                 input.Caption?.Invoke(null);
                 input.SpokenRequest?.Invoke(null);
                 input.Interrupt();
-                foreach (var pending in new Task?[]{active,listening,sending,screens,onset,packet})
+                foreach (var pending in new Task?[]{active,listening,sending,screens,onset,skip,packet})
                 {
                     if (pending == null) continue;
                     try { await pending; } catch (Exception) when (scope.IsCancellationRequested) { }
@@ -159,17 +170,25 @@ public sealed partial class MossTurn
             input.SpokenRequest?.Invoke(null);
             input.Interrupt();
             if (old != null || pending != null) Trace("interrupted");
+            Outcome? stopped = null;
             if (active != null)
             {
-                try { await active; }
-                catch (OperationCanceledException) when (!ct.IsCancellationRequested) { }
+                try { stopped = await active; }
+                catch (OperationCanceledException) when (!ct.IsCancellationRequested) { stopped = Outcome.Stopped; }
                 active = null;
             }
             action?.Dispose();
             action = null;
             current = null;
             var cancel = old ?? pending;
-            if (!remote && cancel?.TaskId != null)
+            // A local executor that has already stopped can report its
+            // actual final state. An explicit server revocation instead
+            // invalidates the call and forbids returning a late result.
+            if (stopped == Outcome.Unverified)
+                input.Status("部分操作可能已发出，请核对窗口后再继续");
+            if (!remote && old != null && stopped != null)
+                await Receipt(old.Id,stopped.Value);
+            else if (!remote && cancel?.TaskId != null)
             {
                 await owner.Send(new {action="session.tool_task.cancel",task_id=cancel.TaskId,
                     expected_revision=cancel.Revision},ct);
@@ -192,6 +211,7 @@ public sealed partial class MossTurn
 
         async Task Caption(MossEvent e,bool done)
         {
+            if (ignoreSpeech) return;
             var id = e.Field("turn");
             if (!MossCalls.Identifier(id)) { if (done) Trace("missing turn"); return; }
             if (retiredTurns.Contains(id!) || id == turn && completed) return;
@@ -230,7 +250,10 @@ public sealed partial class MossTurn
             switch (e.Name)
             {
                 case "session.closed": throw new EndOfStreamException("MOSS session ended");
-                case "input.speech.started": await Begin(false); break;
+                case "input.speech.started":
+                    ignoreSpeech = false;
+                    await Begin(false);
+                    break;
                 case "input.speech.stopped":
                     if (hearing) input.Update(VoicePhase.Thinking,"正在理解这句话…");
                     Trace("speech stopped");
@@ -248,6 +271,12 @@ public sealed partial class MossTurn
                     finished = single;
                     break;
                 case "input.completed":
+                    if (ignoreSpeech)
+                    {
+                        ignoreSpeech = false;
+                        if (rid != null) rejectedRuns.Add(rid);
+                        break;
+                    }
                     if (e.Field("outcome") == "no_response")
                     {
                         Trace("no response");
@@ -455,6 +484,11 @@ public sealed partial class MossTurn
             displayed = result == Outcome.Pointed;
             input.Update(VoicePhase.Listening);
             input.Caption?.Invoke(null);
+            await Receipt(id,result);
+        }
+
+        async Task Receipt(string id,Outcome result)
+        {
             await owner.Send(new { action="conversation.item.create", item=new {
                 type="function_call_output",call_id=id,output=JsonSerializer.Serialize(new { outcome=result.ToString() })
             } },ct);

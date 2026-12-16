@@ -20,6 +20,10 @@ public sealed record LiveCapture(
     // Only for normal end of speech. Corrections, cancellations and lost
     // focus must still clear the cue synchronously via Caption(null).
     public Action? CaptionCommitted { get; init; }
+    // A separate F8 channel can withdraw an utterance before a proposal
+    // exists. The sender and microphone remain connected for the next turn.
+    public Func<CancellationToken,Task>? NextSkip { get; init; }
+    internal Task WaitForSkip(CancellationToken ct) => NextSkip?.Invoke(ct) ?? Task.Delay(Timeout.Infinite,ct);
     public Action<VoicePhase>? Phase { get; init; }
     internal void Update(VoicePhase phase, string? fallback = null)
     {

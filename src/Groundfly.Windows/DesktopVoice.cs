@@ -1,3 +1,4 @@
+using System.Threading.Channels;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
@@ -28,7 +29,10 @@ public partial class DesktopBar
 
     string screenCount = "";
     bool firstSamples;
-    internal bool CanSkip => livePlan != null;
+    Channel<bool>? skipRequests;
+    VoicePhase phase;
+    internal bool CanSkip => livePlan != null || skipRequests != null &&
+        (phase is VoicePhase.Hearing or VoicePhase.Thinking or VoicePhase.Reviewing || Highlighted);
 
     internal async void BeginVoice()
     {
@@ -69,6 +73,7 @@ public partial class DesktopBar
 
     void SetPhase(VoicePhase phase)
     {
+        this.phase = phase;
         if (phase == VoicePhase.Starting) LiveState.Text = "准备中";
         if (phase is VoicePhase.Hearing or VoicePhase.Interrupted or VoicePhase.Listening)
             LiveState.Text = firstSamples ? "正在听" : "准备中";
@@ -90,8 +95,9 @@ public partial class DesktopBar
 
     internal void CancelLivePlan()
     {
-        if (livePlan == null) return;
-        livePlan.Cancel();
+        if (!CanSkip) return;
+        if (livePlan != null) livePlan.Cancel();
+        else skipRequests?.Writer.TryWrite(true);
         InterruptPlan();
         Hint.Text = "本轮已停止，仍在听";
     }
@@ -268,10 +274,13 @@ public partial class DesktopBar
         }
         if (subtitles) _ = LearnControlsAsync(ct);
         Heard.Text = "";
+        var skips = skipRequests = Channel.CreateBounded<bool>(1);
+        phase = VoicePhase.Starting;
         var capture = new LiveCapture(audio, Snapshot, CanShare,
             () => { if (!ct.IsCancellationRequested) InterruptPlan(); },
             message => { if (CanShare()) Hint.Text = message; })
         {
+            NextSkip = token => skips.Reader.ReadAsync(token).AsTask(),
             SpokenRequest = subtitles && decider != null ? value => speech = value : null,
             Caption = subtitles ? text => UpdateCue(text, ct) : null,
             CaptionCommitted = subtitles ? () => HoldCue(ct) : null,
@@ -294,6 +303,8 @@ public partial class DesktopBar
         }
         finally
         {
+            skips.Writer.TryComplete();
+            skipRequests = null;
             EndSharing();
         }
     }

@@ -166,12 +166,20 @@ static partial class Program
         int seen = 0, verified = 0, confirmations = 0;
         bool early = false;
         long revisedAt = 0, stoppedAt = 0, speechEnd = 0, previewAt = 0;
-        long cueEnd = -1;
+        long cueEnd = -1, cueStart = -1;
         if (live && !redirect) bar.CueChanged += state =>
         {
-            if (state == CuePhase.Removed) cueEnd = Clock.ElapsedMilliseconds;
+            if (state == CuePhase.Removed)
+            {
+                cueEnd = Clock.ElapsedMilliseconds;
+                if (cueStart >= 0) Mark($"title cue lifetime {cueEnd-cueStart} ms");
+                cueStart = -1;
+            }
             if (state == CuePhase.Visible)
+            {
+                if (bar.CurrentCommand?.Value == "会议主题") cueStart = Clock.ElapsedMilliseconds;
                 Mark($"cue {state}, title target {bar.CurrentCommand?.Value == "会议主题"}");
+            }
             else Mark($"cue {state}");
         };
         async IAsyncEnumerable<byte[]> Mic([EnumeratorCancellation] CancellationToken token = default)
@@ -207,7 +215,8 @@ static partial class Program
                     Array.Copy(pcm, offset, part, 0, Math.Min(FrameSize, pcm.Length - offset));
                     yield return part;
                     if (offset == FrameSize * 4) mock?.Start(correction, !redirect);
-                    if (bar.ShowingCue && !early && (!live || Clock.ElapsedMilliseconds < speechEnd))
+                    if (bar.ShowingCue && !early && (!live ||
+                        cueStart >= 0 && Clock.ElapsedMilliseconds - cueStart >= 150 && Clock.ElapsedMilliseconds < speechEnd))
                     {
                         if (bar.EntryPanel.IsVisible || !bar.LivePanel.IsVisible || !bar.HasVirtualPointer ||
                             bar.Confirm.IsVisible || bar.Voice.IsChecked != true || bar.LiveState.Text != "正在听" ||
@@ -216,7 +225,7 @@ static partial class Program
                         if (bar.CurrentCommand.Value == "会议主题")
                         {
                             early = true;
-                            Mark(live ? $"read-only title cue {speechEnd - Clock.ElapsedMilliseconds} ms before speech end" :
+                            Mark(live ? $"read-only title cue {speechEnd - cueStart} ms before speech end (held 150 ms)" :
                                 "read-only title cue during offline replay");
                         }
                     }

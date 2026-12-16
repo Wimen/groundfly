@@ -19,6 +19,8 @@ static class MossLiveTests
         internal readonly ConcurrentQueue<string> Sent = [];
         internal readonly ConcurrentQueue<byte[]> Media = [];
         internal readonly ConcurrentQueue<string> Receipt = [];
+        internal readonly Channel<bool> Skips = Channel.CreateBounded<bool>(1);
+        internal readonly ConcurrentQueue<VoicePhase> Phases = [];
         internal readonly ConcurrentQueue<string?> Captions = [];
         internal readonly ConcurrentQueue<string?> Requests = [];
         internal readonly TaskCompletionSource Picture = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -125,7 +127,8 @@ static class MossLiveTests
 
         internal LiveCapture Input => new(Mic(),_=>Task.FromResult(Jpeg),()=>Allowed,()=>Interrupts++,_=>{})
         {
-            Caption=Captions.Enqueue,SpokenRequest=Requests.Enqueue
+            Caption=Captions.Enqueue,SpokenRequest=Requests.Enqueue,Phase=Phases.Enqueue,
+            NextSkip=token=>Skips.Reader.ReadAsync(token).AsTask()
         };
 
         internal Task Run(CancellationToken token,Func<DesktopPlan,CancellationToken,Task<Outcome>>? act=null,bool guide=false) =>
@@ -226,14 +229,14 @@ static class MossLiveTests
             wire.Tool(1);
             await Until(()=>wire.Turns==1);
             wire.Speaking=true;
-            await Until(()=>wire.Trace.Contains("cancel sent"));
+            await Until(()=>wire.Trace.Contains("receipt outcome Stopped"));
             wire.Speaking=false;
             wire.User(2);
             wire.Tool(2);
             wire.Emit("response.function_call.cancel_requested",new {call_id="c1",task_id="task1",revision=1});
-            await Until(()=>wire.Trace.Contains("receipt confirmed"));
+            await Until(()=>wire.Trace.Count(x=>x=="receipt confirmed")==2);
             await End(session,worker);
-            check(wire.Turns==2 && committed==1 && wire.Receipt.Single().Contains("c2 ") && wire.Interrupts>=2,
+            check(wire.Turns==2 && committed==1 && wire.Receipt.First().Contains("Stopped") && wire.Receipt.Last().Contains("c2 ") && wire.Interrupts>=2,
                 "MOSS local onset cancels a pending write and a late cancellation cannot revoke the corrected request");
         }
         using (var session=new CancellationTokenSource(6000))
@@ -248,8 +251,39 @@ static class MossLiveTests
             await Until(()=>wire.Trace.Contains("transcript revised"));
             wire.Tool(1);
             await End(session,worker);
-            check(wire.Receipt.IsEmpty && wire.Turns==1 && wire.Trace.Contains("cancel sent"),
+            check(wire.Receipt.Single().Contains("Stopped") && wire.Turns==1 && !wire.Trace.Contains("cancel sent"),
                 "MOSS revisions retract old work and never manufacture a replacement");
+        }
+        using (var session=new CancellationTokenSource(6000))
+        {
+            var wire=new Script();
+            var worker=wire.Run(session.Token);
+            await wire.Ready();
+            wire.User(1);
+            await Until(()=>wire.Trace.Contains("user response bound"));
+            wire.Skips.Writer.TryWrite(true);
+            await Until(()=>wire.Phases.Contains(VoicePhase.Interrupted));
+            wire.Tool(1,ticketOnly:true);
+            wire.User(2);
+            wire.Tool(2,ticketOnly:true);
+            await Until(()=>wire.Trace.Contains("receipt confirmed"));
+            check(wire.Turns==1 && wire.Receipt.Single().Contains("c2 ") && !wire.Stopped,
+                "MOSS F8 during inference invalidates the old request and leaves the next turn usable");
+            await End(session,worker);
+        }
+        using (var session=new CancellationTokenSource(6000))
+        {
+            var wire=new Script();
+            var worker=wire.Run(session.Token,async (_,ct)=>{await Task.Delay(Timeout.Infinite,ct);return Outcome.Done;});
+            await wire.Ready();
+            wire.User(1);
+            wire.Tool(1,ticketOnly:true);
+            await Until(()=>wire.Turns==1);
+            wire.Emit("response.function_call.cancel_requested",new {call_id="c1",task_id="task1",revision=1});
+            await Until(()=>wire.Trace.Contains("cancel received"));
+            await End(session,worker);
+            check(wire.Receipt.IsEmpty && !wire.Trace.Contains("cancel sent"),
+                "MOSS server-initiated cancellation cannot receive a stale response or a second cancellation");
         }
         using (var session=new CancellationTokenSource(6000))
         {

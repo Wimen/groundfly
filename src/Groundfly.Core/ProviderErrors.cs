@@ -25,7 +25,7 @@ public static class ProviderErrors
             "workspace", "unauthorized", "401", "403", "权限", "密钥")) return FailureKind.Permission;
         if (Has("image", "jpeg", "video", "picture", "图片", "图像")) return FailureKind.Image;
         if (Has("audio", "vad", "pcm", "音频")) return FailureKind.Audio;
-        if (Has("function_call", "tool_call", "function call", "tool call", "tools", "工具")) return FailureKind.Tool;
+        if (Has("unknown_call_id", "tool_task", "function_call", "tool_call", "function call", "tool call", "tools", "工具")) return FailureKind.Tool;
         if (Has("invalid", "parameter", "badrequest", "bad_request", "unsupported", "参数")) return FailureKind.Parameters;
         if (Has("server", "internal", "unavailable", "timeout", "service", "503", "超时")) return FailureKind.Service;
         return FailureKind.Unknown;

@@ -18,7 +18,7 @@ internal sealed class LiveConversation<T>(
     enum Awaiting { Nothing, Proposal, Summary, Obsolete }
 
     readonly HashSet<string> inputs = [], responses = [], calls = [];
-    string? speaking;
+    string? speaking, skipped;
     string? captionItem, reviewItem;
     Awaiting awaiting;
     RealtimeResponse? response;
@@ -40,6 +40,7 @@ internal sealed class LiveConversation<T>(
         var listening = media.ListenAsync(ct);
         var screens = media.ScreensAsync(ct);
         var onset = media.NextOnset(ct);
+        var skip = input.WaitForSkip(ct);
         Task<string>? packet = null;
         try
         {
@@ -47,13 +48,23 @@ internal sealed class LiveConversation<T>(
             {
                 ct.ThrowIfCancellationRequested();
                 packet ??= wire.ReceiveAsync(ct);
-                if (running == null) await Task.WhenAny(listening, audio, screens, onset, packet);
-                else await Task.WhenAny(listening, audio, screens, onset, packet, running);
+                if (running == null) await Task.WhenAny(listening, audio, screens, onset, skip, packet);
+                else await Task.WhenAny(listening, audio, screens, onset, skip, packet, running);
                 ct.ThrowIfCancellationRequested();
                 if (listening.IsCompleted) await listening;
                 if (audio.IsCompleted) await audio;
                 if (screens.IsCompleted) await screens;
                 if (!input.CanShare()) throw new InvalidOperationException("Capture ended");
+                if (skip.IsCompleted)
+                {
+                    await skip;
+                    skip = input.WaitForSkip(ct);
+                    skipped = speaking;
+                    reviewItem = null;
+                    input.SpokenRequest?.Invoke(null);
+                    await InterruptAsync(media,ct);
+                    input.Update(VoicePhase.Interrupted,"本轮已取消，仍在听");
+                }
                 // A new utterance takes priority over a tool finishing in the same tick.
                 if (onset.IsCompleted)
                 {
@@ -83,7 +94,7 @@ internal sealed class LiveConversation<T>(
             input.Interrupt();
             // Join every producer before disposing the socket and mic. Preserve
             // the error from the event loop rather than a secondary cancellation.
-            foreach (var task in new Task?[] { running, listening, audio, screens, onset, packet })
+            foreach (var task in new Task?[] { running, listening, audio, screens, onset, skip, packet })
             {
                 if (task == null) continue;
                 try { await task; } catch (Exception) when (ct.IsCancellationRequested) { }
@@ -201,7 +212,7 @@ internal sealed class LiveConversation<T>(
                 if (captionItem != null && Str(e, "item_id") == captionItem) ClearCaption();
                 break;
             case "input_audio_buffer.speech_stopped":
-                if (Str(e, "item_id") == speaking) input.Update(VoicePhase.Thinking, "正在理解这句话…");
+                if (speaking != skipped && Str(e, "item_id") == speaking) input.Update(VoicePhase.Thinking, "正在理解这句话…");
                 break;
             case "input_audio_buffer.committed":
                 if (Id(e, "item_id") != speaking) break;
@@ -213,9 +224,9 @@ internal sealed class LiveConversation<T>(
                 else ClearCaption();
                 if (awaiting != Awaiting.Nothing)
                     throw new InvalidDataException("Unresolved response at turn boundary");
-                speaking = null;
+                awaiting = speaking == skipped ? Awaiting.Obsolete : Awaiting.Proposal;
+                skipped = speaking = null;
                 media.NewAudioBuffer();
-                awaiting = Awaiting.Proposal;
                 break;
             case "response.created":
                 var id = Id(e.GetProperty("response"), "id");

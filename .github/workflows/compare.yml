@@ -77,7 +77,7 @@ jobs:
           GROUNDFLY_REGION: cn
         run: dotnet tests/Groundfly.Windows.Tests/bin/Release/net10.0-windows/Groundfly.Windows.Tests.dll $env:FIXTURE
       - name: Save the verified synthetic window and timing only
-        if: success() && inputs.record_fixture && (inputs.scenario == 'meeting' || inputs.scenario == 'redirect' || inputs.scenario == 'dual')
+        if: ${{ !cancelled() && inputs.record_fixture && hashFiles('artifacts/verified-meeting/*/timing.json') != '' && (inputs.scenario == 'meeting' || inputs.scenario == 'redirect' || inputs.scenario == 'dual') }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: verified-meeting

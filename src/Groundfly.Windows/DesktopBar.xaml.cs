@@ -92,7 +92,7 @@ public partial class DesktopBar : Window
                 if (!e.IsRepeat && !sharing) await ShowDayGuideAsync();
                 return;
             }
-            if (e.Key == Key.F8 && livePlan != null)
+            if (e.Key == Key.F8 && CanSkip)
             {
                 e.Handled = true;
                 if (!e.IsRepeat) CancelLivePlan();

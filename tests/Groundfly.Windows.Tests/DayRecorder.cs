@@ -68,6 +68,7 @@ sealed class DayRecorder(DesktopTarget day, int home)
 
     internal static bool Allowed => Environment.GetEnvironmentVariable("RUNNER_ENVIRONMENT") == "github-hosted" &&
         Environment.GetEnvironmentVariable("GITHUB_WORKFLOW") == "Windows validation" &&
+        string.IsNullOrEmpty(Environment.GetEnvironmentVariable("MOSS_API_KEY")) &&
         string.IsNullOrEmpty(Environment.GetEnvironmentVariable("DASHSCOPE_API_KEY"));
 
     internal static void Save(WindowNavigation.Point top, Native.Box box, Func<bool> clean, string folder, Stopwatch elapsed)

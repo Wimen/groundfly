@@ -63,7 +63,7 @@ public sealed partial class QwenTurn(IRealtimeWire wire)
 {
     const string ChartTool = "chart_goal";
     static object Choices(params string[] names) => new { type = "string", @enum = names };
-    static readonly object Config = new
+    internal static readonly object Config = new
     {
         modalities = new[] { "text" },
         // Both models default to signed little-endian 16-bit mono PCM.

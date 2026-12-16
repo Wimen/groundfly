@@ -31,7 +31,7 @@ public sealed partial class QwenTurn
         多个 point 会同时出现。需要时可用一句 explain 收尾，收到工具结果后不要再次调用。
         """;
 
-    static object PlanConfig(bool live, bool captions = false, bool guideOnly = false) => new
+    internal static object PlanConfig(bool live, bool captions = false, bool guideOnly = false) => new
     {
         modalities = new[] { "text" },
         audio = new { input = new { format = new { type = "pcm", sample_rate = 16000 } } },

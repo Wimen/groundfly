@@ -73,6 +73,7 @@ WorkbookTests.Run(Check);
 ExcelObjectTests.Run(Check);
 await VoiceTests.Run(Check);
 await PlanTests.Run(Check);
+await MossTests.Run(Check);
 await DecisionTests.Run(Check);
 await ConversationTests.Run(Check);
 Console.WriteLine($"{count} checks passed");

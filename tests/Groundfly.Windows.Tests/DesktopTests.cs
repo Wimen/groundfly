@@ -21,6 +21,7 @@ static class DesktopTests
                     UseShellExecute = false, RedirectStandardOutput = true, CreateNoWindow = true,
                     ArgumentList = { "-NoProfile", "-STA", "-File", Path.Combine(AppContext.BaseDirectory, "desktop-target.ps1") }
                 };
+                start.Environment.Remove("MOSS_API_KEY");
                 start.Environment.Remove("DASHSCOPE_API_KEY");
                 start.Environment.Remove("DASHSCOPE_BASE_URL");
                 using var child = Process.Start(start)!;

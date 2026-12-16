@@ -178,6 +178,7 @@ public partial class HomeWindow : Window
         // Leave foreground ownership with the launcher until its own command
         // bar is active. A second process may not give foreground back on demand.
         if (option == "--day") start.ArgumentList.Add("--with-bar");
+        start.Environment.Remove("MOSS_API_KEY");
         start.Environment.Remove("DASHSCOPE_API_KEY");
         start.Environment.Remove("DASHSCOPE_BASE_URL");
         return Process.Start(start) ?? throw new InvalidOperationException();

@@ -35,6 +35,7 @@ static class DayTests
     {
         var start = new ProcessStartInfo(path) { UseShellExecute = false };
         if (sample) start.ArgumentList.Add("--day");
+        start.Environment.Remove("MOSS_API_KEY");
         start.Environment.Remove("DASHSCOPE_API_KEY");
         start.Environment.Remove("DASHSCOPE_BASE_URL");
         return Process.Start(start)!;
@@ -123,7 +124,7 @@ static class DayTests
         }
     }
 
-    public static int Run(bool live, bool guideOnly = false)
+    public static int Run(bool live, bool guideOnly = false, bool moss = false)
     {
         var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
         app.Startup += async (_, _) =>
@@ -144,7 +145,7 @@ static class DayTests
                 if (!live) File.WriteAllBytes("artifacts/smoke/day-before.jpg", image.Jpeg);
                 if (guideOnly)
                 {
-                    await VerifyGuide(live,target,image);
+                    await VerifyGuide(live,target,image,moss);
                     app.Shutdown(0);
                     return;
                 }
@@ -231,7 +232,7 @@ static class DayTests
             }
             catch (Exception ex)
             {
-                Console.Error.WriteLine(live ? "FAIL / day task (" + ex.GetType().Name + ")" : ex.ToString());
+                Console.Error.WriteLine(live ? "FAIL / day task (" + MossTrial.Category(ex) + ")" : ex.ToString());
                 app.Shutdown(1);
             }
             finally { if (!child.HasExited) child.Kill(); }
@@ -239,10 +240,10 @@ static class DayTests
         return app.Run();
     }
 
-    static async Task VerifyGuide(bool live, DesktopTarget target, WindowFrame image)
+    static async Task VerifyGuide(bool live, DesktopTarget target, WindowFrame image, bool moss)
     {
         const string query = "请按顺序给我三个指引：圈出今天上午的会议，用箭头指向改期选项，最后框出填写食材的输入框。每项只配一句简短注释。";
-        using var client = live ? new DashScopeWire() : null;
+        using var client = live && !moss ? new DashScopeWire() : null;
         using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(14));
         using var hardStop = deadline.Token.Register(() => client?.Dispose());
         var clock = Stopwatch.StartNew();
@@ -253,7 +254,14 @@ static class DayTests
             {"action":"point","value":"移到明天","shape":"arrow","note":"改期选项"},
             {"action":"point","value":"采购清单输入框","shape":"box","note":"录入食材"}]}
             """);
-        var plan = await new QwenTurn(new SessionWire(wire,Mark)).PlanTextAsync(query,image.Jpeg,deadline.Token,true);
+        DesktopPlan? plan;
+        if (moss)
+        {
+            using var trial = new MossTrial(Mark);
+            await trial.Open();
+            plan = await new MossTurn(trial.Socket,Mark).PlanTextAsync(query,image.Jpeg,trial.Token,true);
+        }
+        else plan = await new QwenTurn(new SessionWire(wire,Mark)).PlanTextAsync(query,image.Jpeg,deadline.Token,true);
         client?.Dispose();
         Mark("connection ended");
         if (plan is not { IsGuide:true } || plan.Steps.Count(s=>s.Action == DesktopAction.Point) != 3)

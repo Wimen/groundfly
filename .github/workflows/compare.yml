@@ -1,0 +1,53 @@
+name: Groundfly model comparison
+on:
+  workflow_dispatch:
+    inputs:
+      scenario:
+        description: Isolated synthetic fixture
+        type: choice
+        options: [guide]
+      provider:
+        description: One connection per selected provider, no retries
+        type: choice
+        options: [both, moss, qwen]
+      allow_billing:
+        description: Send synthetic data to the named providers (may incur charges)
+        type: boolean
+        required: true
+        default: false
+permissions:
+  contents: read
+jobs:
+  compare:
+    if: github.ref == 'refs/heads/main' && inputs.allow_billing
+    runs-on: windows-latest
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          dotnet-version: '10.0.x'
+      - name: Build and validate offline before using any provider key
+        shell: pwsh
+        run: |
+          dotnet build Groundfly.slnx -c Release
+          if ($LASTEXITCODE -ne 0) { throw "Build failed" }
+          dotnet tests/Groundfly.Tests/bin/Release/net10.0/Groundfly.Tests.dll
+          if ($LASTEXITCODE -ne 0) { throw "Core checks failed" }
+          dotnet tests/Groundfly.Windows.Tests/bin/Release/net10.0-windows/Groundfly.Windows.Tests.dll --guide
+          if ($LASTEXITCODE -ne 0) { throw "Offline checks failed" }
+      - name: Qwen 3.8 control
+        if: inputs.provider == 'qwen' || inputs.provider == 'both'
+        env:
+          DASHSCOPE_API_KEY: ${{ secrets.DASHSCOPE_API_KEY }}
+          DASHSCOPE_BASE_URL: ${{ vars.DASHSCOPE_BASE_URL }}
+          GROUNDFLY_REGION: cn
+          GROUNDFLY_MODEL: qwen3.8-omni-flash-realtime
+        run: dotnet tests/Groundfly.Windows.Tests/bin/Release/net10.0-windows/Groundfly.Windows.Tests.dll --guide-live
+      - name: MOSS Live 1.1 single bounded session
+        if: inputs.provider == 'moss' || inputs.provider == 'both'
+        env:
+          MOSS_API_KEY: ${{ secrets.MOSS_API_KEY }}
+        run: dotnet tests/Groundfly.Windows.Tests/bin/Release/net10.0-windows/Groundfly.Windows.Tests.dll --guide-moss

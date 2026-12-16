@@ -20,7 +20,7 @@ public static class ProviderErrors
         bool Has(params string[] words) => words.Any(s => detail.Contains(s, StringComparison.Ordinal));
         if (Has("quota", "billing", "arrear", "insufficient", "balance", "overdue", "payment",
             "throttl", "rate_limit", "ratelimit", "rate limit", "too many requests", "429", "402", "欠费",
-            "余额", "额度", "限流", "计费", "欠款")) return FailureKind.BillingOrLimit;
+            "余额", "额度", "限流", "计费", "欠款", "credit", "concurrency_limit", "account_limit")) return FailureKind.BillingOrLimit;
         if (Has("auth", "api_key", "apikey", "accessdenied", "access_denied", "permission", "forbidden",
             "workspace", "unauthorized", "401", "403", "权限", "密钥")) return FailureKind.Permission;
         if (Has("image", "jpeg", "video", "picture", "图片", "图像")) return FailureKind.Image;
@@ -43,6 +43,17 @@ public static class ProviderErrors
     public static string? Explain(Exception exception)
     {
         if (exception.Data[nameof(FailureKind)] is not FailureKind cause) return null;
+        if (exception.Data["Provider"] is "MOSS")
+            return cause switch
+            {
+                FailureKind.BillingOrLimit => "MOSS 提示用量或计费限制。已停止，请查看账户额度。",
+                FailureKind.Permission => "MOSS 拒绝连接。请在模型设置中检查 MOSS API Key 和服务权限。",
+                FailureKind.Image => "MOSS 无法接收窗口画面。已结束共享，请检查所选窗口。",
+                FailureKind.Audio => "MOSS 无法接收音频。请检查麦克风。",
+                FailureKind.Tool => "MOSS 未接受操作工具。已停止本次请求。",
+                FailureKind.Parameters => "MOSS 未接受请求格式。已停止本次共享。",
+                _ => "MOSS 连接异常。已停止共享，请检查网络和账户。"
+            };
         return cause switch
         {
             FailureKind.BillingOrLimit => "百炼提示配额、计费或限流问题。已停止，请先在控制台检查用量与账户。",

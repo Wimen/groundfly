@@ -119,6 +119,7 @@ static class FloatingTests
     {
         var start = new ProcessStartInfo(path) { UseShellExecute = false };
         foreach (var arg in args) start.ArgumentList.Add(arg);
+        start.Environment.Remove("MOSS_API_KEY");
         start.Environment.Remove("DASHSCOPE_API_KEY");
         start.Environment.Remove("DASHSCOPE_BASE_URL");
         var p = Process.Start(start)!;

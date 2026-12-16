@@ -25,6 +25,7 @@ static partial class Program
                 {
                     UseShellExecute = false, ArgumentList = { "--practice" }
                 };
+                start.Environment.Remove("MOSS_API_KEY");
                 start.Environment.Remove("DASHSCOPE_API_KEY");
                 start.Environment.Remove("DASHSCOPE_BASE_URL");
                 using var child = Process.Start(start)!;

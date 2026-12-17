@@ -39,7 +39,10 @@ def options():
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--qwen", action="store_true", help="live Qwen with random black moves")
     mode.add_argument("--cancel", action="store_true", help="replay Escape at the first white preview")
+    parser.add_argument("--voice", action="store_true", help="interrupt and resume a white preview, then end by voice")
     args = parser.parse_args()
+    if args.voice and args.cancel:
+        parser.error("voice and pointer exercises are separate")
     workflow = os.getenv("GITHUB_WORKFLOW")
     if (sys.platform != "win32" or os.getenv("RUNNER_ENVIRONMENT") != "github-hosted"
             or os.getenv("GITHUB_ACTIONS") != "true" or os.getenv("CI") != "true"
@@ -204,8 +207,9 @@ class Observer:
         self.verify()
 
 
-def play(board, events, record, cancel=False):
+def play(board, events, record, cancel=False, voice=False):
     click = None
+    held = False
     while True:
         at, event = receive(events)
         if cancel and click is not None:
@@ -223,7 +227,29 @@ def play(board, events, record, cancel=False):
             board.snapshot("cancelled")
             record(time.monotonic_ns(), "unchanged", 1, board.moves[0])
             return None
+        if voice and event == b"GF:HELD":
+            if click is None or held or len(board.moves) != 1:
+                raise Failure("unexpected voice hold")
+            board.verify()
+            board.snapshot("held")
+            record(at, "held", 1)
+            held = True
+            continue
+        if voice and event == b"GF:STOPPED":
+            if not held or len(board.moves) != 2 or click is not None:
+                raise Failure("expected exactly one verified white move after voice resume")
+            board.verify()
+            for _ in range(6):
+                board.page.wait_for_timeout(250)
+                board.verify()
+                if not events.empty():
+                    raise Failure("driver continued after voice stop")
+            board.snapshot("stopped")
+            record(at, "stopped", 2)
+            return None
         if event == b"GF:WAIT":
+            if voice and board.moves:
+                raise Failure("asked for another black move")
             record(at, "wait", len(board.moves))
             cell, click = board.black(events)
             record(click, "black", len(board.moves), cell)
@@ -232,7 +258,7 @@ def play(board, events, record, cancel=False):
             if " ".join(board.history.inner_text().split()) == board.expected_history():
                 board.snapshot()
         elif match := STONE.fullmatch(event):
-            if click is None or at < click:
+            if click is None or at < click or voice and not held:
                 raise Failure("white moved without a preceding black click")
             cell = match[1].decode("ascii")
             board.white(cell)
@@ -255,7 +281,7 @@ def play(board, events, record, cancel=False):
 
 
 def exercise(pw, args, env, folder, record):
-    flag = "--collaboration-board" + ("-qwen" if args.qwen else "-cancel" if args.cancel else "")
+    flag = "--collaboration-board" + ("-voice" if args.voice else "") + ("-qwen" if args.qwen else "-cancel" if args.cancel else "")
     events = queue.Queue()
     with subprocess.Popen(["dotnet", str(args.driver.resolve()), flag], stdin=subprocess.PIPE,
                           stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=env,
@@ -274,7 +300,7 @@ def exercise(pw, args, env, folder, record):
                 raise Failure("expected one isolated page")
             board = Observer(browser.contexts[0].pages[0], folder, args.seed)
             try:
-                winner = play(board, events, record, args.cancel)
+                winner = play(board, events, record, args.cancel, args.voice)
             except AssertionError:
                 raise Failure(f"visible board or turn mismatch at move {len(board.moves)}") from None
             proc.stdin.write(b"QUIT\n")
@@ -284,7 +310,9 @@ def exercise(pw, args, env, folder, record):
             reader.join(timeout=2)
             if reader.is_alive() or events.get_nowait()[1] is not None:
                 raise Failure("driver continued after DONE")
-            if args.cancel:
+            if args.voice:
+                print("PASS / voice hold with only black, one new white after resume, unchanged after stop", flush=True)
+            elif args.cancel:
                 print("PASS / replay Escape, only the opening black stone remained", flush=True)
             else:
                 print(f"PASS / {args.mode} verified {len(board.moves)} stones and {winner} victory", flush=True)
@@ -303,6 +331,8 @@ def main():
     args = options()
     env = prepare_environment(args.qwen)
     args.mode = "model" if args.qwen else "cancel" if args.cancel else "replay"
+    if args.voice:
+        args.mode += "-voice"
     args.seed = secrets.randbits(64) if args.qwen else None
     seed_hex = f"{args.seed:#018x}" if args.qwen else ""
     folder = Path("artifacts") / (args.mode + "-board")

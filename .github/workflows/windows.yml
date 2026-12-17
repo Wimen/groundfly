@@ -193,6 +193,9 @@ jobs:
       - name: Rehearse one task from desktop to final score and Escape during preview
         if: inputs.source_run == '' && (inputs.match_only || (inputs.browser && !inputs.handoff_only))
         run: ./scripts/browser-test.ps1 -Match
+      - name: Keep voice active during the game and rehearse a spoken pause, resume and stop
+        if: inputs.source_run == '' && inputs.match_only
+        run: ./scripts/browser-test.ps1 -Match -TaskVoice
       - name: Keep an existing Edge tab intact
         if: inputs.source_run == '' && inputs.match_only
         run: dotnet tests/Groundfly.Windows.Tests/bin/Release/net10.0-windows/Groundfly.Windows.Tests.dll --new-tab

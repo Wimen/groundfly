@@ -73,6 +73,7 @@ BrowserCommandTests.Run(Check);
 IntersectionGridTests.Run(Check);
 BoardPointTests.Run(Check);
 await CollaborationTests.Run(Check);
+await ConversationTests.TaskVoiceChecks(Check);
 await MonthlyTests.Run(Check);
 WorkbookTests.Run(Check);
 ExcelObjectTests.Run(Check);

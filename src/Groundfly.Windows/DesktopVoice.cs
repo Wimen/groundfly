@@ -397,7 +397,9 @@ public partial class DesktopBar
                 if (mode == ShareMode.Live)
                 {
                     await RunDesktopSessionAsync(session.Wire, DeviceCapture.Record(), frame, automatic, ct,
-                        subtitles: captions, decider: decider, guidance: readOnly, handoff: step =>
+                        subtitles: captions, decider: decider, guidance: readOnly,
+                        spokenTask:(goal,control,cancel)=>RunSpokenTaskAsync(goal,profile,control,cancel),
+                        handoff: step =>
                         {
                             handoff = (target,step);
                             source.Cancel();
@@ -439,6 +441,12 @@ public partial class DesktopBar
         catch (Exception ex)
         {
             handoff = null;
+            if (CollaborationOpen && IsVisible)
+            {
+                CloseOverlay();
+                TaskStatus("协作已停止",ProviderErrors.Explain(ex) ?? "请检查当前窗口和语音连接。");
+                return;
+            }
             if (request == source)
             {
                 if (!ct.IsCancellationRequested && mode is (ShareMode.Live or ShareMode.Once))
@@ -470,7 +478,7 @@ public partial class DesktopBar
                 if (task.Step.Action==DesktopAction.TextSize) await ChangeTextSizeAsync(task.Step);
                 else await StartContinuousAsync(task.Step.Value,profile);
             }
-            else if (PassiveDesktop) Close();
+            else if (PassiveDesktop && !CollaborationOpen) Close();
             else HelpMicrophone(issue);
         }
     }
@@ -480,8 +488,27 @@ public partial class DesktopBar
         bool subtitles = false, IDecider? decider = null, bool guidance = false, Action<string>? trace = null,
         Func<IMossWire,Action<string>?,MossTurn>? mossFactory = null, Action<FrameTiming>? frameSent = null,
         Action<QwenReply>? replyCompleted = null, QwenVad? detection = null,
-        Func<CancellationToken, Task<byte[]>>? scopedSource = null, Action<DesktopCommand>? handoff = null)
+        Func<CancellationToken, Task<byte[]>>? scopedSource = null, Action<DesktopCommand>? handoff = null,
+        Func<string,TaskIntervention,CancellationToken,Task>? spokenTask = null)
     {
+        var originalSource=request;
+        DesktopTarget? invited=null;
+        var taskVoice=spokenTask==null ? null : new TaskVoice(async (goal,control,cancel)=>
+        {
+            if (invited!=target || !Following || !OwnsFocus() || request!=originalSource || !IsVisible ||
+                !FrameCurrent(frame) || dispatch.Busy || RequireFreshReview) throw new OperationCanceledException();
+            cancel.ThrowIfCancellationRequested();
+            originalSource?.CancelAfter(TimeSpan.FromSeconds(Collaboration.Seconds+8));
+            EndFollowing(keepAudio:true);
+            request=null;
+            TaskMic.Visibility=Visibility.Visible;
+            try { await spokenTask(goal,control,cancel); }
+            finally
+            {
+                TaskMic.Visibility=Visibility.Collapsed;
+                if (IsVisible && request==null) request=originalSource;
+            }
+        });
         // Consent can stay open for seconds. Capture the first live frame
         // again after the connection is ready, even for a single-window share.
         string? speech = null;
@@ -504,7 +531,7 @@ public partial class DesktopBar
             return true;
         }
         bool CanShare() => !ct.IsCancellationRequested && IsVisible && FrameCurrent(frame) &&
-            (Following || OwnsFocus() || (submitting && GetForegroundWindow() == target.Handle));
+            (voiceInTask ? TaskForeground() : Following || OwnsFocus() || (submitting && GetForegroundWindow() == target.Handle));
         // The desktop is the one scope where a foreground change is
         // explicitly allowed. Check the same consent instance, native bar
         // visibility, interactive session and exact monitor layout without
@@ -572,7 +599,8 @@ public partial class DesktopBar
                     current.Token.ThrowIfCancellationRequested();
                     bool permitted=task.Action==DesktopAction.TextSize
                         ? wire is not IMossWire && view==FrameCheck.Current : canPreview;
-                    if (!permitted || guidance || review != null || handoff == null || !Following || !OwnsFocus() ||
+                    bool withVoice=task.Action==DesktopAction.Collaborate && taskVoice!=null;
+                    if (!permitted || guidance || review != null || !withVoice && handoff == null || !Following || !OwnsFocus() ||
                         RequireFreshReview || dispatch.Busy)
                     {
                         Hint.Text = task.Action==DesktopAction.TextSize ? "请在浮条输入「把系统文字调大一点」预览。" :
@@ -580,7 +608,13 @@ public partial class DesktopBar
                         return Outcome.Rejected;
                     }
                     intent.Complete();
-                    handoff(task);
+                    if (withVoice)
+                    {
+                        invited=target;
+                        taskVoice!.Begin(task.Value);
+                        return Outcome.Done;
+                    }
+                    handoff!(task);
                     return Outcome.Stopped;
                 }
                 var outcome = await ExecutePlanAsync(plan, canPreview,
@@ -693,6 +727,7 @@ public partial class DesktopBar
             RetirePlan,
             message => { if (CanShare()) Hint.Text = message; })
         {
+            TaskVoice=taskVoice,
             ScreenRevision = () => dispatch.ScreenRevision,
             Timeline = timeline,
             InputCommitted = () => utterance?.Seal(),
@@ -725,7 +760,7 @@ public partial class DesktopBar
             CaptionCorrected = subtitles ? text => CorrectCaption(text == null || AcceptDelta() ? text : null, ct) : null,
             CaptionCommitted = subtitles ? () => HoldCue(ct,recheck:true) : null,
             Level = desktopMic ? Meter : RenderLevel,
-            Phase = SetPhase,
+            Phase = state=> { if (!voiceInTask) SetPhase(state); },
             Observed = uploaded =>
             {
                 if (uploaded && CurrentViewSent && LiveState.Text == "正在看新画面" && firstSamples)
@@ -740,6 +775,7 @@ public partial class DesktopBar
                     .ConverseDesktopAsync(capture,RunPlan,MossVideo.Encode,ct,guidance);
             else
                 await new QwenTurn(wire).ConverseDesktopAsync(capture,RunPlan,ct,guidance,detection);
+            if (voiceInTask && taskVoice?.Stopped==true && IsVisible) Close();
         }
         finally
         {

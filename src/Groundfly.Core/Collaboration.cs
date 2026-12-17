@@ -60,6 +60,7 @@ public static partial class Collaboration
             等用户操作或外部变化时用 wait，value 用简短中文提示用户下一步做什么。等待期间客户端只观察，界面改变后才会再次问你。完成或看到胜负结果时用 finish，value 简短说明真实结果。无法继续用 blocked 并说明原因。已完成动作不能重复。永远不要输密码、删除、支付、发送消息。
             浏览器未打开时可用 open_app，value 为 edge。访问已支持的站点用 visit，value 为 playgomokuonline.com。改变网页下拉菜单用 select，value 为要选的选项文字。已是目标值的选项不要再选。五子棋请用与朋友对战，普通 15×15。如禁手规则开启，用 select 选择“关闭禁手规则”。坐标列 A 到 O，行 1 到 15。黑先白后，指定谁先手就按指定，默认用户先。按当前棋面自行选点，争取五连。只在轮到你时用 click，value 格式“棋盘 H8 白子”或“棋盘 H8 黑子”。这只是格式，落点由你根据局面决定，必须空着。轮到用户时用 wait，开局的 value 要简短说清双方执子和先手，例如“你先下黑，我执白。”。之后直接提示对方轮次。见到胜负弹窗时，finish 的 value 要写明哪一方获胜。
             网页仍显示黑方回合或白方回合，就还没有结束。不能把下一步可能赢当作已获胜，也不能把不同颜色的棋连在一起计数。请先观察双方的空位和连子，再自行选点。只有出现网页的胜负或平局结果，才可用 finish，value 填网页的结果原文。
+            user_update 是用户刚刚补充的要求，只适用于当前目标，不能改变任务、应用或双方执子。Resumed 表示用户要求继续，已重新观察画面。
             previous 为 Stale 或 Rejected 表示上一步没有执行，按最新画面和核对结果重新判断。其他应用中，向空白编辑框输入用 type，value 为要输入的纯文本，target 为可见标签。记事本唯一空白编辑区无需 target。勾选或取消勾选用 check 或 uncheck，value 为其完整标签。滚动用 scroll，value 为 up 或 down。仅在需要填写时给 target。只给 action、value 及可选 target。禁止额外字段。每轮始终使用工具。
             """,
         tools=new[] { new { type="function",function=new { name=QwenTurn.PlanTool,
@@ -93,28 +94,32 @@ public static partial class Collaboration
         readonly object session;
         readonly string goal;
         readonly Decision? last;
-        internal Turn(object session,int number,string goal,string facts,Decision? last,string receipt,bool completeState=false)
+        internal Turn(object session,int number,string goal,string facts,Decision? last,string receipt,bool completeState=false,string? userUpdate=null)
         {
             this.session=session;
             this.goal=goal;
             this.last=last;
             Receipt=receipt;
             Number=number;
-            CompleteState=completeState && last!=null && receipt is "Changed" or "Done" or "Stale" or "Rejected";
+            CompleteState=completeState && last!=null && receipt is "Changed" or "Done" or "Stale" or "Rejected" or "Resumed";
             // Never copy a proposed edit into the next observation. A task
             // that relies on reading text must use the current pixels and
             // the provider's own history, including after a verified write.
-            Text=CompleteState && receipt!="Rejected" && last!.Action is "wait" or "click"
-                ? JsonSerializer.Serialize(new { goal,frame=number,facts,previous=receipt,
-                    lastAction=new { action=last.Action,value=last.Value } },Json)
-                : JsonSerializer.Serialize(new { goal,frame=number,facts,previous=receipt },Json);
+            var data=new Dictionary<string,object>
+            {
+                ["goal"]=goal, ["frame"]=number, ["facts"]=facts, ["previous"]=receipt
+            };
+            if (CompleteState && receipt!="Rejected" && last!.Action is "wait" or "click")
+                data["lastAction"]=new { action=last.Action,value=last.Value };
+            if (userUpdate!=null) data["user_update"]=userUpdate;
+            Text=JsonSerializer.Serialize(data,Json);
         }
 
         internal bool Follows(Turn previous, Decision step) =>
             ReferenceEquals(previous.session,session) && previous.goal==goal && ReferenceEquals(last,step) &&
             Number==previous.Number+1 && Number<=MaxFrames &&
             (previous.Refused!=null ? Receipt=="Rejected" && ReferenceEquals(previous.Refused,step) :
-                !step.Terminal && (step.Waiting ? Receipt=="Changed" : Receipt is "Done" or "Stale"));
+                !step.Terminal && (step.Waiting ? Receipt is "Changed" or "Resumed" : Receipt is "Done" or "Stale"));
     }
 
     public sealed record Decision
@@ -175,7 +180,7 @@ public static partial class Collaboration
         Func<CancellationToken,Task<View>> observe,
         Func<Turn,byte[],CancellationToken,Task<Decision?>> propose,
         Func<Decision,CancellationToken,Task<Outcome>> execute,
-        Action<Decision> display,CancellationToken ct)
+        Action<Decision> display,CancellationToken ct,TaskIntervention? control=null)
     {
         if (!DesktopCommand.Literal(goal,256)) throw new ArgumentException("Missing task goal",nameof(goal));
         using var budget=CancellationTokenSource.CreateLinkedTokenSource(ct);
@@ -189,11 +194,15 @@ public static partial class Collaboration
         string receipt="Start";
         string? conflict=null;
         int objections=0;
+        long? lastRevision=null;
         while (frames<MaxFrames)
         {
             token.ThrowIfCancellationRequested();
+            var (revision,update)=control==null ? (0L,(string?)null) : await control.Ready(token);
+            bool interrupted=lastRevision.HasValue && revision!=lastRevision;
             var current=await observe(token).WaitAsync(token);
             token.ThrowIfCancellationRequested();
+            if (control?.Current(revision)==false) continue;
             QwenTurn.CheckImage(current.Image);
             if (current.Facts.Length>4096) return End(Stop.Invalid);
             // Explicitly resuming a cancelled, unissued board preview is a
@@ -201,6 +210,8 @@ public static partial class Collaboration
             // or uncertain click can never take this route.
             bool resume=current.UserResumed && current.CompleteState && receipt=="Stale" &&
                 last?.Command is { Action:DesktopAction.Click } click && BoardPoint.Parse(click.Value)?.Color!=null;
+            if (interrupted && last?.Waiting==true && receipt=="Changed") receipt="Resumed";
+            resume|=interrupted && (receipt=="Stale" || receipt=="Resumed");
             if (!resume && conflict==null && prior!=null && current.Facts==prior.Facts && current.Image.AsSpan().SequenceEqual(prior.Image))
             {
                 if (last?.Waiting!=true) return End(Stop.Unchanged);
@@ -208,13 +219,24 @@ public static partial class Collaboration
                 continue;
             }
             var facts=conflict==null ? current.Facts : current.Facts+" 上次建议没有执行。核对结果："+conflict;
-            var turn=new Turn(session,++frames,goal,facts,last,receipt,current.CompleteState)
+            var turn=new Turn(session,++frames,goal,facts,last,receipt,current.CompleteState,update)
                 { CanCheck=current.Conflict!=null };
             var step=await propose(turn,current.Image,token).WaitAsync(token);
             token.ThrowIfCancellationRequested();
             if (step==null) return End(Stop.Invalid);
             prior=current;
             last=step;
+            lastRevision=revision;
+            if (control?.Current(revision)==false)
+            {
+                // The proposal may finish after pause and even after resume.
+                // Settle its call without rendering or executing its payload.
+                if (step.Terminal) return End(Stop.Unchanged);
+                receipt=step.Waiting ? "Resumed" : "Stale";
+                conflict=null;
+                continue;
+            }
+            control?.Consume(revision);
             // Only unissued proposals can be reconsidered on an unchanged
             // screen. The new frame still spends budget and gets a new ID.
             conflict=step.Action=="blocked" ? null : current.Conflict?.Invoke(step);

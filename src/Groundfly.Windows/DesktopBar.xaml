@@ -73,8 +73,26 @@
     <Border Style="{StaticResource Shadow}" CornerRadius="23"/>
     <Border Style="{StaticResource Shell}" CornerRadius="23" Padding="14,8,8,8">
      <DockPanel>
-      <Image DockPanel.Dock="Left" Source="Assets/Wing.png" Width="54" Height="32" Margin="-11,0,-1,0"
-       RenderOptions.BitmapScalingMode="HighQuality" VerticalAlignment="Center"/>
+      <Grid DockPanel.Dock="Left" VerticalAlignment="Center">
+       <Image Source="Assets/Wing.png" Width="54" Height="32" Margin="-11,0,-1,0"
+        RenderOptions.BitmapScalingMode="HighQuality">
+        <Image.Style>
+         <Style TargetType="Image">
+          <Style.Triggers>
+           <DataTrigger Binding="{Binding Visibility,ElementName=TaskMic}" Value="Visible">
+            <Setter Property="Visibility" Value="Collapsed"/>
+           </DataTrigger>
+          </Style.Triggers>
+         </Style>
+        </Image.Style>
+       </Image>
+       <Border x:Name="TaskMic" Visibility="Collapsed" CornerRadius="15" Width="30" Height="30" Margin="0,0,9,0"
+        Background="#E7F0FF" AutomationProperties.AutomationId="TaskMicrophone" AutomationProperties.Name="语音开启"
+        ToolTip="可以说「暂停」「继续」或「结束协作」">
+        <Path HorizontalAlignment="Center" VerticalAlignment="Center" Stroke="#235CF1" StrokeThickness="1.7"
+         StrokeStartLineCap="Round" StrokeEndLineCap="Round" Data="M4,4 A3,3 0 0 1 10,4 V9 A3,3 0 0 1 4,9 Z M1,9 A6,6 0 0 0 13,9 M7,15 V18 M4,18 H10"/>
+       </Border>
+      </Grid>
       <Button DockPanel.Dock="Right" Width="32" Height="32" Cursor="Hand" VerticalAlignment="Center"
         Click="LeaveTask" ToolTip="结束协作" AutomationProperties.Name="结束协作" FocusVisualStyle="{StaticResource RoundFocus}">
        <Button.Template>
@@ -94,7 +112,7 @@
       <local:ApprovalButton x:Name="TaskRestore" DockPanel.Dock="Right" Style="{StaticResource Manual}"
         Click="RestoreSetting" Content="还原" Margin="4,0,6,0" AutomationProperties.Name="还原文字大小"/>
       <local:ApprovalButton x:Name="TaskResume" DockPanel.Dock="Right" Style="{StaticResource Manual}"
-        Click="ResumeObservation" Content="继续" Margin="4,0,6,0" AutomationProperties.Name="重新查看棋盘并继续"/>
+        Click="ResumeObservation" Content="继续" Margin="4,0,6,0" AutomationProperties.Name="重新查看并继续"/>
       <StackPanel VerticalAlignment="Center" Margin="0,0,5,0">
        <TextBlock x:Name="TaskTitle" TextTrimming="CharacterEllipsis" FontWeight="SemiBold" FontSize="15" AutomationProperties.LiveSetting="Polite"/>
        <TextBlock x:Name="TaskDetail" Foreground="{StaticResource Muted}" FontSize="12" TextWrapping="Wrap" Margin="0,2,0,0"/>

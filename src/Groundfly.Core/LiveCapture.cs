@@ -36,6 +36,7 @@ public sealed record LiveCapture(
 {
     // Latch the user's current application at speech onset, independently of
     // caption availability. Never reroute a pending plan after a focus change.
+    public TaskVoice? TaskVoice { get; init; }
     public Action? UtteranceStarted { get; init; }
     // Freeze the local view once the provider closes this utterance.
     // Independent of caption settings and subsequent tool delivery.
@@ -446,7 +447,8 @@ internal sealed class PcmStream(LiveCapture input, Func<Action?>? captureStart =
 internal sealed class LiveMedia(IRealtimeWire wire, LiveCapture input) : IDisposable
 {
     readonly SocketGate sender = new();
-    readonly PcmStream mic = new(input,()=>input.CaptureUtteranceStart?.Invoke());
+    readonly PcmStream mic = new(input,()=>input.TaskVoice is { Active:true } speech
+        ? speech.Capture() : input.CaptureUtteranceStart?.Invoke());
     readonly TaskCompletionSource firstAudio = new(TaskCreationOptions.RunContinuationsAsynchronously);
     int bufferVersion, audioVersion = -1;
     bool sentImage;
@@ -469,7 +471,7 @@ internal sealed class LiveMedia(IRealtimeWire wire, LiveCapture input) : IDispos
         if (newUtterance) Interlocked.Increment(ref bufferVersion);
         Volatile.Write(ref responsePending, 0);
     }
-    bool ReadyForImage(int version) => Volatile.Read(ref responsePending) == 0 &&
+    bool ReadyForImage(int version) => input.TaskVoice?.Active!=true && Volatile.Read(ref responsePending) == 0 &&
         version == Volatile.Read(ref bufferVersion) && version == Volatile.Read(ref audioVersion);
     public Task<bool> NextOnset(CancellationToken ct) => mic.NextOnset(ct);
     public void SkipStart() => mic.SkipStart();
@@ -540,7 +542,9 @@ internal sealed class LiveMedia(IRealtimeWire wire, LiveCapture input) : IDispos
             // Desktop observation continues locally through inference. No queue of
             // old frames builds up. Recheck the turn and permission after capture.
             var observing = input.Observed != null || input.Timeline != null;
-            if (observing || ReadyForImage(version))
+            // The task has its own visual planner. Do not keep sending the
+            // whole desktop to the microphone connection after the transfer.
+            if (input.TaskVoice?.Active!=true && (observing || ReadyForImage(version)))
             {
                 var revision = input.ScreenRevision?.Invoke() ?? 0;
                 var started = Stopwatch.GetTimestamp();

@@ -30,6 +30,10 @@ internal sealed class LiveConversation<T>(
     Task<Outcome>? running;
     string? callId;
     bool hasPreview, drawingOnly;
+    TaskVoice? voice;
+    Task? taskRun;
+    bool endedByVoice;
+    TaskCompletionSource? controlReady;
 
     internal async Task RunAsync(CancellationToken stop)
     {
@@ -51,10 +55,15 @@ internal sealed class LiveConversation<T>(
             {
                 ct.ThrowIfCancellationRequested();
                 packet ??= wire.ReceiveAsync(ct);
-                var pending = drainDeadline ?? running;
+                var pending = drainDeadline ?? running ?? taskRun;
                 if (pending == null) await Task.WhenAny(listening, audio, screens, onset, skip, packet);
                 else await Task.WhenAny(listening, audio, screens, onset, skip, packet, pending);
                 ct.ThrowIfCancellationRequested();
+                if (taskRun?.IsCompleted==true)
+                {
+                    await taskRun;
+                    return;
+                }
                 if (listening.IsCompleted) await listening;
                 if (audio.IsCompleted) await audio;
                 if (screens.IsCompleted) await screens;
@@ -88,7 +97,21 @@ internal sealed class LiveConversation<T>(
                     packet = null;
                     if (!await HandleAsync(message.RootElement, media, ct)) break;
                 }
-                if (running?.IsCompleted == true) await FinishActionAsync(media, false, ct);
+                if (endedByVoice) return;
+                if (running?.IsCompleted == true)
+                {
+                    var result=await FinishActionAsync(media,false,ct);
+                    if (input.TaskVoice is { Active:true } bridge && voice==null)
+                    {
+                        if (result!=Outcome.Done || typeof(T)!=typeof(DesktopPlan) || awaiting!=Awaiting.Nothing)
+                            throw new InvalidOperationException("Incomplete task invitation");
+                        voice=bridge;
+                        session.CancelAfter(TimeSpan.FromSeconds(Collaboration.Seconds+8));
+                        controlReady=new(TaskCreationOptions.RunContinuationsAsynchronously);
+                        await media.SendAsync(QwenTurn.Packet("session.update","session",TaskVoice.Configuration),ct);
+                        taskRun=StartTaskAsync(bridge,controlReady.Task,ct);
+                    }
+                }
             }
             // A passive bar can close before the explanation is painted.
             // Tell its owner to retain a local retry hint without forwarding
@@ -104,16 +127,23 @@ internal sealed class LiveConversation<T>(
             RetireHint();
             input.Caption?.Invoke(null);
             input.SpokenRequest?.Invoke(null);
-            input.Interrupt();
+            if (voice==null) input.Interrupt();
             // Join every producer before disposing the socket and mic. Preserve
             // the error from the event loop rather than a secondary cancellation.
-            foreach (var task in new Task?[] { running, listening, audio, screens, onset, skip, packet })
+            foreach (var task in new Task?[] { running, listening, audio, screens, onset, skip, packet, taskRun })
             {
                 if (task == null) continue;
                 try { await task; } catch (Exception) when (ct.IsCancellationRequested) { }
             }
             action?.Dispose();
         }
+    }
+
+    static async Task StartTaskAsync(TaskVoice bridge,Task ready,CancellationToken ct)
+    {
+        await ready.WaitAsync(TimeSpan.FromSeconds(6),ct);
+        ct.ThrowIfCancellationRequested();
+        await bridge.RunAsync(ct);
     }
 
     async Task ConfigureAsync(LiveMedia media, CancellationToken ct)
@@ -152,7 +182,7 @@ internal sealed class LiveConversation<T>(
         action?.Cancel();
         RetireHint();
         ClearCaption();
-        input.Interrupt();
+        if (voice==null) input.Interrupt();
         hasPreview = false;
         if (response != null && !summary) interruptedResponse = response.Id;
         response = null;
@@ -229,6 +259,9 @@ internal sealed class LiveConversation<T>(
             case "error":
             case "input_image_buffer.rejected":
                 throw ProviderErrors.Reject(e);
+            case "session.updated" when voice!=null:
+                controlReady?.TrySetResult();
+                break;
             case "input_audio_buffer.speech_started":
                 var speech = Id(e, "item_id");
                 if (!inputs.Add(speech)) break;
@@ -247,6 +280,12 @@ internal sealed class LiveConversation<T>(
                 {
                     skipped = speech;
                     reviewItem = null;
+                    break;
+                }
+                if (voice!=null)
+                {
+                    voice.SpeechStarted(local.Apply);
+                    reviewItem=null;
                     break;
                 }
                 reviewItem = speech;
@@ -338,7 +377,7 @@ internal sealed class LiveConversation<T>(
                         captionItem = null;
                     }
                     else ClearCaption();
-                    input.InputCommitted?.Invoke();
+                    if (voice==null) input.InputCommitted?.Invoke();
                     awaiting = Awaiting.Proposal;
                 }
                 skipped = speaking = null;
@@ -359,9 +398,9 @@ internal sealed class LiveConversation<T>(
                 }
                 if (awaiting is Awaiting.Proposal or Awaiting.Summary)
                 {
-                    response = new RealtimeResponse(id, tool);
+                    response = new RealtimeResponse(id, voice!=null ? TaskVoice.Tool : tool);
                     summary = awaiting == Awaiting.Summary;
-                    if (!summary && showHint != null) hint = new(tool,showHint);
+                    if (voice==null && !summary && showHint != null) hint = new(tool,showHint);
                 }
                 else if (awaiting == Awaiting.Obsolete && speaking == null) interruptedResponse = id;
                 awaiting = Awaiting.Nothing;
@@ -401,6 +440,20 @@ internal sealed class LiveConversation<T>(
                     replacing = false;
                 }
                 response = null;
+                if (voice!=null)
+                {
+                    // Pair the final call to this utterance with the same strict
+                    // response/argument checks used for desktop proposals.
+                    var directive=completed.Finish(end);
+                    if (directive!=null && completed.CallId is { } idForTask && calls.Add(idForTask))
+                    {
+                        var state=voice.Apply(directive);
+                        if (state=="stopped") { endedByVoice=true; break; }
+                        await media.SendAsync(QwenTurn.Receipt(idForTask,
+                            state=="ignored" ? Outcome.Rejected : Outcome.Done,true),ct);
+                    }
+                    break;
+                }
                 if (summary || IsTextOnly(end))
                 {
                     if (!IsTextOnly(end)) throw new InvalidDataException("Unexpected continuation");

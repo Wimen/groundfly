@@ -23,7 +23,8 @@ public partial class DesktopBar
     bool stopKey, skipKey, excluded, followingCaptions;
     CancellationToken followingToken;
     (nint Owner, uint? Tick) speechFocus;
-    internal bool Following => desktopFrame != null && !followingToken.IsCancellationRequested;
+    bool voiceInTask;
+    internal bool Following => !voiceInTask && desktopFrame != null && !followingToken.IsCancellationRequested;
 
     void DescribeTarget()
     {
@@ -168,9 +169,12 @@ public partial class DesktopBar
         if (anchor == null) Position();
     }
 
-    void EndFollowing()
+    void EndFollowing(bool keepAudio=false)
     {
-        desktopFrame = null;
+        // Keep the original display grant for the audio worker. The task owns
+        // focus and Escape from here, so stop following unrelated windows.
+        voiceInTask=keepAudio;
+        if (!keepAudio) desktopFrame = null;
         speechFocus = default;
         followingCaptions = false;
         ShowStopControls();
@@ -184,6 +188,7 @@ public partial class DesktopBar
             HwndSource.FromHwnd(hotkeyHandle)?.RemoveHook(HandleStopKeys);
             hotkeyHandle = 0;
         }
+        if (keepAudio) return;
         if (excluded && IsVisible)
             SetWindowDisplayAffinity(new WindowInteropHelper(this).Handle,0);
         excluded = false;

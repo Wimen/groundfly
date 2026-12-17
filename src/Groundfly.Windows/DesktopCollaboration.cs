@@ -18,11 +18,16 @@ public partial class DesktopBar
     nint taskHandle;
     bool taskEscape;
     TaskCompletionSource? resumeObservation;
+    TaskIntervention? taskControl;
+    long resumeStamp;
 
     void ResumeObservation(object sender,RoutedEventArgs e)
     {
         if (CollaborationOpen && IsVisible && TaskResume.IsEnabled && TaskForeground())
-            resumeObservation?.TrySetResult();
+        {
+            if (taskControl!=null) taskControl.Resume(resumeStamp);
+            else resumeObservation?.TrySetResult();
+        }
     }
 
     bool TaskForeground()
@@ -73,6 +78,19 @@ public partial class DesktopBar
 
     // A voice handoff is already authorized for desktop preview. A typed
     // goal gets its own preview, never inherited from microphone permissions.
+    async Task RunSpokenTaskAsync(string goal,CloudProfile profile,TaskIntervention control,CancellationToken ct)
+    {
+        await using var planner=NewPlanner(profile,ct);
+        await RunCollaborationAsync(goal,planner.ProposeAsync,planner.Token,control:control);
+    }
+
+    static QwenCollaboration.Continuous NewPlanner(CloudProfile profile,CancellationToken ct) =>
+        new(()=>
+        {
+            var session=new ProviderSession(profile);
+            return new(session.Wire,session.ConnectAsync,session);
+        },ct);
+
     async Task StartContinuousAsync(string goal,CloudProfile? voice=null)
     {
         if (!IsVisible || dispatch.Busy || RequireFreshReview)
@@ -107,11 +125,7 @@ public partial class DesktopBar
                 }
             }
             request=null;
-            await using var planner=new QwenCollaboration.Continuous(()=>
-            {
-                var session=new ProviderSession(profile);
-                return new(session.Wire,session.ConnectAsync,session);
-            },ct);
+            await using var planner=NewPlanner(profile,ct);
             await RunCollaborationAsync(goal,planner.ProposeAsync,planner.Token);
         }
         catch (Exception ex)
@@ -136,7 +150,7 @@ public partial class DesktopBar
 
     internal async Task<Collaboration.Report> RunCollaborationAsync(string goal,
         Func<Collaboration.Turn,byte[],Action,CancellationToken,Task<Collaboration.Decision?>> propose,
-        CancellationToken token,Func<DesktopTarget,WindowFrame?,byte[]>? restrict=null)
+        CancellationToken token,Func<DesktopTarget,WindowFrame?,byte[]>? restrict=null,TaskIntervention? control=null)
     {
         if (request!=null || !IsVisible || dispatch.Busy || RequireFreshReview || CollaborationOpen)
             throw new InvalidOperationException("Another desktop action is active");
@@ -150,6 +164,29 @@ public partial class DesktopBar
         char? playing=Collaboration.AssistantSide(goal);
         var subject=Rect.Empty;
         bool leaveResult=false;
+        long observed=control?.Revision ?? 0;
+        bool Interrupted()=>control?.Current(observed)==false;
+        void OnControl()
+        {
+            void Changed()
+            {
+                if (ct.IsCancellationRequested || request!=source || !IsVisible || control==null) return;
+                bool paused=control.Paused;
+                // Re-arm the manual control for this hold only.
+                TaskResume.IsEnabled=false;
+                resumeStamp=control.Revision;
+                if (paused)
+                {
+                    CloseOverlay();
+                    TaskStatus("协作已暂停","说「继续」或「结束协作」");
+                    TaskResume.IsEnabled=true;
+                }
+                else TaskStatus("正在重新查看","按 Esc 随时结束");
+                FitDisplay(VisualTreeHelper.GetDpi(this).DpiScaleX);
+            }
+            if (Dispatcher.CheckAccess()) Changed();
+            else Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Send,Changed);
+        }
 
         void Check()
         {
@@ -190,6 +227,15 @@ public partial class DesktopBar
 
         async Task<Collaboration.View> Observe(CancellationToken cancel)
         {
+            if (control!=null && observed!=control.Revision)
+            {
+                // A manual Continue can give the non-activating strip focus.
+                // The only permissible return is to our same task window.
+                observed=control.Revision;
+                if (!target.Background && GetForegroundWindow()==host && !SetForegroundWindow(target.Handle))
+                    throw new LocalMiss("请切回原窗口再继续。");
+                seen=null;
+            }
             var next=await Read(cancel);
             if (seen!=null && !next.Equivalent(seen))
             {
@@ -263,6 +309,7 @@ public partial class DesktopBar
         void Display(Collaboration.Decision step)
         {
             Current();
+            if (Interrupted()) return;
             switch (step.Action)
             {
                 case "wait":
@@ -288,6 +335,12 @@ public partial class DesktopBar
             // before offering to resume. Resume only authorizes a new look.
             CloseOverlay();
             Current();
+            if (control!=null)
+            {
+                if (!Interrupted()) control.Pause();
+                CollaborationReceipt?.Invoke(step,Outcome.Stale);
+                return Outcome.Stale;
+            }
             var gate=resumeObservation=new(TaskCreationOptions.RunContinuationsAsynchronously);
             TaskStatus("已暂停落子","继续后会重新看棋盘");
             TaskResume.IsEnabled=true;
@@ -312,6 +365,7 @@ public partial class DesktopBar
         async Task<Outcome> Act(Collaboration.Decision step,CancellationToken cancel)
         {
             Current();
+            if (Interrupted()) return Outcome.Stale;
             var view=seen!;
             var selected=target;
             var command=step.Command;
@@ -351,7 +405,9 @@ public partial class DesktopBar
             Current();
             if (view.Tick is not { } tick) return Outcome.Stale;
             if (tick!=LastInputTick()) return match?.Board!=null ? await PauseMove(step,cancel) : Outcome.Stale;
-            var evidence=new DesktopDispatch.PreviewInput(tick,LastInputTick);
+            if (Interrupted()) return Outcome.Stale;
+            var expected=observed;
+            var evidence=new DesktopDispatch.PreviewInput(tick,()=>control?.Current(expected)==false ? null : LastInputTick());
             if (match?.Board!=null && BoardPoint.Parse(match.Command.Value) is { } move)
             {
                 // The preview and the input use the very same model point.
@@ -378,6 +434,7 @@ public partial class DesktopBar
             CloseOverlay();
             Current();
             if (match?.Board!=null && !evidence.Current) return await PauseMove(step,cancel);
+            if (Interrupted()) return Outcome.Stale;
             evidence.Check();
             if (!launch && GetForegroundWindow()!=selected.Handle) return Outcome.Stale;
             using var limit=CancellationTokenSource.CreateLinkedTokenSource(cancel);
@@ -393,6 +450,7 @@ public partial class DesktopBar
             {
                 if (match?.Board==null && !view.Equivalent(await Read(cancel))) return Outcome.Stale;
                 Current();
+                if (Interrupted()) return Outcome.Stale;
                 receipt=await dispatch.RunAsync(ticket=>step.Action switch
                 {
                     "visit" => BrowserControls.Visit(selected,ticket),
@@ -414,7 +472,13 @@ public partial class DesktopBar
         {
             Check();
             BeginTaskStrip(host);
-            TaskStatus("正在查看","按 Esc 随时结束");
+            TaskStatus("正在查看",control==null ? "按 Esc 随时结束" : "随时说「暂停」");
+            if (control!=null)
+            {
+                taskControl=control;
+                control.Changed+=OnControl;
+                if (control.Paused) OnControl();
+            }
             if (!target.Background && GetForegroundWindow()!=target.Handle && !SetForegroundWindow(target.Handle))
                 throw new LocalMiss("无法切回原窗口。");
             var report=await Collaboration.RunAsync(goal,Observe,(turn,jpeg,cancel)=>
@@ -424,7 +488,7 @@ public partial class DesktopBar
                 TaskStatus(turn.Reconsidering ? "正在重新核对棋盘" :
                     seen?.Board!=null ? "正在看棋盘" : "正在查看","按 Esc 随时结束");
                 return propose(turn,jpeg,Current,cancel);
-            },Act,Display,ct);
+            },Act,Display,ct,control);
             if (report.Reason is not (Collaboration.Stop.Finished or Collaboration.Stop.Blocked))
                 TaskStatus("协作已停止",report.Reason switch
                 {
@@ -436,6 +500,12 @@ public partial class DesktopBar
         }
         finally
         {
+            if (control!=null)
+            {
+                control.Changed-=OnControl;
+                taskControl=null;
+                TaskResume.IsEnabled=false;
+            }
             if (!leaveResult) CloseOverlay();
             if (request==source) request=null;
             if (!CollaborationOpen) EndTaskKeys();

@@ -5,7 +5,7 @@ on:
       scenario:
         description: Use Qwen for window-task, launch, direct, pause, Notepad and board tasks. Window-task uses a synthetic form without audio recording.
         type: choice
-        options: [guide, meeting, direct, pause, launch, text-size, window-task, collaboration-notepad, short-checks, notepad, draft, redirect, redirect-quiet, redirect-ambient, dual, vision, move, position, repeat, switch, gomoku, gomoku-match, board-conversation, handoff]
+        options: [guide, meeting, direct, pause, launch, text-size, window-task, collaboration-notepad, short-checks, notepad, draft, redirect, redirect-quiet, redirect-ambient, dual, vision, move, position, repeat, switch, gomoku, gomoku-match, gomoku-voice, board-conversation, handoff]
       provider:
         description: Qwen only for collaboration. Short checks use eight independent Qwen turns and eight decision questions.
         type: choice
@@ -35,7 +35,7 @@ permissions:
   contents: read
 jobs:
   compare:
-    if: github.ref == 'refs/heads/main' && inputs.allow_billing && inputs.scenario != 'gomoku' && inputs.scenario != 'gomoku-match' && inputs.scenario != 'board-conversation' && inputs.scenario != 'handoff'
+    if: github.ref == 'refs/heads/main' && inputs.allow_billing && inputs.scenario != 'gomoku' && inputs.scenario != 'gomoku-match' && inputs.scenario != 'gomoku-voice' && inputs.scenario != 'board-conversation' && inputs.scenario != 'handoff'
     # Paired runs stay on one host. Only jobs that use MOSS share the account slot.
     concurrency:
       group: groundfly-compare-${{ inputs.provider == 'qwen' && github.run_id || 'moss' }}
@@ -138,7 +138,7 @@ jobs:
           if-no-files-found: error
           retention-days: 3
   gomoku:
-    if: github.ref == 'refs/heads/main' && inputs.allow_billing && (inputs.scenario == 'gomoku' || inputs.scenario == 'gomoku-match' || inputs.scenario == 'board-conversation' || inputs.scenario == 'handoff')
+    if: github.ref == 'refs/heads/main' && inputs.allow_billing && (inputs.scenario == 'gomoku' || inputs.scenario == 'gomoku-match' || inputs.scenario == 'gomoku-voice' || inputs.scenario == 'board-conversation' || inputs.scenario == 'handoff')
     runs-on: windows-latest
     timeout-minutes: 8
     steps:
@@ -160,6 +160,7 @@ jobs:
           if ($env:CASE -eq 'handoff') { ./scripts/browser-test.ps1 -Handoff }
           elseif ($env:CASE -eq 'board-conversation') { ./scripts/browser-test.ps1 -Conversation }
           elseif ($env:CASE -eq 'gomoku-match') { ./scripts/browser-test.ps1 -Match }
+          elseif ($env:CASE -eq 'gomoku-voice') { ./scripts/browser-test.ps1 -Match -TaskVoice }
           else { ./scripts/browser-test.ps1 -Short }
       - name: Verify the board task and any requested Notepad handoff with Qwen
         env:
@@ -174,6 +175,7 @@ jobs:
           if ($env:CASE -eq 'handoff') { ./scripts/browser-test.ps1 -Handoff -Qwen }
           elseif ($env:CASE -eq 'board-conversation') { ./scripts/browser-test.ps1 -Conversation -Qwen }
           elseif ($env:CASE -eq 'gomoku-match') { ./scripts/browser-test.ps1 -Match -Qwen }
+          elseif ($env:CASE -eq 'gomoku-voice') { ./scripts/browser-test.ps1 -Match -TaskVoice -Qwen }
           else { ./scripts/browser-test.ps1 -Qwen }
       - name: Save the verified Edge and Notepad windows and audio offsets
         if: inputs.scenario == 'handoff' && inputs.record_fixture
@@ -200,5 +202,6 @@ jobs:
           path: |
             artifacts/qwen-board*/history-*.png
             artifacts/model-board/
+            artifacts/model-voice-board/
           if-no-files-found: error
           retention-days: 5

@@ -18,7 +18,9 @@ internal static partial class DesktopFollowTests
         var tabs = new TabControl();
         foreach (var label in new[] { "A", "B" })
         {
-            var field = new TextBox { Margin = new Thickness(18) };
+            // Hold the pixels of an idle page still. A blinking caret is a
+            // real frame change and can correctly require manual confirmation.
+            var field = new TextBox { Margin = new Thickness(18), CaretBrush = System.Windows.Media.Brushes.Transparent };
             AutomationProperties.SetName(field,"会议主题");
             tabs.Items.Add(new TabItem { Header = label, Content = field });
         }
@@ -122,17 +124,18 @@ internal static partial class DesktopFollowTests
                 if (!receipt.CanReview || LastInputTick() == prior || ControlScope.Read(selected) != end.Scope ||
                     WindowNavigation.ReturnFocus(selected,end,barHandle,prior,ct) || GetForegroundWindow() != app.Handle)
                     throw new InvalidOperationException("Focus recovery ignored newer input");
+                int beforeRefresh = wire.Images;
                 release.SetResult();
-                await Wait(() => bar.Ready && prompts == 1, "review of late proposal");
+                await Wait(() => wire.Outcomes.SequenceEqual(["Stopped"]) && !bar.CanSkip && !bar.SkipNow.IsVisible,
+                    "reject proposal bound to the other tab");
                 await Task.Delay(DesktopBar.PreviewMs + 100,ct);
-                if (claims != 0 || !bar.Ready || !bar.SkipNow.IsVisible || !bar.Hint.Text.Contains("新输入") ||
+                if (claims != 0 || prompts != 0 || bar.Ready || bar.Highlighted || !bar.Hint.Text.Contains("页面已切换") ||
                     !await Task.Run(()=>Read(app) == "",ct))
-                    throw new InvalidOperationException("A different document inherited automatic consent");
-                bar.SkipNow.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-                await Wait(() => wire.Outcomes.SequenceEqual(["Stopped"]) && !bar.CanSkip && !bar.SkipNow.IsVisible, "click to skip");
+                    throw new InvalidOperationException("A different document inherited the previous request");
+                await Wait(() => wire.Images > beforeRefresh && bar.CurrentViewSent, "new page observed after user takeover");
                 replay.Start(1);
                 await Wait(() => wire.Outcomes.SequenceEqual(["Stopped","Done"]), "new turn");
-                if (claims != 1 || prompts != 1 || GetForegroundWindow() != app.Handle ||
+                if (claims != 1 || prompts != 0 || GetForegroundWindow() != app.Handle ||
                     !await Task.Run(()=>Read(app) == "测试会议",ct))
                     throw new InvalidOperationException("Fresh input after intervention did not reach the active document");
                 Console.WriteLine("PASS / same-window document change, no focus theft, occupied Esc/F8, clickable skip, fresh turn verified with worker microphone");
@@ -146,17 +149,17 @@ internal static partial class DesktopFollowTests
                 await Wait(() => !bar.CanSkip && !bar.SkipNow.IsVisible, "early skip");
                 vad.SetResult();
                 await Wait(() => wire.Responses > replies && !bar.CanSkip, "retire late VAD response");
-                if (claims != 1 || prompts != 1 || wire.Receipts != 2 || bar.Ready)
+                if (claims != 1 || prompts != 0 || wire.Receipts != 2 || bar.Ready)
                     throw new InvalidOperationException("An early skip leaked into a new proposal");
                 Console.WriteLine("PASS / skip before a server speech event survives delayed delivery");
                 // A real pause trial produced two commits, only one reply.
                 // The passive session has to leave a visible way to retry.
-                if (bar.DockNotice != null || bar.IsActive || GetForegroundWindow() != app.Handle)
+                if (!bar.Following || !bar.PassiveDesktop || bar.DockNotice != null || GetForegroundWindow() != app.Handle)
                     throw new InvalidOperationException("Skip incorrectly ended the passive share");
                 replay.Overlap();
                 await session.WaitAsync(TimeSpan.FromSeconds(5),ct);
                 if (bar.DockNotice != DesktopBar.RestartNotice || bar.Following || bar.LivePanel.IsVisible ||
-                    !bar.Hint.Text.Contains("重新开启语音") || claims != 1 || prompts != 1 ||
+                    !bar.Hint.Text.Contains("重新开启语音") || claims != 1 || prompts != 0 ||
                     wire.Receipts != 2 || GetForegroundWindow() != app.Handle || !await Task.Run(()=>Read(app) == "测试会议",ct))
                     throw new InvalidOperationException("Overlapping replies lost the retry hint or changed the document");
                 Console.WriteLine("PASS / two audio commits and one unbound response end a passive share with a dock retry hint");

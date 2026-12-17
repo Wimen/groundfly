@@ -139,8 +139,8 @@ static partial class Program
         void Preview(DesktopMatch match)
         {
             int i = previews++;
-            if (bar.Invitation.Text != "" || bar.ShareScope.Text != "整个桌面")
-                throw new PracticeFailure($"turn {i+1} stale invitation or sharing scope");
+            if (bar.LiveState.ToolTip is not string scope || !scope.Contains("整个桌面") || !bar.SharingNotice.IsVisible)
+                throw new PracticeFailure($"turn {i+1} missing scope hint or sharing indicator");
             if (exchange.Calls != i+1 || approvals != 0 || bar.Ready || !InNote() || dispatches != i ||
                 !ExpectedEdit(i,match.Command) || match != bar.CurrentMatch || match.Method != editor.Method ||
                 !match.Id.SequenceEqual(editor.Id) || match.Bounds != editor.Bounds || match.Scope != editor.Scope ||

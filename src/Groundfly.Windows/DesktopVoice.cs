@@ -29,6 +29,16 @@ public partial class DesktopBar
             }
         };
     CancellationTokenSource? livePlan;
+    LiveIntent? utterance;
+    ScreenTimeline? screens;
+    internal bool CurrentViewSent => screens?.Latest?.Revision == dispatch.ScreenRevision;
+    internal event Action<IntentProgress>? IntentChanged;
+
+    void InvalidateView()
+    {
+        utterance?.Cancel();
+        dispatch.InvalidateScreen();
+    }
 
     string screenCount = "";
     bool firstSamples;
@@ -76,10 +86,14 @@ public partial class DesktopBar
     void ShowSession(string text, ShareMode? mode)
     {
         EntryPanel.Visibility = Visibility.Collapsed;
-        Invitation.Text = "请说出指令";
         LivePanel.Visibility = Visibility.Visible;
         ShowPhase(text, working: true);
-        LiveState.ToolTip = guideOnly ? "只做指引" : allowSimple ? "简单操作预览后执行" : "每一步都问我";
+        var permission = guideOnly ? "只做指引" : allowSimple ? "简单操作预览后执行" : "每一步都问我";
+        ShareScope.Text = mode == ShareMode.Steps ? "仅此窗口" : "共享中";
+        var scope = mode == ShareMode.Steps ? "仅此窗口 · 麦克风关闭" : target.Desktop ? "整个桌面" : "当前窗口";
+        var description = $"{scope} · {permission}";
+        LiveState.ToolTip = SharingNotice.ToolTip = description;
+        System.Windows.Automation.AutomationProperties.SetHelpText(LiveState, description);
         Voice.Sending = false;
         Voice.IsChecked = true;
         Voice.ToolTip = mode switch
@@ -91,7 +105,6 @@ public partial class DesktopBar
         ShowStopControls();
         System.Windows.Automation.AutomationProperties.SetName(Voice,
             mode is ShareMode.Live or ShareMode.Once ? "关闭 Voice 并停止共享" : "结束本次共享");
-        ShareScope.Text = mode == ShareMode.Steps ? "仅此窗口" : target.Desktop ? "整个桌面" : "窗口";
         Hint.Text = "";
         if (IsActive) Voice.Focus();
     }
@@ -122,15 +135,18 @@ public partial class DesktopBar
         this.phase = phase;
         if (phase is VoicePhase.Hearing or VoicePhase.Thinking or VoicePhase.Starting)
             Volatile.Write(ref localSkipUntil,0);
-        if (phase == VoicePhase.Hearing) Invitation.Text = "";
         ShowSkipControl();
         if (phase == VoicePhase.Starting) ShowPhase("准备中", working: true);
         if (phase is VoicePhase.Hearing or VoicePhase.Interrupted or VoicePhase.Listening)
             ShowPhase(firstSamples ? "正在听" : "准备中", working: !firstSamples);
         if (phase == VoicePhase.Thinking) ShowPhase("思考中", working: true);
         if (phase == VoicePhase.Reviewing) ShowPhase("核对中", working: true);
-        if (phase == VoicePhase.Interrupted) Hint.Text = InterruptedHint;
-        if (phase == VoicePhase.RestartRequired && Following && IsVisible && !IsActive)
+        if (phase == VoicePhase.Interrupted)
+        {
+            if (utterance == null && VisibleDrawing is ScreenNote) Clear();
+            Hint.Text = InterruptedHint;
+        }
+        if (phase == VoicePhase.RestartRequired && Following && PassiveDesktop)
             DockNotice = RestartNotice;
         if (phase is VoicePhase.Starting or VoicePhase.Hearing) Hint.Text = "";
     }
@@ -146,7 +162,6 @@ public partial class DesktopBar
         if (until != 0)
         {
             if (Environment.TickCount64 >= until) Interlocked.CompareExchange(ref localSkipUntil,0,until);
-            else Invitation.Text = "";
             ShowSkipControl();
         }
         Waveform.Level(value);
@@ -159,6 +174,7 @@ public partial class DesktopBar
     internal void CancelLivePlan()
     {
         if (!CanSkip) return;
+        InvalidateView();
         Volatile.Write(ref localSkipUntil,0);
         if (livePlan != null) livePlan.Cancel();
         else skipRequests?.Writer.TryWrite(true);
@@ -198,31 +214,41 @@ public partial class DesktopBar
         Capsule.ToolTip = null;
     }
 
+    // The first capture must not contain the local overlay. Retain only a
+    // finished, read-only scene from this same bar for a spoken follow-up.
+    internal void PrepareShare(ShareMode mode)
+    {
+        bool keep = mode is (ShareMode.Live or ShareMode.Once) && CanKeepDrawing &&
+            drawing is { } scene && DrawingBelongsHere(scene);
+        Cancel(mode != ShareMode.Steps && target.Desktop ? "正在准备桌面预览…" : "准备窗口预览…", keepDrawing:keep);
+    }
+
     async Task ShareAsync(ShareMode mode)
     {
         if (submitting || demoRunning || !IsVisible) return;
         if (sharing) { Cancel("已停止共享和待执行的操作"); return; }
         var steps = mode == ShareMode.Steps;
         var selected = target;
-        Cancel(!steps && selected.Desktop ? "正在准备桌面预览…" : "准备窗口预览…");
         if (steps && (selected.Background || dispatch.Busy))
         {
             Hint.Text = dispatch.Busy ? ProviderBusy : "请先打开要操作的窗口，再唤出浮条。";
             return;
         }
         var text = Command.Text.Trim();
-        if (mode is ShareMode.Text or ShareMode.Steps && string.IsNullOrWhiteSpace(text))
+        if (mode is (ShareMode.Text or ShareMode.Steps) && string.IsNullOrWhiteSpace(text))
         {
-            Hint.Text = "请输入想让助手做的事";
+            Cancel("请输入想让助手做的事");
             return;
         }
         var profile = CloudProfile.Current(out var problem);
         if (profile == null)
         {
             // Opening an editor or asking a question never opens a settings page.
+            if (!CanKeepDrawing) Cancel("");
             Hint.Text = target.Desktop ? "按 Esc 回到悬浮条，点击「配置」选择模型。" : problem;
             return;
         }
+        PrepareShare(mode);
         var options = profile.Options;
         using var source = new CancellationTokenSource(TimeSpan.FromSeconds(5));
         request = source;
@@ -258,6 +284,7 @@ public partial class DesktopBar
         Command.IsReadOnly = true;
         try
         {
+            var stamp = steps ? TaskStamp() : default;
             var wholeDesktop = !steps && selected.Desktop;
             if (wholeDesktop) ExcludeControls();
             var frame = await Task.Run(() => wholeDesktop ? DesktopScreen.Capture() :
@@ -265,7 +292,8 @@ public partial class DesktopBar
             if (request != source || !IsActive || selected != target) return;
             source.CancelAfter(Timeout.InfiniteTimeSpan);
             if (!Review(frame, options.Region, options.Model, mode, profile.DecisionKey != null, profile.IsMoss) || request != source || !IsActive ||
-                selected != target || !(steps ? frame.IsClientCurrent(selected) : FrameCurrent(frame)) || ct.IsCancellationRequested)
+                selected != target || !(steps ? stamp == TaskStamp() && frame.IsClientCurrent(selected) : FrameCurrent(frame)) ||
+                ct.IsCancellationRequested)
             {
                 if (request == source) Cancel("共享已取消或显示区域已变化");
                 return;
@@ -351,7 +379,7 @@ public partial class DesktopBar
             {
                 // A passive desktop session returns to the wing. Its normal bar
                 // closes immediately, so a failure hint there would disappear.
-                if (target.Desktop && IsVisible && !IsActive && !ct.IsCancellationRequested)
+                if (PassiveDesktop && !ct.IsCancellationRequested)
                     DockNotice = ProviderErrors.Brief(ex);
                 if (steps)
                 {
@@ -366,10 +394,11 @@ public partial class DesktopBar
         finally
         {
             if (request == source) request = null;
+            if (drawing?.HiddenAt != null) drawing = null;
             sharing = false;
             Command.IsReadOnly = false;
             EndSharing();
-            if (target.Desktop && IsVisible && !IsActive) Close();
+            if (PassiveDesktop) Close();
         }
     }
 
@@ -385,6 +414,22 @@ public partial class DesktopBar
         string? speech = null;
         string? guideHint = null;
         DesktopTarget? spokenOver = null;
+        var timeline = screens = new ScreenTimeline();
+        int? spokenTitle = null;
+        void BeginIntent(DesktopTarget? appAtStart, long revision, int? title)
+        {
+            utterance?.Cancel();
+            spokenOver = appAtStart;
+            spokenTitle = title;
+            utterance = new LiveIntent(timeline,revision,IntentChanged);
+        }
+        bool AcceptDelta()
+        {
+            if (ct.IsCancellationRequested || utterance is not { Open:true } active ||
+                Following && (spokenOver != target || !OwnsFocus())) return false;
+            active.Delta();
+            return true;
+        }
         bool CanShare() => !ct.IsCancellationRequested && IsVisible && FrameCurrent(frame) &&
             (Following || OwnsFocus() || (submitting && GetForegroundWindow() == target.Handle));
         // The desktop is the one scope where a foreground change is
@@ -409,15 +454,33 @@ public partial class DesktopBar
         }
         async Task<Outcome> RunPlan(DesktopPlan plan, CancellationToken token)
         {
+            var intent = utterance;
             if (Following)
             {
                 FollowForeground();
                 if (spokenOver != target || !OwnsFocus())
                 {
+                    intent?.Cancel();
                     Hint.Text = spokenOver == null ? "刚才没能确认前台应用，请切回目标再说一次" :
                         "应用已切换，上一条操作已撤下";
                     return Outcome.Stopped;
                 }
+            }
+            if (intent is not { Open:true } || intent != utterance || token.IsCancellationRequested)
+                return Outcome.Stopped;
+            if (Following && spokenTitle != WindowCatalog.TitleStamp(target))
+            {
+                InvalidateView();
+                InterruptPlan();
+                Hint.Text = "页面已切换，请在新页面重新说一次。";
+                return Outcome.Stopped;
+            }
+            var view = intent.Ready(plan,dispatch.ScreenRevision);
+            if (view == FrameCheck.Stale)
+            {
+                InterruptPlan();
+                Hint.Text = "画面已过期，请看着当前页面再说一次。";
+                return Outcome.Stopped;
             }
             using var current = CancellationTokenSource.CreateLinkedTokenSource(token);
             livePlan = current;
@@ -426,13 +489,16 @@ public partial class DesktopBar
                 var review = decider == null ? null : ReviewFor(decider, speech, subtitles);
                 // Only explicit step approval can authorize a MOSS desktop edit.
                 // MOSS run IDs and tool response IDs are separate namespaces.
-                var outcome = await ExecutePlanAsync(plan, automatic && wire is not IMossWire,
-                    current.Token, preview, applied, review, guidance);
+                var outcome = await ExecutePlanAsync(plan, automatic && wire is not IMossWire && view == FrameCheck.Current,
+                    current.Token, preview, applied, review, guidance, intent);
+                if (outcome is Outcome.Done or Outcome.Pointed) intent.Complete();
+                else intent.Cancel();
                 guideHint = outcome == Outcome.Pointed ? Hint.Text : null;
                 return outcome;
             }
             finally
             {
+                intent.Cancel();
                 livePlan = null;
             }
         }
@@ -442,15 +508,31 @@ public partial class DesktopBar
             // The waveform returns immediately at local speech onset. A
             // completed guide should leave with its arrow, before the old
             // explanation can wrap beside the waveform. Keep newer warnings.
-            if (guideHint != null && pending?.ReadOnly == true && Hint.Text == guideHint)
+            if (guideHint != null && (pending?.ReadOnly == true || drawing != null) && Hint.Text == guideHint)
                 Hint.Text = "";
             guideHint = null;
-            InterruptPlan();
+            utterance?.Cancel();
+            utterance = null;
+            // A free-standing note has no app anchor or input path. Keep
+            // it on the same surface while the next utterance is arriving.
+            // Anchored guides must disappear until their targets revalidate.
+            if (VisibleDrawing is ScreenNote && pending == null && approval == null)
+            {
+                SetCaption(null);
+                return;
+            }
+            InterruptPlan(keepDrawing:true);
         }
         int observed = 0, sent = 0;
         long usage = 0;
         DockNotice = null;
+        guideOnly = guidance;
+        allowSimple = automatic && wire is not IMossWire;
         ShowSession("准备中", ShareMode.Live);
+        // A free note needs no app lookup. Redraw only after desktop sharing
+        // has enabled capture exclusion. Anchored marks wait for revalidation.
+        if (Following && drawing is { HiddenAt:not null, Scene.IsNote:true } note && DrawingBelongsHere(note))
+            DrawNote(note.Scene);
         if (sharedUntil == 0)
         {
             sharedUntil = Environment.TickCount64 + 60_000;
@@ -481,6 +563,7 @@ public partial class DesktopBar
         }
         Action? CaptureStart()
         {
+            var revision = dispatch.ScreenRevision;
             if (phase != VoicePhase.Hearing)
             {
                 Volatile.Write(ref localSkipUntil,Environment.TickCount64 + 1500);
@@ -490,16 +573,18 @@ public partial class DesktopBar
             {
                 if (!Following) return null;
                 var origin = SpeechOrigin(GetForegroundWindow());
+                var title = WindowCatalog.TitleStamp(target);
                 return () =>
                 {
                     if (Following) FollowForeground();
-                    spokenOver = BindSpeech(origin);
+                    BeginIntent(BindSpeech(origin),revision,title);
                 };
             }
 
             // Sample native evidence while speech is arriving, even when
             // WPF cannot paint. Read WPF state only when applying on the UI.
             var original = Volatile.Read(ref target);
+            var originalTitle = WindowCatalog.TitleStamp(original);
             var tick = LastInputTick();
             var hwnd = GetForegroundWindow();
             bool valid = hwnd != 0 && ReferenceEquals(desktopFrame,frame) && original.Visible &&
@@ -507,9 +592,9 @@ public partial class DesktopBar
             return () =>
             {
                 if (Following) FollowForeground();
-                spokenOver = BindSpeech(valid && Following && ReferenceEquals(desktopFrame,frame) &&
+                BeginIntent(BindSpeech(valid && Following && ReferenceEquals(desktopFrame,frame) &&
                     original == target && GetForegroundWindow() == hwnd && OwnsFocus(hwnd) && original.Visible
-                    ? (original, hwnd, tick) : default);
+                    ? (original, hwnd, tick) : default), revision,originalTitle);
             };
         }
         var capture = new LiveCapture(audio, Snapshot, CanShare,
@@ -517,6 +602,8 @@ public partial class DesktopBar
             message => { if (CanShare()) Hint.Text = message; })
         {
             ScreenRevision = () => dispatch.ScreenRevision,
+            Timeline = timeline,
+            InputCommitted = () => utterance?.Seal(),
             CompleteEditsLocally = true,
             CanSendAudioOffThread = desktopMic ? CanSendDesktopAudio : null,
             ReadMicrophoneOffThread = desktopMic,
@@ -524,30 +611,38 @@ public partial class DesktopBar
             ReplyCompleted = reply =>
             {
                 if (reply == QwenReply.Summary && guideHint != null) guideHint = Hint.Text;
+                if (reply is QwenReply.Empty or QwenReply.Invalid) utterance?.Cancel();
+                if (reply == QwenReply.Explanation) utterance?.Complete();
                 replyCompleted?.Invoke(reply);
             },
             CaptureUtteranceStart = CaptureStart,
             UtteranceStarted = () =>
             {
                 if (Following) FollowForeground();
-                spokenOver = TargetAtSpeechStart(GetForegroundWindow());
+                BeginIntent(TargetAtSpeechStart(GetForegroundWindow()),dispatch.ScreenRevision,
+                    Following ? WindowCatalog.TitleStamp(target) : null);
             },
             NextSkip = token => skips.Reader.ReadAsync(token).AsTask(),
             SpokenRequest = subtitles && decider != null ? value => speech = value : null,
             ToolHint = wire is IMossWire ? null : hint =>
             {
-                if (hint != null && (ct.IsCancellationRequested || spokenOver != target || !OwnsFocus())) return;
+                if (hint != null && !AcceptDelta()) return;
                 UpdateToolCue(hint, ct);
             },
-            Caption = subtitles ? text => UpdateCue(!Following || spokenOver == target ? text : null, ct) : null,
-            CaptionCorrected = subtitles ? text => CorrectCaption(!Following || spokenOver == target ? text : null, ct) : null,
+            Caption = subtitles ? text => UpdateCue(text == null || AcceptDelta() ? text : null, ct) : null,
+            CaptionCorrected = subtitles ? text => CorrectCaption(text == null || AcceptDelta() ? text : null, ct) : null,
             CaptionCommitted = subtitles ? () => HoldCue(ct,recheck:true) : null,
             Level = desktopMic ? Meter : RenderLevel,
             Phase = SetPhase,
             Usage = tokens => usage += tokens,
             Observed = uploaded =>
             {
-                if (uploaded) sent++;
+                if (uploaded)
+                {
+                    sent++;
+                    if (CurrentViewSent && LiveState.Text == "正在看新画面" && firstSamples)
+                        ShowPhase("正在听");
+                }
                 var count = usage == 0 ? "" : $"   ·   {usage:N0} tokens";
                 screenCount = $"看屏 {++observed}   ·   已发 {sent} 张" + count;
             }
@@ -563,6 +658,12 @@ public partial class DesktopBar
         }
         finally
         {
+            // A completed mark belongs to this session only. RetirePlan may
+            // already have hidden the pixels at the start of a follow-up.
+            if (drawing != null) InterruptPlan();
+            utterance?.Cancel();
+            utterance = null;
+            screens = null;
             skips.Writer.TryComplete();
             skipRequests = null;
             Volatile.Write(ref localSkipUntil,0);

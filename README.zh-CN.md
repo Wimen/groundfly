@@ -4,22 +4,22 @@
 <p align="center">
   <a href="README.md">English</a> ·
   <a href="#第一次使用">下载 Windows x64 版</a> ·
-  <a href="docs/Groundfly-Edge-Notepad-Native.mp4">跨应用实录</a> ·
-  <a href="docs/Groundfly-Edge-Notepad.mp4">1080p 中文指令版</a> ·
+  <a href="docs/v0.1.0/Edge-Notepad-Native.mp4">跨应用实录</a> ·
+  <a href="docs/v0.1.0/Edge-Notepad.mp4">1080p 中文指令版</a> ·
   <a href="docs/windows-flow.zh-CN.png">技术架构图</a>
 </p>
 
 “先别下，指一下棋盘正中心。”看清位置，再让它落子。接着说“切到记事本”，等窗口切过来，再说“请输入开局记录”。同一条悬浮条跟着你切换应用，启动时不用选窗口。
 
-<p align="center"><a href="docs/Groundfly-Edge-Notepad-Native.mp4"><img src="docs/Groundfly-Edge-Notepad-Native.gif" width="780" alt="Edge 上的蓝色箭头指出 H8，接着落一颗黑子。浮条留在桌面上，切到记事本后输入开局记录。"></a></p>
+<p align="center"><a href="docs/v0.1.0/Edge-Notepad-Native.mp4"><img src="docs/v0.1.0/Edge-Notepad.gif" width="780" alt="Edge 上的蓝色箭头指出 H8，接着落一颗黑子。浮条留在桌面上，切到记事本后输入开局记录。"></a></p>
 
-[**看带声音的原速实录**](docs/Groundfly-Edge-Notepad-Native.mp4) · [1080p 中文指令版](docs/Groundfly-Edge-Notepad.mp4) · [实测耗时与失败记录](docs/qwen-continuation.md)
+[**看带声音的原速实录**](docs/v0.1.0/Edge-Notepad-Native.mp4) · [1080p 中文指令版](docs/v0.1.0/Edge-Notepad.mp4) · [本版实测耗时](docs/validation.md#voice-on-windows)
 
-还可以在同一份记事本里连续改稿。先写“项目复盘”，另起一行写“周五下午开会”，把时间改成“周四上午”，最后追加“请准时参加”。[看四轮改稿实录](docs/Groundfly-Notepad-Native.mp4) · [中文指令版](docs/Groundfly-Notepad.mp4) · [自己试一遍](docs/desktop-editing.md#try-one-document) · [体验复查与当前限制](docs/review.zh-CN.md)
+还可以在同一份记事本里连续改稿。先写“项目复盘”，另起一行写“周五下午开会”，把时间改成“周四上午”，最后追加“请准时参加”。[看四轮改稿实录](docs/v0.1.0/Notepad-Native.mp4) · [中文指令版](docs/v0.1.0/Notepad.mp4) · [自己试一遍](docs/desktop-editing.md#try-one-document) · [体验复查与当前限制](docs/review.zh-CN.md)
 
-两段录像来自第 4 个预览版，均在云端 Windows 上使用真实 Qwen 3.8。每段保持一次连接，四句合成中文语音，保留等待时间，无需逐步点击确认。测试只发送核对过的应用画面。日常使用时，开启桌面共享会发送整个桌面。
+这两段是 v0.1.0 在云端 Windows 上的实录。每段用一条真实 Qwen 3.8 连接，连续听四句合成中文语音，保留了操作间的等待时间。测试只发送指定应用的画面，日常开启桌面共享会发送所有显示器的画面。
 
-两段实录加上两次不录屏的对照，共 16 轮。从说完到出现箭头或预览，中位数 **1.62 秒**。其中 14 次实际操作，从说完到核对完成的中位数 **2.13 秒**。[查看分段计时](docs/review.zh-CN.md#说完后时间花在哪里)
+八次指令说完后，到看到箭头或预览的中位数是 **1.69 秒**。其中七次实际操作，到核对完成的中位数是 **2.17 秒**。两段都无需逐步点击确认。[查看逐句计时和测试条件](docs/validation.md#voice-on-windows)
 
 浮条会显示 Windows 核对过的结果。“仅回答，未操作”表示模型只回了文字。等应用完成变化，再说下一句。说话期间按 **F8** 可跳过本轮，按 **Esc** 结束共享。
 
@@ -36,14 +36,11 @@
 
 ## 第一次使用
 
-登录 GitHub 后，按用途选择 Windows x64 压缩包。
+[**下载 Groundfly 0.1.0 · Windows x64**](https://github.com/Wimen/groundfly/releases/download/v0.1.0/Groundfly-0.1.0-win-x64.zip) · [发布说明](https://github.com/Wimen/groundfly/releases/tag/v0.1.0)
 
-| 下载 | 适合做什么 | 验证情况 |
-| --- | --- | --- |
-| [第 4 版 · 演示](https://github.com/Wimen/groundfly/releases/download/untagged-8724dacc52ed160da087/Groundfly-0.4.0-preview.4-win-x64.zip) | 复现上面的录像。需要仓库写入权限。 | [已通过 Windows 启动和真实 Qwen 联调](docs/validation.md#040-preview4) |
-| [0.4.0-preview.5 · 测试](https://github.com/Wimen/groundfly/raw/4107d89bb08bd13e7a0f04e4ecb6b35d5f9cc2ba/Groundfly-0.4.0-preview.5-win-x64.zip) | 试试底噪下改口和 F8 取消。需要仓库读取权限。 | [核心检查通过，最终包的 Windows 测试待完成](docs/validation.md#040-preview5) |
+请先登录有仓库访问权限的 GitHub 账号。
 
-1. 解压 ZIP，按[对应版本的校验值](docs/validation.md)核对文件。用普通账户运行 **Groundfly.exe**。两版均包含 .NET，尚未签名，请遵循设备管理要求。
+1. 解压 ZIP，按[发布页的校验值](docs/validation.md)核对文件。用普通账户运行 **Groundfly.exe**。压缩包已包含 .NET，程序尚未签名，请遵循设备管理要求。
 2. 打开空白记事本，点桌面上的翼标或按 **Ctrl+Alt+G**。在浮条中输入 `输入 项目复盘`，按 **Enter**。蓝框会标出编辑区，随后写入“项目复盘”并核对结果。这条指令无需密钥。
 
 <p align="center">
@@ -54,6 +51,19 @@
 
 ## 在真实应用里试试
 
+**先试屏幕便签。** 点翼标，在浮条逐句输入下面的指令，每句按一次 Enter。无需密钥。文字浮在应用上方，文档内容保持不变。
+
+```text
+屏幕便签 听得见
+放大一点
+改成红色
+改成「准备好了」
+移到右上角
+清掉
+```
+
+连续语音也能提出这些请求。语音效果取决于模型，下面的文字命令可以直接在本机使用。
+
 | 想做什么 | 在浮条输入 | 应该看到什么 |
 | --- | --- | --- |
 | 接着写刚才的笔记 | `另起一行 周五下午开会`，再输入 `上一句改成 周四上午开会` | 保留标题，只改刚写的那一段。在经典记事本的同一个浮条里试试[连续四次编辑](docs/desktop-editing.md)。 |
@@ -62,6 +72,8 @@
 | 临时改口 | `换成上面那个` | 如果前一个标注仍然有效，箭头会移到上方的同名控件。 |
 | 一次讲解几个位置 | `指引 会议主题：先填名称；显示议程：按需勾选；指向 预览：最后查看` | 在[会议便笺示例](docs/validation.md)中，同时出现三个带编号的标记。 |
 | 翻页后接着往下 | `向下翻`，再输入 `再往下一点` | 在同一个滚动区域继续翻页。需要模拟键盘时会先询问。 |
+
+试着对一组指引说“把第二个标注改成红色”“第二个改成「按需开启」”“第二个移到左边”。用 `把第一个清掉` 移除第一条后，第二条依然是 ②。说明文字会避让悬浮条和控件，箭头仍指向原来的目标。
 
 **浏览器五子棋**　用 Edge 或 Chrome 打开[在线五子棋](https://playgomokuonline.com/zh-hans/play/)，选择 **与朋友对战**，让 15×15 棋盘完整出现在屏幕上。先试 `在棋盘左上角画个箭头`，再试 `指一下棋盘正中央，旁边写上改到这里`。在空棋盘输入 `在棋盘正中央落一颗黑子` 或 `落子 H8`，就会下第一手。Groundfly 根据屏幕画面定位交点，点击后核对新增棋子的颜色和位置。目前只适配这个网页的本机双人场景。四次[本机指令测试](docs/validation.md#reproducible-windows-evidence)共走了 40 手，全部核对成功。从输入指令到确认落子，中位耗时为 1.21 秒，包含预览时间。
 
@@ -73,15 +85,17 @@
 
 每次只显示下一步。你点确认后，Windows 核对结果并在清单上打勾，再把更新后的窗口画面交给模型判断下一步。按 **Esc** 可随时结束，已经发出的操作可能仍会生效。
 
-麦克风保持关闭。所选服务会收到文字目标、已核对的步骤和这个窗口的画面，60 秒内最多 5 张，最多操作 4 步，多次请求可能增加费用。等待确认时画面变化、目标重复或结果无法核对时会停止。[查看适用范围和限制](docs/architecture.md#window-tasks)
+麦克风保持关闭。所选服务会收到文字目标、已核对的步骤和这个窗口的画面，60 秒内最多 5 张，最多操作 4 步，多次请求可能增加费用。窗口标题变化、等待确认时画面变化、目标重复或结果无法核对时会停止。应用在标题上加了未保存标记，也会触发停止。[查看适用范围和限制](docs/architecture.md#window-tasks)
 
 ## 开启实时语音
 
 点翼标旁的 **配置**，进入[模型设置](docs/dock-setup.png)。配置完成后，待机只显示翼标。把鼠标移上去，点麦克风，查看[桌面共享预览](docs/share-desktop.png)，再点 **开始语音**。会话中可以自由切换应用。比如，先打开空白记事本，再切到 Edge。说“请帮我切换到记事本”，等编辑器回到前台，再说“请输入开局记录”。两句话之间不用点浮条。如果 Windows 拒绝切换，从任务栏选择记事本即可。
 
+开始共享前会显示所有屏幕。听音时，状态行只显示“正在听”。鼠标移到状态文字或“共享中”上可以查看共享范围和权限。倒计时和结束入口始终可见。切换应用会撤下旧请求，即使切回原窗口也不会恢复。等新画面就绪后再说下一句。
+
 打开会议便笺时试着说“会议主题输入项目复盘，然后勾选显示议程”。打开 **实时字幕与提前定位**，说话时就可能看到蓝框。关闭字幕后，Qwen 在返回第一个完整步骤时仍能尝试[标出目标](docs/open-skydive.md)。
 
-**临时改口**时，第 5 个预览版能在[持续底噪和短促敲击声](docs/review.zh-CN.md#有底噪时能否改口)中重新检测到说话声，尝试撤掉待执行的预览。轻声说话仍可能漏检。按 **F8** 可跳过本轮，快捷键被占用时可点浮条上的“跳过本轮”。操作一旦发给应用，改口无法将它撤回。
+**临时改口**时，可以在[持续底噪和短促敲击声](docs/review.zh-CN.md#有底噪时能否改口)中重新检测到说话声，尝试撤掉待执行的预览。轻声说话仍可能漏检。按 **F8** 可跳过本轮，快捷键被占用时可点浮条上的“跳过本轮”。操作一旦发给应用，改口无法将它撤回。
 
 要[演示语音改口](docs/review.zh-CN.md#预览应该留多久)，配置完成后在[设置](docs/settings-qwen.png)里选 **标准 0.85 秒**。默认 0.43 秒，最长 1.5 秒，退出程序后恢复默认值。如果翼标提示[语音已中断](docs/dock-retry.png)，点麦克风重新开始。
 
@@ -90,7 +104,7 @@
 | 模型 | 需要配置 | 适合什么场景 |
 | --- | --- | --- |
 | **Qwen 3.8 Omni**，默认 | 百炼 API Key 即可。可选填专属 Base URL，无需工作空间 ID。 | [同机对照](docs/voice-trials.md)中，操作预览出现得更快。新版根据[改口测试](docs/qwen-corrections.md)调整了语音检测。开启实时字幕会另用转写服务，可能额外收费。 |
-| **MOSS-Live 1.1**，实验性 | [MOSS API Key](docs/dock-setup-moss.png) | 内置字幕、连续改口和更高频的视频输入。每次修改仍需确认。 |
+| **MOSS-Live 1.1**，实验性 | [MOSS API Key](docs/dock-setup-moss.png) | 内置字幕、连续改口和更高频的视频输入。每次修改应用内容仍需确认。 |
 
 两者都可以理解音视频、生成操作步骤。**百炼 decision-model** 是两者共用的可选复核服务，默认关闭。开启后需要百炼密钥和专属 Base URL，也会将请求、步骤和当前应用画面发给百炼。某个平台不可用时，Groundfly 不会自动换到另一个平台。
 
@@ -129,7 +143,7 @@
 
 本机直接指令和 Qwen 的桌面预览模式可以填写空白框、续写或改刚才写的内容、切换复选框、滚动、切到唯一匹配的应用或落一手棋。默认预览 0.43 秒，预览时修改指令或移动鼠标可以打断。普通按钮、快捷键和不确定的目标仍会要求确认。选择 **只做指引** 时，模型只能解释和标注。已发给应用的操作无法靠停止会话撤回。
 
-Groundfly 使用 Windows 辅助功能接口和有限的原生操作。管理员窗口、受保护界面、复杂编辑器和自绘画布可能无法操作。这是一个独立开发的 Windows 预览版，参考了 [Skydive](https://openai.com/index/meet-skydive/)、[Freefall](https://github.com/walidboulanouar/freefall)、[OpenSky](https://github.com/saadkamal/opensky)、[Open Skydive](docs/open-skydive.md) 和 [Qwen Live Harness](https://github.com/QwenLM/Qwen-Live-Harness)。
+Groundfly 使用 Windows 辅助功能接口和有限的原生操作。管理员窗口、受保护界面、复杂编辑器和自绘画布可能无法操作。这是一个独立开发的 Windows 应用，参考了 [Skydive](https://openai.com/index/meet-skydive/)、[Freefall](https://github.com/walidboulanouar/freefall)、[OpenSky](https://github.com/saadkamal/opensky)、[Open Skydive](docs/open-skydive.md) 和 [Qwen Live Harness](https://github.com/QwenLM/Qwen-Live-Harness)。
 
 ## 技术架构
 
@@ -142,7 +156,5 @@ Groundfly 使用 Windows 辅助功能接口和有限的原生操作。管理员�
 ## 构建与验证
 
 Windows x64 需要 .NET 10 和 PowerShell 7。运行 `./scripts/test-windows.ps1` 完成构建和测试，输出位于 `artifacts/app`。跨平台核心测试用 `dotnet run --project tests/Groundfly.Tests -c Release`。常规提交测试不使用模型密钥。
-
-也可以从[成功的 Windows 构建](https://github.com/Wimen/groundfly/actions/workflows/windows.yml?query=branch%3Amain+event%3Apush+is%3Asuccess)下载 **Groundfly-win-x64**。构建产物可能来自其他提交，请按对应任务里的版本和哈希核对。
 
 [Windows 验收记录](docs/validation.md) · [Skydive 技术报告核对](docs/skydive-notes.md) · [Windows 自动化参考](docs/windows-automation.md) · [Mermaid 源码](docs/flow.mmd) · [第三方许可](docs/THIRD-PARTY-NOTICES.txt)

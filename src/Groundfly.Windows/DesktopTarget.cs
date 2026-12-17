@@ -64,6 +64,9 @@ internal enum Mechanism { Highlight, Fill, StandardEdit, Toggle, Invoke, Select,
 internal sealed record DesktopMatch(DesktopCommand Command, Rect Frame, Rect Bounds, int[] Id,
     Mechanism Method, ToggleState? Checked = null, double? ScrollPercent = null, bool IsCheckbox = false)
 {
+    internal ActionEvidence? Evidence { get; init; }
+    internal WindowTaskStamp? TaskStamp { get; init; }
+    internal int? WindowTitleAtLookup { get; init; }
     internal ControlReference? Origin { get; init; }
     internal ControlScope? Scope { get; init; }
     internal BoardPage? Board { get; init; }
@@ -346,6 +349,8 @@ internal sealed partial class DesktopTarget
             var owner = GetForegroundWindow();
             if (owner != bar && (owner != Handle || providerTick == null || LastInputTick() != providerTick))
                 throw new InvalidOperationException("Foreground changed before dispatch");
+            if (expected.TaskStamp is { } task && WindowCatalog.TitleStamp(this) != task.Title)
+                throw new InvalidOperationException("Task document changed before dispatch");
             if (dispatch.Issued) dispatch.CheckInput(); // A text provider may block again after Claim.
             ct.ThrowIfCancellationRequested();
         }

@@ -1,4 +1,3 @@
-using System.Globalization;
 using System.IO;
 using System.Speech.AudioFormat;
 using System.Speech.Recognition;
@@ -37,15 +36,14 @@ internal static class PushSpeech
 
         internal void Add(string? text,float confidence)
         {
-            if (value != null || string.IsNullOrWhiteSpace(text) || text.Length > 128 ||
-                confidence is not (>= .80f and <= 1f) ||
-                text.Any(c => char.IsControl(c) || char.GetUnicodeCategory(c) is
-                    UnicodeCategory.Format or UnicodeCategory.LineSeparator or UnicodeCategory.ParagraphSeparator))
+            if (value != null || text == null || !DesktopCommand.Literal(text,128) ||
+                confidence is not (>= .80f and <= 1f))
             {
                 Reject();
                 return;
             }
             value = text.Trim();
+            if (MarkStyle.Parse(value) != null || MarkStyle.Note(value) != null) return;
             var compact = string.Concat(value.Where(c => !char.IsWhiteSpace(c)));
             if (compact[^1] is '。' or '！' or '!' or '.') compact = compact[..^1];
             if (compact.Length == 0 || compact.IndexOfAny(['。','！','!','.','?','？',';','；','…']) >= 0 ||

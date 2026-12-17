@@ -275,9 +275,13 @@ sealed class VisionReplay(string name) : IRealtimeWire
                 var verbs = e.GetProperty("session").GetProperty("tools")[0].GetProperty("function")
                     .GetProperty("parameters").GetProperty("properties").GetProperty("steps").GetProperty("items")
                     .GetProperty("properties").GetProperty("action").GetProperty("enum");
-                if (!verbs.EnumerateArray().Select(v => v.GetString()).SequenceEqual(["point", "explain"]) ||
-                    json.Contains(name, StringComparison.Ordinal))
-                    throw new InvalidDataException("Unexpected fixture instructions");
+                // Continuous guidance also offers two display-only commands.
+                // Never allow an app gesture or disclose the randomized label.
+                var actions = verbs.EnumerateArray().Select(v => v.GetString()).Order(StringComparer.Ordinal);
+                if (!actions.SequenceEqual(["annotation", "explain", "point", "screen_note"]))
+                    throw new InvalidDataException("Unexpected guidance action set");
+                if (json.Contains(name, StringComparison.Ordinal))
+                    throw new InvalidDataException("Vision label leaked into session instructions");
                 Emit(new { type = "session.updated" });
                 break;
             case "response.create":

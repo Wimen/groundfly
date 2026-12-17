@@ -1,63 +1,89 @@
 # Windows validation
 
-[Windows builds](https://github.com/Wimen/groundfly/actions/workflows/windows.yml?query=branch%3Amain+event%3Apush+is%3Asuccess) · [Realtime trials](voice-trials.md) · [Architecture](architecture.md) · [0.3 archive](https://github.com/Wimen/groundfly/blob/d01ff8bdc51373a76289b347be54851873321d37/docs/validation.md)
+[Windows builds](https://github.com/Wimen/groundfly/actions/workflows/windows.yml?query=branch%3Amain+event%3Apush+is%3Asuccess) · [Realtime trials](voice-trials.md) · [Architecture](architecture.md) · [Earlier measurements](https://github.com/Wimen/groundfly/blob/d01ff8bdc51373a76289b347be54851873321d37/docs/validation.md)
+
+## Groundfly 0.1.0
+
+[Download Windows x64](https://github.com/Wimen/groundfly/releases/download/v0.1.0/Groundfly-0.1.0-win-x64.zip) · [Release](https://github.com/Wimen/groundfly/releases/tag/v0.1.0) · [Source](https://github.com/Wimen/groundfly/commit/c4d7d53609e68845ad6ba112d63956eb320cb8bb) · [Windows run](https://github.com/Wimen/groundfly/actions/runs/49970265331)
+
+The release contains a self-contained Windows x64 executable, `START.txt`, `SHA256SUMS.txt` and `NOTICES.txt`. No separate runtime is needed. The executable is unsigned. A matching SHA-256 identifies this build. It does not certify a publisher.
+
+| File | SHA-256 |
+| --- | --- |
+| Groundfly-0.1.0-win-x64.zip | `b67bb1587755ea19def3d3ba5474d4367ed05822b6fc542ee52fdff52cf22c33` |
+| Groundfly.exe | `aab094774cca897dfdf4e7576b6c6067ece7e9249c91471d6375a77648bdc47a` |
+
+To verify both files in PowerShell 7, put the ZIP and its extracted folder in the current directory. Use the folder name below or adjust the path.
+
+~~~powershell
+$zip = 'Groundfly-0.1.0-win-x64.zip'
+if ((Get-FileHash $zip -Algorithm SHA256).Hash -ne 'b67bb1587755ea19def3d3ba5474d4367ed05822b6fc542ee52fdff52cf22c33') { throw 'Wrong ZIP' }
+$folder = 'Groundfly-0.1.0-win-x64'
+if ((Get-FileHash (Join-Path $folder 'Groundfly.exe') -Algorithm SHA256).Hash -ne 'aab094774cca897dfdf4e7576b6c6067ece7e9249c91471d6375a77648bdc47a') { throw 'Wrong EXE' }
+~~~
+
+The [verification script](../scripts/verify-windows.ps1) also checks the PE header, product name, version, full revision, package manifest and Authenticode result. From a trusted checkout, pass `-Folder`, `-ExpectedSha256` with the **executable** digest, `-Commit c4d7d53609e68845ad6ba112d63956eb320cb8bb` and `-AllowUnsignedRelease`. The default requires a valid signature.
+
+### Windows acceptance
+
+- The hosted runner ran 925 Core checks, 14 comparison tests and the MOSS usage examples. The Core tests also ran against the assembly extracted from this ZIP.
+- Windows detected the resident dock **1486 ms** after launching the packaged executable without test flags. The test polls every 100 ms. The application closed normally. The packaged UI test exercised setup, sharing, cancellation, Notepad and returning to standby.
+- Full-desktop replay withdrew the old preview **70 ms** after an application switch. Changing tabs in the same window required a fresh request. A delayed response after F8 produced no edit. A simulated provider overlap left a retry notice without stealing the keyboard.
+- [Native rendering](../tests/Groundfly.Windows.Tests/DrawingSessionTests.cs) edited the same screen note and kept it cleared after F8. [Guidance](../tests/Groundfly.Windows.Tests/SpokenVision.cs) accepted only four display operations. Target movement and replacement were tested with scripted provider events.
+- The runner had one display. The test for moving between physical monitors with different scaling was skipped. The rendering tests covered 100% and 150% scaling.
+- [Initial failure](https://github.com/Wimen/groundfly/actions/runs/49961433968/job/154008365824) included a stale test schema, a foreground case and a final audio packet 127 ms late. The audio limits stayed at 240 ms peak and 120 ms final. The diagnostic now reports the final block separately. A single passing run cannot rule out host scheduling delays.
+- [A full-desktop trace](https://github.com/Wimen/groundfly/actions/runs/49969154774/job/154022846333) isolated a blinking 1 × 18 pixel caret. [Follow-up checks](https://github.com/Wimen/groundfly/actions/runs/49969861937/job/154025178988) wrote to the empty foreground editor without a confirmation. The change applies only to a small, solid, black native EDIT caret on flat white in the capture copy. The visible cursor and keyboard focus are untouched. [A changed digit](../tests/Groundfly.Windows.Tests/ScreenCaptureTests.cs) still requires review.
+
+### Voice on Windows
+
+[Edge to Notepad, 25 seconds](v0.1.0/Edge-Notepad-Native.mp4) · [Four edits, 22 seconds](v0.1.0/Notepad-Native.mp4) · [Edge job](https://github.com/Wimen/groundfly/actions/runs/49970317674/job/154026687204) · [Editing job](https://github.com/Wimen/groundfly/actions/runs/49970321635/job/154026699594)
+
+Each session used one live Qwen 3.8 connection with the default detector and four synthetic Mandarin requests. No step needed a click to confirm. Both tests ran the Windows client through the integration harness at the release revision. The packaged launch and UI checks ran separately. The tests uploaded checked app surfaces only. Normal desktop sharing includes all displays.
+
+Times below are milliseconds from the end of the phrase. Connection setup is excluded. The first proposal drew an arrow without changing the app. For each of the other seven requests, Windows or an independent browser observer verified the result.
+
+| Task | Proposal | Visible arrow or preview | Verified result |
+| --- | ---: | ---: | ---: |
+| Mark H8 in Edge | 1,469 | 1,753 | Arrow only |
+| Place the first stone at H8 | 1,914 | 2,116 | 3,031 |
+| Bring Notepad forward | 1,439 | 1,460 | 1,991 |
+| Type the opening heading | 1,457 | 1,630 | 2,165 |
+| Write a new title | 1,815 | 2,003 | 2,553 |
+| Add a line | 1,397 | 1,558 | 2,070 |
+| Replace a time | 1,619 | 1,763 | 2,270 |
+| Append a reminder | 1,357 | 1,533 | 2,092 |
+
+In the [correction trial](https://github.com/Wimen/groundfly/actions/runs/49970500890/job/154027308715) a continuous 150 Hz tone played at −35.9 dBFS RMS. Permission to send the old title ended 170 ms after the second clip began, 49 ms from its first audible block and before the second server speech event. The field was still blank. The replacement appeared in preview after 1,525 ms and passed readback after 2,212 ms. Only one edit reached the application. Qwen reported 11,454, 13,011 and 5,814 tokens for the three sessions.
+
+The recorder captured 480 samples of Edge and Notepad and 599 of the separate editing session. The real bar and markers were composited at their measured positions. The recorder kept the last unobscured Edge image behind Notepad. The videos preserve the speaker offsets and waiting time. The 1080p editions add a Mandarin sidebar. Neither video is a recording of the entire desktop.
+
+These trials cover a small set of tasks. They cannot predict a physical microphone, varied accents, mixed-DPI hardware, consumer Windows 11 Notepad variants or arbitrary Office documents. The live results apply to Qwen. MOSS still requires approval per edit.
+
+## Earlier development tests
+
+The older preview numbers below identify internal test records. Groundfly 0.1.0 is the first distribution release.
+
+## 0.4.0-preview.6
+
+[Source](https://github.com/Wimen/groundfly/commit/74d08f4ab3b8748c215fcea36ed2d96a581df42d) passed 923 Core checks. Its first hosted desktop verification exposed the issues described above. The [Edge and Notepad trial](https://github.com/Wimen/groundfly/actions/runs/49964900026) and [correction over a steady tone](https://github.com/Wimen/groundfly/actions/runs/49965913879) passed with live Qwen. These measurements are separate from the release runs.
 
 ## 0.4.0-preview.5
-
-[Download test ZIP](https://github.com/Wimen/groundfly/raw/4107d89bb08bd13e7a0f04e4ecb6b35d5f9cc2ba/Groundfly-0.4.0-preview.5-win-x64.zip) · [GitHub file page](https://github.com/Wimen/groundfly/blob/4107d89bb08bd13e7a0f04e4ecb6b35d5f9cc2ba/Groundfly-0.4.0-preview.5-win-x64.zip) · [Verify the package](#verify-the-test-build) · [Local speech measurements](microphone-interruptions.md)
-
-**For a live presentation, use [preview 4](#040-preview4).** The test ZIP above was built for Windows x64 on Linux. Its core tests passed. Windows startup, the new F8 case and real model tests are pending for this exact package. Sign in with repository access to download this file. The [private drafts](https://github.com/Wimen/groundfly/releases) require write access.
 
 | Revision | What ran | What it establishes |
 | --- | --- | --- |
 | [`bbf2421`](https://github.com/Wimen/groundfly/commit/bbf2421812a9640f19ae5e3169d63aaf33392dad) | [Windows job](https://github.com/Wimen/groundfly/actions/runs/49884032228/job/153727028520) | 730 core checks, 14 comparison tests, packaged startup and real Notepad readback. Two synthetic corrections used a scripted provider. In quiet and over a continuous hum, the client withdrew the first preview before the second speech notification and entered only the revised title. |
 | Same earlier revision | [Edge job](https://github.com/Wimen/groundfly/actions/runs/49884032228/job/153727028149) | The public Gomoku page and Notepad ran with local commands and scripted responses. The four-turn replay pointed at H8, played there, switched windows and wrote text. No provider key was used. |
-| [`4e2c0b6`](https://github.com/Wimen/groundfly/commit/4e2c0b672e78c27ff1d063bc47a9dc6538a08d29) | Local Release build and [Windows package](https://github.com/Wimen/groundfly/blob/4107d89bb08bd13e7a0f04e4ecb6b35d5f9cc2ba/Groundfly-0.4.0-preview.5-win-x64.zip) | The solution compiled without warnings. All 743 core checks passed twice, once against the build output and once using the assembly extracted from the packaged EXE. All 14 comparison tests passed. The [requested Windows run](https://github.com/Wimen/groundfly/actions/runs/49887464368) stopped before any job step ran. |
+| [`4e2c0b6`](https://github.com/Wimen/groundfly/commit/4e2c0b672e78c27ff1d063bc47a9dc6538a08d29) | Local Release build and Windows package | The solution compiled without warnings. All 743 core checks passed twice, once against the build output and once using the assembly extracted from the packaged EXE. All 14 comparison tests passed. The [requested Windows run](https://github.com/Wimen/groundfly/actions/runs/49887464368) stopped before any job step ran. |
 
 [Main commit `b34b4b1`](https://github.com/Wimen/groundfly/commit/b34b4b1fee1bec627e65dda5d0f9e87f6e881d97) has the same application, tests, scripts and workflow files as `4e2c0b6`. Its [push job](https://github.com/Wimen/groundfly/actions/runs/49892100393) also stopped before the first step. The new [replay program](measure-preview.cs) produced the same counts on a clean checkout and on the extracted assembly.
 
 The [changes since the earlier run](https://github.com/Wimen/groundfly/compare/bbf2421812a9640f19ae5e3169d63aaf33392dad...4e2c0b672e78c27ff1d063bc47a9dc6538a08d29) affect how Qwen and MOSS handle speech events that arrive after cancellation. They also add a [Windows regression case](../tests/Groundfly.Windows.Tests/DelayedFocusTests.cs). The Windows client source was unchanged. The earlier package bundled .NET 10.0.15 and this one bundles .NET 10.0.16. Both contain the same 391 component names. The ZIP was downloaded again from its separate private branch and checked against the local SHA-256.
 
-### Verify the test build
-
-| File | SHA-256 |
-| --- | --- |
-| `Groundfly-0.4.0-preview.5-win-x64.zip` | `9e8d92ced081f0b84a0c931e26edde980875551825725e1d1cf921f63a3f4199` |
-| `Groundfly.exe` | `abff8496751b056141e0385d9ebd37eeb530e7d615ead446948d8f00437adb26` |
-
-The x64 preview is unsigned. Extract it first. From a trusted checkout, use PowerShell 7 and adjust the folder to match your machine.
-
-```powershell
-$exeHash = 'abff8496751b056141e0385d9ebd37eeb530e7d615ead446948d8f00437adb26'
-$revision = '4e2c0b672e78c27ff1d063bc47a9dc6538a08d29'
-./scripts/verify-windows.ps1 -Folder "C:\Groundfly" -ExpectedSha256 $exeHash -Commit $revision -AllowUnsignedPreview
-```
-
 ## 0.4.0-preview.4
-
-[Download the verified Windows x64 archive](https://github.com/Wimen/groundfly/releases/download/untagged-8724dacc52ed160da087/Groundfly-0.4.0-preview.4-win-x64.zip) from the [private draft](https://github.com/Wimen/groundfly/releases/tag/untagged-8724dacc52ed160da087) with repository write access. This archive was built from [`84e5d60`](https://github.com/Wimen/groundfly/commit/84e5d60e4c1a1b18a2edfd5f2247de7692090932). A later build of `main` may contain the same source files with a different revision embedded in the binary. Use the hashes for the build you downloaded. The [private release drafts](https://github.com/Wimen/groundfly/releases) also list the exact source run and SHA-256 values for the archived builds. Each ZIP contains `Groundfly.exe`, `START.txt`, `SHA256SUMS.txt` and `NOTICES.txt`. The build is self-contained for Windows x64 and unsigned. Check the executable from the extracted directory in PowerShell.
-
-```powershell
-$expected = ((Get-Content -LiteralPath .\SHA256SUMS.txt -Raw) -split '\s+')[0]
-if ((Get-FileHash -LiteralPath .\Groundfly.exe -Algorithm SHA256).Hash -ne $expected) {
-    throw "Executable checksum mismatch"
-}
-.\Groundfly.exe
-```
-
-To compare the executable against an independent release entry, run the [verification script](../scripts/verify-windows.ps1) from a trusted checkout in PowerShell 7 on Windows. Use the **executable** hash from the release entry or the Windows build log. The ZIP has a different hash.
-
-```powershell
-# For the archive linked above
-$publishedExeHash = "59b0c43562980cb6d0174804d2fc9c83aa501fa38ccb665dfed6105e4c4eabbd"
-./scripts/verify-windows.ps1 -Folder "C:\Groundfly" -ExpectedSha256 $publishedExeHash -Commit "84e5d60" -AllowUnsignedPreview
-```
-
-The script checks the x64 header, product, version, package manifest and Authenticode status. CI also checks the source revision. Preview builds are unsigned. A matching digest establishes byte equality with the supplied reference. It cannot certify a publisher.
 
 ### Fourth preview
 
-[Source 84e5d60](https://github.com/Wimen/groundfly/commit/84e5d60e4c1a1b18a2edfd5f2247de7692090932) · [Windows build](https://github.com/Wimen/groundfly/actions/runs/49874517322) · [Private draft and hashes](https://github.com/Wimen/groundfly/releases/tag/untagged-8724dacc52ed160da087) · [Four-turn performance and failures](qwen-continuation.md)
+[Source 84e5d60](https://github.com/Wimen/groundfly/commit/84e5d60e4c1a1b18a2edfd5f2247de7692090932) · [Windows build](https://github.com/Wimen/groundfly/actions/runs/49874517322) · [Four-turn performance and failures](qwen-continuation.md)
 
 The [Windows candidate](https://github.com/Wimen/groundfly/actions/runs/49872311419/job/153685553834) exercised the foreground input path, offline corrections, native controls, WPF layout and a packaged launch. The [browser job](https://github.com/Wimen/groundfly/actions/runs/49872311419/job/153685554316) verified a local game on the live website and voice-event replays in Edge and Notepad. These jobs use no model keys. The separate live model runs use synthetic Mandarin speech and only the verified test windows.
 
@@ -115,10 +141,10 @@ dotnet run --project tests/Groundfly.Tests -c Release
 | --- | --- |
 | `Groundfly.Tests` | Grammar, bounded plans, tool identity, interruption, provisional labels, PCM scheduling, delayed frames, codecs, task revisions, acknowledgments and partial outcomes. |
 | `--offline`, `--correction`, `--chart-workspace` | Chart pixels, a revised color, numeric edits, simulated Excel interop and detachment after cancellation. |
-| `--dispatch-checks` | Delayed lookup with a changed or missing input timestamp, cancellation before and after dispatch, a fresh manual action, checkbox readback and partial key delivery. Uses fake input and a simulated clock. |
-| `--window-task-checks` | Synthetic client geometry, scope and consent for both providers, changed pixels, search results, key fallbacks and narrow layouts. No window needs to be shown. |
+| `--dispatch-checks` | Delayed lookup with a changed or missing input timestamp, a retired screen revision, cancellation before and after dispatch, a fresh manual action, checkbox readback and partial key delivery. Uses fake input and a simulated clock. |
+| `--window-task-checks` | Rendering and restyling annotations, synthetic client geometry, scope and consent for both providers, changed pixels, search results, key fallbacks and narrow layouts. No window needs to be shown. |
 | `--window-task-images` | A separate WPF form chooses a color after the first transition. Three client JPEGs go to a scripted planner. UI Automation reads the newly visible field. The form changes its own state. |
-| `--window-task` | On an interactive desktop the same fixture requires two confirmations and two native dispatches. A later change during approval must stop a third dispatch. This also runs in the hosted offline suite. |
+| `--window-task` | On an interactive desktop the same fixture requires two confirmations and two native dispatches. Changing the pixels and changing only the title during approval must each prevent a third dispatch. This also runs in the hosted offline suite. |
 | `--desktop` | A separate WinForms app, focus, native input, ambiguous controls, old approvals, busy providers and verified results. |
 | `--speech-vision`, `--speech-move`, `--speech-switch` | A randomly named target, movement and a change in which control is blue. The last case changes a visual target within one window. |
 | `--day`, `--guide` | Schedule and quantity changes, read-only marks, collision checks, fresh lookups, provisional labels without captions and retirement after corrections. |
@@ -133,7 +159,7 @@ The [Windows workflow](../.github/workflows/windows.yml) has three optional chec
 
 ### Reproduce the window task tests
 
-Use a source build of this branch. Each command runs with scripted replies and synthetic data. The last command needs an unlocked interactive Windows desktop. Keep the test bar in the foreground.
+Use a source build of this branch. The v0.1.0 release measurements above apply to the published build. These tests use scripted replies and synthetic data. The last command needs an unlocked interactive Windows desktop. Keep the test bar in the foreground.
 
 ```powershell
 dotnet run --project tests/Groundfly.Tests -c Release
@@ -143,7 +169,7 @@ dotnet run --project tests/Groundfly.Windows.Tests -c Release -- --window-task-i
 dotnet run --project tests/Groundfly.Windows.Tests -c Release -- --window-task
 ```
 
-[Protocol tests](../tests/Groundfly.Tests/WindowTaskTests.cs) replay Qwen and MOSS tools, including a randomly named field that first appears after a verified change. [Windows checks](../tests/Groundfly.Windows.Tests/WindowTaskChecks.cs) cover consent and stale targets. The [cross-process fixture](../tests/Groundfly.Windows.Tests/WindowTaskScenario.cs) reports the actual checkbox count, edit count and whether the other field stayed empty. Only the interactive test exercises the native dispatch path. These tests make no claims about live model accuracy.
+[Protocol tests](../tests/Groundfly.Tests/WindowTaskTests.cs) replay Qwen and MOSS tools, including a randomly named field that first appears after a verified change. [Windows checks](../tests/Groundfly.Windows.Tests/WindowTaskChecks.cs) cover consent and stale targets. The [cross-process fixture](../tests/Groundfly.Windows.Tests/WindowTaskScenario.cs) reports the actual checkbox count, edit count and whether the other field stayed empty. Only the interactive test exercises the native dispatch path. The last two approvals must stop without a write. The fixture checks that the second change affects only the title and leaves the client JPEG unchanged. These tests make no claims about live model accuracy.
 
 ## Four-turn voice checks
 
@@ -189,6 +215,6 @@ Run `.\Groundfly.exe --day` for the [calendar and grocery example](day.mp4). The
 
 Run `.\Groundfly.exe --examples` for the developer examples, including the [chart](chart.gif) and [editable Excel export](editable-chart.xlsx). On a PC with Excel, choose **图表与 Excel**, then **联动 Excel**. Create the unsaved sample and try `C7=280`, `C7=260`, `改成柱状图，图例放到底部` and `保留柱状图，图例移到右边`. Check C7, C12, the chart and the legend. Use **结束联动** before saving. The example cannot attach to an existing workbook.
 
-## Private preview archives
+## Packaging a release
 
-Leave the two optional numeric IDs blank to build and test. To retain a verified package beyond artifact expiry, supply an existing private draft ID and a successful Windows source run ID. The attachment job checks the repository, workflow, commit, ZIP digest, file names and executable checksum. It cannot publish a release or replace an asset. It is the only Windows job with release write permission.
+Leave the two optional numeric IDs blank to build and test. To retain a verified package beyond artifact expiry, supply an existing private draft ID and a successful Windows source run ID. The attachment job checks the repository, workflow, commit, tag, version in START.txt, ZIP digest, file names and executable checksum. It cannot publish a release or replace an asset. It is the only Windows job with release write permission.

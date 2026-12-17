@@ -3,17 +3,23 @@ using Groundfly.Core;
 
 namespace Groundfly.Windows;
 
+// A tab or document can change while the client pixels, HWND and controls
+// stay identical. Never upload or log the caption or its process-local hash.
+internal readonly record struct WindowTaskStamp(long Revision, int? Title);
+
 public partial class DesktopBar
 {
+    WindowTaskStamp TaskStamp() => new(dispatch.ScreenRevision, WindowCatalog.TitleStamp(target));
+
     // Task frames always come from PrintWindow, even when the bar was opened
     // from the desktop dock. Never substitute a scaled virtual-desktop capture.
-    internal sealed class WindowStepGuard(WindowFrame observed, IReadOnlyList<DesktopMatch> earlier)
+    internal sealed class WindowStepGuard(WindowFrame observed, IReadOnlyList<DesktopMatch> earlier, WindowTaskStamp stamp)
     {
         internal static bool Same(WindowFrame left, WindowFrame right) =>
             left.Scope != null && left.Screen == null && left.SameSource(right) &&
             left.Jpeg.AsSpan().SequenceEqual(right.Jpeg);
 
-        internal void Validate(DesktopMatch match)
+        internal DesktopMatch Bind(DesktopMatch match)
         {
             if (match.Scope is not { } scope || !observed.Matches(scope) ||
                 !scope.Client.Contains(match.Bounds) || match.Id.Length == 0 ||
@@ -26,6 +32,7 @@ public partial class DesktopBar
             // that a row did not belong to the previous query.
             if (earlier.Any(prior => ResultGate.NeedsUpdate(prior, match.Command)))
                 throw new LocalMiss("无法核对候选项是否来自刚才的输入，请手动选择。");
+            return match with { TaskStamp = stamp };
         }
 
         internal void CheckApproval(WindowFrame current)
@@ -40,13 +47,14 @@ public partial class DesktopBar
         CancellationToken ct)
     {
         var selected = target;
+        var stamp = TaskStamp();
         var verified = new List<DesktopMatch>();
         WindowFrame? observed = null;
 
         void Check()
         {
             ct.ThrowIfCancellationRequested();
-            if (target != selected || !OwnsFocus() || !approved.IsClientCurrent(selected) ||
+            if (target != selected || !OwnsFocus() || stamp != TaskStamp() || !approved.IsClientCurrent(selected) ||
                 !InputSurface.Available(selected.Handle) || dispatch.Busy)
                 throw new LocalMiss("原窗口已变化或不在前台，分步任务已停止。");
         }
@@ -108,10 +116,13 @@ public partial class DesktopBar
             var outcome = await ExecutePlanAsync(new([command]), false, token,
                 preview: match => pendingStep = match,
                 applied: result => receipt = result.Outcome == Outcome.Done,
-                windowTask: new WindowStepGuard(observed!, verified));
+                windowTask: new WindowStepGuard(observed!, verified, stamp));
             // An already satisfied checkbox also returns Done in the ordinary
             // executor. It is not a fresh receipt and cannot advance this task.
             if (outcome != Outcome.Done || !receipt || pendingStep == null) return Outcome.Unverified;
+            // A verified write advances our revision. A new title still
+            // needs fresh consent before another image can leave this PC.
+            stamp = stamp with { Revision = dispatch.ScreenRevision };
             verified.Add(pendingStep);
             VerifiedSteps.Items.Add(pendingStep.Label);
             TaskHistory.Visibility = Visibility.Visible;

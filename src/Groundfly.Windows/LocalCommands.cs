@@ -107,7 +107,11 @@ public partial class DesktopBar
             lastPoint = new(selected, match, popupOnly || match.Origin.Popup != null, Environment.TickCount64);
         if (match.Command.Note != null || match.Command.Shape == MarkerShape.Arrow)
             ShowGuide([match], null, occupied);
-        else ShowMatch(match);
+        else
+        {
+            ShowMatch(match);
+            RememberDrawing([match], [], false);
+        }
         ReadyForText($"已标出「{match.Command.Value}」");
     }
 
@@ -128,9 +132,22 @@ public partial class DesktopBar
         _ = RefreshMarksAsync(watchingMarks,target,marks);
     }
 
+    static bool MarksStillMatch(DesktopTarget selected, IReadOnlyList<DesktopMatch> marks, CancellationToken token)
+    {
+        if (marks.Any(m => m.Board != null))
+        {
+            var board = BoardPage.Read(selected, token);
+            if (marks.Any(m => m.Board != null && m.Board != board)) return false;
+        }
+        if (marks.All(m => m.Origin == null)) return true;
+        var names = marks.Where(m => m.Origin != null).Select(m => m.Command.Value).ToArray();
+        var inline = marks.All(m => m.Origin?.Popup != null);
+        var fresh = ControlReader.Read(selected, true, token, requested:names, popupOnly:inline);
+        return marks.All(m => m.Origin == null || fresh.Revalidate(m, m.Origin.Popup != null));
+    }
+
     async Task RefreshMarksAsync(CancellationTokenSource owner, DesktopTarget selected, IReadOnlyList<DesktopMatch> marks)
     {
-        var names = marks.Where(mark=>mark.Origin != null).Select(mark=>mark.Command.Value).ToArray();
         using var watch = new ControlWatch(selected);
         try
         {
@@ -140,19 +157,7 @@ public partial class DesktopBar
                 using var limit = CancellationTokenSource.CreateLinkedTokenSource(owner.Token);
                 limit.CancelAfter(1850);
                 var token = limit.Token;
-                bool StillValid()
-                {
-                    if (marks.Any(m => m.Board != null))
-                    {
-                        var board = BoardPage.Read(selected,token);
-                        if (marks.Any(m => m.Board != null && m.Board != board)) return false;
-                        if (marks.All(m => m.Origin == null)) return true;
-                    }
-                    var inline = marks.All(m => m.Origin?.Popup != null);
-                    var fresh = ControlReader.Read(selected,true,token,requested:names,popupOnly:inline);
-                    return marks.All(m => m.Origin == null || fresh.Revalidate(m,m.Origin.Popup != null));
-                }
-                if (!await Task.Run(StillValid,token).WaitAsync(token)) break;
+                if (!await Task.Run(() => MarksStillMatch(selected,marks,token), token).WaitAsync(token)) break;
             }
         }
         catch (Exception) { /* Never keep unknown geometry on the screen. */ }

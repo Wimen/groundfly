@@ -12,7 +12,7 @@ The fourth preview keeps semantic VAD EC and requests 680 ms of silence. See [th
 
 ## How we compared the options
 
-Twenty hosted Windows sessions at [preview 2, commit 79da1ed](https://github.com/Wimen/groundfly/commit/79da1ed20442eff1fa4a8f84cdb89edbb33ed5f8) used Qwen3.8-Omni-Flash-Realtime, synthetic Mandarin and isolated app images. Seventeen met all the task checks. The first seventeen runs appear in the [private release notes](https://github.com/Wimen/groundfly/releases/tag/untagged-29d2c570027bc817673d). The last three repeated the title-and-checkbox task with two detector settings. The earlier default was `semantic_vad`.
+Twenty hosted Windows sessions at [preview 2, commit 79da1ed](https://github.com/Wimen/groundfly/commit/79da1ed20442eff1fa4a8f84cdb89edbb33ed5f8) used Qwen3.8-Omni-Flash-Realtime, synthetic Mandarin and isolated app images. Seventeen met all the task checks. The last three repeated the title-and-checkbox task with two detector settings. The earlier default was `semantic_vad`.
 
 The timers below start at the end of each unpadded audio clip, except for revocation measured from the first audible block of a correction. Each detector ran on different hosted workers. There was no separate decision review. The [comparison script](../scripts/compare_trials.py) separates the settings and counts a text-only reply as a missed operation on these edit requests. An explanation can be a valid response to other questions.
 

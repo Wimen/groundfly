@@ -29,7 +29,7 @@ internal sealed class LiveConversation<T>(
     CancellationTokenSource? action;
     Task<Outcome>? running;
     string? callId;
-    bool hasPreview;
+    bool hasPreview, drawingOnly;
 
     internal async Task RunAsync(CancellationToken stop)
     {
@@ -180,7 +180,12 @@ internal sealed class LiveConversation<T>(
         action = null;
         ct.ThrowIfCancellationRequested();
         hasPreview = !interrupted && result == Outcome.Pointed;
-        bool localResult = !interrupted && input.CompleteEditsLocally && result == Outcome.Done;
+        // A completed drawing change has its own visible answer. As with
+        // verified edits, leave the next response slot free for new speech.
+        // Ordinary guides still get their spoken-request explanation.
+        bool localResult = !interrupted && input.CompleteEditsLocally &&
+            (result == Outcome.Done || drawingOnly && result == Outcome.Pointed);
+        drawingOnly = false;
         await media.SendAsync(QwenTurn.Receipt(callId!, result, localResult), ct);
         callId = null;
         // Never ask for a summary of an interrupted turn while speech is in progress.
@@ -333,6 +338,7 @@ internal sealed class LiveConversation<T>(
                         captionItem = null;
                     }
                     else ClearCaption();
+                    input.InputCommitted?.Invoke();
                     awaiting = Awaiting.Proposal;
                 }
                 skipped = speaking = null;
@@ -427,6 +433,7 @@ internal sealed class LiveConversation<T>(
                 action = CancellationTokenSource.CreateLinkedTokenSource(ct);
                 callId = completed.CallId;
                 input.Update(VoicePhase.Reviewing);
+                drawingOnly = command is DesktopPlan { Steps: [{ DrawsOnly:true }] };
                 running = execute(command, action.Token);
                 input.ReplyCompleted?.Invoke(QwenReply.Proposal);
                 break;

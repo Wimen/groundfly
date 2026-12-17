@@ -7,14 +7,12 @@ namespace Groundfly.Windows;
 
 // UI Automation coordinates are physical and may be negative. Keep the
 // geometry in local DIPs, including the halo and the entire arrowhead.
-internal sealed class DesktopMarker(MarkerShape shape, DesktopMatch? match = null) : FrameworkElement
+internal sealed class DesktopMarker(MarkerShape shape, DesktopMatch? match = null, MarkStyle style = default)
+    : MarkLayer(style)
 {
-    static readonly Brush Blue = new SolidColorBrush(Color.FromRgb(36, 95, 238));
-    static readonly Brush Tint = new SolidColorBrush(Color.FromArgb(10, 40, 106, 251));
-    static readonly Pen Glow = new(new SolidColorBrush(Color.FromArgb(38, 40, 106, 251)), 7);
-    static readonly Pen ArrowRim = new(Brushes.White, 2.8) { LineJoin = PenLineJoin.Round };
-    static readonly Pen ArrowShadow = new(new SolidColorBrush(Color.FromArgb(46, 6, 34, 91)), 4.5)
-        { LineJoin = PenLineJoin.Round };
+    // A 14 DIP tip flares to 7.14 DIPs on each side plus a 2.25 DIP rim.
+    internal const double ArrowMargin = 9.5;
+    static readonly Brush ArrowShadow = new SolidColorBrush(Color.FromArgb(46, 6, 34, 91));
 
     // The desktop can be L-shaped. Query geometry only, so a label near a
     // monitor edge cannot disappear into the gap between two displays.
@@ -57,35 +55,45 @@ internal sealed class DesktopMarker(MarkerShape shape, DesktopMatch? match = nul
     {
         if (match == null)
         {
-            Draw(c, new Rect(RenderSize), shape);
+            Draw(c, new Rect(RenderSize), shape, Ink, Scale);
             return;
         }
         var bounds = Local(match.Bounds, match.Frame, RenderSize);
+        var area = Surface(this, match);
         if (shape == MarkerShape.Arrow)
-            PointAt(c, Focus(bounds, match.IsCheckbox), Surface(this, match), match.IsCheckbox);
+            PointAt(c, Focus(bounds, match.IsCheckbox), area, match.IsCheckbox, Ink, Scale,
+                BarArea.IsEmpty ? [] : [Local(BarArea, match.Frame, RenderSize)]);
         else
-            Draw(c, Outline(bounds, shape), shape);
+            Draw(c, Outline(bounds, shape, area, Scale), shape, Ink, Scale);
     }
 
-    internal static Rect Outline(Rect bounds, MarkerShape shape)
+    internal static Rect Outline(Rect bounds, MarkerShape shape, Rect area, double scale)
     {
-        double pad = shape == MarkerShape.Circle ? 10 : 7;
-        return Rect.Inflate(bounds, pad, pad);
+        if (bounds.IsEmpty || !area.IntersectsWith(bounds)) return Rect.Empty;
+        // Only expand the halo. Scaling the desktop coordinates would shift
+        // the mark away from its control, especially on another monitor.
+        double pad = (shape == MarkerShape.Circle ? 10 : 7) * scale;
+        return Rect.Intersect(area, Rect.Inflate(bounds, pad, pad));
     }
 
-    internal static void Draw(DrawingContext c, Rect view, MarkerShape shape)
+    internal static Rect ContourBounds(Rect view, double scale)
+    {
+        var inset = Math.Min(3.5 * scale, Math.Min(view.Width, view.Height) / 3);
+        return Rect.Inflate(view, -inset, -inset);
+    }
+
+    internal static void Draw(DrawingContext c, Rect view, MarkerShape shape, MarkInk ink, double scale)
     {
         if (view.Width < 10 || view.Height < 10) return;
         if (shape == MarkerShape.Arrow)
         {
             var mid = new Point(view.X + view.Width / 2, view.Y + view.Height / 2);
-            var reach = Math.Min(32, Math.Min(view.Width, view.Height) * .45);
-            Arrow(c, mid, mid + new Vector(reach, -reach));
+            var reach = Math.Min(32 * scale, Math.Min(view.Width, view.Height) * .45);
+            Arrow(c, mid, mid + new Vector(reach, -reach), ink, scale);
             return;
         }
         bool large = view.Width * view.Height > 80_000;
-        bool contrast = SystemParameters.HighContrast;
-        view.Inflate(-3.5, -3.5);
+        view = ContourBounds(view, scale);
         void Contour(Brush? fill, Pen stroke)
         {
             if (shape == MarkerShape.Circle)
@@ -94,14 +102,15 @@ internal sealed class DesktopMarker(MarkerShape shape, DesktopMatch? match = nul
             else
                 c.DrawRoundedRectangle(fill, stroke, view, 9, 9);
         }
-        if (!contrast && !large) Contour(null, Glow);
-        Contour(null, new Pen(Brushes.White, large ? 4 : 5));
-        Contour(contrast || large ? null : Tint, new Pen(contrast ? Brushes.Black : Blue, large ? 1.75 : 2.25));
+        if (!ink.HighContrast && !large) Contour(null, new Pen(ink.Glow, 7 * scale));
+        Contour(null, new Pen(Brushes.White, (large ? 4 : 5) * scale));
+        Contour(ink.HighContrast || large ? null : ink.Tint, new Pen(ink.Edge, (large ? 1.75 : 2.25) * scale));
     }
 
     // A standalone arrow points in from an available side instead of sitting
     // on top of the target's text. The same shape connects a numbered note.
-    internal static void PointAt(DrawingContext c, Rect target, Rect area, bool checkbox)
+    internal static void PointAt(DrawingContext c, Rect target, Rect area, bool checkbox,
+        MarkInk ink, double scale, IReadOnlyList<Rect> avoid)
     {
         var center = new Point(target.X + target.Width / 2, target.Y + target.Height / 2);
         var sides = new (Point Tip, Vector Outward, double Room)[]
@@ -111,28 +120,39 @@ internal sealed class DesktopMarker(MarkerShape shape, DesktopMatch? match = nul
             (new(center.X, target.Bottom), new(0, 1), area.Bottom - target.Bottom),
             (new(center.X, target.Top), new(0, -1), target.Top - area.Top)
         };
+        // Keep the tip on the same edge as the size changes. Prefer a shorter
+        // shaft to crossing the bar, a different control or a screen edge.
         var required = checkbox ? 30 : 52;
-        var side = sides.FirstOrDefault(s => s.Room >= required);
-        if (side.Room < required) side = sides.MaxBy(s => s.Room);
-        if (side.Room < 20)
+        foreach (var side in sides.OrderByDescending(s => Math.Min(s.Room, required)))
         {
-            Draw(c, Outline(target, MarkerShape.Box), MarkerShape.Box);
+            if (side.Room < 20 || !area.Contains(side.Tip)) continue;
+            var cross = side.Outward.Y == 0
+                ? Math.Min(side.Tip.Y - area.Top, area.Bottom - side.Tip.Y)
+                : Math.Min(side.Tip.X - area.Left, area.Right - side.Tip.X);
+            var fit = Math.Min(scale, cross / ArrowMargin);
+            if (fit < .65) continue;
+            var tip = side.Tip;
+            var tail = tip + side.Outward * Math.Min(48 * scale, side.Room - 4 * fit);
+            var path = Rect.Inflate(new Rect(tip, tail), ArrowMargin * fit, ArrowMargin * fit);
+            if (avoid.Any(r => !r.IntersectsWith(target) && r.IntersectsWith(path))) continue;
+            Arrow(c, tip, tail, ink, fit);
             return;
         }
-        Arrow(c, side.Tip, side.Tip + side.Outward * Math.Min(48, side.Room - 4));
+        Draw(c, Outline(target, MarkerShape.Box, area, scale), MarkerShape.Box, ink, scale);
     }
 
-    internal static void Arrow(DrawingContext c, Point tip, Point tail)
+    internal static void Arrow(DrawingContext c, Point tip, Point tail, MarkInk ink, double scale)
     {
         var axis = tail - tip;
         if (axis.Length < 9) return;
-        var length = Math.Min(14, axis.Length * .65);
+        var length = Math.Min(14 * scale, axis.Length * .65);
         axis.Normalize();
         var cross = new Vector(-axis.Y, axis.X);
         var neck = tip + axis * (length * .78);
         var basePoint = tip + axis * length;
         var head = cross * (length * .51);
-        var shaft = cross * 1.6;
+        var radius = 1.6 * scale;
+        var shaft = cross * radius;
         var arrow = new StreamGeometry();
         using (var path = arrow.Open())
         {
@@ -140,15 +160,14 @@ internal sealed class DesktopMarker(MarkerShape shape, DesktopMatch? match = nul
             path.LineTo(basePoint + head, true, false);
             path.LineTo(neck + shaft, true, false);
             path.LineTo(tail + shaft, true, false);
-            path.ArcTo(tail - shaft, new Size(1.6, 1.6), 0, false, SweepDirection.Counterclockwise, true, false);
+            path.ArcTo(tail - shaft, new Size(radius, radius), 0, false, SweepDirection.Counterclockwise, true, false);
             path.LineTo(neck - shaft, true, false);
             path.LineTo(basePoint - head, true, false);
         }
         arrow.Freeze();
-        var fill = new LinearGradientBrush(Color.FromRgb(30, 81, 224), Color.FromRgb(44, 162, 255), tip, tail)
-            { MappingMode = BrushMappingMode.Absolute };
-        if (!SystemParameters.HighContrast) c.DrawGeometry(null, ArrowShadow, arrow);
-        c.DrawGeometry(null, ArrowRim, arrow);
-        c.DrawGeometry(SystemParameters.HighContrast ? Brushes.Black : fill, null, arrow);
+        Pen Rim(Brush brush, double width) => new(brush, width * scale) { LineJoin = PenLineJoin.Round };
+        if (!ink.HighContrast) c.DrawGeometry(null, Rim(ArrowShadow, 4.5), arrow);
+        c.DrawGeometry(null, Rim(Brushes.White, 2.8), arrow);
+        c.DrawGeometry(ink.Arrow(tip, tail), null, arrow);
     }
 }

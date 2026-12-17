@@ -58,12 +58,13 @@ internal static class WindowTaskScenario
             while (await Task.Run(Console.ReadLine) is { } command)
             {
                 // Only the image test uses these three local transitions.
-                // Native approvals use UIA. The final stale-frame test changes
-                // the panel color explicitly while waiting for confirmation.
+                // The native cases use UIA, then alter either the panel or
+                // the caption while a subsequent step waits for approval.
                 if (command == "reveal") reveal.IsChecked = true;
                 else if (command == "Blue") blue.Text = "Friday";
                 else if (command == "Red") red.Text = "Friday";
-                else if (command == "change") swatch.Background = Brushes.Gold;
+                else if (command == "pixels") swatch.Background = Brushes.Gold;
+                else if (command == "title") view.Title = "New document";
                 else if (command != "check") break;
                 view.UpdateLayout();
                 await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
@@ -126,7 +127,7 @@ internal static class WindowTaskScenario
             var mark = table.Points(new(DesktopAction.Point,name)).Single(p=>p.Origin?.Role == role);
             if (!table.IsCurrent(target) || !last!.Matches(table.Scope) || !table.Scope.Client.Contains(mark.Bounds))
                 throw new InvalidOperationException("Stale read-only target");
-            var guard = new DesktopBar.WindowStepGuard(last,earlier);
+            var guard = new DesktopBar.WindowStepGuard(last,earlier,default);
             guard.CheckApproval(await Task.Run(() => WindowFrame.Capture(target),token));
             await child.StandardInput.WriteLineAsync(transition);
             var state = await child.StandardOutput.ReadLineAsync(token);
@@ -221,20 +222,31 @@ internal static class WindowTaskScenario
                 throw new InvalidOperationException($"Unexpected task outcome {report}, {state}, approvals {approvals}, images {uploads}, claims {claims}");
             Console.WriteLine("PASS / actual WPF window, three client JPEGs, two approvals, one toggle and one verified field");
 
-            var before = await Task.Run(() => WindowFrame.Capture(target),ct);
-            var stale = bar.RunWindowTaskAsync("Uncheck Show details", before,
-                (turn,image,check,token) => new QwenTurn(new PlanWire("""{"steps":[{"action":"uncheck","value":"Show details"}]}"""))
-                    .PlanStepAsync(turn,image,check,token),ct);
-            while (!stale.IsCompleted && !bar.Ready) await Task.Delay(20,ct);
-            await child.StandardInput.WriteLineAsync("change");
-            await child.StandardOutput.ReadLineAsync(ct);
-            await Task.Delay(160,ct);
-            await bar.ConfirmAsync();
-            var stopped = await stale.WaitAsync(ct);
-            await bar.ConfirmAsync();
-            if (stopped != new WindowTask.Report(WindowTask.Stop.NotVerified,0) || claims != 2 || approvals != 3 || bar.Ready)
-                throw new InvalidOperationException("Stale task approval reached dispatch");
-            Console.WriteLine("PASS / window content changed during approval, no third dispatch or replay");
+            async Task Stale(string change, int expectedApprovals)
+            {
+                var before = await Task.Run(() => WindowFrame.Capture(target),ct);
+                var stale = bar.RunWindowTaskAsync("Uncheck Show details", before,
+                    (turn,image,check,token) => new QwenTurn(new PlanWire("""{"steps":[{"action":"uncheck","value":"Show details"}]}"""))
+                        .PlanStepAsync(turn,image,check,token),ct);
+                while (!stale.IsCompleted && !bar.Ready) await Task.Delay(20,ct);
+                if (stale.IsCompleted) throw new InvalidOperationException("Stale scenario never reached approval");
+                await child.StandardInput.WriteLineAsync(change);
+                await child.StandardOutput.ReadLineAsync(ct);
+                await Task.Delay(160,ct);
+                var after = await Task.Run(() => WindowFrame.Capture(target),ct);
+                if (DesktopBar.WindowStepGuard.Same(before,after) != (change == "title"))
+                    throw new InvalidOperationException("Fixture did not isolate the requested change");
+                await bar.ConfirmAsync();
+                var stopped = await stale.WaitAsync(ct);
+                await bar.ConfirmAsync();
+                if (stopped != new WindowTask.Report(WindowTask.Stop.NotVerified,0) || claims != 2 ||
+                    approvals != expectedApprovals || bar.Ready)
+                    throw new InvalidOperationException("Stale task approval reached dispatch");
+                if (!bar.Hint.Text.Contains("已撤下")) throw new InvalidOperationException("Missing stale approval notice");
+                Console.WriteLine($"PASS / changed {change} during approval, no third dispatch or replay");
+            }
+            await Stale("pixels",3);
+            await Stale("title",4);
         }
         finally
         {

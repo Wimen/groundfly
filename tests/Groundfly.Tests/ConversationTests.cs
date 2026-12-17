@@ -37,6 +37,7 @@ static partial class ConversationTests
         await FirstImage(check,timeout.Token);
         await MicrophoneClock(check,timeout.Token);
         await VerifiedSummary(check,timeout.Token);
+        await LiveDrawings(check,timeout.Token);
         await Captions(check, timeout.Token);
         await RetainedCue(check, timeout.Token);
         HintParser(check);

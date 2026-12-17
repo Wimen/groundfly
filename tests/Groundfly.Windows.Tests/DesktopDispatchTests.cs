@@ -94,7 +94,7 @@ static class DesktopDispatchTests
                 started.SetResult();
                 resume.Wait(ct); // A slow UIA lookup spans a key or wheel gesture.
                 return Write(ticket);
-            }, ct, onClaim: () => claims++, previewInput: input);
+            }, ct, onClaim: () => claims++, expectedRevision:0, previewInput:input);
             await started.Task.WaitAsync(ct);
             now = late;
             resume.Set();
@@ -108,11 +108,22 @@ static class DesktopDispatchTests
                 throw new InvalidOperationException("Takeover allowed a dispatch");
         }
 
+        now = 5;
+        try
+        {
+            await dispatch.RunAsync(Write,ct,expectedRevision:1,previewInput:input);
+            throw new InvalidOperationException("Matching input authorized the wrong screen revision");
+        }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested) { }
+        if (writes != 0 || dispatch.Busy || dispatch.ScreenRevision != 0)
+            throw new InvalidOperationException("Stale revision claimed a current preview");
+
         // A manual confirmation must not inherit the last preview's stamp.
+        now = null;
         if ((await dispatch.RunAsync(Write,ct)).Outcome != Outcome.Done || writes != 1)
             throw new InvalidOperationException("Stale guard prevented a manual confirmation");
         now = 5;
-        if ((await dispatch.RunAsync(Write,ct,previewInput:input)).Outcome != Outcome.Done || writes != 2)
+        if ((await dispatch.RunAsync(Write,ct,expectedRevision:2,previewInput:input)).Outcome != Outcome.Done || writes != 2)
             throw new InvalidOperationException("Unchanged live preview did not run");
 
         // Some providers block again after Claim. Preserve uncertainty if the

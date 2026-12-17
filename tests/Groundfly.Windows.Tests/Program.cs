@@ -65,6 +65,7 @@ static partial class Program
             var test = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
             var owner = new Window();
             new System.Windows.Interop.WindowInteropHelper(owner).EnsureHandle();
+            MarkStyleTests.Run();
             WindowTaskChecks.Run(owner);
             owner.Close();
             test.Shutdown();
@@ -118,6 +119,9 @@ static partial class Program
         {
             "--chart-workspace" => 720, "--excel-installed" => 1100, "--correction" or "--correction-live" => 850, _ => 120
         });
+        // The offline chart uses its own visual tree and a fake workbook.
+        // Let the user's application keep keyboard focus during this replay.
+        if (args is ["--chart-workspace"] or ["--correction"]) window.ShowActivated = false;
         window.Loaded += async (_, _) =>
         {
             try
@@ -146,6 +150,7 @@ static partial class Program
                     }
                     await CheckOffline(nameof(ProfileStoreTests), () => { ProfileStoreTests.Run(); return Task.CompletedTask; });
                     await CheckOffline(nameof(AnnotationTests), () => { AnnotationTests.Run(); return Task.CompletedTask; });
+                    await CheckOffline(nameof(MarkStyleTests), () => { MarkStyleTests.Run(); return Task.CompletedTask; });
                     await CheckOffline(nameof(ReviewShadowTests), () => { ReviewShadowTests.Run(); return Task.CompletedTask; });
                     await CheckOffline(nameof(PushSpeechTests), () => PushSpeechTests.Run());
                     await CheckOffline(nameof(WindowCatalogTests), () => WindowCatalogTests.Run());

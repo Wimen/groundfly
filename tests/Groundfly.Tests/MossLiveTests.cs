@@ -142,8 +142,8 @@ static partial class MossLiveTests
         };
 
         internal Task Run(CancellationToken token,Func<DesktopPlan,CancellationToken,Task<Outcome>>? act=null,
-            bool guide=false,MossStudy study=default) =>
-            new MossTurn(this,Trace.Enqueue) { Study=study }.ConverseDesktopAsync(Input,(plan,ct)=>
+            bool guide=false,MossStudy study=default,LiveCapture? source=null) =>
+            new MossTurn(this,Trace.Enqueue) { Study=study }.ConverseDesktopAsync(source ?? Input,(plan,ct)=>
             {
                 Interlocked.Increment(ref Turns);
                 return act?.Invoke(plan,ct) ?? Task.FromResult(Outcome.Done);
@@ -194,9 +194,11 @@ static partial class MossLiveTests
     {
         await WorkerAudio(check);
         await BindingOrders(check);
+        await InitialFocus(check);
         await DelayedSpeech(check);
         await SpokenStop(check);
         await StudyContracts(check);
+        await LiveDrawings(check);
         check(MossTurn.Screen(16000,Frame,100).AsSpan(0,10).SequenceEqual(new byte[]{6,128,62,0,0,0,0,0,0,1}),
             "MOSS screen header uses 16 kHz samples and little-endian flags");
         check(BinaryPrimitives.ReadInt64LittleEndian(MossTurn.Screen(16640,Frame,100).AsSpan(1)) == 16640,

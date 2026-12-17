@@ -36,6 +36,9 @@ public sealed record LiveCapture(
     // Latch the user's current application at speech onset, independently of
     // caption availability. Never reroute a pending plan after a focus change.
     public Action? UtteranceStarted { get; init; }
+    // Freeze the local view once the provider closes this utterance.
+    // Independent of caption settings and subsequent tool delivery.
+    public Action? InputCommitted { get; init; }
     // Opt in only if the approved surface can be checked without UI
     // objects. This check runs after the socket gate on every mic write.
     // By default capture, metering and focus still run on the UI thread.
@@ -82,15 +85,34 @@ public sealed record LiveCapture(
     // An atomic generation counter, incremented even when focus returns to
     // the same window. This callback must never wait for the UI thread.
     public Func<long>? ScreenRevision { get; init; }
+    // Synchronous evidence for this connection, independent of diagnostics.
+    public ScreenTimeline? Timeline { get; init; }
     // Optional diagnostics run in order on a background thread. A slow
     // subscriber may receive the last measurements after the session ends.
     public Action<FrameTiming>? FrameSent { get; init; }
+
+    internal async Task<byte[]> CaptureImage(CancellationToken ct)
+    {
+        try
+        {
+            var image = await Snapshot(ct).WaitAsync(ct);
+            ct.ThrowIfCancellationRequested();
+            QwenTurn.CheckImage(image);
+            return image;
+        }
+        catch (Exception error)
+        {
+            ProviderErrors.AtStage(error, MediaStage.Capture, ct);
+            throw;
+        }
+    }
 }
 
 // A queued image is replaceable once another local sample would be due.
 // Bound only the wait for the shared sender. A slow encoder still gets a
 // chance to send and an in-progress WebSocket write is never interrupted.
-internal sealed class FrameWrite(long started, long captured, int waitMs, Func<long>? readRevision, long revision)
+internal sealed class FrameWrite(long started, long captured, int waitMs, Func<long>? readRevision, long revision,
+    ScreenTimeline.Observation? observation = null)
 {
     long encoded, sending;
     internal long Sent { get; private set; }
@@ -118,7 +140,11 @@ internal sealed class FrameWrite(long started, long captured, int waitMs, Func<l
         int left = waitMs - (int)Stopwatch.GetElapsedTime(encoded).TotalMilliseconds;
         return left > 0 ? Task.Delay(left, ct) : Task.CompletedTask;
     }
-    internal void Complete() => Sent = Stopwatch.GetTimestamp();
+    internal void Complete(CancellationToken ct = default)
+    {
+        Sent = Stopwatch.GetTimestamp();
+        observation?.Publish(Sent, !ct.IsCancellationRequested && Current);
+    }
     internal FrameTiming Measure(int sequence) => new(sequence, started, captured, encoded, sending, Sent);
 }
 
@@ -179,18 +205,20 @@ internal sealed class PcmStream(LiveCapture input, Func<Action?>? captureStart =
     // F8, the server and a new local onset can race on different threads.
     // Keep the focus and audio boundary under one lock. Never call into
     // the UI, the device or the transport under this lock.
-    internal void ForgetStart()
+    internal bool ForgetStart()
     {
         lock (focusGate)
         {
             // A late commit can belong to audio before F8, while the next
             // application's focus has already been captured on the worker.
+            bool discarded = !keepNextFocus && pendingStart != null;
             if (!keepNextFocus)
             {
                 pendingStart = null;
                 multipleOnsets = false;
             }
             keepNextFocus = false;
+            return discarded;
         }
     }
     internal void SkipStart()
@@ -211,7 +239,7 @@ internal sealed class PcmStream(LiveCapture input, Func<Action?>? captureStart =
             multipleOnsets = false;
         }
     }
-    internal StartMatch TakeStart(long? serverMs)
+    internal StartMatch TakeStart(long? serverMs, bool requireSingle = false)
     {
         Onset? local;
         lock (focusGate)
@@ -231,13 +259,15 @@ internal sealed class PcmStream(LiveCapture input, Func<Action?>? captureStart =
             keepNextFocus = false;
             local = pendingStart;
             pendingStart = null;
+            bool ambiguous = requireSingle && multipleOnsets;
             multipleOnsets = false;
-            if (local?.Skipped == true) return new(null, true);
+            if (local?.Skipped == true || ambiguous) return new(null, true);
         }
         // Check both clocks so fast replay and a stalled microphone cannot
         // give an old noise event ownership of a later utterance.
-        if (local == null || Captured - local.Sample > 16000 * 3 / 2 ||
-            Stopwatch.GetElapsedTime(local.Tick).TotalMilliseconds > 1500) return default;
+        if (local == null) return default;
+        if (Captured - local.Sample > 16000 * 3 / 2 ||
+            Stopwatch.GetElapsedTime(local.Tick).TotalMilliseconds > 1500) return new(null, requireSingle);
         if (serverMs is { } ms && Math.Abs(ms - local.Sample / 16) > 500) return default;
         return new(local.Apply,false);
     }
@@ -362,10 +392,15 @@ internal sealed class LiveMedia(IRealtimeWire wire, LiveCapture input) : IDispos
             if (frame != null && !frame.Begin()) return false;
             if (audio) mic.BeginWrite(waiting, acquired);
             // Record completion and release the sender without a UI round trip.
-            await wire.SendAsync(json, ct).ConfigureAwait(false);
+            try { await wire.SendAsync(json, ct).ConfigureAwait(false); }
+            catch (Exception error) when (audio || frame != null)
+            {
+                ProviderErrors.AtStage(error, audio ? MediaStage.AudioUpload : MediaStage.ScreenUpload, ct);
+                throw;
+            }
             if (frame != null)
             {
-                frame.Complete();
+                frame.Complete(ct);
                 Volatile.Write(ref sentImage, true);
             }
             return true;
@@ -404,22 +439,22 @@ internal sealed class LiveMedia(IRealtimeWire wire, LiveCapture input) : IDispos
             int version = Volatile.Read(ref bufferVersion);
             // Desktop observation continues locally through inference. No queue of
             // old frames builds up. Recheck the turn and permission after capture.
-            var observing = input.Observed != null;
+            var observing = input.Observed != null || input.Timeline != null;
             if (observing || ReadyForImage(version))
             {
                 var revision = input.ScreenRevision?.Invoke() ?? 0;
                 var started = Stopwatch.GetTimestamp();
-                var jpeg = await input.Snapshot(ct).WaitAsync(ct);
+                var jpeg = await input.CaptureImage(ct);
                 var captured = Stopwatch.GetTimestamp();
                 ct.ThrowIfCancellationRequested();
                 if (!input.CanShare()) throw new InvalidOperationException("Capture permission ended");
-                QwenTurn.CheckImage(jpeg);
+                var observation = input.Timeline?.Observe(revision, started, jpeg);
                 var uploaded = false;
                 if (ReadyForImage(version) && !mic.DeferFrame && (lastSent == null ||
                     Stopwatch.GetElapsedTime(lastSent.Value) >= TimeSpan.FromSeconds(1)) &&
                     (version != lastVersion || revision != lastRevision || !jpeg.AsSpan().SequenceEqual(lastFrame)))
                 {
-                    var frame = new FrameWrite(started, captured, sampleMs, input.ScreenRevision, revision);
+                    var frame = new FrameWrite(started, captured, sampleMs, input.ScreenRevision, revision, observation);
                     if (await SendAsync(QwenTurn.Packet("input_image_buffer.append", "image", Convert.ToBase64String(jpeg)),
                         ct, version, frame))
                     {

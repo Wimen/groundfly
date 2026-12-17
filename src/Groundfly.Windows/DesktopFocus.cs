@@ -39,7 +39,6 @@ public partial class DesktopBar
         }
         Orb.ToolTip = $"当前应用 {app}，按住拖动";
         Voice.ToolTip = target.Desktop ? "打开 Voice · 先预览整个桌面" : $"打开 Voice · 先预览 {app} 的共享范围";
-        ShareScope.Text = target.Desktop ? "整个桌面" : "窗口";
     }
 
     bool FrameCurrent(WindowFrame frame) => target.Desktop
@@ -80,15 +79,26 @@ public partial class DesktopBar
         foregroundHandler = (_,_,window,_,_,_,_) =>
         {
             if (!Following || window == 0 || !IsVisible || Activating(window)) return;
-            // Use the current owner even if Windows queued several changes.
-            // A transient detour still invalidates the previous approval.
-            if (window != target.Handle && (pending != null || livePlan != null))
-                Withdraw("已切换应用，上一条操作已撤下");
-            FollowForeground();
+            ObserveForeground(window);
         };
         // Out-of-context on this dispatcher. Ignore our own confirmation UI.
         foregroundHook = SetWinEventHook(ForegroundChanged,ForegroundChanged,0,foregroundHandler,0,0,2);
         FollowForeground(); // The regular 100 ms watch also covers a missed notification.
+    }
+
+    internal void ObserveForeground(nint window)
+    {
+        // Windows can queue A > B > A while the UI thread is busy. Follow the
+        // actual owner, but still retire the old turn on a transient detour,
+        // even when no target or preview has arrived yet.
+        if (!Following || window == 0 || window == hotkeyHandle || Activating(window)) return;
+        var original = target;
+        bool detour = !TargetIsFront(window);
+        FollowForeground();
+        if (!detour || target != original) return;
+        if (CanSkip || utterance?.Active == true || pending != null || drawing != null)
+            Withdraw("已切换应用，上一条操作已撤下");
+        else InvalidateView();
     }
 
     nint HandleStopKeys(nint hwnd,int message,nint id,nint l,ref bool handled)
@@ -103,7 +113,7 @@ public partial class DesktopBar
     {
         if (!Following) { Cancel(message); return; }
         if (CanSkip) CancelLivePlan();
-        else InterruptPlan();
+        else { InvalidateView(); InterruptPlan(); }
         Hint.Text = message;
     }
 
@@ -139,7 +149,7 @@ public partial class DesktopBar
         var hadWork = CanSkip || pending != null;
         Withdraw(hadWork ? "已切换应用，上一条操作已撤下" : "");
         AdoptForeground(next);
-        if (!hadWork && firstSamples) ShowPhase("正在听");
+        if (!hadWork && firstSamples) ShowPhase("正在看新画面",working:true);
     }
 
     void AdoptForeground(DesktopTarget next)
@@ -149,6 +159,7 @@ public partial class DesktopBar
         learning = null;
         vocabulary = [];
         lastWrite = null;
+        drawing = null;
         Volatile.Write(ref target,next);
         dispatch.InvalidateScreen();
         DescribeTarget();

@@ -64,20 +64,20 @@ internal sealed class DesktopDispatch
     }
 
     internal Task<Applied> RunAsync(Func<Ticket,Applied> work, CancellationToken request, object? session = null,
-        Action? onClaim = null, PreviewInput? previewInput = null)
+        Action? onClaim = null, long? expectedRevision = null, PreviewInput? previewInput = null)
     {
         request.ThrowIfCancellationRequested();
         Ticket ticket;
         lock (gate)
         {
             if (active != null) throw new InvalidOperationException("A desktop operation is still in progress.");
-            active = ticket = new(this,request,session,onClaim,previewInput);
+            active = ticket = new(this,request,session,onClaim,expectedRevision,previewInput);
         }
         return ticket.RunAsync(work);
     }
 
-    internal sealed class Ticket(DesktopDispatch owner, CancellationToken request, object? session, Action? onClaim,
-        PreviewInput? previewInput)
+    internal sealed class Ticket(DesktopDispatch owner, CancellationToken request, object? session,
+        Action? onClaim = null, long? expectedRevision = null, PreviewInput? previewInput = null)
     {
         internal bool InputCurrent => previewInput?.Current != false;
         internal void CheckInput() => previewInput?.Check();
@@ -101,8 +101,15 @@ internal sealed class DesktopDispatch
                 if (owner.active != this || request.IsCancellationRequested || result.Task.IsCompleted)
                     throw new OperationCanceledException(request);
                 if (issued) throw new InvalidOperationException("Desktop operation was already issued.");
+                // A focus change can arrive after lookup or even while UIA is
+                // resolving the target. Compare and advance as one operation.
+                if (expectedRevision is long revision)
+                {
+                    if (Interlocked.CompareExchange(ref owner.screenRevision,revision+1,revision) != revision)
+                        throw new OperationCanceledException("The observed screen was retired");
+                }
+                else owner.InvalidateScreen();
                 issued = true;
-                owner.InvalidateScreen();
             }
             // Test diagnostics must not prevent input or hold the dispatch lock.
             if (onClaim != null) try { onClaim(); } catch (Exception) { }

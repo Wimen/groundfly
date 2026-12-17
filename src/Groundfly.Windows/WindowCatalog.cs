@@ -71,6 +71,16 @@ internal static class WindowCatalog
         !string.IsNullOrWhiteSpace(value) && !value.Any(c => char.IsControl(c) || c is
             >= '\u2028' and <= '\u202e' or >= '\u2066' and <= '\u2069');
 
+    // A tab can change without a new HWND or new editor geometry. Retain
+    // only a process-local comparison value, never log or send a title.
+    internal static int? TitleStamp(DesktopTarget app)
+    {
+        if (app.Background || app.Pid == Environment.ProcessId) return null;
+        var buffer = new StringBuilder(1024);
+        return GetWindowText(app.Handle,buffer,buffer.Capacity) > 0
+            ? buffer.ToString().GetHashCode(StringComparison.Ordinal) : null;
+    }
+
     static WindowChoice? Read(nint hwnd, string? request = null)
     {
         if (hwnd == 0 || hwnd == GetShellWindow() || GetAncestor(hwnd, Root) != hwnd ||

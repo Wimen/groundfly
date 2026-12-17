@@ -4,6 +4,16 @@
 
 “切回浏览器” changes which app the user sees. A subsequent request to edit that app needs a fresh request and a new look at the new screen. Groundfly applies this rule to local commands, local dictation and both cloud providers.
 
+## December 17 review
+
+[Freefall at 4ddb9ab](https://github.com/walidboulanouar/freefall/commit/4ddb9ab5ba59b7576f63ae4d8a7423344bd25bee) retires old commands after a capture hold and stops on an empty plan. Its background application mode requires an explicit choice. The Windows GUI work in [#1310](https://github.com/walidboulanouar/freefall/pull/1310) was still a draft at review time. The [Windows runner](https://github.com/walidboulanouar/freefall/actions/runs/49911748860/job/153846068751) and [MSI check](https://github.com/walidboulanouar/freefall/actions/runs/49911748860/job/153846055450) cover that project's Windows components.
+
+For a local comparison I ran the same 45 cases from `test_frame_hold_recovery.py`, `test_frames_held.py` and `test_empty_plan.py` at 4ddb9ab against both revisions. With [9f629e4](https://github.com/walidboulanouar/freefall/commit/9f629e494186bab87a19731037c3d03981a15d91) as the implementation, 20 passed and 25 failed. All 45 passed with 4ddb9ab. These cases simulate transport events. A separate [media failure proposal](https://github.com/walidboulanouar/freefall/pull/1553) still awaited review. Its three cases produced one pass on the default branch and three on the proposed revision.
+
+Groundfly has its own [frame history](../src/Groundfly.Core/ScreenTimeline.cs), [interrupted input tests](../tests/Groundfly.Tests/LiveIntentTests.cs) and [audio and image failure tests](../tests/Groundfly.Tests/MediaFailureTests.cs). A broken capture or upload withdraws pending work and ends the share. The next instruction requires a fresh session. An ordinary user interruption leaves the share open.
+
+[OpenSky at 3e265a8](https://github.com/saadkamal/opensky/commit/3e265a8f5eb3a3d1616730e83141cefd13463f49) includes [handling of supplementary Unicode controls](https://github.com/saadkamal/opensky/pull/231). Groundfly checks complete Unicode scalars in command and caption text. [Regression cases](../tests/Groundfly.Tests/MarkChangeTests.cs) include both invisible formatting characters and ordinary supplementary letters and emoji.
+
 ## December 16 review
 
 The links below pin the reviewed revisions. A later commit in a monorepo can concern a different package.

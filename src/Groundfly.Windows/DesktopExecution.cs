@@ -53,16 +53,52 @@ public partial class DesktopBar
         }
     }
 
+    sealed class StaleView : InvalidOperationException;
+
+    DesktopMatch WithEvidence(DesktopMatch match, LiveIntent? intent, int step)
+    {
+        if (intent == null) return match;
+        // An approximate point has no local UIA identity to check against
+        // changed pixels. Ask again instead of marking a stale coordinate.
+        if (match.ReadOnly && match.Board == null && match.Id.Length == 0 &&
+            intent.Check(dispatch.ScreenRevision) != FrameCheck.Current) throw new StaleView();
+        return match with
+        {
+            Evidence = intent.Locate(step,dispatch.ScreenRevision),
+            WindowTitleAtLookup = WindowCatalog.TitleStamp(target)
+        };
+    }
+
+    void CheckEvidence(DesktopMatch match, bool automatic)
+    {
+        if (match.TaskStamp is { } task && task != TaskStamp())
+            throw new LocalMiss("窗口标题或内容已变化，已撤下这一步。");
+        if (match.Evidence is not { } proof) return;
+        if (utterance is not { Stage:IntentStage.Ready } intent || intent.Progress.Id != proof.IntentId ||
+            dispatch.ScreenRevision != proof.LocalRevision || match.WindowTitleAtLookup != WindowCatalog.TitleStamp(target))
+            throw new StaleView();
+        // After a verified first edit the new target is resolved from the
+        // updated UI, while the original utterance stamp remains attached.
+        if (proof.LocalRevision == proof.Frame.Revision && automatic &&
+            intent.Check(proof.LocalRevision) != FrameCheck.Current) throw new StaleView();
+    }
+
     // Every step resolves a new target. A subsequent user command, microphone
     // onset or focus loss invalidates outstanding confirmations and previews.
     internal async Task<Outcome> ExecutePlanAsync(DesktopPlan plan, bool allowSimple, CancellationToken ct,
         Action<DesktopMatch>? preview = null, Action<Applied>? applied = null, DesktopReview? review = null, bool guidance = false,
-        WindowStepGuard? windowTask = null)
+        LiveIntent? intent = null, WindowStepGuard? windowTask = null)
     {
         if (plan.Steps.Count is < 1 or > DesktopPlan.Limit) return Outcome.Rejected;
-        if (windowTask != null && (allowSimple || review != null || plan.Steps is not
+        if (windowTask != null && (allowSimple || review != null || intent != null || guidance || plan.Steps is not
             [{ Action: DesktopAction.Fill or DesktopAction.Check or DesktopAction.Uncheck or DesktopAction.Click or DesktopAction.Scroll }]))
             return Outcome.Rejected;
+        if (plan.Steps.Any(s => s.DrawsOnly))
+        {
+            if (plan.Steps.Count == 1) return await UpdateDrawingAsync(plan.Steps[0], ct);
+            InterruptPlan();
+            return Outcome.Rejected;
+        }
         var carry = !guidance && !dispatch.Busy && CanHoldFor(plan.Steps[0]);
         if (carry) SetCaption(null); // Carry pixels only, never transcript text into a review.
         else InterruptPlan();
@@ -108,6 +144,8 @@ public partial class DesktopBar
                 {
                     var scene = await ReadGuideAsync(selected,points,Check,ct);
                     Check();
+                    if (intent != null)
+                        for (int j=0; j<scene.Marks.Length; j++) scene.Marks[j] = WithEvidence(scene.Marks[j],intent,j+1);
                     ShowGuide(scene.Marks,plan.Steps.LastOrDefault(s=>s.Action==DesktopAction.Explain)?.Value,scene.Obstacles);
                     foreach (var mark in scene.Marks) preview?.Invoke(mark);
                     return Outcome.Pointed;
@@ -123,7 +161,7 @@ public partial class DesktopBar
                     Check();
                     if (!match.ReadOnly || match.Frame != frame || marks.Any(m => m.Bounds == match.Bounds))
                         throw new InvalidOperationException("Guide targets must be distinct");
-                    marks.Add(match);
+                    marks.Add(WithEvidence(match,intent,marks.Count+1));
                 }
                 var occupied = space == null ? marks[0].Board?.Stones() ?? [] : await space;
                 Check();
@@ -164,7 +202,8 @@ public partial class DesktopBar
                     mismatch = true;
                 }
                 Check();
-                windowTask?.Validate(match);
+                match = WithEvidence(match,intent,i+1);
+                if (windowTask != null) match = windowTask.Bind(match);
                 if (!match.ReadOnly) resultGate?.Verify(match);
                 if (match.Board != null && !match.ReadOnly && plan.Steps.Count(s => s.Action != DesktopAction.Explain) != 1)
                     throw new BoardException("请每次只指定一手棋。");
@@ -177,7 +216,8 @@ public partial class DesktopBar
                     Hint.Text = prefix + match.SatisfiedLabel;
                     continue;
                 }
-                var automatic = allowSimple && !mismatch && refreshed != i && match.CanRunWithConsent && ArmPreview();
+                bool changed = !issued && intent != null && intent.Check(dispatch.ScreenRevision) != FrameCheck.Current;
+                var automatic = allowSimple && !changed && !mismatch && refreshed != i && match.CanRunWithConsent && ArmPreview();
                 ShowMatch(match, prefix, manual: false, keepMarker: keepMarker);
                 preview?.Invoke(match);
                 if (match.ReadOnly)
@@ -189,7 +229,8 @@ public partial class DesktopBar
                 }
                 WindowFrame? before = null;
                 string? manualReason = allowSimple && !automatic && InputSinceSpeech(Native.GetForegroundWindow(),Native.LastInputTick())
-                    ? "刚才有新输入，请核对当前页面后确认。" : null;
+                    ? "刚才有新输入，请核对当前页面后确认。" :
+                    changed ? "画面有变化，请核对当前目标。" : null;
                 var previewDelay = automatic ? Task.Delay(PreviewMs, ct) : Task.CompletedTask;
                 if (review != null)
                 {
@@ -235,6 +276,16 @@ public partial class DesktopBar
                     if (approval == gate) approval = null;
                 }
                 Check();
+                if (automatic && !issued && intent != null &&
+                    intent.Check(dispatch.ScreenRevision) == FrameCheck.Review)
+                {
+                    // A visual change during the short countdown must not
+                    // inherit automatic approval. Resolve once for review.
+                    refreshed = i;
+                    i--;
+                    Clear();
+                    continue;
+                }
                 if (windowTask != null)
                     windowTask.CheckApproval(await ReviewFrame(Check, ct));
                 if (before != null)
@@ -338,7 +389,8 @@ public partial class DesktopBar
             if (ticket == version)
             {
                 InterruptPlan();
-                Hint.Text = failure is ResultGate.Unchanged
+                Hint.Text = failure is StaleView ? "画面已变化，旧操作已撤下。请重新指示。" :
+                    failure is ResultGate.Unchanged
                     ? (issued ? "已输入，未能确认新结果。请核对列表，尚未点击。" : "未能核对候选列表，请重新指示。")
                     : failure is BoardException board ? board.Message :
                     failure is EditorIssue edit ? edit.Message :

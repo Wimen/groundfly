@@ -1,6 +1,6 @@
 # Speaking over a pending edit
 
-[Windows checks](validation.md) · [Per-clip measurements](onset-measurements.csv) · [中文复查](review.zh-CN.md) · [Test build and checksums](validation.md#040-preview5)
+[Windows checks](validation.md) · [Per-clip measurements](onset-measurements.csv) · [中文复查](review.zh-CN.md) · [Release verification](validation.md#groundfly-010)
 
 Say “不对，会议主题改成测试会议” while an earlier title is still in preview. Groundfly can cancel that pending change when it hears a new sound. Windows cannot recall input an app has already received. For a dependable way to skip the current request, press **F8**. To give yourself more time, select **0.85 s** or **1.5 s** in settings. The default preview lasts **0.43 s**.
 
@@ -87,4 +87,4 @@ The [Windows fixture](../tests/Groundfly.Windows.Tests/PracticeTests.cs) sends t
 
 [Windows candidate before the last F8 changes](https://github.com/Wimen/groundfly/actions/runs/49884032228/job/153727028520) · [Edge and Notepad regression](https://github.com/Wimen/groundfly/actions/runs/49884032228/job/153727028149)
 
-The [live workflow](../.github/workflows/compare.yml) offers `redirect-quiet` and `redirect-ambient` on main. It uses a real Qwen connection, paced synthetic audio and a controlled practice window. These cases require billing consent and keep recording off. The scenarios use the same source clips. They have only been run with scripted responses so far. The [verification log](validation.md#040-preview5) distinguishes the Windows candidate from the final cross-compiled test package. The earlier [four-turn recordings](qwen-continuation.md) are from preview 4.
+The [live workflow](../.github/workflows/compare.yml) offers `redirect-quiet` and `redirect-ambient` on main. It uses a real Qwen connection, paced synthetic audio and a controlled practice window. These cases require billing consent and keep recording off. The scenarios use the same source clips. The [0.1.0 ambient run](https://github.com/Wimen/groundfly/actions/runs/49970500890) verified a single revised title with live Qwen. The [verification log](validation.md#040-preview5) distinguishes the Windows candidate from the final cross-compiled test package. The earlier [four-turn recordings](qwen-continuation.md) are from preview 4.

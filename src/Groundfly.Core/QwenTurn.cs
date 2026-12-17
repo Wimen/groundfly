@@ -158,8 +158,8 @@ public sealed partial class QwenTurn(IRealtimeWire wire)
         {
             type = "function_call_output",
             call_id = callId,
-            output = localResult && outcome == Outcome.Done
-                ? JsonSerializer.Serialize(new { outcome = nameof(Outcome.Done), turn_complete = true })
+            output = localResult && outcome is Outcome.Done or Outcome.Pointed
+                ? JsonSerializer.Serialize(new { outcome = outcome.ToString(), turn_complete = true })
                 : JsonSerializer.Serialize(new { outcome = outcome.ToString() })
         });
 

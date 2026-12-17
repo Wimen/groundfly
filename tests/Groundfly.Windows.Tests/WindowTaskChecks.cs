@@ -32,23 +32,24 @@ internal static class WindowTaskChecks
         var edit = new DesktopMatch(new(DesktopAction.Fill,"hello","Name"),outer,new Rect(-720,150,200,40),
             [1,2],Mechanism.Fill) { Scope=scope };
         var click = edit with { Command=new(DesktopAction.Click,"Choice"),Id=[1,3],Method=Mechanism.Select };
-        var guard = new DesktopBar.WindowStepGuard(image,[edit]);
-        guard.Validate(click);
+        var stamp = new WindowTaskStamp(42,100);
+        var guard = new DesktopBar.WindowStepGuard(image,[edit],stamp);
+        Require(guard.Bind(click).TaskStamp == stamp, "capture revision and window identity survive lookup");
         guard.CheckApproval(image with { Jpeg=[1,2,3] });
         Reject(() => guard.CheckApproval(image with { Jpeg=[1,2,4] }));
         Reject(() => guard.CheckApproval(desktop));
-        Reject(() => guard.Validate(click with { Id=[] }));
-        Reject(() => guard.Validate(click with { Id=[1,2] }));
-        Reject(() => guard.Validate(click with { Bounds=new Rect(-900,12,30,12) }));
-        Reject(() => guard.Validate(click with { Method=Mechanism.Navigate }));
-        Reject(() => guard.Validate(click with { Method=Mechanism.BoardMove }));
-        Reject(() => new DesktopBar.WindowStepGuard(image,[edit with { SearchInput=true }]).Validate(click));
-        Reject(() => new DesktopBar.WindowStepGuard(desktop,[]).Validate(click));
+        Reject(() => guard.Bind(click with { Id=[] }));
+        Reject(() => guard.Bind(click with { Id=[1,2] }));
+        Reject(() => guard.Bind(click with { Bounds=new Rect(-900,12,30,12) }));
+        Reject(() => guard.Bind(click with { Method=Mechanism.Navigate }));
+        Reject(() => guard.Bind(click with { Method=Mechanism.BoardMove }));
+        Reject(() => new DesktopBar.WindowStepGuard(image,[edit with { SearchInput=true }],stamp).Bind(click));
+        Reject(() => new DesktopBar.WindowStepGuard(desktop,[],stamp).Bind(click));
         foreach (var stale in new[] { scope with { ProcessStart=1000 }, scope with { Dpi=96 },
             scope with { Handle=41 }, scope with { Client=outer }, scope with { Desktop=false } })
         {
             Reject(() => guard.CheckApproval(image with { Scope=stale }));
-            Reject(() => guard.Validate(click with { Scope=stale }));
+            Reject(() => guard.Bind(click with { Scope=stale }));
         }
         Console.WriteLine("PASS / task rejects stale windows, changed pixels, old rows, repeated controls and key fallbacks");
 

@@ -65,8 +65,13 @@ public sealed partial class MossTurn
             ct.ThrowIfCancellationRequested();
             if (frame != null && !frame.Begin()) return false;
             mic?.BeginWrite();
-            await wire.SendBinaryAsync(data,ct).ConfigureAwait(false);
-            frame?.Complete();
+            try { await wire.SendBinaryAsync(data,ct).ConfigureAwait(false); }
+            catch (Exception error)
+            {
+                ProviderErrors.AtStage(error, frame == null ? MediaStage.AudioUpload : MediaStage.ScreenUpload, ct);
+                throw;
+            }
+            frame?.Complete(ct);
             return true;
         }
         finally { gate.Release(); }
@@ -111,9 +116,9 @@ public sealed partial class MossTurn
             var revision = readRevision?.Invoke() ?? 0;
             var samples = mic.Captured;
             var started = Stopwatch.GetTimestamp();
-            var image = await input.Snapshot(ct).WaitAsync(ct);
+            var image = await input.CaptureImage(ct);
             var captured = Stopwatch.GetTimestamp();
-            QwenTurn.CheckImage(image);
+            var observation = input.Timeline?.Observe(revision, started, image);
             // Never queue an old frame. Even a static screen gets a fresh keyframe
             // once a second, keeping the model's picture current across turns.
             var changed = previous == null || revision != lastRevision || !image.AsSpan().SequenceEqual(previous);
@@ -122,12 +127,21 @@ public sealed partial class MossTurn
             int bytes = 0;
             if (upload)
             {
-                var vp8 = await Task.Run(() => encode(image,profile.LongSide,profile.ByteLimit),ct).WaitAsync(ct);
-                var packet = Screen(samples,vp8,profile.ByteLimit);
+                byte[] packet;
+                try
+                {
+                    var vp8 = await Task.Run(() => encode(image,profile.LongSide,profile.ByteLimit),ct).WaitAsync(ct);
+                    packet = Screen(samples,vp8,profile.ByteLimit);
+                }
+                catch (Exception error)
+                {
+                    ProviderErrors.AtStage(error, MediaStage.Capture, ct);
+                    throw;
+                }
                 // Only a continuous stream can replace a waiting frame. A
                 // one-shot request has exactly one explicitly approved image.
                 var frame = new FrameWrite(started, captured, single ? Timeout.Infinite : profile.Interval(0),
-                    readRevision, revision);
+                    readRevision, revision, observation);
                 if (!single && mic.DeferFrame)
                 {
                     input.Observed?.Invoke(false);

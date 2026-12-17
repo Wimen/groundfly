@@ -54,7 +54,7 @@ try {
     Write-Host "Windows x64 executable SHA256 $sum"
     $revision = (git rev-parse --verify HEAD)
     if ($LASTEXITCODE -ne 0) { throw "Missing source revision" }
-    ./scripts/verify-windows.ps1 -Folder "artifacts/app" -ExpectedSha256 $sum -Commit $revision -AllowUnsignedPreview
+    ./scripts/verify-windows.ps1 -Folder "artifacts/app" -ExpectedSha256 $sum -Commit $revision -AllowUnsignedRelease
     # Launch the exact packaged executable with no test switches first.
     # A WPF tool window may have an invisible owner. MainWindowHandle excludes it.
     Add-Type -TypeDefinition @'
@@ -83,6 +83,7 @@ public static class ResidentWindow {
     }
 }
 '@
+    $startup = [Diagnostics.Stopwatch]::StartNew()
     $launcher = Start-Process -FilePath $app -PassThru -WorkingDirectory $out
     try {
         $seen = $false
@@ -90,6 +91,8 @@ public static class ResidentWindow {
             if ([ResidentWindow]::CloseDock($launcher.Id)) { $seen = $true; break }
             Start-Sleep -Milliseconds 100
         }
+        $startup.Stop()
+        if ($seen) { Write-Host "Package launch to first visible dock observed $($startup.ElapsedMilliseconds) ms (100 ms polling)" }
         if (!$seen -or !$launcher.WaitForExit(7000) -or $launcher.ExitCode -ne 0) {
             $failed.Add("Normal package start and exit")
         } else { Write-Host "PASS / packaged resident dock opened and closed normally" }

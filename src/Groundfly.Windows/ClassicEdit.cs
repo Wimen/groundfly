@@ -75,6 +75,32 @@ internal static class ClassicEdit
         return new System.Windows.Rect(start.X, start.Y, end.X - start.X, end.Y - start.Y);
     }
 
+    // Inspect only the OS caret in the focused native EDIT. No focus changes,
+    // messages to the editor, document reads or changes to the user's cursor.
+    internal readonly record struct Blink(nint App, nint Editor, int X, int Y, int Width, int Height);
+    [DllImport("user32.dll")] static extern nint WindowFromPoint(WindowNavigation.Point point);
+
+    internal static Blink? VisibleBlink()
+    {
+        var gui = new ThreadInfo { Size = (uint)Marshal.SizeOf<ThreadInfo>() };
+        if (!GetGUIThreadInfo(0,ref gui) || (gui.Flags & 1) == 0 || gui.Active == 0 ||
+            gui.Caret == 0 || gui.Caret != gui.Focus || gui.Active != GetForegroundWindow() ||
+            gui.Capture != 0 || gui.MenuOwner != 0 || gui.MoveSize != 0 ||
+            GetAncestor(gui.Caret,2) != gui.Active) return null;
+        var name = new StringBuilder(32);
+        if (GetClassName(gui.Caret,name,name.Capacity) == 0 ||
+            !name.ToString().Equals("Edit",StringComparison.OrdinalIgnoreCase) ||
+            (GetStyle(gui.Caret,-16) & 0x20) != 0) return null;
+        var box = gui.CaretBounds;
+        var start = new WindowNavigation.Point { X=box.Left, Y=box.Top };
+        var end = new WindowNavigation.Point { X=box.Right, Y=box.Bottom };
+        if (!ClientToScreen(gui.Caret,ref start) || !ClientToScreen(gui.Caret,ref end) ||
+            end.X - start.X is < 1 or > 3 || end.Y - start.Y is < 6 or > 64 ||
+            WindowFromPoint(start) != gui.Caret ||
+            WindowFromPoint(new() { X=end.X-1, Y=end.Y-1 }) != gui.Caret) return null;
+        return new(gui.Active,gui.Caret,start.X,start.Y,end.X-start.X,end.Y-start.Y);
+    }
+
     static bool PackagedNotepad(DesktopTarget target)
     {
         var family = new StringBuilder(128);

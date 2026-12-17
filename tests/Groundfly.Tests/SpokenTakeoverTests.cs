@@ -4,12 +4,12 @@ using System.Text.Json;
 
 static partial class ConversationTests
 {
-    static void Proposal(Script wire,string id, bool created=false)
+    static void Proposal(Script wire,string id, bool created=false, string args=BothFields)
     {
         var call = "call-" + id;
         if (!created) wire.Created(id);
-        wire.Reply(Arguments(BothFields,id,call).GetRawText());
-        var item = new { type = "function_call", status = "completed", name = PlanTool, call_id = call, arguments = BothFields };
+        wire.Reply(Arguments(args,id,call).GetRawText());
+        var item = new { type = "function_call", status = "completed", name = PlanTool, call_id = call, arguments = args };
         wire.Reply(JsonSerializer.Serialize(new { type = "response.done", response =
             new { id, status = "completed", output = new[] { item } } }));
     }

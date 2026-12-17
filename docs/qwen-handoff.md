@@ -46,7 +46,7 @@ The slowest turn spent 2,217 ms waiting for a complete proposal, 127 ms reaching
 
 ## Six sessions on preview 3
 
-[The tested Windows build](https://github.com/Wimen/groundfly/releases/tag/untagged-475b7f5f928d505feced) is available to repository writers. All six runs below used [commit e7aac90](https://github.com/Wimen/groundfly/commit/e7aac90dbf836c37090f5b21d2c31200e6dfae21), synthetic Mandarin on hosted Windows and the shipping `semantic_vad_ec` detector. The decision review was off. The sample includes the two sessions above. Service-reported tokens include earlier context in later responses and exclude any separate transcription cost.
+All six runs below used [commit e7aac90](https://github.com/Wimen/groundfly/commit/e7aac90dbf836c37090f5b21d2c31200e6dfae21), synthetic Mandarin on hosted Windows and the shipping `semantic_vad_ec` detector. The decision review was off. The sample includes the two sessions above. Service-reported tokens include earlier context in later responses and exclude any separate transcription cost.
 
 | Run | Observed outcome | Tokens |
 | --- | --- | ---: |

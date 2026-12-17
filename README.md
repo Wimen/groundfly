@@ -3,7 +3,7 @@
 <p align="center"><strong>Control Windows apps by voice or text from one floating bar.</strong></p>
 <p align="center">
   <a href="#get-started">Download for Windows x64</a> ·
-  <a href="docs/Groundfly-Edge-Notepad-Native.mp4">24-second demo (Mandarin)</a> ·
+  <a href="docs/v0.1.0/Edge-Notepad-Native.mp4">25-second demo (Mandarin)</a> ·
   <a href="docs/architecture.md">Architecture</a> ·
   <a href="README.zh-CN.md">Simplified Chinese</a>
 </p>
@@ -15,16 +15,16 @@ The Windows interface is in Simplified Chinese. You can try the **English text c
 <details>
 <summary>Watch two Windows sessions with Qwen 3.8 (Mandarin audio)</summary>
 
-<p align="center"><a href="docs/Groundfly-Edge-Notepad-Native.mp4"><img src="docs/Groundfly-Edge-Notepad-Native.gif" width="780" alt="An arrow marks H8 in Edge. A black stone appears. Groundfly brings Notepad forward and types a heading."></a></p>
+<p align="center"><a href="docs/v0.1.0/Edge-Notepad-Native.mp4"><img src="docs/v0.1.0/Edge-Notepad.gif" width="780" alt="An arrow marks H8 in Edge. A black stone appears. Groundfly brings Notepad forward and types a heading."></a></p>
 
 | Task | Original recording | With Mandarin captions |
 | --- | --- | --- |
-| Point, play, switch apps and type a heading | [Edge to Notepad · 24s](docs/Groundfly-Edge-Notepad-Native.mp4) | [1080p](docs/Groundfly-Edge-Notepad.mp4) |
-| Write a note, change the time and add a reminder | [Four edits · 22s](docs/Groundfly-Notepad-Native.mp4) | [1080p](docs/Groundfly-Notepad.mp4) |
+| Point, play, switch apps and type a heading | [Edge to Notepad · 25s](docs/v0.1.0/Edge-Notepad-Native.mp4) | [1080p](docs/v0.1.0/Edge-Notepad.mp4) |
+| Write a note, change the time and add a reminder | [Four edits · 22s](docs/v0.1.0/Notepad-Native.mp4) | [1080p](docs/v0.1.0/Notepad.mp4) |
 
-We recorded each task on hosted Windows using preview 4, one live Qwen connection and four synthetic Mandarin requests. Each test shared images from the test apps and ran without manual approval after setup. All pauses are preserved.
+These two recordings use Groundfly 0.1.0 and live Qwen 3.8 on hosted Windows. Each keeps one connection open for four synthetic Mandarin requests. The test shared only the test apps and preserved the time between instructions. Neither session needed a click to confirm a step.
 
-Across these runs and two repeats, the median time from the end of speech to a preview was **1.62 s** for 16 requests. For the 14 changes, the median time to a verified result was **2.13 s**. Both exclude connection time. [Measurements](docs/qwen-continuation.md#what-a-user-can-expect) · [Test log and failures](docs/qwen-continuation.md) · [Original spoken prompts](docs/desktop-editing.md#try-one-document)
+The median delay from the end of speech was **1.69 s** to a visible arrow or preview across eight turns and **2.17 s** to readback across seven actions. [Timings and limits](docs/validation.md#voice-on-windows) · [Try the four edits](docs/desktop-editing.md#try-one-document)
 
 **Earlier recordings**
 
@@ -36,12 +36,9 @@ Across these runs and two repeats, the median time from the end of speech to a p
 
 ## Get started
 
-Sign in to GitHub. Both Windows x64 builds are unsigned and include .NET.
+[**Download Groundfly 0.1.0 for Windows x64**](https://github.com/Wimen/groundfly/releases/download/v0.1.0/Groundfly-0.1.0-win-x64.zip) · [Release notes](https://github.com/Wimen/groundfly/releases/tag/v0.1.0)
 
-| Download | Use it for | Verification |
-| --- | --- | --- |
-| [Preview 4 · Demo](https://github.com/Wimen/groundfly/releases/download/untagged-8724dacc52ed160da087/Groundfly-0.4.0-preview.4-win-x64.zip) | **Recommended for demos.** This draft requires write access. | [Windows startup and live Qwen checks passed](docs/validation.md#040-preview4) |
-| [Preview 5 · Test](https://github.com/Wimen/groundfly/raw/4107d89bb08bd13e7a0f04e4ecb6b35d5f9cc2ba/Groundfly-0.4.0-preview.5-win-x64.zip) | Test speech over noise and the F8 fix. Requires read access. | [Core checks passed. Windows verification pending](docs/validation.md#040-preview5) |
+Sign in with repository access. The ZIP includes .NET. The executable is unsigned.
 
 1. Extract the ZIP, check the [file hashes](docs/validation.md) and run **Groundfly.exe** as a standard user.
 2. Open a blank document in classic Notepad. Click the floating wing or press **Ctrl+Alt+G**.
@@ -49,7 +46,18 @@ Sign in to GitHub. Both Windows x64 builds are unsigned and include .NET.
 
 ## Try it in an app
 
-**Continue the same note.** Keep the bar open and wait for each edit to appear before entering the next command.
+**Try a screen note.** Enter each command separately in the bar. No key is needed. The note stays above the app and leaves the document untouched.
+
+```text
+screen note I can hear you
+mark larger
+mark red
+mark text Ready for review
+mark top_right
+mark clear
+```
+
+**Continue in Notepad.** Keep the bar open and wait for each edit to appear before entering the next command.
 
 | Command | Result |
 | --- | --- |
@@ -79,6 +87,8 @@ On a form with controls named Name, Email and Save, this command displays three 
 
 `guide Name:Start here; Email:Use work email; arrow Save:Finish here`
 
+Use `mark 2 red`, `mark 2 text Enter your work email` and `mark 2 left` to revise the second label. After `mark 1 clear`, the second label still responds to 2. Labels avoid the bar and nearby controls. Changing a label never moves its target.
+
 **Try the board from the recording.** Open [Play Gomoku Online](https://playgomokuonline.com/zh-hans/play/) in Edge or Chrome. Choose local two-player mode and keep the entire 15 × 15 board visible. On an empty board, enter `arrow H8` to mark the center. Check the arrow, then enter `click H8` to play the first black stone.
 
 Groundfly checks the stone’s color and position against the visible grid. The board adapter supports local play on this specific page. [Watch the move](docs/gomoku.mp4) · [View the screenshot](docs/gomoku.png) · [Results for 40 moves](docs/validation.md#reproducible-windows-evidence)
@@ -89,7 +99,7 @@ Groundfly checks the stone’s color and position against the visible grid. The 
 
 Groundfly shows one proposed action at a time. Confirm it and wait for a check mark. Windows reads the result before the assistant sends an updated window image to decide what to do next. Press **Esc** to stop. Changes already sent to the app may remain.
 
-The microphone stays off. The selected provider receives the goal, verified step labels and up to five images of that window in 60 seconds. Each request can incur charges. The limit is four actions. If the image changes during approval, a result is uncertain or a target repeats, the task stops. [Scope and limits](docs/architecture.md#window-tasks)
+The microphone stays off. The selected provider receives the goal, verified step labels and up to five images of that window in 60 seconds. Each request can incur charges. The limit is four actions. A changed window title, an image change during approval, an uncertain result or a repeated target stops the task. Even an app adding a mark for unsaved changes to its title can end the session. [Scope and limits](docs/architecture.md#window-tasks)
 
 ## Start a conversation
 
@@ -99,12 +109,14 @@ The microphone stays off. The selected provider receives the goal, verified step
 2. Hover over the wing and click the microphone. Check the [desktop preview](docs/share-desktop.png), provider and permissions. The second permission option limits the model to guidance. Click the blue microphone button to start.
 3. With Notepad open behind Edge, ask Groundfly to switch to Notepad. Wait for the editor to come forward before dictating a heading. If Windows blocks the switch, select the app on the taskbar.
 
+While listening, the bar shows a single status line. Hover over the status or sharing timer to check the capture scope and permissions. The countdown and stop control stay visible. A switch retires the old request, even if you return to the original window. Wait for a fresh view before issuing a new request.
+
 Groundfly shows text and marks on screen. Check the target app to confirm an edit. This preview has no spoken playback.
 
 | Provider | Setup | Behavior |
 | --- | --- | --- |
 | **Qwen 3.8 Omni** · default | DashScope API key. No workspace ID required. | Up to one JPEG per second. [Quick previews](docs/voice-trials.md) for supported actions. Optional speech recognition adds early captions and may cost extra. |
-| **MOSS-Live 1.1** · experimental | [MOSS API key](docs/dock-setup-moss.png) | Up to five VP8 frames per second, with built-in transcripts. Each change needs approval. |
+| **MOSS-Live 1.1** · experimental | [MOSS API key](docs/dock-setup-moss.png) | Up to five VP8 frames per second, with built-in transcripts. Each app edit needs approval. |
 
 Either model can propose actions. The optional Bailian **decision-model** reviews proposals from either provider. It is off by default. Enabling it requires a DashScope key and a dedicated Base URL, and sends requests, steps and selected app images to Bailian. Groundfly never switches providers automatically.
 
@@ -122,7 +134,7 @@ From left to right, the wing shows first launch, standby and hover. Click the wi
 - If [voice disconnects](docs/dock-retry.png), click the microphone to reconnect. Hover over the wing to see the last error.
 - If [microphone data stops](docs/dock-microphone.png), check the Windows input device and microphone permissions. Sharing ends after about three seconds without audio packets.
 - For [spoken corrections](docs/microphone-interruptions.md#is-the-preview-long-enough), try **0.85 s** in [settings](docs/settings-qwen.png). The default preview is 0.43 s. The maximum is 1.5 s. This setting lasts until you exit.
-- Preview 5 adjusts how the client detects [speech over background noise](docs/microphone-interruptions.md). [Qwen correction tests](docs/qwen-corrections.md) describe the original issue.
+- Learn how the client detects [speech over background noise](docs/microphone-interruptions.md). [Qwen correction tests](docs/qwen-corrections.md) describe the original issue.
 
 </details>
 
@@ -171,8 +183,6 @@ Groundfly relies on Windows accessibility information and native input. Elevated
 
 Use .NET 10 and PowerShell 7 on Windows x64. Run `./scripts/test-windows.ps1` to build, test and publish to `artifacts/app`. Run `dotnet run --project tests/Groundfly.Tests -c Release` for cross-platform checks. Push builds need no model credentials.
 
-The **Groundfly-win-x64** artifact in a [successful Windows build](https://github.com/Wimen/groundfly/actions/workflows/windows.yml?query=branch%3Amain+event%3Apush+is%3Asuccess) may come from another commit. Check its revision and digest in that job.
-
 [Windows evidence](docs/validation.md) · [Skydive reports](docs/skydive-notes.md) · [OpenDive research and proposed tests](docs/skydive-notes.md#what-opendive-found-in-skydive) · [Notices](docs/THIRD-PARTY-NOTICES.txt)
 
-Groundfly is an independent Windows preview inspired by [Skydive](https://openai.com/index/meet-skydive/) and its [launch demonstration](https://www.youtube.com/watch?v=suIHOhNhgao). Related projects include [OpenDive](https://github.com/wenfengwang/opendive), [Freefall](https://github.com/walidboulanouar/freefall), [OpenSky](https://github.com/saadkamal/opensky), [Open Skydive](docs/open-skydive.md) and [Qwen Live Harness](https://github.com/QwenLM/Qwen-Live-Harness).
+Groundfly is an independent Windows app inspired by [Skydive](https://openai.com/index/meet-skydive/) and its [launch demonstration](https://www.youtube.com/watch?v=suIHOhNhgao). Related projects include [OpenDive](https://github.com/wenfengwang/opendive), [Freefall](https://github.com/walidboulanouar/freefall), [OpenSky](https://github.com/saadkamal/opensky), [Open Skydive](docs/open-skydive.md) and [Qwen Live Harness](https://github.com/QwenLM/Qwen-Live-Harness).

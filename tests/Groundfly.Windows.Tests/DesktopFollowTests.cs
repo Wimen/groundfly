@@ -52,6 +52,25 @@ internal static partial class DesktopFollowTests
         return ((TextPattern)field.GetCurrentPattern(TextPattern.Pattern)).DocumentRange.GetText(64).TrimEnd();
     }
 
+    // A visible WPF bar can be active on this thread while another process
+    // still owns the native foreground. Establish the same user gesture as
+    // opening the bar or looking at a pending review on the hosted desktop.
+    static async Task FocusTestBar(DesktopBar bar)
+    {
+        var handle = new System.Windows.Interop.WindowInteropHelper(bar).Handle;
+        if (Native.GetForegroundWindow() != handle)
+        {
+            var label = bar.LivePanel.IsVisible ? (FrameworkElement)bar.LiveState : bar.Command;
+            if (!label.IsVisible || label.ActualWidth < 10 || label.ActualHeight < 8)
+                throw new InvalidOperationException("No visible focus target on the test bar");
+            var center = label.PointToScreen(new Point(label.ActualWidth/2,label.ActualHeight/2));
+            await FloatingTests.ClickAt(Environment.ProcessId,(int)center.X,(int)center.Y);
+            await Task.Delay(100);
+        }
+        if (!bar.IsActive || Native.GetForegroundWindow() != handle)
+            throw new InvalidOperationException($"Test bar did not receive keyboard focus ({bar.FocusOwner()})");
+    }
+
     internal static async Task Run()
     {
         if (!DayRecorder.Allowed)
@@ -82,6 +101,7 @@ internal static partial class DesktopFollowTests
                     bar.Show();
                     bar.Activate();
                     await Task.Delay(300);
+                    await FocusTestBar(bar);
                     await Follow(bar, note, meeting);
                     await SkipDelayedInForeground(bar,note,meeting);
                     await DirectInForeground(bar,note,meeting);
@@ -109,6 +129,9 @@ internal static partial class DesktopFollowTests
         var frame = await Task.Run(DesktopScreen.Capture);
         var replay = new Replay();
         var previews = new List<nint>();
+        var changes = new List<IntentProgress>();
+        var evidence = new List<ActionEvidence>();
+        bar.IntentChanged += changes.Add;
         var edits = new List<(nint Window, Outcome Result)>();
         int revoked = 0, switches = 0;
         bar.DispatchStarted += match =>
@@ -141,7 +164,11 @@ internal static partial class DesktopFollowTests
         using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(45));
         var timings = new System.Collections.Concurrent.ConcurrentQueue<FrameTiming>();
         var session = bar.RunDesktopSessionAsync(wire, replay.Audio(), frame, false, stop.Token,
-            _ => previews.Add(bar.CurrentTarget.Handle), result => edits.Add((bar.CurrentTarget.Handle, result.Outcome)),
+            match =>
+            {
+                previews.Add(bar.CurrentTarget.Handle);
+                evidence.Add(match.Evidence ?? throw new InvalidOperationException("Missing frame at preview"));
+            }, result => edits.Add((bar.CurrentTarget.Handle, result.Outcome)),
             subtitles: true,frameSent:timings.Enqueue);
         async Task Wait(Func<bool> done, string stage)
         {
@@ -165,7 +192,8 @@ internal static partial class DesktopFollowTests
             if (bar.CurrentCommand?.Value != "项目复盘" || !previews.SequenceEqual([note.Handle]))
                 throw new InvalidOperationException("Unexpected first proposal");
             var clock = Stopwatch.StartNew();
-            Native.SetForegroundWindow(meeting.Handle);
+            if (!Native.SetForegroundWindow(meeting.Handle))
+                throw new InvalidOperationException($"Windows declined the test switch ({bar.FocusOwner()})");
             await Wait(() => Native.GetForegroundWindow() == meeting.Handle && bar.CurrentTarget.Handle == meeting.Handle &&
                 !bar.Ready && !bar.Highlighted && revoked == 1, "automatic withdrawal");
             Console.WriteLine($"Desktop switch withdrew the old preview in {clock.ElapsedMilliseconds} ms");
@@ -182,7 +210,7 @@ internal static partial class DesktopFollowTests
             if (!previews.SequenceEqual([note.Handle, meeting.Handle]) || revoked != 1 || edits.Count != 0 ||
                 !await Task.Run(() => Read(note) == "" && Read(meeting) == ""))
                 throw new InvalidOperationException("Proposal crossed between applications");
-            bar.Activate();
+            await FocusTestBar(bar);
             await Wait(() => bar.IsActive && bar.Ready, "confirmation focus");
             await bar.ConfirmAsync();
             await Wait(() => wire.Outcomes.SequenceEqual(["Stopped", "Done"]), "result receipts");
@@ -201,6 +229,7 @@ internal static partial class DesktopFollowTests
             // switch on its own or authorize the same destination next time.
             async Task RequestSwitch(int turn)
             {
+                await Wait(() => bar.CurrentViewSent, "new view before spoken switch");
                 replay.Start(turn);
                 await Wait(() => bar.CanSkip && bar.Ready && bar.Confirm.IsVisible &&
                     bar.CurrentMatch?.Destination?.Handle == note.Handle, "a named switch still needs consent");
@@ -224,6 +253,17 @@ internal static partial class DesktopFollowTests
             await Wait(() => wire.Outcomes.SequenceEqual(["Stopped", "Done", "Stopped", "Done"]) &&
                 Native.GetForegroundWindow() == note.Handle && bar.CurrentTarget.Handle == note.Handle &&
                 !bar.Ready && wire.Images > framesBefore && sawNotepad && timings.Count > framesBefore, "verified switch receipt and fresh Notepad frame");
+            bar.IntentChanged -= changes.Add;
+            var turns = changes.GroupBy(c=>c.Id).ToArray();
+            if (turns.Length != 4 || evidence.Count != 4 || turns.Any(t=>t.First().Stage != IntentStage.Begin) ||
+                turns[0].Last().Stage != IntentStage.Cancelled || turns[1].Last().Stage != IntentStage.Completed ||
+                turns[2].Last().Stage != IntentStage.Cancelled || turns[3].Last().Stage != IntentStage.Completed ||
+                !turns[1].Any(e=>e.Stage == IntentStage.Delta) ||
+                evidence.Where((e,i)=>e.IntentId!=turns[i].Key || e.Step!=1 || e.Frame.Sequence<1 ||
+                    e.Frame.CaptureStarted>e.Frame.Sent || e.Frame.Sent>e.LocatedAt || e.Frame.Revision!=e.LocalRevision ||
+                    e.Frame!=turns[i].Single(x=>x.Stage == IntentStage.Ready).Frame).Any())
+                throw new InvalidOperationException("A partial instruction, cancellation or stale frame entered a later turn");
+            Console.WriteLine("PASS / every desktop preview keeps its utterance and delivered frame through cancellation and re-observation");
             var measured = timings.ToArray();
             if (measured.Where((f,i) => f.Sequence != i+1 || f.Age <= TimeSpan.Zero ||
                 i > 0 && measured[i-1].SendCompleted > f.CaptureStarted).Any())
@@ -320,9 +360,14 @@ internal static partial class DesktopFollowTests
         try
         {
             await Wait(() => wire.Images > 0, "starting");
-            Native.SetForegroundWindow(meeting.Handle); // User focus change before speech.
+            // The resized editor leaves the right edge of the test form
+            // visible. Click the margin as a user would before speaking.
+            var area = meeting.Frame;
+            var edge = new Point(area.Right - 24, area.Top + area.Height/2);
+            if (note.Frame.Contains(edge)) throw new InvalidOperationException("Test form is covered");
+            await FloatingTests.ClickAt(meeting.Pid,(int)edge.X,(int)edge.Y);
             await Wait(() => bar.CurrentTarget.Handle == meeting.Handle &&
-                Native.GetForegroundWindow() == meeting.Handle, "meeting focus");
+                Native.GetForegroundWindow() == meeting.Handle && bar.CurrentViewSent, "meeting focus and fresh image");
             replay.Start(2);
             await Wait(() => previews == 1 && bar.CanSkip, "cancelable preview");
             bar.CancelLivePlan();
@@ -330,6 +375,7 @@ internal static partial class DesktopFollowTests
             if (claims != 0 || receipts.Count != 0 || Native.GetForegroundWindow() != meeting.Handle)
                 throw new InvalidOperationException("Canceled automatic switch changed focus");
 
+            await Wait(() => bar.CurrentViewSent, "new view after F8");
             replay.Start(3);
             await Wait(() => wire.Outcomes.Count == 2, "verified destination or explicit Windows refusal");
             if (previews != 2 || claims != 1 || receipts.Count != 1 || replay.Configurations != 1 ||
@@ -437,10 +483,25 @@ internal static partial class DesktopFollowTests
             Proposal(0);
         }
 
-        void Proposal(int i, bool editor = false)
+        internal void BeginDrawing(int i)
+        {
+            var item_id = $"draw-{i}";
+            Emit(new { type = "input_audio_buffer.speech_started", item_id });
+        }
+
+        internal void FinishDrawing(int i, string step)
+        {
+            var item_id = $"draw-{i}";
+            Emit(new { type = "input_audio_buffer.speech_stopped", item_id });
+            Emit(new { type = "input_audio_buffer.committed", item_id });
+            Emit(new { type = "response.created", response = new { id = $"reply-{i}" } });
+            Proposal(i,drawing:"{\"steps\":[" + step + "]}");
+        }
+
+        void Proposal(int i, bool editor = false, string? drawing = null)
         {
             string id = $"reply-{i}", call_id = $"change-{i}", name = "propose_steps";
-            string arguments = (editor ? 0 : i) switch
+            string arguments = drawing ?? (editor ? 0 : i) switch
             {
                 0 => """{"steps":[{"action":"type","value":"项目复盘"}]}""",
                 1 => """{"steps":[{"action":"type","target":"会议主题","value":"测试会议"}]}""",

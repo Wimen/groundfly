@@ -43,7 +43,7 @@ public sealed partial class MossTurn
         allowed = input.CanShare;
         try
         {
-            await Start(chart,guidance,!single,ct);
+            await Start(chart,guidance,!single,ct, spokenOnce:single);
             var profile = await ConfigureMedia(ct);
             var loop = new Exchange<T>(this,input,execute,single,chart,guidance,ct);
             return await loop.Listen(profile,encode);
@@ -61,6 +61,8 @@ public sealed partial class MossTurn
         bool single,bool chart,bool guidance,CancellationToken ct) where T:class
     {
         readonly MossCalls calls = new(chart ? "chart_goal" : "propose_steps");
+        // Track an early F8 even for a desktop host without a focus callback.
+        readonly PcmStream mic = new(input, single || chart ? null : () => input.CaptureUtteranceStart?.Invoke());
         readonly HashSet<string> retiredTurns = [];
         readonly HashSet<string> seenRuns = [];
         readonly HashSet<string> rejectedRuns = [];
@@ -90,7 +92,6 @@ public sealed partial class MossTurn
         {
             using var scope = CancellationTokenSource.CreateLinkedTokenSource(ct);
             using var capture = CancellationTokenSource.CreateLinkedTokenSource(scope.Token);
-            var mic = new PcmStream(input);
             var media = capture.Token;
             input.Update(VoicePhase.Starting,single ? "请说一句，按 Esc 停止" : "正在听 · 可随时改口，Esc 停止");
             var sending = mic.StartSender(token => owner.Audio(mic,token),media);
@@ -130,7 +131,11 @@ public sealed partial class MossTurn
                         {
                             await onset;
                             onset = mic.NextOnset(media);
-                            if (!hearing && (active != null || displayed || completed || authorized || calls.Pending != null))
+                            // A late local onset within confirmed speech cannot own
+                            // the next request. For an idle first turn keep only
+                            // the local focus snapshot until MOSS reports speech.
+                            if (hearing) mic.ForgetStart();
+                            else if (active != null || displayed || completed || authorized || calls.Pending != null)
                                 await Begin(true);
                         }
                     }
@@ -190,8 +195,16 @@ public sealed partial class MossTurn
 
         async Task SkipTurn()
         {
+            bool pendingStart = mic.ForgetStart();
             if (hearing)
                 skippedInput = localOnly ? SkippedInput.AwaitingCompletion : SkippedInput.ServerStarted;
+            else if (pendingStart)
+            {
+                // F8 can beat both the server start and the local onset
+                // notification, even while the worker is reading focus.
+                skippedInput = SkippedInput.AwaitingCompletion;
+                ambiguous = true;
+            }
             if (turn != null) retiredTurns.Add(turn);
             await StopAction(false);
             hearing = false;
@@ -244,6 +257,9 @@ public sealed partial class MossTurn
         async Task Begin(bool local)
         {
             if (hearing) return;
+            // MOSS provides no audio_start_ms to identify one of several
+            // onsets. Never retarget an ambiguous or expired local start.
+            var start = mic.TakeStart(null, requireSingle:input.CaptureUtteranceStart != null);
             // completed tracks the transcript, including after an acknowledged
             // edit or an arrow. Only unfinished work is a cancellation.
             bool interrupted = active != null || completed && awaitingTicket || calls.Pending != null;
@@ -251,10 +267,18 @@ public sealed partial class MossTurn
             if (turn != null) retiredTurns.Add(turn);
             turn = final = null;
             drainBeforeSpeech = null;
+            if (start.Skipped)
+            {
+                skippedInput = local ? SkippedInput.AwaitingCompletion : SkippedInput.ServerStarted;
+                ambiguous = true;
+                input.Update(VoicePhase.Interrupted);
+                input.Status("无法确认说话时的窗口，请重新说一次");
+                return;
+            }
             awaitingTicket = true;
             hearing = true;
             localOnly = local;
-            input.UtteranceStarted?.Invoke();
+            (start.Apply ?? input.UtteranceStarted)?.Invoke();
             if (interrupted) input.Update(VoicePhase.Interrupted,"听到新声音，已暂停旧操作");
             else input.Update(VoicePhase.Hearing,"听到了 · 正在收音");
             Trace(local ? "local onset" : "speech started");
@@ -267,7 +291,7 @@ public sealed partial class MossTurn
             if (!MossCalls.Identifier(id)) { if (done) Trace("missing turn"); return; }
             if (retiredTurns.Contains(id!) || id == turn && completed) return;
             if (!hearing) await Begin(false);
-            if (turn != null && turn != id) return;
+            if (!hearing || turn != null && turn != id) return;
             localOnly = false;
             turn = id;
             var text = e.Field("text");
@@ -292,6 +316,7 @@ public sealed partial class MossTurn
             input.CaptionCommitted?.Invoke();
             hearing = false;
             completed = true;
+            input.InputCommitted?.Invoke();
             input.SpokenRequest?.Invoke(final);
             input.Update(VoicePhase.Thinking,"正在理解这句话…");
             Trace("transcript ready");
@@ -364,6 +389,7 @@ public sealed partial class MossTurn
                         if (turn != null && turn != e.Field("turn") || run != null || startedRun != null) break;
                         // A genuine no-response has no associated inference.
                         awaitingTicket = false;
+                        mic.ForgetStart();
                         await StopAction(false);
                         hearing = false;
                         input.Update(VoicePhase.Listening,"正在听");

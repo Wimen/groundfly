@@ -86,6 +86,8 @@ public partial class DesktopBar
             RequireUniqueDestination = automatic,
             Scope = automatic && foregroundInput != null ? ControlScope.Read(target) : null
         };
+        if (utterance is { Stage:IntentStage.Ready } turn)
+            match = pending = WithEvidence(match,turn,1);
         ActionLabel.Text = $"切换到 {WindowCatalog.DisplayName(choice.Handle,choice.App)}";
         Hint.Text = choice.Title;
         Position();
@@ -164,7 +166,8 @@ public partial class DesktopBar
         try
         {
             var receipt = await dispatch.RunAsync(ticket => WindowCatalog.Activate(next,foreground,ticket,uniqueRequest,source),
-                limit.Token,dispatchSession,DispatchStarted is { } started ? () => started(match) : null,input);
+                limit.Token,dispatchSession,DispatchStarted is { } started ? () => started(match) : null,
+                match.Evidence?.LocalRevision, input);
             // The focus change was issued. Any loss of identity now leaves an
             // unknown result, even if attaching the new source throws.
             RequireFreshReview = true;

@@ -1,0 +1,114 @@
+using System.Diagnostics;
+using System.Security.Cryptography;
+
+namespace Groundfly.Core;
+
+// Local Stopwatch ticks. Sent means the socket write completed. Neither
+// provider acknowledges which picture the model used. VerifiedAt is the
+// start of the latest matching sample at bind time, even after deduplication.
+public sealed record ScreenStamp(int Sequence, long Revision, long CaptureStarted, long Sent, long VerifiedAt);
+
+// One per live connection. Retain only numeric evidence and SHA-256 digests
+// of the source JPEG, before Qwen framing or MOSS VP8 encoding.
+public sealed class ScreenTimeline
+{
+    readonly Lock gate = new();
+    readonly Func<long> clock;
+    readonly List<Write> writes = [];
+    Observation? observed;
+    long changedAt;
+
+    public ScreenTimeline() : this(Stopwatch.GetTimestamp) { }
+    internal ScreenTimeline(Func<long> clock) => this.clock = clock;
+
+    internal sealed class Observation(ScreenTimeline owner, long revision, long started, byte[] digest)
+    {
+        internal long Revision => revision;
+        internal long Started => started;
+        ReadOnlySpan<byte> Digest => digest;
+        internal bool Matches(Observation other) => revision == other.Revision && Digest.SequenceEqual(other.Digest);
+        internal void Publish(long sent, bool current) => owner.Publish(this, sent, current);
+    }
+
+    sealed record Write(ScreenStamp Stamp, Observation Sample, bool Valid);
+
+    internal Observation? Observe(long revision, long started, ReadOnlySpan<byte> jpeg)
+    {
+        var sample = new Observation(this, revision, started, SHA256.HashData(jpeg));
+        lock (gate)
+        {
+            if (observed != null && (revision < observed.Revision || started < observed.Started)) return null;
+            if (observed == null || !observed.Matches(sample)) changedAt = started;
+            return observed = sample;
+        }
+    }
+
+    void Publish(Observation sample, long sent, bool current)
+    {
+        lock (gate)
+        {
+            if (sent < sample.Started || writes.Count > 0 &&
+                (sample.Started <= writes[^1].Stamp.CaptureStarted || sent < writes[^1].Stamp.Sent)) return;
+            var stamp = new ScreenStamp(writes.Count + 1, sample.Revision, sample.Started, sent, sample.Started);
+            // A takeover or transient image change during the write cannot
+            // retract bytes. Preserve their original revision for audit.
+            writes.Add(new(stamp, sample, current && sample.Started >= changedAt));
+        }
+    }
+
+    // Take both the exact and the fallback decision under one lock. A
+    // successful write on a media worker can race the input boundary. It
+    // must never be used to fill in a frame the user did not yet have.
+    internal (ScreenStamp? Frame, bool Exact) AtBoundary(long revision, long bound)
+    {
+        lock (gate)
+        {
+            if (writes.Count == 0 || !writes[^1].Valid) return (null,false);
+            var sent = writes[^1].Stamp;
+            if (sent.Revision != revision || sent.Sent > bound)
+                return (null,false);
+            return Fresh(revision,bound)
+                ? (sent with { VerifiedAt = observed!.Started }, true)
+                : (sent, false);
+        }
+    }
+
+    public ScreenStamp? Latest
+    {
+        get { lock (gate) return writes.Count == 0 ? null : writes[^1].Stamp; }
+    }
+
+    bool Fresh(long revision,long now)
+    {
+        if (observed == null || observed.Revision != revision || writes.Count == 0 ||
+            !writes[^1].Valid || !writes[^1].Sample.Matches(observed)) return false;
+        return now >= observed.Started && now >= writes[^1].Stamp.Sent &&
+            Stopwatch.GetElapsedTime(observed.Started, now) <= TimeSpan.FromSeconds(2.5);
+    }
+
+    public ScreenStamp? Bind(long revision)
+    {
+        lock (gate) return Fresh(revision,clock()) ? writes[^1].Stamp with { VerifiedAt = observed!.Started } : null;
+    }
+
+    public bool IsCurrent(ScreenStamp stamp, long revision)
+    {
+        lock (gate) return Fresh(revision,clock()) && Matches(stamp, revision);
+    }
+
+    // A caller may compare an earlier write after further frames or a long
+    // review. Image equality alone makes no assertion about freshness.
+    public bool SameImage(ScreenStamp stamp, long revision)
+    {
+        lock (gate) return Matches(stamp, revision);
+    }
+
+    bool Matches(ScreenStamp stamp, long revision)
+    {
+        if (observed == null || stamp.Revision != revision || stamp.Sequence <= 0 || stamp.Sequence > writes.Count)
+            return false;
+        var write = writes[stamp.Sequence - 1];
+        return write.Valid && write.Stamp.Revision == revision && write.Stamp.CaptureStarted == stamp.CaptureStarted &&
+            write.Stamp.Sent == stamp.Sent && write.Sample.Matches(observed);
+    }
+}

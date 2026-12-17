@@ -102,6 +102,7 @@ internal static class SystemTextSize
     // only primitive identities and bounds, never a stale COM interface.
     sealed record Controls(State View, RangeValuePattern Range, AutomationElement Button);
     sealed class Missing(string message) : InvalidOperationException(message);
+    internal sealed class Changed() : InvalidOperationException("文字大小或设置窗口已变化，未执行操作。");
 
     static string Identity(AutomationElement element)
     {
@@ -199,15 +200,14 @@ internal static class SystemTextSize
             ControlScope.Read(before.Target)!=before.Scope) throw new InvalidOperationException("你已接管，已停止调整文字大小。");
     }
 
-    internal static Applied Apply(Change change, DesktopDispatch.Ticket ticket)
+    internal static Applied Apply(Change change, DesktopDispatch.Ticket ticket, Action<State>? verified=null)
     {
         var ct=ticket.Token;
         var before=change.Before;
         _=Plan(before,change.Percent);
         var tick=LastInputTick();
         var controls=Inspect(before.Target,ct);
-        if (controls.View!=before || controls.Button.Current.IsEnabled)
-            throw new InvalidOperationException("文字大小或设置窗口已变化，请重新确认。");
+        if (controls.View!=before || controls.Button.Current.IsEnabled) throw new Changed();
         Guard(before,tick,ticket);
         ticket.Claim();
         bool submitted=false;
@@ -232,7 +232,7 @@ internal static class SystemTextSize
                 Guard(before,tick,ticket);
                 submitted=true;
                 invoke.Invoke();
-                return Verify(change,tick,ct);
+                return Verify(change,tick,ct,verified);
             }
         }
         catch (Exception ex) when (Transient(ex) || ex is InvalidOperationException or UnauthorizedAccessException) { }
@@ -241,7 +241,7 @@ internal static class SystemTextSize
 
     // Windows may temporarily cover the desktop and reflow the entire page.
     // Read only after Apply. Never invoke Apply again on a delayed receipt.
-    static Applied Verify(Change change, uint? tick, CancellationToken ct)
+    static Applied Verify(Change change, uint? tick, CancellationToken ct, Action<State>? verified)
     {
         var before=change.Before;
         long deadline=Environment.TickCount64+18000;
@@ -256,7 +256,10 @@ internal static class SystemTextSize
                 if (current.Percent==change.Percent && (current.RegistryPercent??100)==change.Percent)
                 {
                     if (++consecutive==2)
+                    {
+                        verified?.Invoke(current);
                         return new(Outcome.Done,$"Windows 文字大小已调整为 {current.Percent}%。") { GestureTick=tick };
+                    }
                     continue;
                 }
             }

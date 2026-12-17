@@ -91,6 +91,8 @@
       </Button>
       <local:ApprovalButton x:Name="TaskApply" DockPanel.Dock="Right" Style="{StaticResource Manual}"
         Click="ApplySetting" Content="应用" Margin="4,0,6,0" AutomationProperties.Name="应用文字大小"/>
+      <local:ApprovalButton x:Name="TaskRestore" DockPanel.Dock="Right" Style="{StaticResource Manual}"
+        Click="RestoreSetting" Content="还原" Margin="4,0,6,0" AutomationProperties.Name="还原文字大小"/>
       <local:ApprovalButton x:Name="TaskResume" DockPanel.Dock="Right" Style="{StaticResource Manual}"
         Click="ResumeObservation" Content="继续" Margin="4,0,6,0" AutomationProperties.Name="重新查看棋盘并继续"/>
       <StackPanel VerticalAlignment="Center" Margin="0,0,5,0">

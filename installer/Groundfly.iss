@@ -31,10 +31,14 @@ RestartApplications=no
 UninstallDisplayName=Groundfly
 UninstallDisplayIcon={app}\Groundfly.exe
 ShowLanguageDialog=no
-WizardStyle=modern dynamic
+WizardStyle=modern dynamic windows11
+WizardSizePercent=104,100
+WizardKeepAspectRatio=no
 SetupIconFile=..\src\Groundfly.Windows\Assets\Groundfly.ico
-WizardSmallImageFile=..\docs\icon.png
-WizardSmallImageFileDynamicDark=..\docs\icon.png
+WizardImageFile=..\src\Groundfly.Windows\Assets\Wing.png
+WizardImageFileDynamicDark=..\src\Groundfly.Windows\Assets\Wing.png
+WizardSmallImageFile=..\src\Groundfly.Windows\Assets\Wing.png
+WizardSmallImageFileDynamicDark=..\src\Groundfly.Windows\Assets\Wing.png
 Compression=lzma2/fast
 SolidCompression=yes
 OutputDir=..\artifacts\installer
@@ -43,13 +47,20 @@ OutputBaseFilename=Groundfly-Setup
 [Languages]
 Name: "zh_CN"; MessagesFile: "third-party\ChineseSimplified.isl"
 
+[LangOptions]
+DialogFontName=Microsoft YaHei UI
+DialogFontSize=9
+WelcomeFontName=Microsoft YaHei UI
+
 [Messages]
+SetupWindowTitle=Groundfly
 WizardSelectTasks=安装 Groundfly
-SelectTasksDesc=仅为当前 Windows 账户安装。
-SelectTasksLabel2=安装后，可以从「开始」菜单打开 Groundfly。%n它不会随 Windows 自动启动。
+SelectTasksDesc=仅安装到当前 Windows 账户。
+SelectTasksLabel2=可以从「开始」菜单打开 Groundfly。%n默认不会随 Windows 启动。
 ButtonNext=安装(&I)
 FinishedHeadingLabel=Groundfly 已安装
-FinishedLabel=点击翼标，试试输入「打开记事本」。%n%n按 Ctrl+Alt+G 可随时唤出输入框。将鼠标移到翼标上，点击 × 即可退出。
+FinishedLabel=点击蓝色翼标，输入「打开记事本」，按 Enter。%n%n也可以按 Ctrl+Alt+G 唤出输入框。
+ClickFinish=按 Esc 结束协作。鼠标移到翼标上，点 × 退出。
 SetupAppRunningError=%1 正在运行。%n%n请将鼠标移到翼标上，点击 × 退出，再点「确定」继续安装。
 UninstallAppRunningError=%1 正在运行。%n%n请将鼠标移到翼标上，点击 × 退出，再点「确定」继续卸载。
 ConfirmUninstall=要卸载 %1 吗？%n%n此账户的设置和已保存的密钥会保留。
@@ -70,3 +81,21 @@ Name: "{userdesktop}\Groundfly"; Filename: "{app}\Groundfly.exe"; WorkingDir: "{
 
 [Run]
 Filename: "{app}\Groundfly.exe"; WorkingDir: "{app}"; Description: "打开 Groundfly"; Flags: nowait postinstall skipifsilent
+
+[Code]
+// Fit the same 800 x 480 wing used by the application into the wizard's
+// square header and portrait finish area without stretching it.
+procedure InitializeWizard;
+var
+  Mark: TBitmapImage;
+  NewWidth, NewHeight: Integer;
+begin
+  Mark := WizardForm.WizardSmallBitmapImage;
+  NewWidth := Mark.Height * 5 div 3;
+  Mark.Left := Mark.Left + Mark.Width - NewWidth;
+  Mark.Width := NewWidth;
+  Mark := WizardForm.WizardBitmapImage2;
+  NewHeight := Mark.Width * 3 div 5;
+  Mark.Top := Mark.Top + (Mark.Height - NewHeight) div 2;
+  Mark.Height := NewHeight;
+end;

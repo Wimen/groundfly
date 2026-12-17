@@ -139,7 +139,8 @@ The [standard-user installer test](https://github.com/Wimen/groundfly/actions/ru
 | --- | --- |
 | [Typed prompt and cancellation](https://github.com/Wimen/groundfly/actions/runs/50028495780/job/154219851160) | Escape dismissed the preview with the slider and saved value still at 100%. A second attempt applied 110% and restored 100%. |
 | [Synthetic Mandarin and real Qwen](https://github.com/Wimen/groundfly/actions/runs/50030040861/job/154225154326) | The model received one utterance and a neutral image. It proposed one `text_size` increase. The WPF test invoked Apply once, read 110% in Settings and the stored scale, then restored 100%. No Settings pixels went to the model. |
-| [Standalone executable](https://github.com/Wimen/groundfly/actions/runs/50031479962/job/154230095163) | The test opened the actual wing twice, typed requests, checked the [preview](text-size.png) and clicked Apply with the mouse. The same app changed 100% to 110% and back, then exited. No key or provider was used. |
+| [Standalone executable](https://github.com/Wimen/groundfly/actions/runs/50036226445/job/154246443012) | A separate step in this run used the real wing and physical input to apply 100% → 110% → 120%, [restore the previous 110%](text-size-restore.png) and set 100% again. Each step checked both the slider and the saved value. The installer probe in this run could not read the exit code. |
+| [Manual takeover](https://github.com/Wimen/groundfly/actions/runs/50036568703/job/154247620724) | After applying 110%, the test moved the system slider to 125% without saving. The old Restore button left both the pending 125% and the saved 110% intact. |
 
 All of these ran on disposable Windows hosts. A missing Windows value represents the default 100%. Restoring through Settings can leave an explicit 100% entry. The tests do not change the user's PC.
 
@@ -155,6 +156,8 @@ Two [initial](https://github.com/Wimen/groundfly/actions/runs/50027421621) [runs
 Each game took 14 model decisions after the voice handoff, including five waits and one final decision. The public site reported a white win in both games. The ten measured delays ranged from 3.06 to 5.75 seconds, including the cancellable preview. These runs test interaction with a random opponent. They do not establish competitive playing strength.
 
 [First game, unaccelerated](Gomoku-Match.mp4) shows the public Edge window and WPF overlays from the empty board through the result. The recorder captured 994 timestamped frames over 42 seconds. The clip has no audio. It excludes the earlier voice invitation, startup and navigation. It predates the follow-up changes to caption placement and interruption handling.
+
+A [longer game](https://github.com/Wimen/groundfly/actions/runs/50033644500/job/154237558078) exposed a premature finish. Qwen declared the game over on turn 13 while the site still showed White to play. The subsequent [rehearsal](https://github.com/Wimen/groundfly/actions/runs/50035072282/job/154242464823) injected a false win during play. Groundfly suppressed it, requested a fresh proposal and continued until a verified result. The separate takeover run retired H8, observed the board again after Continue, previewed G7 and stopped on Escape with no white stone. Both checks used scripted proposals.
 
 The [offline rehearsal](https://github.com/Wimen/groundfly/actions/runs/50024086028/job/154204695206) opened Edge, visited the public page, selected local play, completed ten moves and stopped on the result. Another run pressed Escape during the first white preview and left exactly one black stone. Both players used fixed test data. This tests the Windows client and does not measure model play.
 

@@ -12,11 +12,58 @@ public partial class DesktopBar
     bool changingSettings;
     TaskCompletionSource? waitingForApply;
     internal SystemTextSize.Change? SettingPreview { get; private set; }
+    SystemTextSize.Change? restoreTextSize;
 
     void ApplySetting(object sender,RoutedEventArgs e)
     {
         if (IsVisible && TaskApply.IsEnabled && CollaborationOpen && TaskForeground())
             waitingForApply?.TrySetResult();
+    }
+
+    // Only a verified change gets a return path. It lives on this receipt
+    // alone. Apply revalidates the exact page, scale and controls again before
+    // touching the slider, so a later manual edit cannot be overwritten.
+    async void RestoreSetting(object sender,RoutedEventArgs e)
+    {
+        if (restoreTextSize is not { } change || request!=null || dispatch.Busy || RequireFreshReview ||
+            !IsVisible || !CollaborationOpen || !TaskRestore.IsEnabled || !TaskForeground() ||
+            change.Before.Target!=target) return;
+        restoreTextSize=null;
+        TaskRestore.IsEnabled=false;
+        using var source=new CancellationTokenSource(TimeSpan.FromSeconds(35));
+        var ct=source.Token;
+        request=source;
+        try
+        {
+            if (!DesktopScreen.CanInteract() ||
+                (GetForegroundWindow()!=target.Handle && !SetForegroundWindow(target.Handle)) ||
+                GetForegroundWindow()!=target.Handle || LastInputTick() is not { } tick)
+                throw new OperationCanceledException();
+            FitDisplay(VisualTreeHelper.GetDpi(this).DpiScaleX);
+            TaskStatus($"正在还原到 {change.Percent}%","Windows 可能会短暂刷新");
+            changingSettings=true;
+            var receipt=await dispatch.RunAsync(ticket=>SystemTextSize.Apply(change,ticket),ct,dispatchSession,
+                previewInput:new DesktopDispatch.PreviewInput(tick,LastInputTick));
+            if (receipt.Outcome==Outcome.Unverified) RequireFreshReview=true;
+            if (request!=source || !IsVisible) return;
+            ct.ThrowIfCancellationRequested();
+            if (receipt.Outcome==Outcome.Done) TaskStatus($"系统文字已还原到 {change.Percent}%","按 Esc 收起");
+            else TaskStatus("请核对设置",receipt.Message);
+        }
+        catch (SystemTextSize.Changed)
+        {
+            if (request==source && IsVisible) TaskStatus("设置已变化","未还原，已保留当前设置。");
+        }
+        catch (Exception ex)
+        {
+            if (ex is not OperationCanceledException) StepFailed?.Invoke(ex);
+            if (request==source && IsVisible) TaskStatus("还原已停止","请在 Windows 设置中核对文字大小。");
+        }
+        finally
+        {
+            changingSettings=false;
+            if (request==source) request=null;
+        }
     }
 
     // A system-wide setting always needs a deliberate Apply. No current
@@ -35,7 +82,6 @@ public partial class DesktopBar
         using var source=new CancellationTokenSource(TimeSpan.FromMinutes(2));
         var ct=source.Token;
         request=source;
-        bool applied=false;
         try
         {
             BeginTaskStrip(host);
@@ -50,6 +96,8 @@ public partial class DesktopBar
                 throw new OperationCanceledException();
             AdoptForeground(before.Target);
             changingSettings=false;
+            if ((before.RegistryPercent??100)!=before.Percent)
+                throw new LocalMiss("设置中还有未应用的改动，请先处理。");
             int next=command.Value switch
             {
                 "larger" => before.Percent+10,
@@ -61,7 +109,7 @@ public partial class DesktopBar
                 TaskStatus($"文字已经是 {next}%","无需调整");
                 return Outcome.Done;
             }
-            if (next>150) throw new LocalMiss("文字已经较大。需要更大字号时，请直接使用系统滑块。");
+            if (next>150) throw new LocalMiss("超过 150% 的字号，请直接使用系统滑块。");
             var change=SystemTextSize.Plan(before,next);
             var gate=waitingForApply=new(TaskCreationOptions.RunContinuationsAsynchronously);
             var mark=new DesktopMatch(command,before.Scope.Frame,before.Slider,[],Mechanism.Highlight)
@@ -85,12 +133,23 @@ public partial class DesktopBar
             TaskStatus($"正在应用 {next}%","Windows 可能会短暂刷新");
             changingSettings=true;
             source.CancelAfter(TimeSpan.FromSeconds(35));
-            var receipt=await dispatch.RunAsync(ticket=>SystemTextSize.Apply(change,ticket),ct,dispatchSession,
+            SystemTextSize.State? verified=null;
+            var receipt=await dispatch.RunAsync(ticket=>SystemTextSize.Apply(change,ticket,state=>verified=state),ct,dispatchSession,
                 previewInput:new DesktopDispatch.PreviewInput(tick,LastInputTick));
             if (receipt.Outcome==Outcome.Unverified) RequireFreshReview=true;
             ct.ThrowIfCancellationRequested();
-            applied=receipt.Outcome==Outcome.Done;
-            if (applied) TaskStatus($"系统文字已调到 {next}%",$"原来是 {before.Percent}%");
+            if (receipt.Outcome==Outcome.Done)
+            {
+                TaskStatus($"系统文字已调到 {next}%",$"原来是 {before.Percent}%");
+                if (verified!=null && before.Percent<=150 && request==source && IsVisible && TaskForeground())
+                {
+                    restoreTextSize=SystemTextSize.Plan(verified,before.Percent);
+                    TaskRestore.ToolTip=$"还原到 {before.Percent}%";
+                    TaskRestore.IsEnabled=true;
+                    FitDisplay(VisualTreeHelper.GetDpi(this).DpiScaleX);
+                    SchedulePosition();
+                }
+            }
             else TaskStatus("请核对设置",receipt.Message);
             return receipt.Outcome;
         }
@@ -101,7 +160,7 @@ public partial class DesktopBar
             {
                 var reason=ex switch
                 {
-                    LocalMiss or DesktopDispatch.InputChanged => ex.Message,
+                    LocalMiss or DesktopDispatch.InputChanged or SystemTextSize.Changed => ex.Message,
                     OperationCanceledException => "已结束，请核对当前设置。",
                     _ => "未能核对系统设置。请在「辅助功能」中查看文字大小。"
                 };

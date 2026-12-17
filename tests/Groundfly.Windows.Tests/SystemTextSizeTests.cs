@@ -100,11 +100,12 @@ internal static class SystemTextSizeTests
         }
     }
 
-    // An interrupted preview has no persisted effect. Reset its one verified
-    // slider before attempting any full restoration on this disposable VM.
-    static void DiscardPreview(SystemTextSize.State state, CancellationToken ct)
+    // Only move the verified preview slider on this disposable machine.
+    // This never clicks Apply or writes a persisted value.
+    internal static void PreviewOnly(SystemTextSize.State state, int percent, CancellationToken ct)
     {
         Hosted();
+        if (percent is <100 or >150) throw new ArgumentOutOfRangeException(nameof(percent));
         var target=state.Target;
         var window=AutomationElement.FromHandle(target.Handle);
         var sliders=window.FindAll(TreeScope.Descendants,
@@ -116,7 +117,7 @@ internal static class SystemTextSizeTests
             ControlScope.Read(target)!=state.Scope || range.Current.Value!=state.Percent ||
             SystemTextSize.SavedPercent()!=state.RegistryPercent) throw new InvalidOperationException("Lost verified preview");
         ct.ThrowIfCancellationRequested();
-        range.SetValue(state.RegistryPercent??100);
+        range.SetValue(percent);
     }
 
     // Exclusively test-side. A user's installed copy never restores settings
@@ -130,7 +131,7 @@ internal static class SystemTextSizeTests
         Console.WriteLine("TEXT / before restore "+Status(state));
         if (state.Percent!=(state.RegistryPercent??100))
         {
-            await Task.Run(()=>DiscardPreview(state,ct),ct).WaitAsync(ct);
+            await Task.Run(()=>PreviewOnly(state,state.RegistryPercent??100,ct),ct).WaitAsync(ct);
             await Task.Delay(300,ct);
             state=await Read(ct);
         }

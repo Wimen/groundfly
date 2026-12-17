@@ -85,6 +85,8 @@ static partial class Program
                 check();
                 if (turn.Number!=++proposals || pending!=null || finished)
                     throw new PracticeFailure("unpaired decisions");
+                if (turn.Receipt=="Rejected")
+                    Mark("an unissued proposal contradicted the page, requesting another observation");
                 if (current is { Mode:"与朋友对战",Size:"15×15",Renju:false } && !connected)
                 {
                     int port=await edge.ObserverPortAsync(token);
@@ -103,8 +105,14 @@ static partial class Program
                 string[] script=["H8","I8","J8","K8","L8"];
                 if (cancel && turn.Number==6 && turn.Receipt!="Stale")
                     throw new PracticeFailure("old preview had no cancellation receipt");
-                var (action,value)=turn.Number switch
+                // The site still shows a turn after three black stones. An
+                // invented victory may not reach the overlay or the executor.
+                if (!cancel && turn.Number==10 && turn.Receipt!="Rejected")
+                    throw new PracticeFailure("false finish did not receive its own rejection");
+                int sequence=!cancel && turn.Number>9 ? turn.Number-1 : turn.Number;
+                var (action,value)=sequence switch
                 {
+                    9 when turn.Number==9 => ("finish","白方获胜！"),
                     1 => ("open_app","edge"),
                     2 => ("visit","playgomokuonline.com"),
                     3 => ("select","与朋友对战"),

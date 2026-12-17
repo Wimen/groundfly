@@ -18,8 +18,76 @@ static class CollaborationTests
         await Conversation(check);
         await Checkpoints(check);
         await Binding(check);
+        await ScreenEvidence(check);
         await Boundaries(check);
         await Interrupt(check);
+    }
+
+    static async Task ScreenEvidence(Action<bool,string> check)
+    {
+        check(AssistantSide("打开浏览器，陪我下一盘五子棋，我先手。")=='W' &&
+            AssistantSide("我想和你下一盘五子棋，我执白棋")=='B' &&
+            AssistantSide("跟我玩一局五子棋，你先手")=='B' && AssistantSide("陪我下五子棋")=='W' &&
+            AssistantSide("play gomoku as white")=='W' && AssistantSide("Play Gomoku as black")=='B' &&
+            AssistantSide("打开五子棋网站")==null && AssistantSide("帮我看一眼棋盘")==null,
+            "an invitation binds the requested side without making a website visit consent to play");
+        var cells=new string('.',225).ToCharArray();
+        foreach (string p in new[]{"D11","F11","F10","G3","J1","N6","C10"}) cells[BoardPoint.Parse(p)!.Value.Index]='B';
+        foreach (string p in new[]{"E10","E11","G10","H10","I10","J10"}) cells[BoardPoint.Parse(p)!.Value.Index]='W';
+        var board=new BoardTurn('W',"白方回合",null,new(15,0,0,420,420,new(cells)));
+        var result=new BoardTurn('W',"","白方获胜！",null);
+        var win=Step("finish","白方获胜");
+        var move=Step("click","棋盘 K10 白子");
+        var taken=Step("click","棋盘 F10 白子");
+        foreach (string invalid in new[]{Wait,win,taken,Step("click","棋盘 K10 黑子"),Fill})
+            check(board.Conflict(Decision.Decode(invalid)!)!=null,
+                "no false finish, wrong turn, occupied point or unrelated input during play: "+invalid);
+        check(board.Conflict(Decision.Decode(move)!)==null &&
+            board.Conflict(Decision.Decode(Step("click","棋盘 B5 白子"))!)==null &&
+            (board with {Assistant='B'}).Conflict(Decision.Decode(Wait)!)==null &&
+            (board with {Assistant='B'}).Conflict(Decision.Decode(move)!)!=null,
+            "the check accepts any legal model choice and preserves the human turn");
+        check(result.Conflict(Decision.Decode(move)!)!=null && result.Conflict(Decision.Decode(win)!)==null &&
+            result.Conflict(Decision.Decode(Step("finish","黑方获胜"))!)!=null &&
+            (result with {Result="平局！"}).Conflict(Decision.Decode(Step("finish","平局"))!)==null,
+            "only the page result can confirm a declared winner or draw");
+        Queue<string> replies=new([win,taken,move,win]);
+        var wire=new WindowTaskWire(_=>replies.Dequeue());
+        var peer=new Peer(wire);
+        using var timeout=new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        await using var planner=new QwenCollaboration(peer,wire.ConnectAsync,timeout.Token);
+        int reads=0,issued=0;
+        List<string> shown=[];
+        var report=await RunAsync("陪我下五子棋",_=>
+        {
+            reads++;
+            var state=issued==0 ? board : result;
+            return Task.FromResult(new View(Image(issued),state.Result ?? state.Turn,true) { Conflict=state.Conflict });
+        },(turn,image,ct)=>
+        {
+            if (turn.Receipt=="Rejected")
+                check(turn.Text.Contains("核对结果") && !turn.Text.Contains("lastAction"),
+                    "a local contradiction carries fresh evidence without repeating the rejected proposal");
+            return planner.ProposeAsync(turn,image,()=>{},ct);
+        },(step,_)=>{
+            if (step.Value!="棋盘 K10 白子") throw new Exception("issued an invalid move");
+            issued++;
+            return Task.FromResult(Outcome.Done);
+        },step=>shown.Add(step.Value),planner.Token);
+        check(report==new Report(Stop.Finished,4,1,0) && reads==4 && issued==1 &&
+            shown.SequenceEqual(["棋盘 K10 白子","白方获胜"]) && peer.Outcomes.SequenceEqual(["Rejected","Rejected","Done"]),
+            "a false win and occupied intersection get fresh decisions on the same image, one click and one real finish");
+        var same=new View(Image(1),"白方回合",true) { Conflict=board.Conflict };
+        var stopped=await RunAsync("陪我下五子棋",_=>Task.FromResult(same),(_,_,_)=>Task.FromResult(Decision.Decode(win)),
+            (_,_)=>throw new Exception("unexpected input"),_=>throw new Exception("false preview"),timeout.Token);
+        check(stopped==new Report(Stop.Invalid,3,0,0),"repeated contradictions stop after two corrections without showing a false result");
+        var owner=new object();
+        var first=new Turn(owner,1,"goal","",null,"Start"){CanCheck=true};
+        var step=Decision.Decode(win)!;
+        var next=new Turn(owner,2,"goal","",step,"Rejected");
+        check(!next.Follows(first,step) && first.Reject(step) && next.Follows(first,step) &&
+            !next.Follows(first,Decision.Decode(win)!) && !new Turn(owner,2,"goal","",step,"Done").Follows(first,step),
+            "a rejection receipt requires the original checked proposal and cannot turn into success");
     }
 
     static void TextSize(Action<bool,string> check)

@@ -49,6 +49,37 @@ public static class GroundflyInstallerProbe
     [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr window, out int pid);
     [DllImport("user32.dll", SetLastError = true)] static extern bool SetPhysicalCursorPos(int x, int y);
 
+    [DllImport("kernel32.dll", SetLastError = true)]
+    static extern IntPtr OpenProcess(uint access, bool inherit, int id);
+
+    // The app started by the wizard is not a PowerShell child. Process.Handle
+    // requests full access, which a restricted user can lack. Hold only a
+    // query-and-wait handle across the click, including very fast exits.
+    public sealed class AppMonitor : IDisposable
+    {
+        IntPtr handle;
+        public AppMonitor(int id)
+        {
+            const uint Synchronize = 0x100000, QueryLimitedInformation = 0x1000;
+            handle = OpenProcess(Synchronize | QueryLimitedInformation, false, id);
+            if (handle == IntPtr.Zero) throw new Win32Exception();
+        }
+        public int WaitForExit()
+        {
+            uint wait=WaitForSingleObject(handle, 8000);
+            if (wait == 0x102) throw new TimeoutException("The installed app remained alive after Exit.");
+            if (wait != 0) throw new Win32Exception();
+            int code;
+            if (!GetExitCodeProcess(handle, out code)) throw new Win32Exception();
+            return code;
+        }
+        public void Dispose()
+        {
+            if (handle != IntPtr.Zero) CloseHandle(handle);
+            handle = IntPtr.Zero;
+        }
+    }
+
     public static string FileSha256(string path)
     {
         using (var stream = File.OpenRead(path))

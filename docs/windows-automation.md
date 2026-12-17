@@ -12,7 +12,7 @@ Try `increase Windows text size`, `decrease Windows text size` or `set Windows t
 2. The [floating prompt](../src/Groundfly.Windows/DesktopTextSize.cs) shows the current and requested percentages. Press **Esc** to dismiss it without moving the slider. Only a deliberate click on **Apply** proceeds, even in automatic preview mode.
 3. The [Windows adapter](../src/Groundfly.Windows/SystemTextSize.cs) checks the same controls again, sets the slider through UI Automation and invokes the system Apply button once. It reads back both the slider and Windows' stored text scale. Groundfly never writes the registry. An uncertain result prompts you to inspect Settings.
 
-The range is 100–150%. A relative adjustment is ten percentage points, with a minimum of 100%. Windows may redraw applications briefly. The setting affects the whole user account. Use the original percentage to restore it. Browser zoom, monitor scaling and font sizes inside documents are separate.
+The range is 100–150%. A relative adjustment is ten percentage points, with a minimum of 100%. Windows may redraw applications briefly. The setting affects the whole user account. After a verified change, choose [Restore](text-size-restore.png) to return to the previous supported percentage. The offer belongs to that result only. If you move the slider yourself first, Groundfly leaves your new preview intact. Once you dismiss the bar, enter the original percentage to restore it. Browser zoom, monitor scaling and font sizes inside documents are separate.
 
 ## What happens when the active app changes
 

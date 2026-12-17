@@ -21,7 +21,7 @@ public sealed class QwenWindowSession(IRealtimeWire wire, Func<CancellationToken
             turn.Number<=WindowTask.MaxImages && step.Command is { } command && turn.Follows(previous,command);
         protected override string Receipt(string callId, WindowTask.Turn turn) => QwenTurn.Receipt(callId,Outcome.Done);
         protected override WindowTask.Step? Decode(string? arguments) => WindowTask.Step.Decode(arguments);
-        protected override bool More(WindowTask.Step step) => step.Command!=null;
+        protected override bool More(WindowTask.Turn turn,WindowTask.Step step) => step.Command!=null;
     }
 }
 
@@ -49,7 +49,10 @@ public sealed class QwenCollaboration(IRealtimeWire wire,Func<CancellationToken,
             QwenTurn.Packet("conversation.item.create","item",new {
                 type="function_call_output",call_id=callId,output=JsonSerializer.Serialize(new { outcome=turn.Receipt }) });
         protected override Collaboration.Decision? Decode(string? arguments) => Collaboration.Decision.Decode(arguments);
-        protected override bool More(Collaboration.Decision step) => !step.Terminal;
+        // The site can contradict a claimed finish. Only the same refused
+        // decision can receive a rejection on this connection (Turn.Follows).
+        protected override bool More(Collaboration.Turn turn,Collaboration.Decision step) =>
+            !step.Terminal || turn.CanCheck && step.Action=="finish";
     }
 
     // Two live runs refused the ninth manual input. At a self-contained
@@ -134,7 +137,7 @@ internal abstract class ImageConversation<TTurn,TStep> : IAsyncDisposable
     protected abstract bool Continues(TTurn turn, TTurn previous, TStep step);
     protected abstract string Receipt(string callId, TTurn turn);
     protected abstract TStep? Decode(string? arguments);
-    protected abstract bool More(TStep step);
+    protected abstract bool More(TTurn turn,TStep step);
 
     // Each wire phase names the next expected server event.
     enum Phase { New, Hello, Configured, Committed, Created, Arguments, Done, Review, Settling, End }
@@ -310,7 +313,7 @@ internal abstract class ImageConversation<TTurn,TStep> : IAsyncDisposable
                         // A text-only answer lacks paired tool arguments.
                         var step = Decode(response!.Finish(e.GetProperty("response")));
                         previous = request.Turn;
-                        proposed = step!=null && More(step) ? step : null;
+                        proposed = step!=null && More(previous,step) ? step : null;
                         pending = null;
                         phase = proposed == null ? Phase.End : Phase.Review;
                         request.Reply.SetResult(step);

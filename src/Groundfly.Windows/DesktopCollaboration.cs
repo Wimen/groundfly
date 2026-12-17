@@ -146,8 +146,8 @@ public partial class DesktopBar
         var host=taskHandle=new WindowInteropHelper(this).Handle;
         CollaborationView? seen=null;
         BrowserControls.Settings? page=null;
-        bool visited=false, opened=false, resumed=false;
-        char? playing=null;
+        bool visited=false, opened=false, resumed=false, rechecking=false;
+        char? playing=Collaboration.AssistantSide(goal);
         var subject=Rect.Empty;
         bool leaveResult=false;
 
@@ -203,7 +203,10 @@ public partial class DesktopBar
                     if (retry==9) throw new LocalMiss("画面仍在变化，请稍后再试。");
                 }
             }
-            if (seen!=null && next.Equivalent(seen)) next=seen;
+            // Deduplicate while waiting. A rejected proposal must get the
+            // newly sampled image and input timestamp even on the same board.
+            if (!rechecking && seen!=null && next.Equivalent(seen)) next=seen;
+            rechecking=false;
             seen=next;
             Current();
             if (seen.Page!=null) { visited=true; page=seen.Page; }
@@ -223,7 +226,17 @@ public partial class DesktopBar
             var role=playing switch { 'W'=>"助手执白，用户执黑。", 'B'=>"助手执黑，用户执白。", _=>"" };
             var fresh=resumed;
             resumed=false;
-            return new(image,seen.Facts+role,playing!=null && (seen.Board!=null || seen.Page?.Result!=null),fresh);
+            if (playing is { } side && seen.Page is { } current && (seen.Board!=null || current.Result!=null))
+            {
+                var evidence=new BoardTurn(side,current.Turn,current.Result,seen.Board?.Grid);
+                return new(image,seen.Facts+role,true,fresh) { Conflict=step=>
+                {
+                    string? conflict=evidence.Conflict(step);
+                    rechecking=conflict!=null;
+                    return conflict;
+                }};
+            }
+            return new(image,seen.Facts+role,false,fresh);
         }
 
         void Comment(string text,DesktopMatch? move=null,bool waiting=false)
@@ -408,7 +421,8 @@ public partial class DesktopBar
             {
                 Current();
                 CloseOverlay();
-                TaskStatus(seen?.Board!=null ? "正在看棋盘" : "正在查看","按 Esc 随时结束");
+                TaskStatus(turn.Reconsidering ? "正在重新核对棋盘" :
+                    seen?.Board!=null ? "正在看棋盘" : "正在查看","按 Esc 随时结束");
                 return propose(turn,jpeg,Current,cancel);
             },Act,Display,ct);
             if (report.Reason is not (Collaboration.Stop.Finished or Collaboration.Stop.Blocked))

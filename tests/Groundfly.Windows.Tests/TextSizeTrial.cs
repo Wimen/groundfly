@@ -89,9 +89,26 @@ static partial class Program
             await exercise.WaitAsync(ct);
             var actual=await Task.Run(()=>SystemTextSize.Observe(ct),ct);
             if (bar.TaskApply.IsEnabled || actual.Percent!=110 || SystemTextSize.SavedPercent()!=110 ||
-                !bar.TaskTitle.Text.Contains("110%") || bar.Highlighted)
+                !bar.TaskTitle.Text.Contains("110%") || !bar.TaskRestore.IsEnabled || bar.Highlighted)
                 throw new PracticeFailure("missing verified result");
             Mark("actual Windows Settings slider and persisted system value both read 110");
+            if (!live && DayRecorder.Allowed)
+            {
+                // A user starts a different change in Settings before touching
+                // the old Groundfly Restore button. Leave both values alone.
+                await Task.Run(()=>SystemTextSizeTests.PreviewOnly(actual,125,ct),ct);
+                await Task.Delay(450,ct);
+                var undo=UIElementAutomationPeer.CreatePeerForElement(bar.TaskRestore);
+                if (undo?.GetPattern(PatternInterface.Invoke) is not IInvokeProvider restore)
+                    throw new PracticeFailure("missing restore action");
+                restore.Invoke();
+                for (int i=0;i<75 && bar.TaskTitle.Text!="设置已变化";i++) await Task.Delay(80,ct);
+                var manual=await Task.Run(()=>SystemTextSize.Observe(ct),ct);
+                if (bar.TaskTitle.Text!="设置已变化" || bar.TaskRestore.IsEnabled || manual.Percent!=125 ||
+                    manual.RegistryPercent!=110 || SystemTextSize.SavedPercent()!=110)
+                    throw new PracticeFailure("stale restore did not protect the user's pending slider value");
+                Mark("PASS / stale Restore preserved manual preview 125 and persisted value 110");
+            }
         }
         finally
         {

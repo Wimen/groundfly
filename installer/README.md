@@ -26,12 +26,12 @@ Run this step after building both artifacts in the credential-free `Windows vali
 
 The probe uses Windows PowerShell for its built-in UI Automation assemblies. On an elevated runner it launches a restricted child under the same account. The child must have medium integrity and no enabled Administrators membership before setup can run.
 
-1. Install silently with default choices. Compare the files with the portable build. Verify the Start menu shortcut, per-user uninstall registration and absence of a desktop shortcut or login entry.
+1. Install with default choices. Compare the files with the portable build. Verify the Start menu shortcut, per-user uninstall registration and absence of a desktop shortcut or login entry.
 2. Reinstall in place with the desktop shortcut selected. Check both shortcuts and the payload again.
 3. Start the installed app without arguments. Locate its wing and configuration control. Reveal the exit button by hovering or, if the hosted desktop restricts the cursor, keyboard focus. Invoke the visible button, check the process exit code and watch for a restart. The separate portable test exercises the physical pointer.
 4. Uninstall silently. Verify that files, shortcuts and registration are gone, Groundfly has exited, and a temporary marker in the user data directory survived. Remove only the test marker.
 
-The test never enters a model key or starts a voice session. The interactive wizard and SmartScreen behavior still need a visual check for a signed release.
+The main build and the manual `installer_only` run use the [Chinese wizard](../docs/windows-setup.png) for the first installation. The test captures just the installer pages and invokes Install and [Finish](../docs/windows-ready.png) without changing the default options. It also checks that the automatic launch opens one installed app. The reinstall and uninstall are silent. The test never enters an API key or starts a voice session. A download with Windows SmartScreen or device management policies requires a separate check.
 
 ## Compiler and licenses
 

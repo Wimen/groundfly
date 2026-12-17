@@ -13,7 +13,7 @@ Quick start
 
 To enlarge system text, enter “increase Windows text size”. Review the two
 percentages and choose Apply, or press Esc to leave the setting unchanged.
-You can enter “set Windows text size to 100%” to restore the default.
+Choose Restore on the result to return to the previous text size.
 
 With Qwen configured, enter “play gomoku”. Let Edge reach the two-player board.
 When the message appears, play black. A white move is previewed before each
@@ -46,7 +46,7 @@ Verification   https://github.com/Wimen/groundfly/blob/main/docs/validation.md
 两个可以直接试的例子
 
 • 输入「把系统字体放大」。先看原来的百分比和目标值，再点「应用」。
-  按 Esc 则保持原值。想恢复默认值，可以输入「把系统字体恢复到100%」。
+  按 Esc 则保持原值。改好后，点「还原」可以回到刚才的大小。
 • 配好 Qwen 后，输入「打开浏览器，陪我下一盘五子棋，我先手」。
   等棋盘旁出现提示再下黑棋。白棋落子前会先标出位置。
   如果你接管了鼠标，点「继续」让它重新看棋盘，或按 Esc 结束协作。

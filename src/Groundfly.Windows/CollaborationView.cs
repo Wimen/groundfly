@@ -37,7 +37,7 @@ internal sealed record CollaborationView(DesktopTarget Target, WindowFrame? Fram
                     string Stones(char color) => string.Join(' ',board.Grid.Cells
                         .Select((c,i) => (c,i)).Where(p => p.c == color)
                         .Select(p => new BoardPoint(p.i % board.Grid.Size,p.i / board.Grid.Size).Cell));
-                    facts += $"已占用交叉点：黑 [{Stones('B')}]，白 [{Stones('W')}]。";
+                    facts += $"对局仍在进行，没有胜负提示。已占用交叉点：黑 [{Stones('B')}]，白 [{Stones('W')}]。";
                 }
             }
         }

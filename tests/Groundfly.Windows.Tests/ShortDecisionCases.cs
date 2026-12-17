@@ -118,7 +118,7 @@ static partial class Program
             };
             protected override bool First(string turn) => true;
             protected override string Text(string turn) => turn;
-            protected override bool More(Answer step) => false;
+            protected override bool More(string turn,Answer step) => false;
             protected override bool Continues(string turn,string previous,Answer step) => false;
             protected override string Receipt(string callId,string turn) => throw new InvalidOperationException();
             protected override Answer? Decode(string? arguments)

@@ -31,6 +31,10 @@ The median delay from the end of speech was **1.71 s** to a visible arrow or pre
 
 ## Get started
 
+**For the new installer, system text controls and ongoing tasks**, sign in to GitHub and open the latest [successful Windows build](https://github.com/Wimen/groundfly/actions/workflows/windows.yml?query=branch%3Amain+event%3Apush+is%3Asuccess). Under **Artifacts**, choose **Groundfly-Setup-win-x64**. Extract the ZIP and run **Groundfly-Setup.exe**. The [installer](docs/windows-setup.png) adds a Start menu shortcut for your account. The [last page](docs/windows-ready.png) opens the wing. A desktop shortcut is optional. To run without installing, choose **Groundfly-win-x64** instead.
+
+**Earlier release**
+
 [**Download Groundfly 0.1.0 for Windows x64**](https://github.com/Wimen/groundfly/releases/download/v0.1.0/Groundfly-0.1.0-win-x64.zip) · [Release notes](https://github.com/Wimen/groundfly/releases/tag/v0.1.0)
 
 Sign in with repository access. The ZIP includes .NET. The executable is unsigned. **Already have 0.1.0?** Quit the old copy and extract the rebuilt ZIP into a fresh folder. The filename and version stayed the same.
@@ -49,7 +53,7 @@ Sign in with repository access. The ZIP includes .NET. The executable is unsigne
 
 Try `open Calculator`, `open Paint`, `open File Explorer` or a locally installed Word, Excel or PowerPoint. Some other apps work by exact Start menu name and require confirmation. [Supported installations and limits](docs/windows-automation.md#opening-an-application)
 
-**Change the Windows text size.** In the new build, enter `increase Windows text size`. Review the current value and the proposed increase in Settings. Choose **Apply** or press **Esc** to leave it unchanged. Use `set Windows text size to 100%` to return to the default. This works without a key. [Preview](docs/text-size.png) · [Supported settings](docs/windows-automation.md#windows-text-size)
+**Change the Windows text size.** In the new build, enter `increase Windows text size`. Review the current value and the proposed increase in Settings. Choose **Apply** or press **Esc** to leave it unchanged. Choose [Restore](docs/text-size-restore.png) on the result to return to the previous value. This works without a key. [Preview](docs/text-size.png) · [Supported settings](docs/windows-automation.md#windows-text-size)
 
 **Try a screen note.** Enter each command separately in the bar. No key is needed. The note stays above the app and leaves the document untouched.
 
@@ -100,7 +104,7 @@ Groundfly checks the stone’s color and position against the visible grid. The 
 
 ### Let Groundfly wait for you
 
-**Experimental in source builds after 0.1.0.** With Qwen configured, enter `play gomoku` from the desktop and review the preview. Groundfly can open Edge and navigate to the [supported two-player board](https://playgomokuonline.com/zh-hans/play/). Leave the full board and the turn indicator visible. When the message appears beside the board, place a black stone. Groundfly previews its white move, checks the new board and waits for you. Let the white stone appear before you play again.
+**Experimental in the new build.** With Qwen configured, enter `play gomoku` from the desktop and review the preview. Groundfly can open Edge and navigate to the [supported two-player board](https://playgomokuonline.com/zh-hans/play/). Leave the full board and the turn indicator visible. When the message appears beside the board, place a black stone. Groundfly previews its white move, checks the new board and waits for you. Let the white stone appear before you play again.
 
 [Watch the 42-second board recording](docs/Gomoku-Match.mp4) from a [live Qwen run](https://github.com/Wimen/groundfly/actions/runs/50030045426/job/154225170482). A test player chose random black moves. Qwen chose all five white moves, then read the result and stopped. The recording starts at the empty board and has no audio. If you take over during a move preview in the current build, **Continue** requests a new observation.
 
@@ -110,7 +114,7 @@ The microphone closes after a spoken invitation. Qwen chooses each next action f
 
 ### Let the next step depend on what appears
 
-**Available in source builds after 0.1.0.** Open a form and type a goal such as `Show the details and enter Friday in the date field that appears`. Press **Ctrl+Shift+Enter** or use the step-by-step button beside Send. Review the window preview and confirm to start.
+**In the new build.** Open a form and type a goal such as `Show the details and enter Friday in the date field that appears`. Press **Ctrl+Shift+Enter** or use the step-by-step button beside Send. Review the window preview and confirm to start.
 
 Groundfly shows one proposed action at a time. Confirm it and wait for a check mark. Windows reads the result before the assistant sends an updated window image to decide what to do next. Press **Esc** to stop. Changes already sent to the app may remain.
 

@@ -79,8 +79,18 @@ function Wait-ProbeControl([Diagnostics.Process]$Owner, [string]$Id, [switch]$Ab
     throw "Installed app did not reach the expected state for $Id."
 }
 
-function Test-ProbeDock([string]$File) {
-    $app = Start-ProbeProcess $File
+function Test-ProbeDock([string]$File, [switch]$AlreadyOpened) {
+    if ($AlreadyOpened) {
+        $timer = [Diagnostics.Stopwatch]::StartNew()
+        do {
+            [Threading.Thread]::Sleep(120)
+            $live = @([Diagnostics.Process]::GetProcessesByName('Groundfly') | Where-Object { !$_.HasExited })
+        } while ($live.Count -eq 0 -and $timer.ElapsedMilliseconds -lt 10000)
+        if ($live.Count -ne 1 -or $live[0].MainModule.FileName -ne $File) {
+            throw 'The Finish button did not open the installed application exactly once.'
+        }
+        $app = $live[0]
+    } else { $app = Start-ProbeProcess $File }
     try {
         $null = Wait-ProbeControl $app 'OpenBar'
         $null = Wait-ProbeControl $app 'ConfigDock'
@@ -116,9 +126,14 @@ function Test-ProbeDock([string]$File) {
             Write-ProbeResult 'Dock access / requested keyboard focus via UI Automation'
         }
         $exit = Wait-ProbeControl $app 'ExitDock'
-        Write-ProbeResult "Dock access / installed process $($app.Id)"
-        $exit.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
-        if (!$app.WaitForExit(8000) -or $app.ExitCode -ne 0) { throw 'The installed app did not exit normally.' }
+        $watcher = [GroundflyInstallerProbe+AppMonitor]::new($app.Id)
+        try {
+            Write-ProbeResult "Dock access / installed process $($app.Id)"
+            $exit.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
+            $exitCode = $watcher.WaitForExit()
+            if ($exitCode -ne 0) { throw "Exit returned code $exitCode for the installed app." }
+            Write-ProbeResult "Dock access / Windows confirmed exit code $exitCode"
+        } finally { $watcher.Dispose() }
     } finally {
         if (!$app.HasExited) { $app.Kill(); $null = $app.WaitForExit(3000) }
         $app.Dispose()
@@ -236,7 +251,15 @@ try {
     [IO.File]::WriteAllText($sentinel, $ProbeId)
     $verifiedInstall = $false
     try {
-        Invoke-ProbeSetup $setup
+        if ($env:GROUNDFLY_TEST_WIZARD -eq '1') {
+            Add-Type -Path (Join-Path $PSScriptRoot 'WizardProbe.cs') -ReferencedAssemblies System.Drawing
+            $start = Start-ProbeProcess $setup '/NORESTART'
+            try { [GroundflyWizardProbe]::Complete($start, (Join-Path $repo 'artifacts\wizard')) }
+            finally { $start.Dispose() }
+            Write-ProbeResult 'PASS / Chinese wizard, Install and Finish with the original default choices'
+            Test-ProbeDock $exe -AlreadyOpened
+            Write-ProbeResult 'PASS / Finish opened exactly one installed Groundfly'
+        } else { Invoke-ProbeSetup $setup }
         Assert-ProbeInstallation
         $verifiedInstall = $true
         if (Test-Path -LiteralPath $desktop) { throw 'The desktop shortcut must be opt-in.' }

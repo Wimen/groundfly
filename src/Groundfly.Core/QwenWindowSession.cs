@@ -3,16 +3,73 @@ using static Groundfly.Core.RealtimeResponse;
 
 namespace Groundfly.Core;
 
+public sealed class QwenWindowSession(IRealtimeWire wire, Func<CancellationToken,Task> connect, CancellationToken token) : IAsyncDisposable
+{
+    readonly Session session=new(wire,connect,token);
+    public CancellationToken Token => session.Token;
+    public Task<WindowTask.Step?> ProposeAsync(WindowTask.Turn turn, byte[] image, Action check, CancellationToken ct) =>
+        session.ProposeAsync(turn,image,check,ct);
+    public ValueTask DisposeAsync() => session.DisposeAsync();
+
+    sealed class Session(IRealtimeWire wire,Func<CancellationToken,Task> connect,CancellationToken ct)
+        : ImageConversation<WindowTask.Turn,WindowTask.Step>(wire,connect,ct)
+    {
+        protected override object Configuration => QwenTurn.PlanConfig(false,windowTask:true);
+        protected override string Text(WindowTask.Turn turn) => turn.Text;
+        protected override bool First(WindowTask.Turn turn) => turn.Number==1;
+        protected override bool Continues(WindowTask.Turn turn,WindowTask.Turn previous,WindowTask.Step step) =>
+            turn.Number<=WindowTask.MaxImages && step.Command is { } command && turn.Follows(previous,command);
+        protected override string Receipt(string callId, WindowTask.Turn turn) => QwenTurn.Receipt(callId,Outcome.Done);
+        protected override WindowTask.Step? Decode(string? arguments) => WindowTask.Step.Decode(arguments);
+        protected override bool More(WindowTask.Step step) => step.Command!=null;
+    }
+}
+
+// Waiting is a model decision with its own receipt. A subsequent frame is
+// sent only when its turn follows the actual previous decision on this wire.
+public sealed class QwenCollaboration(IRealtimeWire wire,Func<CancellationToken,Task> connect,CancellationToken token) : IAsyncDisposable
+{
+    readonly Session session=new(wire,connect,token);
+    public CancellationToken Token => session.Token;
+    public Task<Collaboration.Decision?> ProposeAsync(Collaboration.Turn turn,byte[] image,Action check,CancellationToken ct) =>
+        session.ProposeAsync(turn,image,check,ct);
+    public ValueTask DisposeAsync() => session.DisposeAsync();
+
+    sealed class Session(IRealtimeWire wire, Func<CancellationToken,Task> connect,CancellationToken ct)
+        : ImageConversation<Collaboration.Turn,Collaboration.Decision>(wire,connect,ct)
+    {
+        protected override object Configuration => Collaboration.Config;
+        protected override string Text(Collaboration.Turn turn) => turn.Text;
+        protected override bool First(Collaboration.Turn turn) => turn.Number==1;
+        protected override bool Continues(Collaboration.Turn turn,Collaboration.Turn previous,Collaboration.Decision step) =>
+            turn.Follows(previous,step);
+        protected override string Receipt(string callId,Collaboration.Turn turn) =>
+            QwenTurn.Packet("conversation.item.create","item",new {
+                type="function_call_output",call_id=callId,output=JsonSerializer.Serialize(new { outcome=turn.Receipt }) });
+        protected override Collaboration.Decision? Decode(string? arguments) => Collaboration.Decision.Decode(arguments);
+        protected override bool More(Collaboration.Decision step) => !step.Terminal;
+    }
+}
+
 // A single manual Qwen conversation for one window grant. Keep reading while
 // the user reviews an action. A disconnect or unsolicited proposal revokes
 // the pending approval. Only the caller owns and disposes the transport.
-public sealed class QwenWindowSession : IAsyncDisposable
+internal abstract class ImageConversation<TTurn,TStep> : IAsyncDisposable
+    where TTurn : class where TStep : class
 {
+    protected abstract object Configuration { get; }
+    protected abstract bool First(TTurn turn);
+    protected abstract string Text(TTurn turn);
+    protected abstract bool Continues(TTurn turn, TTurn previous, TStep step);
+    protected abstract string Receipt(string callId, TTurn turn);
+    protected abstract TStep? Decode(string? arguments);
+    protected abstract bool More(TStep step);
+
     // Each wire phase names the next expected server event.
     enum Phase { New, Hello, Configured, Committed, Created, Arguments, Done, Review, End }
-    sealed record Request(WindowTask.Turn Turn, byte[] Image, Action Check, CancellationToken Token)
+    sealed record Request(TTurn Turn, byte[] Image, Action Check, CancellationToken Token)
     {
-        internal readonly TaskCompletionSource<WindowTask.Step?> Reply =
+        internal readonly TaskCompletionSource<TStep?> Reply =
             new(TaskCreationOptions.RunContinuationsAsynchronously);
     }
 
@@ -23,12 +80,12 @@ public sealed class QwenWindowSession : IAsyncDisposable
     Task? reader;
     Request? pending;
     RealtimeResponse? response;
-    WindowTask.Turn? previous;
-    DesktopCommand? proposed;
+    TTurn? previous;
+    TStep? proposed;
     volatile Phase phase;
     int busy;
 
-    public QwenWindowSession(IRealtimeWire wire, Func<CancellationToken, Task> connect, CancellationToken token)
+    protected ImageConversation(IRealtimeWire wire, Func<CancellationToken, Task> connect, CancellationToken token)
     {
         this.wire = wire;
         this.connect = connect;
@@ -38,7 +95,7 @@ public sealed class QwenWindowSession : IAsyncDisposable
 
     public CancellationToken Token { get; }
 
-    public async Task<WindowTask.Step?> ProposeAsync(WindowTask.Turn turn, byte[] image, Action check, CancellationToken ct)
+    public async Task<TStep?> ProposeAsync(TTurn turn, byte[] image, Action check, CancellationToken ct)
     {
         if (Interlocked.Exchange(ref busy, 1) != 0)
             throw new InvalidOperationException("A window proposal is already pending");
@@ -50,7 +107,7 @@ public sealed class QwenWindowSession : IAsyncDisposable
             ct.ThrowIfCancellationRequested();
             QwenTurn.CheckImage(image);
             var request = new Request(turn, image, check, ct);
-            if (phase == Phase.New && turn.Number == 1)
+            if (phase == Phase.New && First(turn))
             {
                 check();
                 await connect(ct);
@@ -61,12 +118,12 @@ public sealed class QwenWindowSession : IAsyncDisposable
                 reader = ListenAsync();
             }
             else if (phase == Phase.Review && previous != null && proposed != null &&
-                turn.Number <= WindowTask.MaxImages && turn.Follows(previous, proposed))
+                Continues(turn,previous,proposed))
             {
-                // This turn only exists after a successful local receipt and a
+                // This turn only exists after a verified receipt or wait and a
                 // fresh observation. Do not request a separate spoken summary.
                 check();
-                await wire.SendAsync(QwenTurn.Receipt(response!.CallId!, Outcome.Done), ct);
+                await wire.SendAsync(Receipt(response!.CallId!,turn), ct);
                 ct.ThrowIfCancellationRequested();
                 pending = request;
                 await SendImageAsync(request);
@@ -126,7 +183,7 @@ public sealed class QwenWindowSession : IAsyncDisposable
                     case (Phase.Hello, "session.created"):
                         phase = Phase.Configured;
                         await wire.SendAsync(QwenTurn.Packet("session.update", "session",
-                            QwenTurn.PlanConfig(false, windowTask: true)), ct);
+                            Configuration), ct);
                         break;
                     case (Phase.Configured, "session.updated"):
                         if (e.TryGetProperty("session", out var session) &&
@@ -138,7 +195,7 @@ public sealed class QwenWindowSession : IAsyncDisposable
                         Unique(e, "item_id", inputs);
                         request.Check();
                         var item = new { type = "message", role = "user",
-                            content = new[] { new { type = "input_text", text = request.Turn.Text } } };
+                            content = new[] { new { type = "input_text", text = Text(request.Turn) } } };
                         await wire.SendAsync(QwenTurn.Packet("conversation.item.create", "item", item), ct);
                         request.Check();
                         phase = Phase.Created;
@@ -156,9 +213,9 @@ public sealed class QwenWindowSession : IAsyncDisposable
                     case (Phase.Arguments, "response.done"):
                     case (Phase.Done, "response.done"):
                         // A text-only answer lacks paired tool arguments.
-                        var step = WindowTask.Step.Decode(response!.Finish(e.GetProperty("response")));
+                        var step = Decode(response!.Finish(e.GetProperty("response")));
                         previous = request.Turn;
-                        proposed = step?.Command;
+                        proposed = step!=null && More(step) ? step : null;
                         pending = null;
                         phase = proposed == null ? Phase.End : Phase.Review;
                         request.Reply.SetResult(step);

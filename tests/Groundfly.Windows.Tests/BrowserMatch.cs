@@ -1,112 +1,218 @@
 using Groundfly.Core;
 using Groundfly.Windows;
+using System.IO;
+using System.Text.Json;
+using System.Windows;
+using System.Windows.Media.Imaging;
 
 static partial class Program
 {
-    // On a disposable browser, ask the computer to play first. Stop the
-    // preview with an OS key before it can write. No recorder or provider.
-    static async Task CancelMatchPreview(DesktopTarget target,BoardPage board,System.Windows.Point anchor,CancellationToken ct)
+    static int CollaborationBoard(bool online,bool cancel)
     {
-        var test=new DesktopBar(target,anchor);
-        var claims=0;
-        test.DispatchStarted+=_=>Interlocked.Increment(ref claims);
-        try
+        if (!NotepadJob(online) || cancel && !DayRecorder.Allowed) return 2;
+        var app=new Application { ShutdownMode=ShutdownMode.OnExplicitShutdown };
+        app.Startup+=async (_,_) =>
         {
-            test.Show();
-            test.Activate();
-            await Task.Delay(220,ct);
-            test.Command.Text="陪我下五子棋，你先手";
-            var task=test.PreviewAsync(direct:true);
-            while (!task.IsCompleted && !test.Highlighted) await Task.Delay(10,ct);
-            if (!test.MatchOpen || !test.Highlighted || claims!=0)
-                throw new BoardException("expected a cancellable opening preview");
-            FloatingTests.BrowserEscape(target);
-            await task.WaitAsync(TimeSpan.FromSeconds(3),ct);
-            await Task.Delay(DesktopBar.PreviewMs+200,ct);
-            if (test.IsVisible || claims!=0 || await Task.Run(()=>BoardPage.Read(target,ct,true),ct)!=board)
-                throw new BoardException("Escape did not cancel the opening move");
-            Mark("PASS / Escape during a black opening preview, no claim or changed intersection");
-        }
-        finally { if (test.IsVisible) test.Close(); }
-    }
-
-    // Only the opening invitation enters the product. Playwright plays black
-    // on the site. It never sends a cell, a turn or a board state to this app.
-    static async Task BrowserMatch(bool online, DesktopTarget target, BoardPage board, DesktopBar bar,
-        Action<string> reply, Func<int> dispatches, Func<int> approvals, CancellationToken ct)
-    {
-        int replies = 0, previews = 0, starts = 0;
-        bool ended = false;
-        string? proposed = null;
-        bar.StepFailed += ex =>
-        {
-            if (ex is BoardException) Mark($"match stopped: {ex.Message}");
-            else if (!online) Mark($"match stopped: {ex.GetType().Name} at {ex.TargetSite?.Name}");
-        };
-        bar.MatchChanged += (phase,cell) =>
-        {
-            Mark($"match {phase} {cell} previews={previews} replies={replies} inputs={dispatches()}");
-            if (phase == GomokuPhase.Stopped) return;
-            if (ended || !bar.MatchOpen || approvals()!=0 || bar.Ready || !bar.IsVisible)
-                throw new BoardException("unexpected match state");
-            switch (phase)
+            try
             {
-                case GomokuPhase.Wait when cell==null:
-                    if (++starts!=1 || dispatches()!=0) throw new BoardException("unexpected opening");
-                    reply("READY");
-                    break;
-                case GomokuPhase.Reply:
-                    if (starts!=1 || previews++!=replies || dispatches()!=replies || proposed!=null ||
-                        BoardPoint.Parse(cell) is not { } move || move.Cell!=cell)
-                        throw new BoardException("missing or repeated preview");
-                    proposed=cell;
-                    break;
-                case GomokuPhase.Won:
-                case GomokuPhase.Wait:
-                    if (proposed==null || cell!=proposed || ++replies!=dispatches() || replies!=previews)
-                        throw new BoardException("incorrect receipt");
-                    proposed=null;
-                    ended=phase==GomokuPhase.Won;
-                    reply((ended ? "WIN " : "STONE ")+cell);
-                    break;
-                case GomokuPhase.Lost:
-                    if (proposed!=null || replies!=dispatches()) throw new BoardException("replied after human win");
-                    ended=true;
-                    reply("LOSS "+cell);
-                    break;
-                default: throw new BoardException("unexpected end of match");
+                await PlayBoardGoal(online,cancel);
+                app.Shutdown(0);
+            }
+            catch (Exception ex)
+            {
+                string reason=ex is PracticeFailure ? ex.Message : MossTrial.Category(ex);
+                Console.Error.WriteLine($"FAIL / board {reason} at {ex.TargetSite?.Name?.Trim('<','>')}");
+                if (!online) Console.Error.WriteLine($"FAIL / offline {ex.GetType().Name} {ex.StackTrace?.Split('\n').FirstOrDefault()?.Split('(')[0].Replace('<','_').Replace('>','_')}");
+                app.Shutdown(1);
             }
         };
-        await using var film=online ? MeetingFilm.StartMatch(target,board,bar,Clock) : null;
-        if (online)
-        {
-            var side=await SpokenInvitation(target,board,bar,film,ct);
-            if (side!=GomokuSide.White || dispatches()!=0 || approvals()!=0 || bar.CurrentTarget!=target)
-                throw new BoardException("incorrect invitation");
-            await bar.PlayMatchAsync(side).WaitAsync(ct);
-        }
-        else
-        {
-            bar.Command.Text="陪我下一盘五子棋，我先手";
-            await Task.Delay(750,ct);
-            await bar.PreviewAsync(direct:true).WaitAsync(ct);
-        }
-        if (!ended || starts!=1 || replies<4 || dispatches()!=replies || approvals()!=0 || !bar.MatchOpen)
-            throw new BoardException("match did not reach a verified game result");
-        await Expect("QUIT",ct);
-        if (film!=null) await film.Complete();
-        else await Task.Delay(1250,ct);
-        if (!bar.IsVisible || dispatches()!=replies) throw new BoardException("unexpected input after match");
-        Mark($"PASS / one {(online ? "Qwen voice" : "typed")} invitation, {replies} independent replies, " +
-            $"{dispatches()} mouse actions, {approvals()} prompts and a verified result");
-        reply("DONE");
+        return app.Run();
     }
 
-    static async Task<GomokuSide> SpokenInvitation(DesktopTarget target,BoardPage board,DesktopBar bar,MeetingFilm? film,CancellationToken ct)
+    static async Task PlayBoardGoal(bool online,bool cancel)
     {
-        var pcm=LoadFixture("board-match.wav","B16FF9DD8760681DCE6D067863F3909738B5C4256EB0962863080C3B2E617AF4");
+        using var deadline=new CancellationTokenSource(TimeSpan.FromSeconds(Collaboration.Seconds+35));
+        var ct=deadline.Token;
+        await using var edge=new IsolatedEdge(observe:true);
+        var bar=new DesktopBar(DesktopTarget.ForDesktop(0));
+        MeetingFilm? film=null;
+        Clock.Restart();
+        try
+        {
+            bar.Show();
+            bar.Activate();
+            await Task.Delay(250,ct);
+            if (!bar.IsActive || !bar.CurrentTarget.Background || edge.Started)
+                throw new PracticeFailure("expected a desktop with no browser");
+            var goal=online ? await SpokenInvitation(bar,ct) : "打开浏览器，陪我下一盘五子棋，我先手。";
+            if (edge.Started || !bar.CurrentTarget.Background || !bar.IsActive ||
+                !goal.Contains("五子棋") || !goal.Contains("浏览器") || !goal.Contains("我先"))
+                throw new PracticeFailure("no complete task with the requested opening order");
+            Mark(online ? "one voice goal, browser not started, Qwen chooses every following step" :
+                "offline replay with fixed decisions, no browser started");
+            using var client=online ? new DashScopeWire() : null;
+            using var hardStop=ct.Register(()=>client?.Dispose());
+            var wire=client==null ? null : new SessionWire(client,Mark) { Continuous=true };
+            await using var planner=wire==null ? null : new QwenCollaboration(wire,t=>ConnectForTest(client!,t),ct);
+            bool site=false,connected=false,finished=false;
+            int waits=0,stones=0,proposals=0,claims=0,clicks=0;
+            string? pending=null;
+            BrowserControls.Settings? current=null;
+            byte[] desktop=SyntheticSurface(false),blank=SyntheticSurface(true);
+
+            byte[] Restricted(DesktopTarget target,WindowFrame? frame)
+            {
+                if (target.Background && !edge.Started && frame==null) return desktop;
+                if (!edge.Owns(target.Handle) || !BrowserWindow.IsBrowser(target,true) ||
+                    Native.GetForegroundWindow()!=target.Handle || frame?.IsClientCurrent(target)!=true)
+                    throw new PracticeFailure("wrong browser source");
+                if (!site) return blank;
+                current=BrowserControls.Observe(target,ct);
+                if (!frame.Matches(current.Scope)) throw new PracticeFailure("wrong site source");
+                return VisibleSite(frame,current);
+            }
+
+            async Task<Collaboration.Decision?> Propose(Collaboration.Turn turn,byte[] jpeg,Action check,CancellationToken token)
+            {
+                check();
+                if (turn.Number!=++proposals || pending!=null || finished)
+                    throw new PracticeFailure("unpaired decisions");
+                if (current is { Mode:"与朋友对战",Size:"15×15",Renju:false } && !connected)
+                {
+                    int port=await edge.ObserverPortAsync(token);
+                    var initial=await Task.Run(()=>BoardPage.Read(bar.CurrentTarget,token,true),token);
+                    if (initial.Grid.Cells.Any(c=>c!='.')) throw new PracticeFailure("board was not empty");
+                    if (online) film=MeetingFilm.StartMatch(bar.CurrentTarget,initial,bar,Clock);
+                    Answer($"EDGE {port}");
+                    connected=true;
+                }
+                if (planner!=null) return await planner.ProposeAsync(turn,jpeg,check,token);
+
+                // Deliberately fixed, offline transport rehearsal. The real run
+                // has no access to this script or to the observer's black moves.
+                string[] script=["H8","I8","J8","K8","L8"];
+                var (action,value)=turn.Number switch
+                {
+                    1 => ("open_app","edge"),
+                    2 => ("visit","playgomokuonline.com"),
+                    3 => ("select","与朋友对战"),
+                    14 => ("finish","白方获胜"),
+                    int n when n%2==0 => ("wait","你执黑，请落子"),
+                    _ => ("click","棋盘 "+script[stones]+" 白子")
+                };
+                return Collaboration.Decision.Decode(JsonSerializer.Serialize(new { steps=new[] { new { action,value } } }));
+            }
+
+            bar.DispatchStarted+=m=>
+            {
+                Interlocked.Increment(ref claims);
+                if (m.Board!=null) Interlocked.Increment(ref clicks);
+            };
+            bar.CollaborationStep+=step=>
+            {
+                Mark($"proposal {proposals} {step.Action}");
+                switch (step.Action)
+                {
+                    case "open_app" when !edge.Started && proposals==1 && step.Value=="edge": break;
+                    case "visit" when edge.Started && !site: break;
+                    case "select" when site && !connected: break;
+                    case "wait" when connected && waits==stones && current is { Turn:"黑方回合",Result:null }:
+                        if (waits==0 && !step.Value.Contains('黑') && !step.Value.Contains("先"))
+                            throw new PracticeFailure("no invitation to play first");
+                        waits++;
+                        Answer("WAIT");
+                        break;
+                    case "click" when connected && waits==stones+1 && current is { Turn:"白方回合",Result:null } &&
+                        BoardPoint.Parse(step.Value) is { Color:'W' } point:
+                        pending=point.Cell;
+                        Mark($"white proposal {pending}");
+                        break;
+                    case "finish" when connected && current?.Result is { } result && stones>=4:
+                        if (!step.Value.Contains(result[0]) && !step.Value.Contains(result[0]=='白' ? "我赢" : "你赢"))
+                            throw new PracticeFailure("winner not stated in finish");
+                        finished=true;
+                        break;
+                    default: throw new PracticeFailure("unexpected decision or wrong side");
+                }
+            };
+            bar.CollaborationReceipt+=(step,outcome)=>
+            {
+                Mark($"{step.Action} receipt {outcome}");
+                if (outcome!=Outcome.Done) throw new PracticeFailure("action not verified");
+                if (step.Action=="visit") site=true;
+                if (step.Action!="click") return;
+                if (pending==null || pending!=BoardPoint.Parse(step.Value)?.Cell || cancel)
+                    throw new PracticeFailure("wrong click receipt");
+                stones++;
+                Answer("STONE "+pending);
+                pending=null;
+            };
+
+            var run=bar.RunCollaborationAsync(goal,Propose,planner?.Token ?? ct,Restricted);
+            if (cancel)
+            {
+                while (!run.IsCompleted && !bar.Highlighted) await Task.Delay(10,ct);
+                if (run.IsCompleted) await run;
+                if (!bar.Highlighted || !bar.CollaborationOpen || !edge.Owns(bar.CurrentTarget.Handle) ||
+                    waits!=1 || stones!=0 || pending==null || clicks!=0)
+                    throw new PracticeFailure("no cancellable white preview");
+                FloatingTests.BrowserEscape(bar.CurrentTarget);
+                try { await run.WaitAsync(TimeSpan.FromSeconds(3),ct); }
+                catch (OperationCanceledException) when (!ct.IsCancellationRequested) { }
+                if (bar.IsVisible || clicks!=0 || stones!=0) throw new PracticeFailure("preview was issued after Escape");
+                Answer("CANCELLED");
+            }
+            else
+            {
+                var report=await run;
+                Mark($"report {report.Reason}, views {report.Frames}, actions {report.Actions}, waits {report.Waits}");
+                if (!finished || report.Reason!=Collaboration.Stop.Finished || report.Frames!=proposals ||
+                    report.Waits!=waits || report.Actions!=stones+3 || claims!=stones+1 || clicks!=stones ||
+                    !bar.IsVisible || !bar.CollaborationOpen || !edge.Owns(bar.CurrentTarget.Handle) ||
+                    wire!=null && (wire.Images!=proposals || wire.Responses!=proposals || wire.Receipts!=proposals-1))
+                    throw new PracticeFailure("no verified finish or incomplete model turnover");
+                Answer("FINISH");
+            }
+            await Expect("QUIT",ct);
+            if (film!=null) await film.Complete();
+            Mark($"PASS / {(online ? "model" : "offline replay")} wait decisions {waits}, verified white actions {stones}");
+            Answer("DONE");
+        }
+        finally
+        {
+            if (film!=null) await film.DisposeAsync();
+            if (bar.IsVisible) bar.Close();
+        }
+    }
+
+    // The test sends only the authorized public document viewport. The
+    // browser chrome, desktop, overlay and other windows are excluded.
+    static byte[] VisibleSite(WindowFrame frame,BrowserControls.Settings page)
+    {
+        var area=page.Scope.Client;
+        var view=Rect.Intersect(page.Viewport,area);
+        if (view.IsEmpty) throw new PracticeFailure("missing site viewport");
+        var image=frame.Preview;
+        double x=image.PixelWidth/area.Width, y=image.PixelHeight/area.Height;
+        int left=(int)Math.Ceiling((view.Left-area.Left)*x),top=(int)Math.Ceiling((view.Top-area.Top)*y);
+        int right=(int)Math.Floor((view.Right-area.Left)*x),bottom=(int)Math.Floor((view.Bottom-area.Top)*y);
+        var crop=new CroppedBitmap(image,new Int32Rect(left,top,right-left,bottom-top));
+        foreach (int quality in new[]{86,72,50,35})
+        {
+            var encoder=new JpegBitmapEncoder { QualityLevel=quality };
+            encoder.Frames.Add(BitmapFrame.Create(crop));
+            using var bytes=new MemoryStream();
+            encoder.Save(bytes);
+            if (bytes.Length<=194560) return bytes.ToArray();
+        }
+        throw new PracticeFailure("page image too large");
+    }
+
+    static async Task<string> SpokenInvitation(DesktopBar bar,CancellationToken ct)
+    {
+        var pcm=LoadFixture("board-match.wav","8261BCB987F5E18F4D53A1E281E73BA16229A330B49E6477DB88CADE72E4EACB");
         var layout=await Task.Run(DesktopScreen.Capture,ct);
-        var image=await BoardImage(target,ct,board);
+        var image=SyntheticSurface(false);
         using var client=new DashScopeWire();
         using var limit=CancellationTokenSource.CreateLinkedTokenSource(ct);
         limit.CancelAfter(TimeSpan.FromSeconds(22));
@@ -114,22 +220,17 @@ static partial class Program
         using var stop=CancellationTokenSource.CreateLinkedTokenSource(limit.Token);
         var wire=new SessionWire(client,Mark);
         await ConnectForTest(client,limit.Token);
-        GomokuSide? requested=null;
-        Mark("one invitation, synthetic voice and a verified public board crop only");
+        string? requested=null;
+        Mark("one synthetic voice request from a neutral desktop");
         try
         {
-            await bar.RunDesktopSessionAsync(wire,Replay(pcm,null,()=>film?.Speech()),layout,true,stop.Token,
-                scopedSource:_=>Task.FromResult(image),invite: side =>
-                {
-                    requested=side;
-                    stop.Cancel();
-                });
+            await bar.RunDesktopSessionAsync(wire,Replay(pcm,null),layout,true,stop.Token,
+                scopedSource:_=>Task.FromResult(image),invite:goal=> { requested=goal; stop.Cancel(); });
         }
         catch (OperationCanceledException) when (requested!=null && !limit.IsCancellationRequested) { }
         limit.Token.ThrowIfCancellationRequested();
         if (requested==null || wire.SpeechStarts!=1 || wire.Images==0 || !wire.LastWasTool)
-            throw new BoardException("expected one spoken invitation");
-        Mark($"Qwen chose {requested}. Closing the connection before the first local turn");
-        return requested.Value;
+            throw new PracticeFailure("expected one spoken invitation");
+        return requested;
     }
 }

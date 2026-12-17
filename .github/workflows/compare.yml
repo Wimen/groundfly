@@ -5,9 +5,9 @@ on:
       scenario:
         description: Use Qwen for window-task, launch, direct, pause, Notepad and board tasks. Window-task uses a synthetic form without audio recording.
         type: choice
-        options: [guide, meeting, direct, pause, launch, window-task, notepad, draft, redirect, redirect-quiet, redirect-ambient, dual, vision, move, repeat, switch, gomoku, gomoku-match, board-conversation, handoff]
+        options: [guide, meeting, direct, pause, launch, window-task, collaboration-notepad, short-checks, notepad, draft, redirect, redirect-quiet, redirect-ambient, dual, vision, move, repeat, switch, gomoku, gomoku-match, board-conversation, handoff]
       provider:
-        description: One connection per provider, or two short Qwen requests for Gomoku
+        description: Qwen only for collaboration. Short checks use eight independent Qwen turns and eight decision questions.
         type: choice
         options: [qwen, moss, both]
         default: qwen
@@ -27,7 +27,7 @@ on:
         required: false
         default: false
       allow_billing:
-        description: Send synthetic data to selected providers and, for dual, DashScope (may incur charges)
+        description: Send synthetic data to selected providers and, for dual or short-checks, DashScope (may incur charges)
         type: boolean
         required: true
         default: false
@@ -57,7 +57,7 @@ jobs:
         if: ((inputs.scenario == 'direct' || inputs.scenario == 'pause' || inputs.scenario == 'notepad' || inputs.scenario == 'draft') && inputs.provider != 'qwen') || (inputs.scenario == 'pause' && inputs.record_fixture)
         run: throw "Select Qwen. Keep recording off for pause. No sessions started."
       - name: Require Qwen without recording for app launch and window tasks
-        if: (inputs.scenario == 'launch' || inputs.scenario == 'window-task') && (inputs.provider != 'qwen' || inputs.record_fixture)
+        if: (inputs.scenario == 'launch' || inputs.scenario == 'window-task' || inputs.scenario == 'collaboration-notepad' || inputs.scenario == 'short-checks') && (inputs.provider != 'qwen' || inputs.record_fixture)
         run: throw "Select Qwen and keep recording off for this test. No sessions started."
       - name: Keep hands-free corrections on the default Qwen profile without recording
         if: (inputs.scenario == 'redirect-quiet' || inputs.scenario == 'redirect-ambient') && (inputs.provider != 'qwen' || inputs.record_fixture)
@@ -77,6 +77,8 @@ jobs:
             "meeting"  { "--practice" }
             "launch"   { "--launch" }
             "window-task" { "--window-task-images" }
+            "collaboration-notepad" { "--collaboration-notepad" }
+            "short-checks" { "--short-checks" }
             "notepad"  { "--notepad-voice" }
             "draft"    { "--notepad-draft" }
             "direct"   { "--direct" }
@@ -99,7 +101,7 @@ jobs:
         env:
           GROUNDFLY_RECORD_PRACTICE: ${{ inputs.record_fixture && (inputs.scenario == 'meeting' || inputs.scenario == 'direct' || inputs.scenario == 'notepad' || inputs.scenario == 'draft' || inputs.scenario == 'redirect' || inputs.scenario == 'dual') && 'true' || 'false' }}
           GROUNDFLY_FIXTURE_VAD: ${{ inputs.qwen_vad }}
-          FIXTURE: ${{ inputs.scenario == 'window-task' && '--window-task-qwen' || format('{0}-live', steps.fixture.outputs.flag) }}
+          FIXTURE: ${{ inputs.scenario == 'short-checks' && '--short-checks-qwen' || inputs.scenario == 'collaboration-notepad' && '--collaboration-notepad-qwen' || inputs.scenario == 'window-task' && '--window-task-qwen' || format('{0}-live', steps.fixture.outputs.flag) }}
           DASHSCOPE_API_KEY: ${{ secrets.DASHSCOPE_API_KEY }}
           DASHSCOPE_BASE_URL: ${{ vars.DASHSCOPE_BASE_URL }}
           GROUNDFLY_REGION: cn
@@ -180,7 +182,7 @@ jobs:
           if-no-files-found: error
           compression-level: 1
           retention-days: 3
-      - name: Save the verified Edge match and audio offset
+      - name: Save the verified Edge game and window frame timestamps
         if: inputs.scenario == 'gomoku-match' && inputs.record_fixture
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -193,6 +195,8 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: verified-board
-          path: artifacts/qwen-board*/history-*.png
+          path: |
+            artifacts/qwen-board*/history-*.png
+            artifacts/model-board/
           if-no-files-found: error
           retention-days: 5

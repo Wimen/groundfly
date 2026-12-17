@@ -226,7 +226,7 @@ public partial class DesktopBar
             if (ReferenceEquals(pending,match)) Clear();
             // Leave keyboard focus in the chosen app. A live conversation
             // keeps its non-activating controls, text mode returns to the dock.
-            if (IsVisible && !Following && !IsActive) Close();
+            if (IsVisible && !Following && !IsActive && !CollaborationOpen) Close();
         }
     }
 }

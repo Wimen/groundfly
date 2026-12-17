@@ -4,7 +4,7 @@ namespace Groundfly.Core;
 
 // A decision can narrow a proposal or request review. No decision is ever
 // deserialized into a desktop command, a coordinate or an executable plan.
-public enum DecisionStage { Target, Before, After }
+public enum DecisionStage { Target, Before, After, Check }
 
 public sealed record DecisionInput(DecisionStage Stage, string Step, byte[][] Frames,
     string? Request = null, string[]? Candidates = null, bool Spoken = false)
@@ -14,7 +14,7 @@ public sealed record DecisionInput(DecisionStage Stage, string Step, byte[][] Fr
 
 public sealed record DecisionResult(
     int? Target = null, double? Risk = null, double? Confidence = null, double? Done = null,
-    double? Replan = null, double? Addressed = null, double? Complete = null, int Tokens = 0)
+    double? Replan = null, double? Addressed = null, double? Complete = null, int Tokens = 0, double? Check = null)
 {
     // Conservative initial thresholds, not measured success probabilities.
     public bool NeedsNewPlan => Replan >= .60;
@@ -45,6 +45,10 @@ internal static class DecisionProtocol
         void Ask(string name, string instructions) => questions[name] = new { type = "noul", instructions };
         switch (input.Stage)
         {
+            case DecisionStage.Check:
+                if (input.Spoken || input.Candidates!=null) throw new ArgumentException("A check takes just one question");
+                Ask("check",input.Step);
+                break;
             case DecisionStage.Target:
                 if (input.Candidates is not { Length: >= 2 and <= 8 } choices ||
                     choices.Any(c => !DesktopCommand.Literal(c, 180))) throw new ArgumentException("Invalid target list");
@@ -108,11 +112,13 @@ internal static class DecisionProtocol
         using var doc = JsonDocument.Parse(body, new JsonDocumentOptions { MaxDepth = 16 });
         var root = doc.RootElement;
         Unique(root);
+        if (root.TryGetProperty("error",out _) && ProviderErrors.Classify(root) is FailureKind.BillingOrLimit or FailureKind.Permission)
+            throw ProviderErrors.Reject(root);
         if (!Read(root, "model").ValueEquals(Model) || root.TryGetProperty("error", out _)) throw new InvalidDataException();
         var answers = Read(root, "answers");
         Unique(answers);
         var speech = input.Stage == DecisionStage.Before && input.Spoken && input.Request != null;
-        var expected = input.Stage == DecisionStage.Target ? 1 : speech ? 4 : 2;
+        var expected = input.Stage is DecisionStage.Target or DecisionStage.Check ? 1 : speech ? 4 : 2;
         if (answers.EnumerateObject().Count() != expected) throw new InvalidDataException("Unexpected decision count");
         var tokens = 0;
         if (root.TryGetProperty("usage", out var usage))
@@ -128,6 +134,8 @@ internal static class DecisionProtocol
             return row;
         }
         double Yes(string name) => Number(Answer(name, "noul"), "noul");
+        if (input.Stage == DecisionStage.Check)
+            return new(Check: Yes("check"), Tokens: tokens);
         if (input.Stage == DecisionStage.Target)
         {
             var row = Answer("target", "choice");

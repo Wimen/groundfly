@@ -9,7 +9,7 @@ using static Groundfly.Windows.Native;
 
 // Exercises the actual package through UI Automation on a disposable hosted
 // Windows runner. Only synthetic, unsaved documents. Never called by live jobs.
-static class FloatingTests
+static partial class FloatingTests
 {
     delegate bool Visit(nint window, nint param);
     [DllImport("user32.dll")] static extern bool EnumWindows(Visit visit, nint arg);

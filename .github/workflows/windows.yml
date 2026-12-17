@@ -18,7 +18,7 @@ on:
         type: boolean
         default: false
       match_only:
-        description: Play one local Gomoku game against the Windows app in Edge.
+        description: Rehearse ongoing tasks in Edge and Notepad without a provider.
         type: boolean
         default: false
       handoff_only:
@@ -30,7 +30,7 @@ on:
         type: boolean
         default: false
       source_run:
-        description: Optional successful Windows run ID to attach to a draft. Leave empty for a new build.
+        description: For match_only, verify the package from a successful main push. For draft_id, select the build to attach.
         type: string
         default: ''
       draft_id:
@@ -76,9 +76,12 @@ jobs:
           if-no-files-found: error
           retention-days: ${{ github.event_name == 'workflow_dispatch' && 30 || 2 }}
   browser:
-    if: github.event_name == 'workflow_dispatch' && (inputs.browser || inputs.handoff_only || inputs.match_only) && inputs.source_run == '' && inputs.draft_id == ''
+    if: github.event_name == 'workflow_dispatch' && (inputs.browser || inputs.handoff_only || inputs.match_only) && (inputs.source_run == '' || inputs.match_only) && inputs.draft_id == ''
     runs-on: windows-latest
     timeout-minutes: 8
+    permissions:
+      actions: read
+      contents: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -88,6 +91,37 @@ jobs:
           dotnet-version: '10.0.x'
       - name: Prepare the independent browser observer
         run: ./scripts/browser-test.ps1 -Build
+      - name: Verify the selected successful main-branch Windows package
+        if: inputs.match_only && inputs.source_run != ''
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ inputs.source_run }}
+        run: |
+          set -euo pipefail
+          [[ "$RUN_ID" =~ ^[0-9]+$ ]]
+          base="repos/$GITHUB_REPOSITORY"
+          run=$(gh api "$base/actions/runs/$RUN_ID")
+          jq -e '.path == ".github/workflows/windows.yml" and .head_branch == "main" and .event == "push" and .conclusion == "success"' <<<"$run" >/dev/null
+          artifact=$(gh api "$base/actions/runs/$RUN_ID/artifacts" | jq -ce '[.artifacts[]|select(.name == "Groundfly-win-x64" and .expired == false)]|select(length==1)|.[0]')
+          digest=$(jq -r .digest <<<"$artifact")
+          [[ "$digest" =~ ^sha256:[a-f0-9]{64}$ ]]
+          gh api "$base/actions/artifacts/$(jq -r .id <<<"$artifact")/zip" > package.zip
+          echo "${digest#sha256:}  package.zip" | sha256sum --check
+          python - <<'PY'
+          import hashlib, pathlib, zipfile
+          with zipfile.ZipFile("package.zip") as archive:
+              if sorted(archive.namelist()) != ["Groundfly.exe", "NOTICES.txt", "SHA256SUMS.txt", "START.txt"]:
+                  raise RuntimeError("unexpected archive contents")
+              digest = hashlib.sha256(archive.read("Groundfly.exe")).hexdigest()
+              if digest + "  Groundfly.exe" not in archive.read("SHA256SUMS.txt").decode("utf-8-sig").splitlines():
+                  raise RuntimeError("executable hash mismatch")
+              archive.extractall("artifacts/app")
+              print("Verified packaged Groundfly.exe", digest)
+          PY
+      - name: Exercise the portable wing and keyboard without an API key
+        if: inputs.match_only && inputs.source_run != ''
+        run: ./scripts/browser-test.ps1 -Match -Packaged
       - name: Play ten local moves with the real Windows client and verify the website history
         if: inputs.handoff_only == false && inputs.match_only == false
         run: ./scripts/browser-test.ps1
@@ -99,8 +133,11 @@ jobs:
         env:
           GROUNDFLY_RECORD_HANDOFF: ${{ inputs.handoff_only && 'true' || 'false' }}
         run: ./scripts/browser-test.ps1 -Handoff
-      - name: Verify one invitation, autonomous replies and the final score from the public move history
-        if: inputs.match_only || (inputs.browser && !inputs.handoff_only)
+      - name: Rehearse waiting, observing and writing in a fresh Notepad
+        if: inputs.source_run == '' && inputs.match_only
+        run: dotnet tests/Groundfly.Windows.Tests/bin/Release/net10.0-windows/Groundfly.Windows.Tests.dll --collaboration-notepad
+      - name: Rehearse one task from desktop to final score and Escape during preview
+        if: inputs.source_run == '' && (inputs.match_only || (inputs.browser && !inputs.handoff_only))
         run: ./scripts/browser-test.ps1 -Match
       - name: Save the verified Edge and Notepad windows and audio offsets
         if: inputs.handoff_only
@@ -119,6 +156,8 @@ jobs:
           path: |
             artifacts/browser/
             artifacts/browser-match/
+            artifacts/replay-board/
+            artifacts/cancel-board/
             artifacts/browser-handoff/history-01.png
           retention-days: 5
   capture-probe:

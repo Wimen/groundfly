@@ -8,7 +8,7 @@ namespace Groundfly.Core;
 public enum DesktopAction
 {
     Point, Click, Fill, Scroll, Key, Explain, Check, Uncheck, Switch,
-    Append, NewLine, ReplaceLast, Annotation, ScreenNote, OpenApp, PlayGomoku
+    Append, NewLine, ReplaceLast, Annotation, ScreenNote, OpenApp, Collaborate
 }
 public enum MarkerShape { Box, Circle, Arrow }
 public readonly record struct ImagePoint(int X, int Y);
@@ -29,7 +29,7 @@ public sealed record DesktopCommand(DesktopAction Action, string Value, string? 
 
     public string Label => Action switch
     {
-        DesktopAction.PlayGomoku => Value == "black" ? "陪你下五子棋 · 我执黑" : "陪你下五子棋 · 我执白",
+        DesktopAction.Collaborate => "持续协作 · " + Value,
         DesktopAction.Point => (Shape switch { MarkerShape.Circle => "圈出 ", MarkerShape.Arrow => "指向 ", _ => "指出 " }) + Value,
         DesktopAction.Click => "点击 " + Value,
         DesktopAction.Switch => "切换到 " + Value,
@@ -167,7 +167,7 @@ public sealed record DesktopPlan(IReadOnlyList<DesktopCommand> Steps)
             // A continuation refers to the last verified text, never a
             // speculative step in the same plan or a different editor.
             if (parsed.Count > 1 && parsed.Any(c => c.ChangesForeground || c.DrawsOnly || c.ContinuesText ||
-                c.Action == DesktopAction.PlayGomoku)) return null;
+                c.Action == DesktopAction.Collaborate)) return null;
             return new DesktopPlan(parsed.ToArray());
         }
         catch (JsonException) { return null; }
@@ -230,7 +230,7 @@ public sealed record DesktopPlan(IReadOnlyList<DesktopCommand> Steps)
             !(action == "type" && target != null)) return null;
         return action switch
         {
-            "play_gomoku" when v is "black" or "white" => new(DesktopAction.PlayGomoku, v),
+            "collaborate" when v is not ("black" or "white") => new(DesktopAction.Collaborate, v),
             "screen_note" when v.Length <= 80 => new(DesktopAction.ScreenNote, v),
             "annotation" when (v == "text" ? replacement != null : replacement == null && MarkStyle.Valid(v)) =>
                 new(DesktopAction.Annotation, v) { MarkNumber = mark, Replacement = replacement },

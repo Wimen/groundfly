@@ -10,17 +10,39 @@ namespace Groundfly.Windows;
 internal sealed record BoardPage(ControlScope Scope, string DocumentId, Rect Viewport, IntersectionGrid Grid)
 {
     const string Site = "playgomokuonline.com";
-    internal static bool ApprovedLocation(string? location, bool omnibox)
+    internal const string PlayUrl = "https://" + Site + "/zh-hans/play/";
+    internal static bool ApprovedLocation(string? location, bool omnibox, bool simplified=false)
     {
         if (string.IsNullOrWhiteSpace(location) || location.Length > 100 || location.Any(char.IsWhiteSpace)) return false;
         if (omnibox && location.StartsWith(Site+"/",StringComparison.OrdinalIgnoreCase)) location = "https://" + location;
         if (!Uri.TryCreate(location,UriKind.Absolute,out var uri) || uri.Scheme != "https" ||
             !uri.IsDefaultPort || uri.UserInfo != "" || uri.Query != "" || uri.Fragment != "" ||
             uri.Host != Site || location.Contains('\\') || location.Contains('%') || location.Contains("..")) return false;
+        if (simplified) return uri.AbsolutePath is "/zh-hans/play/" or "/zh-hans/play";
         return uri.AbsolutePath.TrimEnd('/') is "/zh-hans/play" or "/zh-hant/play" or "/play";
     }
 
-    static bool HasVerifiedAddress(AutomationElement window, AutomationElement document, Rect viewport, CancellationToken ct)
+    internal static bool AddressField(AutomationElement window, AutomationElement field)
+    {
+        var info = field.Current;
+        if (info.ControlType != ControlType.Edit || info.IsPassword || info.IsOffscreen || !info.IsEnabled ||
+            info.BoundingRectangle.IsEmpty || info.ProcessId != window.Current.ProcessId) return false;
+        if (info.AutomationId is not ("view_omnibox_textfield" or "addressEditBox" or "view_omnibox") &&
+            info.Name is not ("地址和搜索栏" or "地址栏和搜索栏" or "地址和搜索列" or "地址和搜索框" or
+                "Address and search bar" or "Search or enter web address")) return false;
+        var walker = TreeWalker.RawViewWalker;
+        var parent = field;
+        for (int depth=0;depth<24;depth++)
+        {
+            parent = walker.GetParent(parent);
+            if (parent == null || parent.Current.ControlType == ControlType.Document) return false;
+            if (Automation.Compare(parent,window)) return true;
+        }
+        return false;
+    }
+
+    static bool HasVerifiedAddress(AutomationElement window, AutomationElement document, Rect viewport,
+        CancellationToken ct, bool simplified)
     {
         static string? Value(AutomationElement element)
         {
@@ -30,7 +52,7 @@ internal sealed record BoardPage(ControlScope Scope, string DocumentId, Rect Vie
         // Only a document URL or the browser's own address control can establish
         // origin. A matching page title, link, text field or tab name cannot.
         var url = Value(document);
-        if (!string.IsNullOrEmpty(url)) return ApprovedLocation(url,false);
+        if (!string.IsNullOrEmpty(url)) return ApprovedLocation(url,false,simplified);
         var fields = window.FindAll(TreeScope.Descendants,
             new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Edit));
         if (fields.Count > 64) return false;
@@ -38,25 +60,14 @@ internal sealed record BoardPage(ControlScope Scope, string DocumentId, Rect Vie
         {
             ct.ThrowIfCancellationRequested();
             var info = field.Current;
-            if (info.IsPassword || info.IsOffscreen || !info.IsEnabled || info.HasKeyboardFocus ||
-                info.BoundingRectangle.IsEmpty || info.BoundingRectangle.Bottom > viewport.Top + 1) continue;
-            if (info.AutomationId is not ("view_omnibox_textfield" or "addressEditBox" or "view_omnibox") &&
-                info.Name is not ("地址和搜索栏" or "地址栏和搜索栏" or "地址和搜索列" or "Address and search bar" or "Search or enter web address"))
-                continue;
-            var parent = field;
-            var walker = TreeWalker.RawViewWalker;
-            for (int depth=0;depth<24;depth++)
-            {
-                parent = walker.GetParent(parent);
-                if (parent == null || parent.Current.ControlType == ControlType.Document) break;
-                if (Automation.Compare(parent,window)) return ApprovedLocation(Value(field),true);
-            }
+            if (!info.HasKeyboardFocus && info.BoundingRectangle.Bottom <= viewport.Top + 1 && AddressField(window,field))
+                return ApprovedLocation(Value(field),true,simplified);
         }
         return false;
     }
 
-    static (ControlScope Scope, string Id, Rect Viewport, AutomationElement Document) DocumentFor(
-        DesktopTarget target, CancellationToken ct)
+    internal static (ControlScope Scope, string Id, Rect Viewport, AutomationElement Document) DocumentFor(
+        DesktopTarget target, CancellationToken ct, bool simplified=false)
     {
         ct.ThrowIfCancellationRequested();
         var scope = ControlScope.Read(target);
@@ -76,7 +87,7 @@ internal sealed record BoardPage(ControlScope Scope, string DocumentId, Rect Vie
             throw new BoardException("请在浏览器中只显示一个完整的棋盘页面。");
         var document = visible[0];
         var viewport = document.Current.BoundingRectangle;
-        if (!HasVerifiedAddress(root,document,viewport,ct))
+        if (!HasVerifiedAddress(root,document,viewport,ct,simplified))
             throw new BoardException("无法核对棋盘网址，请打开 playgomokuonline.com 的对局页面。");
         var id = string.Join(',',document.GetRuntimeId());
         if (id.Length == 0) throw new BoardException("无法核对当前标签页。");
@@ -87,53 +98,60 @@ internal sealed record BoardPage(ControlScope Scope, string DocumentId, Rect Vie
     internal static BoardPage Read(DesktopTarget target, CancellationToken ct, bool match = false)
     {
         var (scope,id,viewport,document) = DocumentFor(target,ct);
-        if (match) CheckLocalMode(document,ct);
+        if (match)
+        {
+            var current = BrowserControls.ReadOptions(document,ct);
+            if (current.Mode != "与朋友对战" || current.Size != "15×15" || current.Renju)
+                throw new BoardException("请使用 15×15 的「与朋友对战」棋盘，关闭禁手规则。");
+        }
         var pixels = ReadGrid(target,scope,ct);
         var area = new Rect(scope.Client.Left + pixels.Left,scope.Client.Top + pixels.Top,
             pixels.Right - pixels.Left,pixels.Bottom - pixels.Top);
         if (!viewport.Contains(area) || !document.Current.IsEnabled ||
             document.Current.IsOffscreen || document.Current.BoundingRectangle != viewport)
             throw new BoardException("请将完整棋盘滚动到浏览器可见区域。");
-        if (match)
-        {
-            string turn = pixels.Cells.Count(c=>c=='B')==pixels.Cells.Count(c=>c=='W') ? "黑方回合" : "白方回合";
-            if (!VisibleText(document,turn)) throw new BoardException("没能核对当前回合，请显示完整棋盘和回合提示。");
-        }
+        if (match) _ = VisibleTurn(document);
         return new(scope,id,viewport,pixels);
     }
 
-    static bool VisibleText(AutomationElement doc, string label) =>
+    static AutomationElement? Visible(AutomationElement doc, string label) =>
         doc.FindFirst(TreeScope.Descendants, new AndCondition(
             new PropertyCondition(AutomationElement.NameProperty,label),
-            new PropertyCondition(AutomationElement.IsOffscreenProperty,false))) != null;
+            new PropertyCondition(AutomationElement.IsOffscreenProperty,false)));
 
-    // The ordinary one-stone adapter can guide several locales. Match play
-    // additionally needs the selected local mode and an independent turn
-    // label. Never infer these from text elsewhere on the page.
-    static void CheckLocalMode(AutomationElement doc, CancellationToken ct)
+    // Read the site's own prompt. Counting colored stones cannot tell us
+    // whether a turn is in progress, finished or interrupted by a dialog.
+    internal static string VisibleTurn(AutomationElement doc)
     {
-        bool local = false;
-        foreach (AutomationElement combo in doc.FindAll(TreeScope.Descendants,
-            new PropertyCondition(AutomationElement.ControlTypeProperty,ControlType.ComboBox)))
+        bool black = Visible(doc,"黑方回合") != null;
+        bool white = Visible(doc,"白方回合") != null;
+        if (black == white) throw new BoardException("没能核对当前回合，请显示完整棋盘和回合提示。");
+        return black ? "黑方回合" : "白方回合";
+    }
+
+    internal static string? VisibleResult(AutomationElement doc)
+    {
+        var button = Visible(doc,"再玩一局");
+        if (button == null) return null;
+        // The winner is repeated in the sidebar. Only accept a result above
+        // the replay control in the centered modal, never the sidebar alone.
+        var bounds = button.Current.BoundingRectangle;
+        var viewport = doc.Current.BoundingRectangle;
+        double center = viewport.Left + viewport.Width / 2;
+        if (bounds.IsEmpty || !viewport.Contains(bounds) || center < bounds.Left || center > bounds.Right)
+            throw new BoardException("未能核对棋局结果窗口。");
+        foreach (string label in new[] { "黑方获胜！","白方获胜！","平局！","平局" })
         {
-            ct.ThrowIfCancellationRequested();
-            if (combo.Current.IsOffscreen || !combo.Current.IsEnabled) continue;
-            if (combo.GetCurrentPropertyValue(ValuePattern.ValueProperty,true) is "与朋友对战" ||
-                combo.TryGetCurrentPattern(SelectionPattern.Pattern,out var p) &&
-                ((SelectionPattern)p).Current.GetSelection() is [var selected] && selected.Current.Name=="与朋友对战")
-                local = true;
+            var matches = doc.FindAll(TreeScope.Descendants, new PropertyCondition(AutomationElement.NameProperty,label));
+            foreach (AutomationElement text in matches)
+            {
+                var rect = text.Current.BoundingRectangle;
+                if (!text.Current.IsOffscreen && !rect.IsEmpty && viewport.Contains(rect) &&
+                    rect.Left <= center && rect.Right >= center && rect.Top < bounds.Top &&
+                    bounds.Top - rect.Bottom <= bounds.Height * 2) return label;
+            }
         }
-        if (!local) throw new BoardException("请在简体中文棋盘选「与朋友对战」，让设置和棋盘都可见。");
-        bool standard=false;
-        foreach (AutomationElement box in doc.FindAll(TreeScope.Descendants,
-            new PropertyCondition(AutomationElement.ControlTypeProperty,ControlType.CheckBox)))
-        {
-            if (!box.Current.Name.Contains("禁手",StringComparison.Ordinal)) continue;
-            if (box.GetCurrentPropertyValue(TogglePattern.ToggleStateProperty,true) is not ToggleState.Off)
-                throw new BoardException("请关闭禁手规则，使用普通五子棋。");
-            standard=true;
-        }
-        if (!standard) throw new BoardException("无法核对棋盘规则，请检查「禁手规则」选项。");
+        throw new BoardException("网页已显示结束窗口，暂时无法核对结果。");
     }
 
     // A verified modal ends the game even after a resignation. Claim the
@@ -143,8 +161,7 @@ internal sealed record BoardPage(ControlScope Scope, string DocumentId, Rect Vie
         var (scope,id,viewport,doc) = DocumentFor(target,ct);
         if (scope!=Scope || id!=DocumentId || viewport!=Viewport)
             throw new BoardException("已离开原来的棋盘，对局结束。");
-        if (!VisibleText(doc,"再玩一局")) return null;
-        char side=VisibleText(doc,"黑方获胜！") ? 'B' : VisibleText(doc,"白方获胜！") ? 'W' : '.';
+        char side = VisibleResult(doc) switch { "黑方获胜！" => 'B', "白方获胜！" => 'W', _ => '.' };
         if (side=='.') return null;
         if (!history) return (side,null);
         ct.ThrowIfCancellationRequested();
@@ -156,7 +173,7 @@ internal sealed record BoardPage(ControlScope Scope, string DocumentId, Rect Vie
                 new PropertyCondition(AutomationElement.ControlTypeProperty,ControlType.Text));
             if (fields.Count>1200) return (side,null);
             var text=string.Join(" ",fields.Cast<AutomationElement>().Select(e=>e.Cached.Name));
-            return (side,GomokuMatch.ClosingMove(Grid,text,side));
+            return (side,BoardHistory.ClosingMove(Grid,text,side));
         }
     }
 

@@ -7,6 +7,7 @@ sealed class SessionWire(IRealtimeWire inner, Action<string> log) : IRealtimeWir
 {
     public string? QwenModel => inner.QwenModel;
     internal bool WindowSteps { get; init; }
+    internal bool Continuous { get; init; }
     internal int Captions { get; private set; }
     internal int SpeechStarts { get; private set; }
     internal int SpeechCommits { get; private set; }
@@ -167,7 +168,7 @@ sealed class SessionWire(IRealtimeWire inner, Action<string> log) : IRealtimeWir
                 log($"missing steps, root type {root.ValueKind}");
                 return;
             }
-            var valid = WindowSteps ? WindowTask.Step.Decode(args) != null : DesktopPlan.Decode(args) != null;
+            var valid = Continuous ? Collaboration.Decision.Decode(args) != null : WindowSteps ? WindowTask.Step.Decode(args) != null : DesktopPlan.Decode(args) != null;
             log($"plan fields {root.EnumerateObject().Count()}, steps type {steps.ValueKind}, validated {valid}");
             if (steps.ValueKind != JsonValueKind.Array) return;
             foreach (var step in steps.EnumerateArray().Take(6))
@@ -179,7 +180,7 @@ sealed class SessionWire(IRealtimeWire inner, Action<string> log) : IRealtimeWir
                     if (p.Value.ValueKind == JsonValueKind.String)
                     {
                         var s = p.Value.GetString()!;
-                        if (name == "action" && s is "type" or "click" or "check" or "uncheck" or "point" or "key" or "scroll" or "explain")
+                        if (name == "action" && s is "type" or "click" or "check" or "uncheck" or "point" or "key" or "scroll" or "explain" or "wait" or "finish" or "blocked" or "collaborate" or "visit" or "open_app" or "select")
                             return $"action={s}";
                         return $"{name}=string({s.Length})";
                     }

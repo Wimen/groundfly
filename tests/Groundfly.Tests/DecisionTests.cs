@@ -33,6 +33,24 @@ static class DecisionTests
         var speech = Pre with { Spoken = true, Request = "请改期" };
         var spokenReply = Before.Replace("\"answers\":{", "\"answers\":{\"addressed_to_agent\":{\"type\":\"noul\",\"noul\":0.99},\"intent_complete\":{\"type\":\"noul\",\"noul\":0.97},");
         static DecisionResult Decode(DecisionInput input, string reply) => DecisionProtocol.Parse(input,Encoding.UTF8.GetBytes(reply));
+        var predicate = new DecisionInput(DecisionStage.Check,"页面是否明确显示任务完成？",[Jpeg],"查看进度");
+        const string answer = """{"model":"decision-model","answers":{"check":{"type":"noul","noul":0.94}}}""";
+        using (var body=JsonDocument.Parse(DecisionProtocol.Encode(predicate)))
+        {
+            var single=body.RootElement.GetProperty("questions").EnumerateObject().Single();
+            check(single.Name=="check" && single.Value.GetProperty("instructions").GetString()==predicate.Step &&
+                body.RootElement.GetProperty("images").GetArrayLength()==1,"one visual question with exactly one frame");
+        }
+        try { Decode(predicate,"""{"error":{"code":"insufficient_quota"}}"""); check(false,"unexpected service success"); }
+        catch (InvalidDataException ex) { check(ex.Data[nameof(FailureKind)] is FailureKind.BillingOrLimit,"a quota error in an HTTP success still stops comparison"); }
+        var checkedAnswer=Decode(predicate,answer);
+        check(checkedAnswer.Check==.94 && !checkedAnswer.Verified && !checkedAnswer.SupportsPreview(false) &&
+            checkedAnswer.Target==null,"a short check has no authority to advance an action");
+        foreach (var badCheck in new[]{Before,After,Target,answer.Replace("0.94","2"),answer.Replace("0.94","true")})
+        {
+            try { Decode(predicate,badCheck); check(false,"accepted malformed predicate"); }
+            catch (InvalidDataException) { check(true,"reject wrong type, count or value in predicate"); }
+        }
         check(Decode(Pre, Before) is { Tokens:125 } before && before.SupportsPreview(false) &&
             !before.SupportsPreview(true), "a typed result cannot promote incomplete speech");
         check(Decode(speech, spokenReply).SupportsPreview(true) &&

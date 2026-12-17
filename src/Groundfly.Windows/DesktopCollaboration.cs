@@ -1,0 +1,324 @@
+using System.Windows;
+using System.Windows.Interop;
+using System.Windows.Media;
+using Groundfly.Core;
+using static Groundfly.Windows.Native;
+
+namespace Groundfly.Windows;
+
+public partial class DesktopBar
+{
+    internal bool CollaborationOpen => TaskStrip.Visibility == Visibility.Visible;
+    internal event Action<Collaboration.Decision>? CollaborationStep;
+    internal event Action<Collaboration.Decision,Outcome>? CollaborationReceipt;
+    const int LeaveTaskKey = 0x474D;
+    nint taskHandle;
+    bool taskEscape;
+
+    bool TaskForeground()
+    {
+        var owner=GetForegroundWindow();
+        return Activating(owner) || target.Visible && (TargetIsFront(owner) || owner==taskHandle);
+    }
+
+    void LeaveTask(object sender, RoutedEventArgs e) => Close();
+
+    nint TaskKey(nint hwnd,int message,nint id,nint data,ref bool handled)
+    {
+        if (message==0x0312 && id==LeaveTaskKey && CollaborationOpen)
+        {
+            handled=true;
+            Close();
+        }
+        return 0;
+    }
+
+    void EndTaskKeys()
+    {
+        if (taskHandle==0) return;
+        if (taskEscape) UnregisterHotKey(taskHandle,LeaveTaskKey);
+        HwndSource.FromHwnd(taskHandle)?.RemoveHook(TaskKey);
+        taskHandle=0;
+    }
+
+    void TaskStatus(string title,string detail)
+    {
+        TaskTitle.Text=title;
+        TaskDetail.Text=detail;
+    }
+
+    // A voice handoff is already authorized for desktop preview. A typed
+    // goal gets its own preview, never inherited from microphone permissions.
+    async Task StartContinuousAsync(string goal,CloudProfile? voice=null)
+    {
+        if (!IsVisible || dispatch.Busy || RequireFreshReview)
+        {
+            Hint.Text="请先核对上一步的结果。";
+            return;
+        }
+        var profile=voice ?? CloudProfile.ForDesktop();
+        if (profile==null || profile.IsMoss)
+        {
+            Cancel("按 Esc 回到悬浮条，点击「配置」填写 API Key。");
+            return;
+        }
+        Cancel("正在准备协作…");
+        using var source=new CancellationTokenSource();
+        request=source;
+        var ct=source.Token;
+        try
+        {
+            if (target.Desktop) ExcludeControls();
+            if (voice==null)
+            {
+                var selected=target;
+                var frame=await Task.Run(()=>selected.Background ? DesktopScreen.Capture() :
+                    WindowFrame.Capture(selected),ct).WaitAsync(TimeSpan.FromSeconds(5),ct);
+                bool Current()=>request==source && IsVisible && IsActive && selected==target &&
+                    !ct.IsCancellationRequested && (selected.Background ? DesktopScreen.IsCurrent(frame) : frame.IsClientCurrent(selected));
+                if (!Current() || Review(frame,profile,ShareMode.Continuous,Permission.Preview,Current)==null || !Current())
+                {
+                    if (request==source) Cancel("已取消协作");
+                    return;
+                }
+            }
+            request=null;
+            using var session=new ProviderSession(profile);
+            await using var planner=new QwenCollaboration(session.Wire,session.ConnectAsync,ct);
+            await RunCollaborationAsync(goal,planner.ProposeAsync,planner.Token);
+        }
+        catch (Exception ex)
+        {
+            if (!IsVisible) return;
+            StepFailed?.Invoke(ex);
+            var reason=ex switch
+            {
+                BoardException or DesktopDispatch.InputChanged or LocalMiss => ex.Message,
+                OperationCanceledException => "已停止，未执行后续操作。",
+                _ => "暂时无法继续，请检查当前窗口和连接。"
+            };
+            if (CollaborationOpen) TaskStatus("协作已停止",reason);
+            else Hint.Text=reason;
+        }
+        finally
+        {
+            if (request==source) request=null;
+            if (!CollaborationOpen) EndFollowing();
+        }
+    }
+
+    internal async Task<Collaboration.Report> RunCollaborationAsync(string goal,
+        Func<Collaboration.Turn,byte[],Action,CancellationToken,Task<Collaboration.Decision?>> propose,
+        CancellationToken token,Func<DesktopTarget,WindowFrame?,byte[]>? restrict=null)
+    {
+        if (request!=null || !IsVisible || dispatch.Busy || RequireFreshReview || CollaborationOpen)
+            throw new InvalidOperationException("Another desktop action is active");
+        using var source=CancellationTokenSource.CreateLinkedTokenSource(token);
+        request=source;
+        var ct=source.Token;
+        var host=taskHandle=new WindowInteropHelper(this).Handle;
+        CollaborationView? seen=null;
+        BrowserControls.Settings? page=null;
+        bool visited=false, opened=false;
+        char? playing=null;
+
+        void Check()
+        {
+            ct.ThrowIfCancellationRequested();
+            if (request!=source || !IsVisible || !TaskForeground() || !DesktopScreen.CanInteract())
+                throw new OperationCanceledException();
+        }
+
+        void Current()
+        {
+            Check();
+            if (seen==null || seen.Target!=target || dispatch.Busy || seen.Stamp!=TaskStamp() ||
+                !target.Background && seen.Frame?.IsClientCurrent(target)!=true)
+                throw new LocalMiss("窗口发生变化，已停止本次协作。");
+        }
+
+        async Task<CollaborationView> Read(CancellationToken cancel)
+        {
+            var selected=target;
+            for (int retry=0;;retry++)
+            {
+                Check();
+                try
+                {
+                    var frame=await Task.Run(()=>CollaborationView.Read(selected,dispatch.ScreenRevision,
+                        visited,restrict!=null,cancel),cancel).WaitAsync(TimeSpan.FromSeconds(5),cancel);
+                    Check();
+                    if (page!=null && (frame.Page?.DocumentId!=page.DocumentId || frame.Page.Scope!=page.Scope ||
+                        frame.Page.Viewport!=page.Viewport)) throw new LocalMiss("当前标签页发生变化。");
+                    return frame;
+                }
+                catch (Exception ex) when (retry<7 && ex is BoardException or CollaborationView.Moving)
+                {
+                    await Task.Delay(120,cancel);
+                }
+            }
+        }
+
+        async Task<Collaboration.View> Observe(CancellationToken cancel)
+        {
+            var next=await Read(cancel);
+            if (seen!=null && !next.Equivalent(seen))
+            {
+                // Ignore an intermediate animation or partially typed value.
+                for (int retry=0;retry<10;retry++)
+                {
+                    await Task.Delay(115,cancel);
+                    var stable=await Read(cancel);
+                    if (next.Equivalent(stable)) { next=stable; break; }
+                    next=stable;
+                    if (retry==9) throw new LocalMiss("画面仍在变化，请稍后再试。");
+                }
+            }
+            if (seen!=null && next.Equivalent(seen)) next=seen;
+            seen=next;
+            Current();
+            if (seen.Page!=null) { visited=true; page=seen.Page; }
+            if (seen.Board!=null)
+            {
+                var area=new Rect(seen.Board.Position(new(0,0)),seen.Board.Position(new(14,14)));
+                double border=area.Width/14;
+                area.Inflate(border,border);
+                guideBounds=[area];
+                anchor=new Point(area.X+area.Width/2,WorkArea(target.Handle).Top+3);
+                SchedulePosition();
+            }
+            var image=restrict!=null ? restrict(target,seen.Frame) : seen.Frame!.Jpeg;
+            return new(image,seen.Facts);
+        }
+
+        void Display(Collaboration.Decision step)
+        {
+            Current();
+            switch (step.Action)
+            {
+                case "wait": TaskStatus("等你操作",step.Value); break;
+                case "finish": TaskStatus("协作完成",step.Value); break;
+                case "blocked": TaskStatus("需要你帮忙",step.Value); break;
+                case "visit": TaskStatus("正在访问",step.Value); break;
+                case "select": TaskStatus("选择选项",step.Value); break;
+                default: TaskStatus(step.Command!.Label,"按 Esc 可随时结束"); break;
+            }
+            CollaborationStep?.Invoke(step);
+        }
+
+        async Task<Outcome> Act(Collaboration.Decision step,CancellationToken cancel)
+        {
+            Current();
+            var view=seen!;
+            var selected=target;
+            var command=step.Command;
+            DesktopMatch? match=null;
+            bool launch=command?.Action==DesktopAction.OpenApp;
+            if (launch)
+            {
+                if (!selected.Desktop || opened || visited) return Outcome.Rejected;
+                var (choices,application)=await Task.Run(()=>ResolveSwitch(command!,cancel),cancel).WaitAsync(cancel);
+                if (application?.CanPreview!=true || choices.Length>1) return Outcome.Rejected;
+                match=new(command!,target.Frame,target.Frame,[],Mechanism.Switch)
+                    { Application=application,Destination=choices.SingleOrDefault(),RequireUniqueDestination=true };
+            }
+            else if (step.Action is "select" or "visit")
+            {
+                if (!BrowserWindow.IsBrowser(selected,true) || step.Action=="visit" && visited ||
+                    step.Action=="select" && (view.Page==null || view.Board!=null || view.Page.Result!=null))
+                    return Outcome.Rejected;
+            }
+            else if (view.Page!=null)
+            {
+                if (view.Board is not { } board || command?.Action!=DesktopAction.Click ||
+                    BoardPoint.Parse(command.Value) is not { Color:{ } color } cell ||
+                    playing!=null && playing!=color || (color=='W' ? "白方回合" : "黑方回合")!=view.Page.Turn)
+                    return Outcome.Rejected;
+                playing=color;
+                match=board.Locate(cell,command);
+            }
+            else
+            {
+                if (selected.Background || command==null || view.Frame==null) return Outcome.Rejected;
+                var native=await Task.Run(()=>selected.Locate(command,cancel),cancel).WaitAsync(TimeSpan.FromSeconds(5),cancel);
+                if (!native.CanRunWithConsent || native.AlreadySet || native.ReadOnly || native.Board!=null)
+                    return Outcome.Rejected;
+                match=new WindowStepGuard(view.Frame,[],view.Stamp).Bind(native);
+            }
+            Current();
+            if (view.Tick is not { } tick || tick!=LastInputTick()) return Outcome.Stale;
+            var evidence=new DesktopDispatch.PreviewInput(tick,LastInputTick);
+            if (match!=null && !launch)
+                DrawOverlay(match.Frame,new DesktopMarker(match.Board==null ? MarkerShape.Box : MarkerShape.Circle,match),[match]);
+            await Task.Delay(PreviewMs,cancel);
+            CloseOverlay();
+            Current();
+            evidence.Check();
+            if (!launch && GetForegroundWindow()!=selected.Handle) return Outcome.Stale;
+            using var limit=CancellationTokenSource.CreateLinkedTokenSource(cancel);
+            limit.CancelAfter(TimeSpan.FromSeconds(step.Action=="visit" ? 22 : 8));
+            Applied receipt;
+            if (launch)
+            {
+                if (GetForegroundWindow()!=host && (!TaskForeground() || !SetForegroundWindow(host))) return Outcome.Stale;
+                receipt=await ActivateWindow(match!,null,evidence,cancel);
+                opened=receipt.Outcome==Outcome.Done;
+            }
+            else
+            {
+                if (match?.Board==null && !view.Equivalent(await Read(cancel))) return Outcome.Stale;
+                Current();
+                receipt=await dispatch.RunAsync(ticket=>step.Action switch
+                {
+                    "visit" => BrowserControls.Visit(selected,ticket),
+                    "select" => BrowserControls.Select(selected,step.Value,ticket),
+                    _ when match!.Board!=null => BoardMove.Play(selected,match,selected.Handle,tick,ticket,true),
+                    _ => selected.Commit(match!,selected.Handle,tick,ticket)
+                },limit.Token,dispatchSession,match!=null && DispatchStarted is { } started ? ()=>started(match) : null,
+                    view.Stamp.Revision,evidence);
+                if (step.Action=="visit" && receipt.Outcome==Outcome.Done) visited=true;
+            }
+            Check();
+            if (receipt.Outcome==Outcome.Unverified) RequireFreshReview=true;
+            CollaborationReceipt?.Invoke(step,receipt.Outcome);
+            if (receipt.Outcome==Outcome.Done) await Task.Delay(160,cancel);
+            return receipt.Outcome;
+        }
+
+        try
+        {
+            Check();
+            HwndSource.FromHwnd(host).AddHook(TaskKey);
+            taskEscape=RegisterHotKey(host,LeaveTaskKey,0x4000,0x1b);
+            if (!taskEscape) throw new LocalMiss("Esc 被其他程序占用，未开始协作。");
+            ComposerCard.Visibility=Visibility.Collapsed;
+            TaskStrip.Visibility=Visibility.Visible;
+            providerTick=null;
+            lastWrite=null;
+            FitDisplay(VisualTreeHelper.GetDpi(this).DpiScaleX);
+            TaskStatus("正在查看","按 Esc 随时结束");
+            if (!target.Background && GetForegroundWindow()!=target.Handle && !SetForegroundWindow(target.Handle))
+                throw new LocalMiss("无法切回原窗口。");
+            var report=await Collaboration.RunAsync(goal,Observe,(turn,jpeg,cancel)=>
+            {
+                Current();
+                TaskStatus(turn.Number==1 ? "正在查看" : "正在看新画面","按 Esc 随时结束");
+                return propose(turn,jpeg,Current,cancel);
+            },Act,Display,ct);
+            if (report.Reason is not (Collaboration.Stop.Finished or Collaboration.Stop.Blocked))
+                TaskStatus("协作已停止",report.Reason switch
+                {
+                    Collaboration.Stop.Limit => "需要更多步骤，请重新开始。",
+                    Collaboration.Stop.Unverified => "请核对当前结果，不会重复操作。",
+                    _ => "未收到可核对的新步骤。"
+                });
+            return report;
+        }
+        finally
+        {
+            CloseOverlay();
+            if (request==source) request=null;
+            if (!CollaborationOpen) EndTaskKeys();
+        }
+    }
+}

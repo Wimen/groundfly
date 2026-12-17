@@ -82,9 +82,9 @@ public partial class DesktopBar : Window
         LocationChanged += (_, _) => UpdateGuideExclusion();
         watch.Tick += (_, _) =>
         {
-            if (MatchOpen)
+            if (CollaborationOpen)
             {
-                if (!MatchForeground() || !DesktopScreen.CanInteract()) Close();
+                if (!TaskForeground() || !DesktopScreen.CanInteract()) Close();
                 return;
             }
             if ((sharing || pending != null || drawing != null || request != null || approval != null) && !DesktopScreen.CanInteract())
@@ -128,7 +128,7 @@ public partial class DesktopBar : Window
         PreviewKeyDown += async (_, e) =>
         {
             if (e.Key == Key.Escape) { e.Handled = true; Close(); return; }
-            if (MatchOpen) return;
+            if (CollaborationOpen) return;
             if (demoRunning) { e.Handled = true; return; }
             if (e.Key == Key.F9 && Keyboard.Modifiers == ModifierKeys.None)
             {
@@ -173,7 +173,7 @@ public partial class DesktopBar : Window
         };
         Deactivated += (_, _) =>
         {
-            if (!IsVisible || prompting || MatchOpen) return;
+            if (!IsVisible || prompting || CollaborationOpen) return;
             if (Following)
             {
                 Dispatcher.BeginInvoke(FollowForeground);
@@ -193,7 +193,7 @@ public partial class DesktopBar : Window
                     (foreground != 0 && foreground != target.Handle && foreground != new WindowInteropHelper(this).Handle))) Close();
             });
         };
-        Closed += (_, _) => { watch.Stop(); EndMatchKeys(); EndFollowing(); Cancel(""); };
+        Closed += (_, _) => { watch.Stop(); EndTaskKeys(); EndFollowing(); Cancel(""); };
     }
 
     // Some UIA providers transfer native foreground ownership during a
@@ -310,7 +310,7 @@ public partial class DesktopBar : Window
 
     internal void FitWidth(double available)
     {
-        Backing.Width = Math.Clamp(Math.Floor(available) - 8, 256, MatchOpen ? 296 : 480);
+        Backing.Width = Math.Clamp(Math.Floor(available) - 8, 256, CollaborationOpen ? 326 : 480);
     }
 
     // Exclude the visible cards and their shadows, not the transparent
@@ -574,10 +574,10 @@ public partial class DesktopBar : Window
 
     async Task SubmitAsync(bool sendScreen = false, bool manual = false)
     {
-        if (submitting || sharing || demoRunning || MatchOpen || string.IsNullOrWhiteSpace(Command.Text)) return;
+        if (submitting || sharing || demoRunning || CollaborationOpen || string.IsNullOrWhiteSpace(Command.Text)) return;
         var text = Command.Text;
         if (!sendScreen && (MarkStyle.Parse(text) != null || MarkStyle.NoteRequest(text) || DayCommand(text) || DesktopPlan.GuideRequest(text) || InstantCommand.Parse(text) != null ||
-            GomokuMatch.Invitation(text) != null || BoardPoint.Local(text) != null || DesktopCommand.Parse(text) != null))
+            Collaboration.Goal(text) != null || BoardPoint.Local(text) != null || DesktopCommand.Parse(text) != null))
             await PreviewAsync(direct:target.Desktop && !manual);
         else if (!sendScreen && InstantCommand.AppRequest(text))
             Cancel("只支持按名称打开应用，不能附带网址、文件路径或参数。试试「打开浏览器」。");
@@ -587,11 +587,11 @@ public partial class DesktopBar : Window
 
     internal async Task PreviewAsync(bool direct = false)
     {
-        if (submitting || !IsVisible || demoRunning || sharing || MatchOpen) return;
-        if (GomokuMatch.Invitation(Command.Text) is { } side)
+        if (submitting || !IsVisible || demoRunning || sharing || CollaborationOpen) return;
+        if (Collaboration.Goal(Command.Text) is { } goal)
         {
-            if (direct) await PlayMatchAsync(side);
-            else Cancel("按 Enter 开始对弈，每次只在轮到我时落一子。");
+            if (direct) await StartContinuousAsync(goal);
+            else Cancel("按 Enter 预览持续协作，按 Esc 随时结束。");
             return;
         }
         Pulse();

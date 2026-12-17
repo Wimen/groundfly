@@ -6,6 +6,33 @@ using static Groundfly.Windows.Native;
 
 internal static class BrowserLaunchTests
 {
+    // Edge can become foreground before the first tab has a final title.
+    // Observe one full screen interval on the same surface before simulating
+    // the next request. Never retry an instruction rejected by CheckEvidence.
+    internal static async Task WaitForEdgeAsync(DesktopBar bar, DesktopTarget browser, IsolatedEdge edge,
+        Task session, CancellationToken ct)
+    {
+        var clock = Stopwatch.StartNew();
+        (int? Title, ControlScope Scope)? previous = null;
+        long since = 0, sampled = 0;
+        while (clock.ElapsedMilliseconds < 6000)
+        {
+            ct.ThrowIfCancellationRequested();
+            if (session.IsCompleted) { await session; throw new InvalidOperationException("Voice session ended early"); }
+            if (bar.CurrentTarget != browser || !edge.Owns(browser.Handle) || GetForegroundWindow() != browser.Handle)
+                throw new InvalidOperationException("Isolated Edge lost foreground");
+            var sample = (Title:WindowCatalog.TitleStamp(browser), Scope:ControlScope.Read(browser));
+            long now = clock.ElapsedMilliseconds;
+            // A stalled dispatcher is not evidence that the window was stable.
+            if (previous is not { } last || last != sample || now - sampled > 250) since = now;
+            previous = sample;
+            sampled = now;
+            if (sample.Title != null && now - since >= 1250 && bar.CurrentViewSent && !bar.CanSkip) return;
+            await Task.Delay(80,ct);
+        }
+        throw new TimeoutException("Edge title, geometry or desktop feed did not settle");
+    }
+
     internal static async Task Run()
     {
         if (BrowserLaunch.Resolve("cmd.exe",CancellationToken.None) != null ||
@@ -129,7 +156,8 @@ internal static partial class DesktopFollowTests
                 OpenStage = "Edge identity";
                 if (!edge.Owns(browser.Handle) || GetForegroundWindow()!=browser.Handle ||
                     !BrowserWindow.IsBrowser(browser) || previews[1].Destination!=null) throw new InvalidOperationException();
-                await Task.Delay(600,ct);
+                OpenStage = "Edge settling";
+                await BrowserLaunchTests.WaitForEdgeAsync(bar,browser,edge,session,ct);
                 await Step(2,"open_app","记事本");
                 var editor = bar.CurrentTarget;
                 OpenStage = "Notepad identity";

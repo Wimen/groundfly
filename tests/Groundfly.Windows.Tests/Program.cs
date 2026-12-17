@@ -74,7 +74,13 @@ static partial class Program
             return 0;
         }
         if (args is ["--browser"] or ["--browser-qwen"]) return Browser(args[0] == "--browser-qwen");
-        if (args is ["--browser-match"] or ["--browser-match-qwen"]) return Browser(args[0] == "--browser-match-qwen", match:true);
+        if (args is ["--browser-match"]) return Browser(false,match:true);
+        if (args is ["--collaboration-board"] or ["--collaboration-board-qwen"] or ["--collaboration-board-cancel"])
+            return CollaborationBoard(args[0]=="--collaboration-board-qwen",args[0]=="--collaboration-board-cancel");
+        if (args is ["--short-checks"] or ["--short-checks-qwen"])
+            return ShortDecisionCases(args[0]=="--short-checks-qwen");
+        if (args is ["--collaboration-notepad"] or ["--collaboration-notepad-qwen"])
+            return CollaborationNotepad(args[0]=="--collaboration-notepad-qwen");
         if (args is ["--browser-handoff"] or ["--browser-handoff-qwen"]) return Browser(args[0] == "--browser-handoff-qwen", handoff:true);
         if (args is ["--browser-conversation"] or ["--browser-conversation-qwen"]) return Browser(args[0] == "--browser-conversation-qwen", conversation:true);
         if (args is ["--autocomplete-fixture"]) return AutocompleteTests.Fixture();

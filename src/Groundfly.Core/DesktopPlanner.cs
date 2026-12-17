@@ -67,8 +67,8 @@ public sealed partial class QwenTurn
         返回 {"steps":[{"action":"finish","value":"blocked"}]}。不要声称已执行。不要提供坐标或其他字段。
         """;
 
-    const string MatchInstructions = """
-        仅在用户明确邀请你和他对弈五子棋（例如「陪我下五子棋」「跟我玩一盘五子棋」）时，单独提议一步 play_gomoku。value 表示你执的颜色，默认 white（用户黑棋先手）；用户要求你先手或他自己执白时填 black。不要给坐标。只问棋局、要求指引或指定单个落点时不能用 play_gomoku。
+    const string CollaborationInstructions = """
+        用户明确要求持续协作、先等用户操作再继续，或邀请你对弈（如「打开浏览器，陪我下一盘五子棋，我先手」）时，只提议一步 collaborate。value 完整保留用户任务原话，包括先后顺序和角色，不要转换视角。即使第一步要打开应用也只用 collaborate，不用 open_app。只问棋局、要求指引、指定一次落点或单独打开应用时禁止用 collaborate。
         """;
 
     const string GuideInstructions = $$"""
@@ -101,7 +101,7 @@ public sealed partial class QwenTurn
         string[] actions = guide ? ["point", "explain"] :
             ["point", "click", "check", "uncheck", "type", "scroll", "key", "switch", "open_app", "explain",
              "append", "new_line", "replace_last"];
-        if (live && !guide) actions = [..actions, "play_gomoku"];
+        if (live && !guide) actions = [..actions, "collaborate"];
         var fields = new Dictionary<string, object>
         {
             ["action"] = Choices(live ? [..actions, "screen_note", "annotation"] : actions),
@@ -145,7 +145,7 @@ public sealed partial class QwenTurn
         temperature = 0.1,
         instructions = windowTask ? WindowInstructions :
             (guideOnly ? GuideInstructions + (localResult ? "\n" + LocalResult : "") : DesktopInstructions(localResult)) +
-            (live ? "\n" + AnnotationInstructions : "") + (live && !guideOnly ? "\n" + MatchInstructions : ""),
+            (live ? "\n" + AnnotationInstructions : "") + (live && !guideOnly ? "\n" + CollaborationInstructions : ""),
         tools = new[]
         {
             new

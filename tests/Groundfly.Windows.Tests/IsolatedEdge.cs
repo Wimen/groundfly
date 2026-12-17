@@ -7,15 +7,17 @@ using Groundfly.Windows;
 internal sealed class IsolatedEdge : IAsyncDisposable
 {
     readonly DirectoryInfo folder;
+    readonly bool observe;
     Process? browser;
 
-    internal IsolatedEdge()
+    internal IsolatedEdge(bool observe=false)
     {
         if (Environment.GetEnvironmentVariable("GITHUB_ACTIONS") != "true" ||
             Environment.GetEnvironmentVariable("RUNNER_ENVIRONMENT") != "github-hosted" ||
             Environment.GetEnvironmentVariable("GITHUB_WORKFLOW") is not ("Windows validation" or "Groundfly model comparison") ||
             BrowserLaunch.FixtureStart != null || WindowCatalog.Find("Edge",CancellationToken.None).Length != 0)
             throw new InvalidOperationException("The test requires an isolated Windows desktop without an Edge window");
+        this.observe = observe;
         folder = Directory.CreateTempSubdirectory("Groundfly-Edge-");
         BrowserLaunch.FixtureStart = Start;
     }
@@ -32,7 +34,36 @@ internal sealed class IsolatedEdge : IAsyncDisposable
         info.ArgumentList.Insert(0,"--no-default-browser-check");
         info.ArgumentList.Insert(0,"--disable-background-networking");
         info.ArgumentList.Insert(0,"--disable-sync");
+        if (observe)
+        {
+            // Only this disposable profile can publish a localhost observation
+            // port. Production browser launches never enable remote debugging.
+            foreach (var flag in new[] { "--start-maximized", "--lang=zh-CN", "--force-renderer-accessibility",
+                "--disable-features=msEdgeTranslate,Translate", "--remote-debugging-address=127.0.0.1",
+                "--remote-debugging-port=0" })
+                info.ArgumentList.Insert(0,flag);
+        }
         browser = Process.Start(info) ?? throw new InvalidOperationException("Could not start isolated Edge");
+    }
+
+    internal async Task<int> ObserverPortAsync(CancellationToken ct)
+    {
+        if (!observe || browser == null) throw new InvalidOperationException("No isolated observer");
+        string file = Path.Combine(folder.FullName,"DevToolsActivePort");
+        for (int i=0; i<100 && !browser.HasExited; i++)
+        {
+            ct.ThrowIfCancellationRequested();
+            try
+            {
+                var lines = await File.ReadAllLinesAsync(file, ct);
+                if (lines is [var first, var path] && int.TryParse(first, out int port) && port is > 1023 and <= 65535 &&
+                    path.StartsWith("/devtools/browser/",StringComparison.Ordinal) && !browser.HasExited)
+                    return port;
+            }
+            catch (IOException) { /* Edge may still be writing its port file. */ }
+            await Task.Delay(100,ct);
+        }
+        throw new InvalidOperationException("Isolated Edge did not publish a browser port");
     }
 
     internal bool Started => browser != null;

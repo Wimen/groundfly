@@ -177,7 +177,8 @@ static partial class Program
             if (kind == QwenReply.LocalReceipt) completed++;
             else if (kind != QwenReply.Proposal) throw new PracticeFailure("missing proposal");
         }
-        var session = bar.RunDesktopSessionAsync(wire,exchange.Audio(),layout,true,stop.Token,Preview,Verified,
+        var microphone = exchange.Audio();
+        var session = bar.RunDesktopSessionAsync(wire,microphone,layout,true,stop.Token,Preview,Verified,
             replyCompleted:Reply,scopedSource:exchange.Snapshot);
         try
         {
@@ -199,7 +200,9 @@ static partial class Program
                     throw new PracticeFailure($"turn {turn} receipt or foreground");
                 if (turn == 1)
                 {
-                    await Task.Delay(500,ct); // allow Edge's initial title and geometry to settle
+                    int before = exchange.SentBlocks;
+                    await BrowserLaunchTests.WaitForEdgeAsync(bar,app,edge,session,ct);
+                    if (exchange.SentBlocks <= before) throw new PracticeFailure("no PCM while Edge settled");
                     if (!edge.Owns(app.Handle) || GetForegroundWindow() != app.Handle)
                         throw new PracticeFailure("expected newly launched Edge in foreground");
                     Mark("verified isolated Edge in foreground");
@@ -232,6 +235,19 @@ static partial class Program
         {
             stop.Cancel();
             try { await session; }
+            catch (AudioDelayException error)
+            {
+                // Read the final sample only after the sender stops. Keep all
+                // console I/O off the microphone and shared socket paths.
+                var last = microphone.LastHandoff;
+                long now = Stopwatch.GetTimestamp();
+                long Age(long tick) => tick == 0 ? -1 : (long)Stopwatch.GetElapsedTime(tick,now).TotalMilliseconds;
+                Console.Error.WriteLine($"Launch PCM delay at {error.TargetSite?.Name}, {exchange.SentBlocks} sent, " +
+                    $"{wire.SpeechStarts} starts, {wire.Receipts} receipts, ages in ms at shutdown: " +
+                    $"last read sample {Age(microphone.CaptureTick)}, sender sample {Age(last.Captured)}, " +
+                    $"sender check {Age(last.Checked)}");
+                throw;
+            }
             catch (OperationCanceledException) when (stop.IsCancellationRequested) { }
         }
         ct.ThrowIfCancellationRequested();

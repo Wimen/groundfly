@@ -1,4 +1,4 @@
-param([switch]$Build, [switch]$Short, [switch]$Qwen, [switch]$Conversation, [switch]$Handoff, [switch]$Match)
+param([switch]$Build, [switch]$Short, [switch]$Qwen, [switch]$Conversation, [switch]$Handoff, [switch]$Match, [switch]$Packaged)
 $ErrorActionPreference = "Stop"
 if ($env:RUNNER_ENVIRONMENT -ne "github-hosted" -or $env:GITHUB_ACTIONS -ne "true") {
     throw "Use the disposable hosted Windows desktop for input tests."
@@ -13,11 +13,26 @@ if ($Build) {
     if ($LASTEXITCODE) { throw "Playwright unavailable." }
     return
 }
+if ($Match -and !$Packaged) {
+    $arguments = @("--driver", "tests/Groundfly.Windows.Tests/bin/Release/net10.0-windows/Groundfly.Windows.Tests.dll")
+    if ($Qwen) { $arguments += "--qwen" }
+    python tests/browser/collaboration.py @arguments
+    if ($LASTEXITCODE) { throw "Board collaboration failed." }
+    if (!$Qwen -and $env:GITHUB_WORKFLOW -eq "Windows validation") {
+        python tests/browser/collaboration.py @arguments --cancel
+        if ($LASTEXITCODE) { throw "Board cancellation failed." }
+    }
+    return
+}
 $flags = @("--channel", "msedge", "--driver", "tests/Groundfly.Windows.Tests/bin/Release/net10.0-windows/Groundfly.Windows.Tests.dll")
 if ($Short) { $flags += "--short" }
 if ($Qwen) { $flags += "--qwen" }
 if ($Conversation) { $flags += "--conversation" }
 if ($Handoff) { $flags += "--handoff" }
 if ($Match) { $flags += "--match" }
+if ($Packaged) {
+    if ($Qwen -or !$Match) { throw "A packaged match runs offline." }
+    $flags += "--packaged"
+}
 python tests/browser/gomoku.py @flags
 if ($LASTEXITCODE) { throw "Browser acceptance check failed." }

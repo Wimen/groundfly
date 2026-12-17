@@ -86,7 +86,7 @@ The [offline tests](validation.md#offline-checks) separate provider protocol che
 
 In 0.1.0, a live Qwen desktop session exposes [one tool](../src/Groundfly.Core/DesktopPlanner.cs) called `propose_steps`. Its JSON arguments can contain one to five steps. The [decoder](../src/Groundfly.Core/DesktopCommand.cs) checks each step and which combinations can appear together.
 
-The release has 15 live actions. Source builds add `play_gomoku` as a sixteenth action in live control mode. Live guidance allows only `point`, `explain`, `screen_note` and `annotation`. A one-shot request omits the last two, leaving 13 actions in regular mode and two in guidance mode.
+The release has 15 live actions. Source builds add `collaborate` as a sixteenth action in live control mode. Live guidance allows only `point`, `explain`, `screen_note` and `annotation`. A one-shot request omits the last two, leaving 13 actions in regular mode and two in guidance mode.
 
 The [window task](#window-tasks) in source builds has a separate list. Qwen chooses one of `type`, `check`, `uncheck`, `click`, `scroll` or `finish` per image. A `blocked` result ends the task. A new event cannot resume it.
 
@@ -97,8 +97,8 @@ The [window task](#window-tasks) in source builds has a separate list. Qwen choo
 | Text | `type`, `append`, `new_line`, `replace_last` | An initial write needs an eligible empty field. Continuing a [draft](desktop-editing.md) requires its verified editor and contents. One text step accepts up to 256 UTF-16 units. |
 | Apps | `open_app`, `switch` | Either action occupies a whole plan. [Windows](windows-automation.md) verifies the foreground before the next request. |
 | Visual guidance and replies | `point`, `screen_note`, `annotation`, `explain` | Outlines, circles, arrows, labels and notes are drawn on a separate WPF layer. Standalone line segments and freehand strokes are unavailable. |
-| Local game in source builds | `play_gomoku` | A single invitation selects a side. The local game handles turns and movement. |
-| Waiting and inspection | No general model command | The client can [wait for refreshed results](../src/Groundfly.Windows/ResultGate.cs) and verify changes. An external event alone cannot start a new intent. |
+| Ongoing tasks in source builds | `collaborate` | One goal starts a new model conversation. Each action depends on a fresh observation. |
+| Waiting and inspection | Separate task mode | The client can [wait for refreshed results](../src/Groundfly.Windows/ResultGate.cs) and verify changes. An external event alone cannot start a new intent. |
 
 ## From speech to a Windows action
 
@@ -172,13 +172,13 @@ The shared action set includes pointing, explaining, typing into an eligible fie
 - [GuideLayer](../src/Groundfly.Windows/GuideLayer.cs) draws click-through labels and arrows. The client places labels away from controls, the floating bar and other marks, using a compact fallback if space is tight. The virtual pointer never drives the physical mouse.
 - [BoardPoint](../src/Groundfly.Core/BoardPoint.cs) converts explicit local requests for the center, four corners and four edge midpoints into a row and column. A requested stone color travels with the address. The check applies when the local parser or the model includes a color. [BoardPage](../src/Groundfly.Windows/BoardPage.cs) verifies the browser, document, origin and viewport. [IntersectionGrid](../src/Groundfly.Core/IntersectionGrid.cs) estimates a single 15×15 board and all stones from client pixels. [BoardMove](../src/Groundfly.Windows/BoardMove.cs) allows one click at a named empty intersection. It checks foreground ownership, modifiers, user input and the unchanged board immediately before dispatch. A successful result requires exactly one additional stone at the expected cell, of the expected color. An ambiguous outcome never triggers a retry.
 
-### Local Gomoku matches
+### Ongoing tasks
 
-A typed invitation or one live Qwen proposal starts [a local match](../src/Groundfly.Windows/DesktopGomoku.cs). The proposal contains only the side Groundfly plays. The voice path requires preview mode, a current observation of the foreground browser and no extra reviewer. It closes the stream before any game input. A question, pointer request or specified move has its own path. General window tasks cannot enter this mode.
+One typed goal or a live `collaborate` proposal starts the [Windows task view](../src/Groundfly.Windows/DesktopCollaboration.cs). A spoken task hands its wording to a separate, manual Qwen image conversation and closes the microphone. A typed task has its own preview. The [controller](../src/Groundfly.Core/Collaboration.cs) sends the goal, the latest client image, visible facts and the preceding receipt. The same connection is kept for the task.
 
-[The rules](../src/Groundfly.Core/GomokuMatch.cs) count stones to establish the turn. A repeated frame never authorizes input. A new opposing stone must survive two reads of the same 15 × 15 grid and agree with the web page's turn indicator. A local heuristic scores five-cell lines through every empty intersection, preferring immediate wins and blocks. After the cancellable preview, the Windows executor rechecks the document, local mode, geometry and stones. Each click must produce one verified change. The site's result dialog can cover the board, so the last move is checked against the previous grid and the site's move log. A resignation alone cannot establish five in a row.
+Qwen chooses one of `wait`, `finish`, `blocked`, `open_app`, `visit`, `select`, `click`, `type`, `check`, `uncheck` or `scroll`. A wait sends no input. Unchanged observations stay local. Each new proposal must follow the exact preceding decision in the same conversation. The client can decline an unsupported or stale action. It never selects a substitute move.
 
-This adapter covers one Simplified Chinese two-player page, with Renju off, for up to 30 minutes. It uses Windows UI Automation and client pixels. Playwright only participates in [the test](validation.md#one-invitation-on-the-public-board). A changed board layout, unverified input, focus loss or user cancellation stops further play. The current session cannot answer a spoken follow-up, calculate win probabilities or open an arbitrary game site.
+The board adapter reads the visible mode, occupied locations, turn text and result dialog. It supports a single Simplified Chinese page in local two-player mode, with 15 × 15 lines and Renju off. Each real click is checked against the previous grid or, under a result dialog, the complete numbered history. The [independent observer](validation.md#one-invitation-on-the-public-board) is test-only.
 
 ### Drawing over the active app
 

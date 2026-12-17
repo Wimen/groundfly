@@ -69,17 +69,14 @@
       capsule and its visible disclosure have pixels on the layered HWND. -->
  <Border x:Name="Backing" Padding="16,10,16,18" Width="480" MinHeight="166">
   <StackPanel x:Name="Cards" VerticalAlignment="Top">
-   <Grid x:Name="MatchStrip" Visibility="Collapsed">
+   <Grid x:Name="TaskStrip" Visibility="Collapsed">
     <Border Style="{StaticResource Shadow}" CornerRadius="23"/>
     <Border Style="{StaticResource Shell}" CornerRadius="23" Padding="14,8,8,8">
      <DockPanel>
-      <Grid DockPanel.Dock="Left" Width="34" Height="32" VerticalAlignment="Center" Margin="0,0,10,0">
-       <Ellipse Width="22" Height="22" Fill="#172438" HorizontalAlignment="Left" VerticalAlignment="Top"/>
-       <Ellipse Width="22" Height="22" Fill="#FDFEFF" Stroke="#93A5C0" StrokeThickness="1.2"
-        HorizontalAlignment="Right" VerticalAlignment="Bottom"/>
-      </Grid>
+      <Image DockPanel.Dock="Left" Source="Assets/Wing.png" Width="54" Height="32" Margin="-11,0,-1,0"
+       RenderOptions.BitmapScalingMode="HighQuality" VerticalAlignment="Center"/>
       <Button DockPanel.Dock="Right" Width="32" Height="32" Cursor="Hand" VerticalAlignment="Center"
-        Click="LeaveMatch" ToolTip="结束对局" AutomationProperties.Name="结束对局" FocusVisualStyle="{StaticResource RoundFocus}">
+        Click="LeaveTask" ToolTip="结束协作" AutomationProperties.Name="结束协作" FocusVisualStyle="{StaticResource RoundFocus}">
        <Button.Template>
         <ControlTemplate TargetType="Button">
          <Border x:Name="Surface" CornerRadius="16" Background="Transparent">
@@ -93,8 +90,8 @@
        </Button.Template>
       </Button>
       <StackPanel VerticalAlignment="Center" Margin="0,0,5,0">
-       <TextBlock x:Name="MatchTitle" FontWeight="SemiBold" FontSize="15" AutomationProperties.LiveSetting="Polite"/>
-       <TextBlock x:Name="MatchDetail" Foreground="{StaticResource Muted}" FontSize="12" TextWrapping="Wrap" Margin="0,2,0,0"/>
+       <TextBlock x:Name="TaskTitle" TextTrimming="CharacterEllipsis" FontWeight="SemiBold" FontSize="15" AutomationProperties.LiveSetting="Polite"/>
+       <TextBlock x:Name="TaskDetail" Foreground="{StaticResource Muted}" FontSize="12" TextWrapping="Wrap" Margin="0,2,0,0"/>
       </StackPanel>
      </DockPanel>
     </Border>

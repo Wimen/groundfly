@@ -95,17 +95,13 @@ Use `mark 2 red`, `mark 2 text Enter your work email` and `mark 2 left` to revis
 
 Groundfly checks the stone’s color and position against the visible grid. The board adapter supports local play on this specific page. The [0.1.0 recording](docs/v0.1.0/Edge-Notepad-Native.mp4) shows a requested move. That release waits for another instruction after each move.
 
-### Play against Groundfly
+### Let Groundfly wait for you
 
-[Watch a 31-second game in Edge](docs/Gomoku-Match.mp4) · [Independent move checks](docs/validation.md#one-invitation-on-the-public-board)
+**Experimental in source builds after 0.1.0.** With Qwen configured, enter `play gomoku` from the desktop and review the preview. Groundfly can open Edge and navigate to the [supported two-player board](https://playgomokuonline.com/zh-hans/play/). Leave the full board and the turn indicator visible. Once invited to move, click a black stone. Wait for the white preview before taking your next turn.
 
-A test player clicks black. Groundfly selects and plays all nine white stones. The recording keeps the original timing.
+The same [task loop](docs/architecture.md#ongoing-tasks) can also watch an editor. In a blank Notepad window try `collaborate Wait for me to enter four digits. Remember them. When I clear them, type them in reverse order and check the result.`
 
-**Source builds after 0.1.0.** On the same [Simplified Chinese board](https://playgomokuonline.com/zh-hans/play/), select the second game mode (local two-player), choose 15 × 15 and leave Renju off. Keep the entire grid, mode selector and turn indicator in view.
-
-Enter `play gomoku` once. You have black. Click an intersection and watch the floating bar. Groundfly previews one reply in blue, plays white and waits for your next move. To let Groundfly open, enter `play gomoku as black` instead. No API key is needed for text.
-
-With Qwen live voice, use automatic preview with optional review off. A spoken invitation starts the same local game. Groundfly closes the microphone and model connection before play. The [match](docs/architecture.md#local-gomoku-matches) ends on a result, **Esc**, **×** or a switch to another app. A result stays visible until dismissed.
+The microphone closes after a spoken invitation. Qwen chooses each next action from a new image, including whether to wait or stop. No local player chooses a move if Qwen fails. Press **Esc** or **×** to stop. [See which checks used a model](docs/validation.md#one-invitation-on-the-public-board).
 
 ### Let the next step depend on what appears
 

@@ -83,13 +83,26 @@ internal static class BoardMove
                     if (cell.Verified(board.Grid,fresh) && BoardPage.Read(target,ct,matchPlay) == (board with { Grid = fresh }))
                         return new(Outcome.Done, $"已核对 {cell.Cell} 的{(cell.Expected(board.Grid)=='B' ? "黑" : "白")}子")
                             { GestureTick = tick, VerifiedBoard = fresh };
-                    break;
+                    if (!matchPlay) break;
                 }
                 catch (BoardException)
                 {
-                    // A verified win dialog obscures the intersections. No
-                    // further input may be issued, even when readback fails.
-                    if (matchPlay && board.Result(target,ct,false) != null) break;
+                    if (!matchPlay) continue;
+                }
+                // The website covers the board on its final move. Only a
+                // matching dialog AND a history extending the exact prior
+                // position by our one click can acknowledge that gesture.
+                // Do not synthesize pixels or decide whether play is over.
+                try
+                {
+                    if (board.Result(target,ct) is not { Move: { } last } result) continue;
+                    if (last.Index!=cell.Index || result.Winner!=cell.Expected(board.Grid) ||
+                        GetForegroundWindow()!=target.Handle || tick!=LastInputTick()) break;
+                    return new(Outcome.Done,$"已在网页记录中核对 {cell.Cell} 的落子。") { GestureTick=tick };
+                }
+                catch (BoardException)
+                {
+                    // The dialog and move list may appear in different frames.
                 }
             }
             return new(Outcome.Unverified, "已点击，没能核对新棋子。请查看棋谱，不会重复落子。") { GestureTick = tick };

@@ -8,6 +8,7 @@ using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using System.Windows.Threading;
 using Groundfly.Windows;
+using Groundfly.Core;
 using Microsoft.Win32.SafeHandles;
 
 // Optional, test-only recording. Read the approved windows via PrintWindow,
@@ -85,7 +86,8 @@ sealed partial class MeetingFilm : IAsyncDisposable
             Environment.GetEnvironmentVariable("GITHUB_WORKFLOW") != "Groundfly model comparison" ||
             Environment.GetEnvironmentVariable("GITHUB_REPOSITORY") != "Wimen/groundfly" ||
             Environment.GetEnvironmentVariable("GITHUB_REF") != "refs/heads/main" ||
-            !browser.Desktop || !BrowserWindow.IsBrowser(browser,true) || !bar.IsVisible || !bar.IsActive ||
+            !browser.Desktop || !BrowserWindow.IsBrowser(browser,true) || !bar.IsVisible || !bar.CollaborationOpen ||
+            Native.GetForegroundWindow()!=browser.Handle ||
             bar.CurrentTarget!=browser || board.Scope!=ControlScope.Read(browser) ||
             board.Grid.Cells.Any(c=>c!='.') || string.IsNullOrEmpty(board.DocumentId))
             throw new PracticeFailure("match recording requires the hosted empty board");
@@ -248,7 +250,8 @@ sealed partial class MeetingFilm : IAsyncDisposable
         var ages = new List<long>();
         Task<ClientFrame>? pending = null;
         long next = clock.Elapsed.Ticks * FramesPerSecond;
-        var deadline = handoff == null && game == null && !draft ? 30_000 : clock.ElapsedMilliseconds + 60_000;
+        var deadline = game!=null ? clock.ElapsedMilliseconds + (Collaboration.Seconds+5)*1000L :
+            handoff == null && !draft ? 30_000 : clock.ElapsedMilliseconds + 60_000;
         try
         {
             while (!ct.IsCancellationRequested && clock.ElapsedMilliseconds < deadline)
@@ -313,12 +316,12 @@ sealed partial class MeetingFilm : IAsyncDisposable
         await Task.Delay(1100);
         done.Cancel();
         try { await frames; } catch (OperationCanceledException) when (done.IsCancellationRequested) { }
-        if (game != null && (speech.Count!=1 || last<=checkedAt || !bar.MatchOpen || bar.CurrentTarget!=target ||
+        if (game != null && (speech.Count!=0 || last<=checkedAt || !bar.CollaborationOpen || bar.CurrentTarget!=target ||
             await Task.Run(()=>game.Result(target,CancellationToken.None,false)).WaitAsync(TimeSpan.FromSeconds(4))==null))
             throw new PracticeFailure("recording ended without the same browser's result dialog");
-        if (count < 10 || (handoff != null ? !handoff.Verified(speech, checkedAt) :
+        if (count < 10 || game==null && ((handoff != null ? !handoff.Verified(speech, checkedAt) :
                 draft ? speech.Count != 4 : speech.Count is < 1 or > 2) ||
-            first >= speech[0] || last <= speech[^1])
+            first >= speech[0] || last <= speech[^1]))
             throw new PracticeFailure("incomplete synthetic recording");
         var timing = new { firstFrameMs = first, lastFrameMs = last, frameCount = count, audioOffsetsMs = speech.Select(t => t - first).ToArray() };
         File.WriteAllText(Path.Combine(folder, "timing.json"), JsonSerializer.Serialize(timing));

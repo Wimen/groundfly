@@ -1,5 +1,5 @@
 # Isolated WinForms process for the Windows UI Automation test. No network or user files.
-param([switch]$SpeechVision, [string]$SwapEvent, [switch]$MoveDuringSpeech, [switch]$SwitchTarget)
+param([switch]$SpeechVision, [string]$SwapEvent, [switch]$MoveDuringSpeech, [switch]$SwitchTarget, [switch]$PositionOnly)
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.Windows.Forms
 $form = New-Object System.Windows.Forms.Form
@@ -77,7 +77,11 @@ if ($SpeechVision) {
                 $gray.Location = $old
                 $active = $blue
             }
-            if ($MoveDuringSpeech) {
+            if ($PositionOnly) {
+                # Only the locations change. Return the label to the test
+                # driver without touching the UIA identities or visible text.
+                $next = $expected
+            } elseif ($MoveDuringSpeech) {
                 # A correct label from the earlier image must not be enough
                 # for local name resolution to hide a missed screen update.
                 do { $next = "NOTE " + (Get-Random -Minimum 1100 -Maximum 9900) } while ($next -eq $expected -or $next -eq $other)

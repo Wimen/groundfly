@@ -93,7 +93,11 @@ public sealed class ScreenTimeline
 
     public bool IsCurrent(ScreenStamp stamp, long revision)
     {
-        lock (gate) return Fresh(revision,clock()) && Matches(stamp, revision);
+        // A → B → A can leave the window, revision and final bytes identical.
+        // Only an observation bound after the last change is still current.
+        // Keep the earlier digest for comparison and manual review.
+        lock (gate) return Fresh(revision,clock()) && Matches(stamp, revision) &&
+            stamp.VerifiedAt >= changedAt && stamp.VerifiedAt <= observed!.Started;
     }
 
     // A caller may compare an earlier write after further frames or a long

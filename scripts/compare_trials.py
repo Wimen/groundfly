@@ -18,7 +18,8 @@ from statistics import median
 
 
 FLAGS = {"practice": "meeting", "direct": "direct", "pause": "pause", "notepad-voice": "notepad", "dual": "dual", "redirect": "redirect", "redirect-twice": "repeat",
-         "guide": "guide", "speech-vision": "vision", "speech-move": "move", "speech-switch": "switch"}
+         "guide": "guide", "speech-vision": "vision", "speech-move": "move", "speech-switch": "switch",
+         "speech-position": "position"}
 EDITS = {"meeting": 2, "direct": 2, "pause": 2, "notepad": 1, "dual": 2, "redirect": 1, "repeat": 1}
 CORRECTIONS = {"redirect": 1, "repeat": 2}
 TERMINAL = {
@@ -27,6 +28,7 @@ TERMINAL = {
     "redirect": r"only the revised title appeared in the external editor",
     "vision": r"exact randomized UIA name, circle center inside blue button, provider coordinates (inside|outside|absent), zero actions",
     "move": r"fresh randomized UIA name, circle centered on the moved button, zero actions",
+    "position": r"labels unchanged, circle centered on the relocated control, zero actions",
     "switch": r"updated blue button selected over the original gray decoy, zero actions",
     "guide": r"three correct guide positions, [0-3] exact names, [0-3] captions, no writes",
 }

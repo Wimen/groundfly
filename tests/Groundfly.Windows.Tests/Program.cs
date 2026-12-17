@@ -134,10 +134,12 @@ static partial class Program
         if (args is ["--speech-vision"] or ["--speech-vision-live"] or ["--speech-vision-moss"])
             return DesktopTests.Run(args[0] != "--speech-vision", spokenVision: true, moss: args[0] == "--speech-vision-moss");
         if (args is ["--speech-move"] or ["--speech-move-live"] or ["--speech-move-moss"])
-            return DesktopTests.Run(args[0] != "--speech-move", spokenVision: true, moss: args[0] == "--speech-move-moss", moving: true);
+            return DesktopTests.Run(args[0] != "--speech-move", spokenVision: true, moss: args[0] == "--speech-move-moss", change: VisionChange.MoveAndRename);
         if (args is ["--speech-switch"] or ["--speech-switch-live"] or ["--speech-switch-moss"])
             return DesktopTests.Run(args[0] != "--speech-switch", spokenVision: true,
-                moss: args[0] == "--speech-switch-moss", moving: true, switchTarget: true);
+                moss: args[0] == "--speech-switch-moss", change: VisionChange.Reassign);
+        if (args is ["--speech-position"] or ["--speech-position-live"])
+            return DesktopTests.Run(args[0] == "--speech-position-live", spokenVision: true, change: VisionChange.PositionOnly);
         if (args is ["--vision"] or ["--vision-live"]) return DesktopTests.Run(args[0] == "--vision-live", true);
         if (args is ["--desktop"] or ["--desktop-text-live"]) return DesktopTests.Run(args[0] == "--desktop-text-live");
         if (args is not (["--chart-workspace"] or ["--excel-installed"] or ["--offline"] or ["--live"] or ["--correction"] or ["--correction-live"])) return 2;

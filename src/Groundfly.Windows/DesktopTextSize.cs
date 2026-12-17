@@ -82,18 +82,21 @@ public partial class DesktopBar
         using var source=new CancellationTokenSource(TimeSpan.FromMinutes(2));
         var ct=source.Token;
         request=source;
+        bool reading=false;
         try
         {
             BeginTaskStrip(host);
             if (!TaskForeground() || !DesktopScreen.CanInteract()) return Outcome.Stopped;
             TaskStatus("打开 Windows 设置","查看当前文字大小");
             changingSettings=true;
+            reading=true;
             var open=await dispatch.RunAsync(SystemTextSize.Open,ct,dispatchSession);
             ct.ThrowIfCancellationRequested();
             if (open.Outcome!=Outcome.Done) throw new LocalMiss(open.Message);
             var before=await Task.Run(()=>SystemTextSize.Observe(ct),ct).WaitAsync(TimeSpan.FromSeconds(10),ct);
             if (request!=source || !IsVisible || GetForegroundWindow()!=before.Target.Handle)
                 throw new OperationCanceledException();
+            reading=false;
             AdoptForeground(before.Target);
             changingSettings=false;
             if ((before.RegistryPercent??100)!=before.Percent)
@@ -158,6 +161,23 @@ public partial class DesktopBar
             if (ex is not OperationCanceledException) StepFailed?.Invoke(ex);
             if (request==source && IsVisible)
             {
+                // Settings can own the foreground without exposing a slider
+                // to this desktop. Keep a read-only direction visible there,
+                // but never turn a cancelled request or failed Apply into it.
+                if (reading && CollaborationOpen && !ct.IsCancellationRequested &&
+                    ex is not OperationCanceledException && SystemTextSize.ForegroundSettings() is { } settings)
+                {
+                    AdoptForeground(settings);
+                    string instruction=command.Value switch
+                    {
+                        "larger" => "向右拖动「文字大小」滑块，再点「应用」",
+                        "smaller" => "向左拖动「文字大小」滑块，再点「应用」",
+                        _ => $"将「文字大小」拖到 {command.Value}%，再点「应用」"
+                    };
+                    TaskStatus("请手动调整文字大小",instruction);
+                    SchedulePosition();
+                    return Outcome.Stopped;
+                }
                 var reason=ex switch
                 {
                     LocalMiss or DesktopDispatch.InputChanged or SystemTextSize.Changed => ex.Message,

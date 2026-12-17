@@ -243,6 +243,18 @@ FAIL / Qwen practice, missing interruption or revised receipt"""
             bad, = compare_trials.report([handoff.replace(key, "missing")])["trials"]
             self.assertEqual(bad["status"], "incomplete")
 
+    def test_position_only_requires_its_own_final_control_check(self):
+        raw = """CASE: position
+1 ms connecting to dedicated endpoint
+2 ms guide 1, speech end to annotation 525 ms
+3 ms provider coordinates relative to current button inside
+"""
+        end = "4 ms PASS / labels unchanged, circle centered on the relocated control, zero actions"
+        wrong = "4 ms PASS / fresh randomized UIA name, circle centered on the moved button, zero actions"
+        for log, expected in ((raw, "incomplete"), (raw + wrong, "incomplete"), (raw + end, "verified")):
+            trial, = compare_trials.report([log])["trials"]
+            self.assertEqual((trial["scenario"], trial["status"]), ("position", expected))
+
     def test_visual_correctness_requires_target_check(self):
         start = """CASE: switch
 1 ms connecting to dedicated endpoint

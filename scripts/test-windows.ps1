@@ -7,8 +7,8 @@ try {
     if ($LASTEXITCODE -ne 0) { throw "Compilation failed" }
     dotnet run --project tests/Groundfly.Tests -c Release --no-build
     if ($LASTEXITCODE -ne 0) { throw "Core checks failed" }
-    python -B -m unittest discover -s tests -p test_compare_trials.py
-    if ($LASTEXITCODE -ne 0) { throw "Measurement checks failed" }
+    python -B -m unittest discover -s tests -p 'test_*.py'
+    if ($LASTEXITCODE -ne 0) { throw "Measurement or package checks failed" }
     python -B -m doctest scripts/moss_usage.py
     if ($LASTEXITCODE -ne 0) { throw "Usage checks failed" }
     dotnet run --project tests/Groundfly.Windows.Tests -c Release --no-build -- --offline
@@ -29,6 +29,8 @@ try {
     if ($LASTEXITCODE -ne 0) { $failed.Add("Window changes during continuous speech") }
     dotnet run --project tests/Groundfly.Windows.Tests -c Release --no-build -- --speech-switch
     if ($LASTEXITCODE -ne 0) { $failed.Add("A different control becomes blue while speaking") }
+    dotnet run --project tests/Groundfly.Windows.Tests -c Release --no-build -- --speech-position
+    if ($LASTEXITCODE -ne 0) { $failed.Add("Late motion with unchanged button labels") }
     $out = Join-Path $repo "artifacts/smoke"
     New-Item -Path $out -ItemType Directory -Force | Out-Null
     dotnet run --project tests/Groundfly.Windows.Tests -c Release --no-build -- --chart-workspace

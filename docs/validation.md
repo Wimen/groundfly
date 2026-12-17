@@ -80,13 +80,16 @@ dotnet run --project tests/Groundfly.Tests -c Release
 | `--window-task-images` | A separate WPF form chooses a color after the first transition. Three client JPEGs go to one scripted Qwen session. Two verified tool results precede the next images. UI Automation reads the newly visible field. The form changes its own state. |
 | `--window-task` | On an interactive desktop the same fixture requires two confirmations and two native dispatches. A disconnect, changed pixels or a changed title during review must each prevent a third dispatch. This also runs in the hosted offline suite. |
 | `--desktop` | A separate WinForms app, focus, native input, ambiguous controls, old approvals, busy providers and verified results. |
-| `--speech-vision`, `--speech-move`, `--speech-switch` | A randomly named target, movement and a change in which control is blue. The last case changes a visual target within one window. |
+| `--speech-vision`, `--speech-move`, `--speech-switch`, `--speech-position` | A randomly named target, movement with a new name, a change in which control is blue and a late move with both names unchanged. |
 | `--day`, `--guide` | Schedule and quantity changes, read-only marks, collision checks, fresh lookups, provisional labels without captions and retirement after corrections. |
 | `--practice`, `--dual`, `--redirect`, `--redirect-twice`, `--cancel-plan` | Simulated provider calls, corrections before approval, the final text, the checkbox, optional review and F8 without dropping the connection. |
 | `--launch` | Replay opening Edge, starting Notepad and writing text, then verify the editor and caret on an isolated Windows host. |
 | Hosted desktop runs | The default packaged launcher, persistent floating control, foreground changes, real Notepad, the voice replay, the exact executable digest and `--notepad-voice`. |
 
-The [Windows workflow](../.github/workflows/windows.yml) has three optional checks on a hosted desktop. The default push job avoids the public site. None of these checks uses a model key.
+The [Windows workflow](../.github/workflows/windows.yml) offers additional checks on hosted desktops. The default push job avoids the public site. None of these checks uses a model key.
+
+- Use `installer_only` to exercise the wizard, first requests, exit, reinstall, removal and the system text controls. Use `match_only` on a separate run for the browser game and Notepad tasks. Supply the run number of a successful Windows push on main as `source_run` to retest its downloads. The [download check](../scripts/fetch_windows_build.py) verifies the GitHub digests, file lists and executable hashes before extraction.
+- `desktop_checks` includes the Windows text slider, a pending manual edit, the late button move, short judgments and native Edge tabs.
 
 - `browser` runs the public same-device game in Edge, a two-turn voice replay and a four-turn replay across Edge and Notepad. The site needs network access.
 - `handoff_only` runs the four-turn replay and records its test windows. It checks that a [foreground change](windows-automation.md#display-layout-and-focus) uses the destination window’s bounds.
@@ -173,6 +176,18 @@ Choose `gomoku-match` in the Qwen workflow to test live decisions. The first cal
 
 In [one run](https://github.com/Wimen/groundfly/actions/runs/50038193278/job/154253205371) and [a repeat](https://github.com/Wimen/groundfly/actions/runs/50040676909/job/154261732578), Qwen saw one goal and four images of a real temporary Notepad. It waited while the driver entered four distinct random digits, waited for the editor to clear, typed the digits in reverse and finished after a new image. The [driver](../tests/Groundfly.Windows.Tests/NotepadGoal.cs) rejected any prompt that included the digits or the answer. Windows verified one write and the final caret in each run. The two runs took 15.10 and 12.80 seconds. Clearing the document to verified readback took 3,206 and 2,869 ms respectively.
 
+### Tracking a changed button
+
+Three [Windows trials](../tests/Groundfly.Windows.Tests/SpokenVision.cs) played the same recorded Mandarin request to circle the blue button and give its full name. The two buttons in a dedicated test window had randomized labels. Only images of that window went to Qwen. Each run began with an offline rehearsal. The timings below come from the subsequent live calls.
+
+| Live trial | Change during speech | First changed image sent before end of clip | End of clip to visible mark |
+| --- | --- | ---: | ---: |
+| [Stationary](https://github.com/Wimen/groundfly/actions/runs/50044035426/job/154273299222) | None | — | 2,325 ms |
+| [Moved](https://github.com/Wimen/groundfly/actions/runs/50045209660/job/154277361315) | The same control moved and received a new name | 2,700 ms | 1,528 ms |
+| [Reassigned](https://github.com/Wimen/groundfly/actions/runs/50044039770/job/154273313984) | The other control became blue and received a new name | 2,709 ms | 1,846 ms |
+
+All three model replies contained the current label and coordinates inside the blue button. Windows independently checked its identity through UI Automation. Each run displayed one circle over the current control with zero clicks. The separate offline replay also swapped controls *after* a click preview. The old confirmation failed and a new guide followed the label. That last result tests the local executor. One live sample per condition cannot establish a speed ranking or performance on other apps.
+
 ### Short decisions
 
 The [latest eight-case comparison](https://github.com/Wimen/groundfly/actions/runs/50040681455/job/154261748446) used synthetic transcripts and images. Three pairs kept the question and context fixed and changed the image. They varied the active player, export state or two digits. A fourth kept the image fixed and changed a direct request to reported speech. These calls had no desktop access.
@@ -208,6 +223,7 @@ The [Qwen workflow](../.github/workflows/voice.yml) and the [comparison workflow
 | `redirect`, `repeat` | One or two spoken corrections before approval. Only the final title may be written. |
 | `redirect-quiet`, `redirect-ambient` | Interrupt a pending edit in quiet or over a steady tone. Only the corrected title can be written. Both use Qwen with the shipping detector and recording disabled. |
 | `vision`, `move`, `switch` | Read a randomized visual label, follow a moving target or find a new blue control while speech is in progress. Check the visible marker and zero edits. |
+| `position` | With Qwen, move the two buttons 1.2 seconds before the recorded phrase ends. Keep the colors and labels fixed. Check the transmitted pixels, the raw proposal and the resolved control separately. |
 | `guide` | A typed request and an image. Require three labels and zero writes. |
 
 For provider restrictions, alternate speech detectors, recording options and log analysis, see [running voice trials](voice-trials.md). The [browser job](../.github/workflows/compare.yml) also saves the verified public board. Local desktop sharing covers all displays. The workflow limits what it sends to controlled test images.

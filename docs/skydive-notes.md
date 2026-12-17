@@ -56,15 +56,47 @@ See [release validation](validation.md#groundfly-010) for the distinction betwee
 
 [Skydive-Research, revision 3bf7737](https://github.com/leezhuuuuu/Skydive-Research/tree/3bf7737aed07f5311fb63a82eecd0b18ce322088) separates official material, Mac observations and proposals for a clean-room implementation. It contains design notes and example Swift and Go snippets. Its [experiments directory](https://github.com/leezhuuuuu/Skydive-Research/blob/3bf7737aed07f5311fb63a82eecd0b18ce322088/experiments/README.md) lists planned experiments. The repository does not supply a Windows client, measurements from those experiments or access to the production inference engine.
 
+The [blueprint](https://github.com/leezhuuuuu/Skydive-Research/blob/3bf7737aed07f5311fb63a82eecd0b18ce322088/docs/04-clean-room-replication/system-blueprint.md#L10-L11) attributes 85% of the perceived difference to engineering and 15% to the model. It gives no controlled comparison for that split. Its latency ranges are targets for proposed configurations. Use the [Windows measurements](validation.md#where-the-wait-went) to prioritize work here.
+
 Three ideas are useful to Groundfly.
 
 | Idea | Evidence in Groundfly | Next test |
 | --- | --- | --- |
-| [Change only one input](https://github.com/leezhuuuuu/Skydive-Research/blob/3bf7737aed07f5311fb63a82eecd0b18ce322088/docs/05-experiments/minimal-algorithm-unit.md#L77-L87) | In the [paired checks](validation.md#short-decisions) the question stayed fixed while a turn indicator, export status or two digits changed. Qwen changed its answer in all three pairs. The independent [Notepad test](validation.md#remembering-a-previous-screen) also required a value visible only in a previous frame. | Keep the same task and control labels. Swap the two controls on screen after a preview and require the next proposal to use the new position. A blocked click counts separately from a correct one. |
+| [Change only one input](https://github.com/leezhuuuuu/Skydive-Research/blob/3bf7737aed07f5311fb63a82eecd0b18ce322088/docs/05-experiments/minimal-algorithm-unit.md#L77-L87) | In the [paired checks](validation.md#short-decisions) the question stayed fixed while a turn indicator, export status or two digits changed. Qwen changed its answer in all three pairs. The independent [Notepad test](validation.md#remembering-a-previous-screen) also required a value visible only in a previous frame. | The [moving button trials](validation.md#tracking-a-changed-button) also changed a label. Repeat with fixed names and colors and move only the controls near the end of speech. Track wrong targets and blocked clicks separately. |
 | [Reject old work after takeover](https://github.com/leezhuuuuu/Skydive-Research/blob/3bf7737aed07f5311fb63a82eecd0b18ce322088/docs/04-clean-room-replication/protocol-and-sei-spec.md#L121-L136) | A [local frame timeline](../src/Groundfly.Core/ScreenTimeline.cs) tracks captures and completed uploads. [Board previews](../src/Groundfly.Windows/DesktopCollaboration.cs) also check recent input. After a takeover, the old target disappears. Continue starts a fresh observation. [The replay](validation.md#one-invitation-on-the-public-board) exercised this path. | Deliver an old proposal after the user changes the active monitor and returns. Require the old action to stay cancelled, even if the screen looks identical. |
 | [Ask for a clearer view only when needed](https://github.com/leezhuuuuu/Skydive-Research/blob/3bf7737aed07f5311fb63a82eecd0b18ce322088/docs/02-architecture/model-and-inference.md#L15-L34) | Groundfly currently [fits the image](../src/Groundfly.Windows/WindowFrame.cs) within 1,280 × 900 pixels and a JPEG byte limit. Fine print on a second display can shrink. The hosted runner had one display. | Compare identical tasks with small numbers at different DPI settings. Send a fresh detail image from the authorized surface only on ambiguity. Check transcription and target identity as well as bytes and delay. |
 
 A few boundaries matter when adapting the examples. The [reference executor](https://github.com/leezhuuuuu/Skydive-Research/blob/3bf7737aed07f5311fb63a82eecd0b18ce322088/docs/04-clean-room-replication/reference-algorithms.md#L193-L250) checks the capture time only if present. The snippet increments an interruption counter but does not compare that counter again when an awaited write returns. Groundfly keeps partial arguments in the preview and checks a complete command before changing another app. A missing timestamp is no proof of freshness. The [server-side discussion](https://github.com/leezhuuuuu/Skydive-Research/blob/3bf7737aed07f5311fb63a82eecd0b18ce322088/docs/02-architecture/model-and-inference.md#L101-L108) also leaves frame selection and context compression open. Qwen receives JPEG and PCM over its public WebSocket API. Mac codec metadata, token budgets and global keyboard redirection have no direct equivalent in this client.
+
+### Checking a visual budget
+
+Keep the dimensions of the winning grid when adapting the [example scaler](https://github.com/leezhuuuuu/Skydive-Research/blob/3bf7737aed07f5311fb63a82eecd0b18ce322088/docs/04-clean-room-replication/reference-algorithms.md#L28-L47). A 3,440 × 1,440 desktop with 32-pixel tiles, a 2,048-tile budget and no padding exposes a rounding edge case. The selected grid fits 70 columns and 29 rows. In binary64, `1440 * (928 / 1440)` evaluates to `928.0000000000001`. Rounding up to an even height produces 930 pixels and an extra tile row.
+
+| Calculation | Width × height | Tile count |
+| --- | ---: | ---: |
+| Floating-point scale followed by rounding up | 2,218 × 930 | 2,100 |
+| Clamp the even output to the chosen grid | 2,218 × 928 | 2,030 |
+
+A minimal calculation for the last rounding step follows. Both dimensions are positive and neither axis needs upscaling.
+
+```python
+from math import ceil
+
+width, height = 3440, 1440
+budget, patch = 2048, 32
+scale, cols, rows = max(
+    (min(c * patch / width, r * patch / height), c, r)
+    for c in range(1, 256)
+    for r in (min(budget // c, 255),)
+)
+w, h = (2 * ceil(n * scale / 2) for n in (width, height))
+assert (cols, rows, w, h) == (70, 29, 2218, 930)
+assert ceil(w / patch) * ceil(h / patch) == 2100
+w, h = min(w, cols * patch), min(h, rows * patch)
+assert ceil(w / patch) * ceil(h / patch) == 2030
+```
+
+Python and C++ reproductions agreed on this input. The calculation concerns the example formula only. Groundfly uses a JPEG size limit, and the production Skydive implementation was outside the test.
 
 ## Which delay to reduce
 

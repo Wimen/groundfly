@@ -99,6 +99,30 @@ static class LiveIntentTests
         racing.Seal();
         check(racing.Progress.Frame == null && racing.Ready(plan,1) == FrameCheck.Stale,
             "a send completed between sealing and taking the timeline lock cannot bind the old voice request");
+
+        // A control disappears briefly while a sealed proposal is in
+        // flight. The same window stays active and its exact pixels return.
+        // Exercise both a local-only excursion and a visible, uploaded one.
+        foreach (bool sent in new[] { false, true })
+        {
+            Upload(42);
+            var delayed = Begin();
+            delayed.Seal();
+            var held = delayed.Progress.Frame!;
+            var missing = frames.Observe(revision,++now,[17])!;
+            if (sent) missing.Publish(++now,true);
+            var back = frames.Observe(revision,++now,[42])!;
+            if (sent) back.Publish(++now,true);
+            check(frames.SameImage(held,revision) && !frames.IsCurrent(held,revision) &&
+                delayed.Ready(plan,revision)==FrameCheck.Review && delayed.Check(revision)==FrameCheck.Review,
+                $"a returned screen cannot reinstate an automatic action after a transient change (uploaded={sent})");
+            delayed.Cancel();
+            var current = Begin();
+            current.Seal();
+            check(current.Ready(plan,revision)==FrameCheck.Current,
+                $"a fresh request can use the newly observed screen after an excursion (uploaded={sent})");
+            current.Complete();
+        }
         await Dispatch(check);
     }
 

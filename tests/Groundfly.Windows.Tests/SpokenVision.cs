@@ -31,8 +31,10 @@ static partial class Program
     }
 
     internal static async Task SpokenVision(Process child, DesktopTarget target, string expected, string decoy,
-        EventWaitHandle? swap, bool live, bool moss, bool moving, bool switchTarget)
+        EventWaitHandle? swap, bool live, bool moss, VisionChange change)
     {
+        bool moving = change != VisionChange.None, switchTarget = change == VisionChange.Reassign;
+        bool positionOnly = change == VisionChange.PositionOnly;
         // Pinned synthetic Mandarin. “用圆圈标出蓝色按钮，名称要包括英文和数字。”
         var pcm = LoadFixture("speech-vision.wav", "41FA908AAF55F370571897F0C1268F6D61B9554B1C1C5C30ED227E9227F3B1E7");
         var bar = new DesktopBar(target);
@@ -66,17 +68,17 @@ static partial class Program
         }
         Untouched();
         if (!bar.IsActive || !IsBlue(blue.Bounds) || IsBlue(gray.Bounds) || blue.Bounds.IntersectsWith(gray.Bounds) ||
-            (switchTarget && (gray.Id.Length == 0 || blue.Id.Length == 0 || blue.Id.SequenceEqual(gray.Id))))
+            (moving && (gray.Id.Length == 0 || blue.Id.Length == 0 || blue.Id.SequenceEqual(gray.Id))))
             throw new PracticeFailure("wrong picture or button colors");
         var motion = moving ? new MovingFrames(swap!, child.StandardOutput, Clock, Sample(blue.Bounds), Sample(gray.Bounds)) : null;
-        var mark = await RunSpokenVision(bar, frame, pcm, live ? null : new VisionReplay(expected), moss, motion);
+        var mark = await RunSpokenVision(bar, frame, pcm, live ? null : new VisionReplay(expected), moss, motion, positionOnly);
         Untouched();
         var wanted = motion?.NewLabel ?? expected;
         var current = await Task.Run(() => VisionButton(target, wanted));
         if (moving)
         {
             var other = await Task.Run(() => VisionButton(target, switchTarget ? expected : decoy));
-            if (wanted == expected || wanted == decoy || other.Bounds != blue.Bounds ||
+            if ((wanted == expected) != positionOnly || wanted == decoy || other.Bounds != blue.Bounds ||
                 !other.Id.SequenceEqual(switchTarget ? blue.Id : gray.Id))
                 throw new PracticeFailure("unexpected decoy control or stale blue button name");
         }
@@ -95,7 +97,11 @@ static partial class Program
         if (moving)
         {
             Mark($"provider coordinates relative to current button {raw}");
-            Mark(switchTarget ? "PASS / updated blue button selected over the original gray decoy, zero actions" :
+            if (positionOnly && mark.Command.Point is { } candidate)
+                Mark(blue.Bounds.Contains(Center(WindowNavigation.Mark(target.Handle, candidate)))
+                    ? "raw coordinates on previous row" : "raw coordinates off previous row");
+            Mark(positionOnly ? "PASS / labels unchanged, circle centered on the relocated control, zero actions" :
+                switchTarget ? "PASS / updated blue button selected over the original gray decoy, zero actions" :
                 "PASS / fresh randomized UIA name, circle centered on the moved button, zero actions");
         }
         else Mark($"PASS / exact randomized UIA name, circle center inside blue button, provider coordinates {raw}, zero actions");
@@ -110,7 +116,7 @@ static partial class Program
     }
 
     static async Task<DesktopMatch> RunSpokenVision(DesktopBar bar, WindowFrame frame, byte[] pcm,
-        VisionReplay? mock, bool moss, MovingFrames? motion)
+        VisionReplay? mock, bool moss, MovingFrames? motion, bool positionOnly)
     {
         Clock.Restart();
         using var trial = moss ? new MossTrial(Mark) : null;
@@ -181,12 +187,13 @@ static partial class Program
             {
                 if (actions != 0 || bar.Ready || bar.Confirm.IsVisible)
                     throw new PracticeFailure("action exposed during read-only guidance");
-                // Trigger after a successful original frame, early enough for
-                // the one-second JPEG cadence. The PCM pump stays independent.
+                // The position-only condition leaves room for one final
+                // JPEG. Inspect the actual sent frames, not just this timer.
+                long swapAt = positionOnly ? speechEnd - 1200 : speechStart + 480;
                 if (motion is { NewLabel: null, Before: > 0 } && speechStart > 0 &&
-                    Clock.ElapsedMilliseconds >= speechStart + 480)
+                    Clock.ElapsedMilliseconds >= swapAt)
                 {
-                    if (Clock.ElapsedMilliseconds >= speechEnd - 1500)
+                    if (Clock.ElapsedMilliseconds >= speechEnd - (positionOnly ? 900 : 1500))
                         throw new PracticeFailure("initial image arrived too late to test movement");
                     await motion.Swap(limit);
                     Mark($"fixture swapped {Clock.ElapsedMilliseconds - speechStart} ms into speech");
@@ -208,7 +215,8 @@ static partial class Program
         if (motion != null)
         {
             if (motion.Before < 1 || motion.After < 1 || motion.Before + motion.After != progress.Frames ||
-                motion.FirstMovedAt <= speechStart || motion.FirstMovedAt >= speechEnd)
+                motion.FirstMovedAt <= speechStart || motion.FirstMovedAt >= speechEnd ||
+                positionOnly && (motion.Before < 2 || speechEnd - motion.FirstMovedAt > 1200))
                 throw new PracticeFailure("missing transmitted layout change during speech");
             Mark($"first moved frame sent {speechEnd - motion.FirstMovedAt} ms before speech ended");
         }

@@ -99,6 +99,53 @@ public static class GroundflyInstallerProbe
         return "hovered";
     }
 
+    [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
+
+    // Read-only diagnostic on the current Settings window. Do not inspect
+    // unrelated windows, request a write handle or change desktop permissions.
+    [DllImport("advapi32.dll")] static extern bool OpenProcessToken(IntPtr owner, int access, out IntPtr token);
+
+    public static string AccessLevel(int pid)
+    {
+        IntPtr info=Marshal.AllocHGlobal(256), process=OpenProcess(0x1000,false,pid), token=IntPtr.Zero;
+        try
+        {
+            int n;
+            if(process==IntPtr.Zero || !OpenProcessToken(process, 8, out token) ||
+                !GetTokenInformation(token,IntegrityLevel,info,256,out n)) return "unavailable";
+            string level = new SecurityIdentifier(Marshal.ReadIntPtr(info)).Value;
+            return level == Medium ? "medium" : level == "S-1-16-12288" ? "high" :
+                level == "S-1-16-4096" ? "low" : "other";
+        }
+        finally
+        {
+            if(token!=IntPtr.Zero) CloseHandle(token);
+            if(process!=IntPtr.Zero) CloseHandle(process);
+            Marshal.FreeHGlobal(info);
+        }
+    }
+
+    public static bool InFront(int owner)
+    {
+        int pid;
+        return GetWindowThreadProcessId(GetForegroundWindow(),out pid)!=0 && pid==owner;
+    }
+
+    public static IntPtr SettingsFront()
+    {
+        int pid;
+        IntPtr hwnd = GetForegroundWindow();
+        GetWindowThreadProcessId(hwnd, out pid);
+        try {
+            using(var process=Process.GetProcessById(pid))
+                if(process.ProcessName == "ApplicationFrameHost" || process.ProcessName == "SystemSettings") return hwnd;
+        }
+        catch(ArgumentException) {}
+        catch(InvalidOperationException) {}
+        catch(Win32Exception) {}
+        return IntPtr.Zero;
+    }
+
     public static bool IsStandardUser()
     {
         using (var user = WindowsIdentity.GetCurrent())

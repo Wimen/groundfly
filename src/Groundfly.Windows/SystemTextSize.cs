@@ -2,6 +2,7 @@ using System.ComponentModel;
 using System.Diagnostics;
 using System.IO;
 using System.Runtime.InteropServices;
+using System.Security.Principal;
 using System.Text;
 using System.Windows;
 using System.Windows.Automation;
@@ -75,6 +76,52 @@ internal static class SystemTextSize
         return app;
     }
 
+    // A higher-integrity Settings process is visible but its controls
+    // cannot be automated from this app. Skip the UIA loading wait when
+    // Windows positively identifies this case. Unknown rights keep the
+    // usual read and verification path. Request query access only.
+    [DllImport("advapi32.dll")]
+    static extern bool OpenProcessToken(SafeProcessHandle process,uint access,out SafeAccessTokenHandle token);
+    [DllImport("advapi32.dll")]
+    static extern bool GetTokenInformation(SafeAccessTokenHandle token,int kind,nint data,int size,out int returned);
+
+    // An administrator can have a restricted medium-integrity token.
+    // TokenElevation does not distinguish that case. Compare only the
+    // two mandatory Windows labels relevant to a standard desktop.
+    static string? IntegrityLabel(int pid)
+    {
+        const uint QueryToken=8;
+        const int TokenIntegrityLevel=25, Capacity=256;
+        using var process=OpenProcess(0x1000,false,pid);
+        if (process.IsInvalid || !OpenProcessToken(process,QueryToken,out var token)) return null;
+        using (token)
+        {
+            nint data=Marshal.AllocHGlobal(Capacity);
+            try
+            {
+                if (!GetTokenInformation(token,TokenIntegrityLevel,data,Capacity,out var size) ||
+                    size<IntPtr.Size || size>Capacity) return null;
+                return new SecurityIdentifier(Marshal.ReadIntPtr(data)).Value;
+            }
+            finally { Marshal.FreeHGlobal(data); }
+        }
+    }
+
+    // The Settings frame can be visible even when its controls are not
+    // accessible to this user. This identity check only authorizes a hint.
+    // No input, focus change or control access follows from it.
+    internal static DesktopTarget? ForegroundSettings()
+    {
+        var hwnd=GetForegroundWindow();
+        if (hwnd==0 || !DesktopScreen.CanInteract()) return null;
+        try
+        {
+            var target=DesktopTarget.ForDesktop(hwnd);
+            return SettingsProcess(target)!=0 && GetForegroundWindow()==hwnd ? target : null;
+        }
+        catch (InvalidOperationException) { return null; }
+    }
+
     internal static Applied Open(DesktopDispatch.Ticket ticket)
     {
         var ct=ticket.Token;
@@ -89,8 +136,13 @@ internal static class SystemTextSize
             {
                 if (ct.WaitHandle.WaitOne(120)) ct.ThrowIfCancellationRequested();
                 var hwnd=GetForegroundWindow();
-                if (hwnd==0 || !InputSurface.Available(hwnd)) continue;
-                if (SettingsProcess(DesktopTarget.ForDesktop(hwnd))!=0 && GetForegroundWindow()==hwnd)
+                if (hwnd==0) continue;
+                var settings=SettingsProcess(DesktopTarget.ForDesktop(hwnd));
+                if (settings==0 || GetForegroundWindow()!=hwnd) continue;
+                const string Medium="S-1-16-8192", High="S-1-16-12288";
+                if (IntegrityLabel(settings)==High && IntegrityLabel(Environment.ProcessId)==Medium)
+                    return new(Outcome.Stopped,"请在 Windows 设置中手动调整文字大小。");
+                if (InputSurface.Available(hwnd) && GetForegroundWindow()==hwnd)
                     return new(Outcome.Done,"已打开 Windows 设置。");
             }
         }

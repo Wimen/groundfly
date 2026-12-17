@@ -106,6 +106,14 @@ function Test-ProbeDock([string]$File, [switch]$AlreadyOpened) {
             Wait-ProbeControl $app 'CloseQuickStart' -Absent
             Write-ProbeResult 'PASS / first-run guide dismissed before dock hover'
         }
+        if ($AlreadyOpened -and $env:GROUNDFLY_FIRST_COMMAND -eq '1') {
+            if ([GroundflyInstallerProbe]::FileSha256($File) -ne
+                [GroundflyInstallerProbe]::FileSha256((Join-Path $source 'Groundfly.exe'))) {
+                throw 'The installed application differs from the requested build.'
+            }
+            . (Join-Path $PSScriptRoot 'FirstCommand.ps1')
+            Test-FirstCommand $app
+        }
         $timer = [Diagnostics.Stopwatch]::StartNew()
         do {
             $wing = Wait-ProbeControl $app 'OpenBar'

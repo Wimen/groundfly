@@ -4,23 +4,23 @@
 
 ## Current Windows build
 
-[Installer ZIP](https://github.com/Wimen/groundfly/actions/runs/50047838594/artifacts/17116245112) · [Portable ZIP](https://github.com/Wimen/groundfly/actions/runs/50047838594/artifacts/17114186579) · [Source 6524b91](https://github.com/Wimen/groundfly/commit/6524b914fc620e17b685e0d1d210ec2997226ae9) · [Build and install log](https://github.com/Wimen/groundfly/actions/runs/50047838594/job/154286347819)
+[Installer ZIP](https://github.com/Wimen/groundfly/actions/runs/50067905941/artifacts/17123817329) · [Portable ZIP](https://github.com/Wimen/groundfly/actions/runs/50067905941/artifacts/17123668770) · [Source 2a5524a](https://github.com/Wimen/groundfly/commit/2a5524a18a6a67a7308cbdec0d0754ce8f25f8da) · [Build and install log](https://github.com/Wimen/groundfly/actions/runs/50067905941/job/154355393771)
 
 Both packages contain the same self-contained x64 application. This build still reports 0.1.0. Use the hashes below to distinguish it from the [earlier published ZIP](#groundfly-010). Sign in with repository access. The build downloads expire on January 16, 2027.
 
 | File | SHA-256 |
 | --- | --- |
-| Groundfly-Setup-win-x64.zip | `622d3e3993948c669c0be9f38173911b5f0b8181a588aa42d5a30f4d909ed861` |
-| Groundfly-Setup.exe | `7f5042aed38ec967307a67a0ddb61b7120abade3c7dcb3142dcf05c44ddf7874` |
-| Groundfly-win-x64.zip | `c6982b5a1003b3c6515d04f9b56916c960b2f18c944fcc5a9aa4fdf2e54b95cd` |
-| Groundfly.exe | `d06d271bcc9cad0b360947c9d6b2015d11b251b6f42786ff5414f0f0500b211f` |
+| Groundfly-Setup-win-x64.zip | `d4a4cf739500e89e7d74944eb175020d5b1e418686093440a7f553bd3fd295e3` |
+| Groundfly-Setup.exe | `c22a5f78da7d438c88f3bd750c021117f419f8b5a2c25983fad8b9899645f593` |
+| Groundfly-win-x64.zip | `f5ea1365fb540147af54953c22d9e9737c0745e64425a6d829ad0fc9a4f3ff79` |
+| Groundfly.exe | `241cac4268b7a97f022b92069748c68c538f25bd46f29e176ff423db4c9b9b3f` |
 
 Run `Get-FileHash .\Groundfly-Setup.exe -Algorithm SHA256` in the extracted folder. Both executables are unsigned. A hash verifies the file contents against a trusted reference.
 
-- The build passed 1,134 Core checks and 19 Python tests. It rejected all four development entry points in the portable app. The first visible wing appeared after 1,317 ms on this host with 100 ms polling.
-- A [second Windows host](https://github.com/Wimen/groundfly/actions/runs/50049686499/job/154292636156) downloaded both ZIPs, checked the archive digests and executable hashes, and started the installed app from **Finish**. See [the first requests and the two Settings paths](#windows-setup-and-system-text).
-- A [third Windows host](https://github.com/Wimen/groundfly/actions/runs/50049691748/job/154292653319) downloaded the same portable app. With no key, a game invitation led to configuration and left the board empty. A request for H8 placed one stone after approval. Escape and exit left only that stone.
-- Package tests used no provider key. Each live Qwen test below used synthetic speech or a fixed goal and test surfaces. The linked runs identify the source revision. Earlier recordings retain their original timings.
+- **Download build 2a5524a** passed 1,157 Core checks, 19 Python tests and the [per-user installation test](#windows-setup-and-system-text). The portable app rejected four development entry points. Its first visible wing appeared after 1,163 ms on one host with 100 ms polling. The downloaded archives, both executables, manifests and PE metadata were independently checked against the job.
+- With this code, [one spoken invitation](https://github.com/Wimen/groundfly/actions/runs/50068110551/job/154356128081) reached a ten-stone result on the default page. The median time to verify each white reply was 3.58 seconds. [Pause, resume and stop](https://github.com/Wimen/groundfly/actions/runs/50067904278/job/154355398009) passed. On [a second site](https://github.com/Wimen/groundfly/actions/runs/50067909359/job/154355415529), play reached ten stones, but Groundfly could not reconcile the final result. Use the default page for the installer demo.
+- **Source build [2111c1e](https://github.com/Wimen/groundfly/commit/2111c1ea3c34dded2cdc0c852744368da8005db0)** adds equivalent winner labels, separate receipt types and immediate feedback after a verified move. [Both live games](#one-invitation-on-the-public-board) and a [separate Windows desktop run](https://github.com/Wimen/groundfly/actions/runs/50071210256/job/154366915014) passed. The [full suite](https://github.com/Wimen/groundfly/actions/runs/50070936312/job/154365963328) passed 1,169 Core checks, 19 Python tests and portable launch checks, but a foreground-switch replay timed out. No installer was published from that run.
+- Live checks used synthetic Mandarin or a typed goal on test windows. The package tests run without provider keys. [Earlier package checks](#windows-setup-and-system-text) retain their original build references.
 
 ### Opening apps by voice
 
@@ -92,6 +92,7 @@ dotnet run --project tests/Groundfly.Tests -c Release
 The [Windows workflow](../.github/workflows/windows.yml) offers additional checks on hosted desktops. The default push job avoids the public site. None of these checks uses a model key.
 
 - Use `installer_only` to exercise the wizard, first requests, exit, reinstall, removal and the system text controls. Use `match_only` on a separate run for the browser game and Notepad tasks. Supply the run number of a successful Windows push on main as `source_run` to retest its downloads. The [download check](../scripts/fetch_windows_build.py) verifies the GitHub digests, file lists and executable hashes before extraction.
+- `match_only` without `source_run` replays the two game paths, movement during a human turn, spoken interruption, Notepad memory and a new Edge tab. With `source_run` it exercises the downloaded portable app with no key and verifies the text-size control.
 - `desktop_checks` includes the Windows text slider, a pending manual edit, the late button move, short judgments and native Edge tabs.
 
 - `browser` runs the public same-device game in Edge, a two-turn voice replay and a four-turn replay across Edge and Notepad. The site needs network access.
@@ -124,7 +125,9 @@ The probe timestamps connection start, connection open, session readiness, each 
 
 ## Windows setup and system text
 
-The [installer test](https://github.com/Wimen/groundfly/actions/runs/50047838594/job/154286347819) used a non-administrator account. It chose [Install](windows-setup.png) and [Finish](windows-ready.png) and checked for exactly one installed process. The installed files matched the portable payload. Setup added a Start menu entry without adding a desktop shortcut or login task. The test reinstalled in place with a desktop shortcut, then uninstalled and verified that the shortcuts disappeared and a user-data marker survived. The hosted desktop restricted cursor access for the standard account, so UI Automation focused the wing and invoked Exit. Windows reported exit code 0 both times and no restart within three seconds. The portable test exercised pointer input separately.
+The [installer test](https://github.com/Wimen/groundfly/actions/runs/50067905941/job/154355393771) used a non-administrator account. It chose [Install](windows-setup.png) and [Finish](windows-ready.png) and checked for exactly one installed process. The installed files matched the portable payload. Setup added a Start menu entry without adding a desktop shortcut or login task. The test reinstalled in place with a desktop shortcut, then uninstalled and verified that the shortcuts disappeared and a user-data marker survived. The hosted desktop restricted cursor access for the standard account, so UI Automation focused the wing and invoked Exit. Windows reported exit code 0 both times and no restart within three seconds. The portable test exercised pointer input separately.
+
+The following first-use and text-size examples come from an earlier package, [6524b91](https://github.com/Wimen/groundfly/commit/6524b914fc620e17b685e0d1d210ec2997226ae9). The [newer desktop test](https://github.com/Wimen/groundfly/actions/runs/50071210256/job/154366915014) repeated the native slider, readback, restoration and manual takeover checks.
 
 [First use after download](https://github.com/Wimen/groundfly/actions/runs/50049686499/job/154292636156) ran in the app that the wizard opened. After dismissing Quick Start, the driver entered “打开记事本” and activated Send. One new system Notepad came to the front at standard user privileges. The next request asked to enlarge system text. On this hosted desktop, the system Settings process ran at higher integrity than the app. Groundfly showed instructions for adjusting the slider by hand after 2,349 ms, left Windows at 100% and exposed no Apply or Restore action. Closing the instruction returned to the wing. On a separate pass at matching privileges, the same app binary could access both controls.
 
@@ -144,21 +147,55 @@ All of these ran on disposable Windows hosts. An absent value represents the def
 
 ## One invitation on the public board
 
-Each run started from a desktop with no open browser. Qwen heard one synthetic invitation. The first two runs used [c3d20b2](https://github.com/Wimen/groundfly/commit/c3d20b2b5bcfcb6b32bbce17b88b0f9cae26e6c7). The last used the [current build](#current-windows-build). Qwen requested Edge, navigation to the [public game](https://playgomokuonline.com/zh-hans/play/) and local two-player mode. The Windows client reported the current turn and occupied intersections along with the verified board image. Qwen chose all white moves. An independent test player chose black moves at random.
+[Current Windows build](#current-windows-build) · [How the client checks moves](architecture.md#how-a-board-move-is-checked) · [Uncut board recording](Gomoku-Match.mp4)
+
+### Live model and independent player
+
+These measurements and the recording use the newer [2111c1e source](https://github.com/Wimen/groundfly/commit/2111c1ea3c34dded2cdc0c852744368da8005db0). See the [download build](#current-windows-build) for the installer results.
+
+The [Qwen driver](../tests/Groundfly.Windows.Tests/BrowserMatch.cs) uses the same WPF task loop, planner and Windows input path as the app. It substitutes a neutral desktop and blank tab until the game is open. The model then receives images of the actual page in Edge and visible facts. The [test player](../tests/browser/collaboration.py) picks empty black cells at random. It checks the site's history against the reported moves and verifies the outcome separately. It cannot supply a white move, position or result to the app. These games test interaction with a random opponent. Human play and longer games may produce different results.
+
+| Starting point | Random black cells | Qwen's white cells | Median black click to white receipt | Median white receipt to next wait |
+| --- | --- | --- | ---: | ---: |
+| [Spoken invitation from the desktop](https://github.com/Wimen/groundfly/actions/runs/50070939736/job/154368341805) | F3 A12 L4 F7 O12 | H8 H7 H6 H5 H9 | 3.45 s | 2.79 s |
+| [Typed invitation on an open board](https://github.com/Wimen/groundfly/actions/runs/50070933098/job/154365967800) | M13 J12 H6 E2 I7 A10 A14 | L12 K12 K13 L13 M12 N12 O12 | 3.64 s | 2.19 s |
+
+- **From the desktop** the model requested Edge, the [public game](https://playgomokuonline.com/zh-hans/play/) and local two-player mode. The opening invitation appeared 14.60 s after the synthetic audio ended. This includes the model calls, launching Edge, navigation and page setup. It waited for the opening black stone. The first four white moves passed the pixel check. The last matched the public move list under the result dialog. The website showed a white win and the model ended the game.
+- **On the second page** the test player opened [a different board](https://mountmyj.github.io/gomoku/) and selected local play first. Groundfly stayed on that tab and made no setup changes. The first six white moves passed the pixel check. The result banner covered part of the grid. The app confirmed only the winner, even though O12 remained visible. The observer separately verified every move, including the last, against the page's actual history. An unissued proposal after H6 was rejected. The confirmed K13 reply took 7,125 ms including the new observation.
+- **With voice interruption** [one audio stream](https://github.com/Wimen/groundfly/actions/runs/50070945699/job/154366021317) carried four synthetic Mandarin requests. The first preview was held 79 ms after the first PCM block of the interruption. The original I13 preview was dismissed. After resume Qwen chose I13 again from a fresh image. Only this second proposal produced a click. The held image matched the one-stone image byte for byte. The stopped image matched the two-stone image. The hold time measures local detection. In this run the cloud pause command arrived 1.28 s after the end of the synthetic phrase.
+- **Offline** the [same application and test code](https://github.com/Wimen/groundfly/actions/runs/50069945787/job/154362556937) also exercised extended pointer movement during a human turn, a false win, a takeover before a click, Escape, a spoken hold and the original Edge tab. The [model test](../.github/workflows/compare.yml) runs a scripted rehearsal before invoking Qwen. Only the live section measures model behavior.
+
+The [recording](Gomoku-Match.mp4) preserves the timing of 833 captured frames over 40.6 seconds at 1024 × 720. It starts at the empty board, after the spoken invitation, browser launch and navigation. It contains no audio. [Opening invitation](gomoku-invitation.png) · [Last preview](gomoku-move.png)
+
+| Before the click | After the pixel check |
+| --- | --- |
+| [![Groundfly marks H5 before clicking](gomoku-before.png)](gomoku-before.png) | [![After the click the strip reports H5](gomoku-checked.png)](gomoku-checked.png) |
+
+A separate offline pass decoded the original, uncompressed Windows captures with `IntersectionGrid.Detect` from the built Core assembly. All ten unobstructed observations, from the empty board through stone nine, matched the observer's colors and locations. The H5 preview ring and the final dialog each prevented a whole-board reading. The confirmed H5 frame contained all eight stones. These checks used PNG captures before video encoding.
+
+The black-to-white median includes the preview and local readback. The white-to-wait median includes the model response and excludes the terminal move. The strip can confirm an observed stone as soon as the pixels agree. A new visual connection can still delay the model's next message. The [first rehearsal](https://github.com/Wimen/groundfly/actions/runs/50070939736/job/154365987700) timed out while opening the public game before any model call. The same revision was tested again from a fresh desktop.
+
+### What the board image contributes
+
+In an earlier [image trial](https://github.com/Wimen/groundfly/actions/runs/50064827612/attempts/2), the planner saw the public viewport with its own turn indicator and history. The test withheld client-supplied stone lists, turn and result labels and correction hints. It retained the goal, earlier decisions, receipts and local validation. Qwen played H8, I9, J9 and K9. After black played O12, all three proposed replies failed validation. The client stopped without a fifth white click. The sanitized log does not establish which proposed coordinate or color was wrong.
+
+A [normal run at the same revision](https://github.com/Wimen/groundfly/actions/runs/50064831946/job/154344738204) reached a confirmed white victory in five replies. The random openings differed. The test shows a failure case and cannot establish an accuracy rate or the causal effect of one input.
+
+### Earlier timing sample
+
+The first two games below used [c3d20b2](https://github.com/Wimen/groundfly/commit/c3d20b2b5bcfcb6b32bbce17b88b0f9cae26e6c7). The third used [6524b91](https://github.com/Wimen/groundfly/commit/6524b914fc620e17b685e0d1d210ec2997226ae9). Each started from a desktop with no browser open.
 
 | Live session | Black | White | Decisions / waits | Median black click to verified white |
 | --- | --- | --- | ---: | ---: |
-| [Recorded game](https://github.com/Wimen/groundfly/actions/runs/50038183513/job/154253171779) | D15 E2 K8 E3 N5 | E15 F15 G15 H15 I15 | 14 / 5 | 3.98 s |
+| [First game](https://github.com/Wimen/groundfly/actions/runs/50038183513/job/154253171779) | D15 E2 K8 E3 N5 | E15 F15 G15 H15 I15 | 14 / 5 | 3.98 s |
 | [Repeat](https://github.com/Wimen/groundfly/actions/runs/50039621277/job/154258091349) | D3 K14 A10 O9 M3 J3 | D4 H8 I8 J8 K8 L8 | 16 / 6 | 3.45 s |
-| [Current build](https://github.com/Wimen/groundfly/actions/runs/50047942178/job/154286694955) | O1 L4 L5 E8 H4 | H8 I8 J8 K8 G8 | 14 / 5 | 3.56 s |
+| [Third game](https://github.com/Wimen/groundfly/actions/runs/50047942178/job/154286694955) | O1 L4 L5 E8 H4 | H8 I8 J8 K8 G8 | 14 / 5 | 3.56 s |
 
 In all three games, the site declared a white win and Qwen selected Finish. The sixteen delays ranged from 3.20 to 6.34 seconds with a median of 3.80 seconds. These results measure interaction against random moves. They say little about competitive strength or longer games.
 
-[The silent recording](Gomoku-Match.mp4) preserves the original timing of 901 timestamped frames over 43.6 seconds. It starts with the empty board and ends after the result. It excludes the invitation audio, startup and navigation. [Opening cue](gomoku-invitation.png) · [Last preview before the white click](gomoku-move.png)
-
 ### Where the wait went
 
-Two [early](https://github.com/Wimen/groundfly/actions/runs/50027421621) [runs](https://github.com/Wimen/groundfly/actions/runs/50028566021) failed at the ninth manual image. The client now starts a [new visual connection](../src/Groundfly.Core/QwenWindowSession.cs) at a complete board observation after six images. In all three games, the second and fifth white replies followed a handoff. These were the six slowest replies. Each exceeded five seconds. All ten replies on existing connections took under four seconds. The observations do not isolate a causal effect.
+Two [early](https://github.com/Wimen/groundfly/actions/runs/50027421621) [runs](https://github.com/Wimen/groundfly/actions/runs/50028566021) failed at the ninth manual image. In that timing sample the client started a [new visual connection](../src/Groundfly.Core/QwenWindowSession.cs) at a complete board observation after six images. In all three games, the second and fifth white replies followed a handoff. These were the six slowest replies. Each exceeded five seconds. All ten replies on existing connections took under four seconds. The observations do not isolate a causal effect.
 
 | Median time in milliseconds | Same connection, 10 moves | New connection, 6 moves |
 | --- | ---: | ---: |
@@ -179,7 +216,7 @@ The first row uses the independent observer's clock. Other rows come from timest
 | Median across all sixteen replies | 3,804.5 ms | 3,804.5 ms |
 | Replies over five seconds | 6 | 1 |
 
-This calculation estimates which delays to target. The app still connects on demand. A live comparison would need to measure idle time, disconnects, cancelled turns and the delay of each reply.
+The calculation estimates the effect of overlapping two connections. In the current client only one visual connection runs at a time. A checkpoint may now fall after five images if it follows a confirmed move. See [both directions of the timing measurement](#live-model-and-independent-player).
 
 ### Recovery and intervention
 
@@ -252,6 +289,9 @@ The [Qwen workflow](../.github/workflows/voice.yml) and the [comparison workflow
 | `direct` | Qwen hears the meeting instruction. Require both edits to verify with the normal short previews, no manual approvals and no decision review. |
 | `gomoku` | Two Qwen requests using a cropped empty board and two synthetic phrases. First point to the center without clicking. Then place a single stone and verify the page history. A local game check runs before using the key. |
 | `gomoku-match` | [Play to a result after one invitation](#one-invitation-on-the-public-board). Verify turns independently of the Windows client. |
+| `gomoku-existing` | Invite Qwen to play on a different page after the user has already selected local two-player mode. Require the same document and verify the whole move history. |
+| `gomoku-voice` | Interrupt a spoken game during the preview, resume with fresh evidence and end by voice. Check the click count and audio shutdown. |
+| `gomoku-vision` | Diagnostic run without the client's board facts or correction text. Local preflight and readback remain enabled. A refusal to click can fail this diagnostic. |
 | `board-conversation` | The same two Qwen phrases in one connection. Verify an arrow, an empty page history, then one black stone, one dispatch and the Pointed and Done receipts. An offline two-turn rehearsal runs before using the provider. |
 | `handoff` | One Qwen connection and four spoken requests across Edge and a fresh system Notepad. Verify a center arrow, a black stone, a unique foreground switch and a note. The observer checks web history before the switch. The driver checks the destination and exact editor text. Only checked game crops and a blank editor client may be uploaded. |
 | `meeting`, `dual` | Verify the title, checkbox and rendered preview. Manual confirmation is simulated. The dual case adds up to four Bailian review calls per provider. |
@@ -272,7 +312,9 @@ The sixteen [baseline WAV fixtures](../tests/Groundfly.Windows.Tests) and two [a
 3. For the [three-label request in Chinese](../README.zh-CN.md#在真实应用里试试), use `dotnet run --project src/Groundfly.Windows -c Release -- --practice` from a source checkout alongside the portable app. Verify that the labels avoid the controls and the app stays unchanged.
 4. On a PC with Microsoft Simplified Chinese Speech Recognition, hold **F9** in the focused command field. Check the transcribed text, release behavior and handling of background noise. This local feature requires an installed recognizer.
 5. Set up voice with a DashScope key. Check the first microphone tap, end with Esc and tap again. Revoke the grant from Settings, then check that the next call asks again. Hover over the wing and click × to exit.
-6. Repeat across DPI settings and monitor layouts. Check caption legibility, keyboard focus, hotkeys and recovery after a microphone change.
+6. Start a spoken game with automatic preview. Place a black stone. During the white preview, say “先等等”. Check that the ring disappears, the board still has one stone and the microphone remains active. Say “继续”. Wait for a verified white reply, then say “结束这局”. Check that the microphone and pending actions stop.
+7. Select local two-player mode on the [second page](https://mountmyj.github.io/gomoku/) and enter `play gomoku here`. Verify the original tab, no new microphone session and a readable opening caption. Move the pointer while deciding where to play. During the white preview, move it again to pause. Press Esc and confirm that the history contains no white click.
+8. Repeat across DPI settings and monitor layouts. Check caption legibility, keyboard focus, hotkeys and recovery after a microphone change.
 
 Hosted runs cover Windows Server with synthetic audio. A physical microphone, acoustic interruption, a consumer Windows desktop, mixed-DPI hardware, Word and installed Excel still need device-specific testing.
 

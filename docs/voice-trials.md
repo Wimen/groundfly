@@ -13,6 +13,7 @@ Use [Windows validation](../.github/workflows/windows.yml) for offline rehearsal
 | Verify a spoken app launch | [Model comparison](../.github/workflows/compare.yml) with `provider=qwen`, `scenario=launch`, `qwen_vad=shipping` and recording off. |
 | Test a typed goal on a changing form | Select Qwen and [`window-task`](validation.md#optional-live-qwen-window-probe). Keep the detector at its default and recording off. The form updates its own controls. |
 | Record a release scenario | Select Qwen and `draft` for four Notepad edits or `handoff` for the board and Notepad. Enable `record_fixture`. |
+| Play a complete game | Select Qwen with [`gomoku-match`](validation.md#one-invitation-on-the-public-board). Enable recording for the board segment. Choose `gomoku-existing` for a second, already open board or `gomoku-voice` for pause, resume and stop. |
 | Interrupt a pending edit | Use Qwen with `redirect-quiet` or `redirect-ambient`. Keep the shipping detector and recording off. See [interruption tests](microphone-interruptions.md). |
 | Compare adapters | Select `both` for a shared scenario such as `meeting`. The two providers run in sequence. The second can run even if the first fails. |
 | Check one Qwen model or region | Use [Live voice check](../.github/workflows/voice.yml) to select the region, model and test case. |

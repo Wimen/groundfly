@@ -9,12 +9,12 @@
   <a href="README.zh-CN.md">Simplified Chinese</a>
 </p>
 
-Tell Groundfly to open a browser and play Gomoku with you. It opens Edge, sets up a local game, then waits for you to play black. Before it clicks, its next move appears beside the board. **Esc** stops the task.
+Ask Groundfly to play Gomoku. It opens Edge, sets up the board and invites you to play black. After your move, it marks the point it wants and names it beside the board. You can pause by voice during a spoken game or press **Esc** to end it.
 
-<p align="center"><a href="docs/Gomoku-Match.mp4"><img src="docs/gomoku-move.png" width="740" alt="Edge shows four white stones in a row. Before clicking, Groundfly marks I15 and names it beside the board."></a></p>
-<p align="center"><a href="docs/Gomoku-Match.mp4">Watch the 44-second recording</a> · <a href="docs/gomoku-invitation.png">Opening prompt</a> · <a href="docs/validation.md#one-invitation-on-the-public-board">How we tested it</a></p>
+<p align="center"><a href="docs/Gomoku-Match.mp4"><img src="docs/gomoku-move.png" width="740" alt="Edge shows four white stones in a row. Before clicking, Groundfly marks H9 and names it beside the board."></a></p>
+<p align="center"><a href="docs/Gomoku-Match.mp4">Watch the 41-second recording</a> · <a href="docs/gomoku-invitation.png">Opening prompt</a> · <a href="docs/validation.md#one-invitation-on-the-public-board">How we tested it</a></p>
 
-The [game](#let-groundfly-wait-for-you) uses Qwen 3.8 Omni and one supported site. For a first try without a key, open Notepad, write a heading or change the Windows text size. The interface is in Simplified Chinese and accepts the English text commands below.
+[Play from the desktop or start on an open board](#let-groundfly-wait-for-you) with Qwen 3.8 Omni. To try Groundfly without a key, open Notepad, write a heading or change the Windows text size. The interface is in Simplified Chinese and accepts the English text commands below.
 
 <details>
 <summary>Watch two Windows sessions with Qwen 3.8 (Mandarin audio)</summary>
@@ -34,7 +34,9 @@ The median delay from the end of speech was **1.71 s** to a visible arrow or pre
 
 ## Get started
 
-[**Download the Windows x64 installer**](https://github.com/Wimen/groundfly/actions/runs/50047838594/artifacts/17116245112) · [Portable ZIP](https://github.com/Wimen/groundfly/actions/runs/50047838594/artifacts/17114186579) · [File hashes and tests](docs/validation.md#current-windows-build)
+[**Download the Windows x64 installer**](https://github.com/Wimen/groundfly/actions/runs/50067905941/artifacts/17123817329) · [Portable ZIP](https://github.com/Wimen/groundfly/actions/runs/50067905941/artifacts/17123668770) · [File hashes and tests](docs/validation.md#current-windows-build)
+
+**For the installer demo, start from the desktop.** The download includes voice interruption and the default board. The recording shows a newer build that displays the confirmed cell immediately and recognizes the result on a second site.
 
 Sign in to GitHub with repository access. Both downloads contain the same unsigned app with .NET included. Quit any earlier copy first. These build links expire on January 16, 2027. [Find the latest successful build](https://github.com/Wimen/groundfly/actions/workflows/windows.yml?query=branch%3Amain+event%3Apush+is%3Asuccess) if you need a newer copy.
 
@@ -99,19 +101,22 @@ Use `mark 2 red`, `mark 2 text Enter your work email` and `mark 2 left` to revis
 
 **Try the board from the recording.** Open [Play Gomoku Online](https://playgomokuonline.com/zh-hans/play/) in Edge or Chrome. Choose local two-player mode and keep the entire 15 × 15 board visible. On an empty board, enter `arrow H8` to mark the center. Check the arrow, then enter `click H8` to play the first black stone.
 
-Groundfly checks the stone’s color and position against the visible grid. The board adapter supports local play on this specific page. The [earlier voice demo](docs/v0.1.0/Edge-Notepad-Native.mp4) shows how to request one move at a time.
+For these [single moves](docs/v0.1.0/Edge-Notepad-Native.mp4), Groundfly supports the linked page in local two-player mode. It finds the intersections on screen and checks the color and position of the new stone.
 
 ### Let Groundfly wait for you
 
-**Experimental.** With Qwen configured, enter `play gomoku` from the desktop and review the preview. Groundfly can open Edge and navigate to the [supported two-player board](https://playgomokuonline.com/zh-hans/play/). Leave the full board and the turn indicator visible. When the message appears beside the board, place a black stone. Groundfly previews its white move, checks the new board and waits for you. Let the white stone appear before you play again.
+Configure Qwen and choose a starting point.
 
-In the [recorded game](https://github.com/Wimen/groundfly/actions/runs/50038183513/job/154253171779), an independent test player chose random black moves and Qwen chose all five white moves. The silent [recording](docs/Gomoku-Match.mp4) starts at the empty board and preserves the pauses. Across [three games and 16 white replies](docs/validation.md#one-invitation-on-the-public-board), the median time from a black click to a verified white stone was 3.80 seconds.
+- **From the desktop**, enter `play gomoku` and approve the preview. Groundfly can open Edge, visit [Play Gomoku Online](https://playgomokuonline.com/zh-hans/play/) and select local play.
+- **On an open board (latest source)**, select local two-player mode in Edge or Chrome and enter `play gomoku here`. Groundfly stays on that page. We also tested [this second board](https://mountmyj.github.io/gomoku/). The full 15 × 15 wood grid and a supported mode selector must be visible.
 
-Move the pointer during a white preview to pause. **Continue** requests a new observation. A move already sent to the site cannot be undone this way.
+Wait for the invitation beside the board, then play black. Qwen chooses each white move. Move the pointer during a preview to pause. **Continue** requests a fresh look. A click already sent to the browser cannot be recalled.
 
-The same [task loop](docs/architecture.md#ongoing-tasks) can also watch an editor. In a blank Notepad window try `collaborate Wait for me to enter four digits. Remember them. When I clear them, type them in reverse order and check the result.`
+**Voice stays on after a spoken invitation.** Use automatic preview with extra review off. In the [synthetic Mandarin voice test](https://github.com/Wimen/groundfly/actions/runs/50070945699/job/154366021317), Groundfly withdrew the first preview, looked again after resume and stopped with one white stone on the board. A typed game leaves the microphone off. **Esc** or **×** ends either session.
 
-The microphone closes after a spoken invitation. Qwen chooses each next action from a new image, including whether to wait or stop. No local player chooses a move if Qwen fails. Press **Esc** or **×** to stop. [See which checks used a model](docs/validation.md#one-invitation-on-the-public-board).
+The [silent recording](docs/Gomoku-Match.mp4) begins on the empty board. In this run, setup took 14.6 seconds from the end of the spoken invitation to the first prompt. An independent test player chose random black moves. The median time from a black click to a confirmed white reply was 3.45 seconds in [this game](https://github.com/Wimen/groundfly/actions/runs/50070939736/job/154368341805). [See which moves were checked from pixels and which needed the website's result](docs/validation.md#one-invitation-on-the-public-board).
+
+The same [task loop](docs/architecture.md#ongoing-tasks) can watch an editor. In a blank Notepad window try `collaborate Wait for me to enter four digits. Remember them. When I clear them, type them in reverse order and check the result.`
 
 ### Let the next step depend on what appears
 
@@ -125,7 +130,7 @@ The limit is four actions. A changed title, a changed image during approval, a l
 
 ## Start a conversation
 
-**Live sharing includes every display, the microphone and visible notifications for up to 60 seconds.** Close sensitive content first. The wing captures nothing while idle. DashScope may charge for usage.
+**Live chat shares every display, visible notifications and the microphone for up to one minute.** A spoken task can then run for up to three minutes with the microphone and task images. Close sensitive content first. The wing captures nothing while idle. DashScope may charge for usage.
 
 1. Click the gear or press **Ctrl+Alt+Shift+G** from standby. Paste a DashScope API key for Qwen in [Settings](docs/dock-setup.png) and click the blue button.
 2. Hover over the wing and click the microphone. If Windows needs microphone access, follow the prompt and click the microphone again. On first use, check [microphone, screen and desktop controls](docs/share-desktop.png) and approve. The blue action label also lets you choose guidance only or ask before each step.
@@ -184,9 +189,9 @@ Paste an unmasked key in Settings. Remembering a profile is optional and uses Wi
 | Hold **F9** in the bar | Dictate a short local command for up to 8 seconds. Requires a compatible Microsoft Mandarin SAPI engine. Unrecognized speech stays editable. |
 | **Ctrl+Enter** / **Ctrl+Shift+Space** | Review one image with text / one image with up to 25 seconds of speech |
 | **Ctrl+Shift+Enter** | Preview a [window task](#let-the-next-step-depend-on-what-appears) with manual confirmation at each step |
-| **F8** / **Esc** | Skip the current live request / end sharing and return to standby |
+| **F8** / **Esc** | Skip a request in live chat / end sharing and return to standby |
 
-Speak again or press **F8** to interrupt a pending action. If a shortcut is busy, use the button on the bar. With Qwen captions, “please stop” can cancel a pending turn. A correction can cancel the first request without issuing a replacement. Repeat the new instruction if needed. **Stopping cannot undo an action already sent to Windows.**
+In live chat, speak again or press **F8** to interrupt a pending action. If a shortcut is busy, use the button on the bar. With Qwen captions, “please stop” can cancel a pending turn. A correction can cancel the first request without issuing a replacement. Repeat the new instruction if needed. **Stopping cannot undo an action already sent to Windows.**
 
 Local commands and Qwen preview mode can fill an empty field, continue a verified edit, toggle a checkbox, scroll, switch to a unique window or play a verified move after a short preview. Move the pointer to interrupt. Generic buttons, shortcuts and uncertain targets require review.
 

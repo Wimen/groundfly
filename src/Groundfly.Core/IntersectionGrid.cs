@@ -30,8 +30,8 @@ public sealed record IntersectionGrid(int Size, int Left, int Top, int Right, in
         internal bool Wood => R >= 155 && G is > 95 and < 230 && B is > 30 and < 180 && R > G + 12 && G > B + 24;
         internal bool Warm => R > G + 8 && G > B + 15;
         internal bool Ink => R < 197 && G < 160 && B < 120 && Warm;
-        internal bool Neutral => Math.Max(R, Math.Max(G, B)) - Math.Min(R, Math.Min(G, B)) <= 14;
-        internal bool Red => R >= 180 && G < 85 && B < 85;
+        internal bool Neutral => Math.Max(R, Math.Max(G, B)) - Math.Min(R, Math.Min(G, B)) <= 24;
+        internal bool Red => R >= 180 && G < 125 && B < 120 && R - G > 80;
     }
 
     readonly ref struct Pixels(ReadOnlySpan<byte> source, int width, int height, int stride)
@@ -60,8 +60,21 @@ public sealed record IntersectionGrid(int Size, int Left, int Top, int Right, in
                     while (end < width && At(end, y).Wood) end++;
                     x = end - 1;
                     int side = end - left;
-                    if (side < MinSide || left < 3 || end + 3 >= width || y + side + 3 >= height ||
-                        !Framed(left, y, side)) continue;
+                    if (side < MinSide || left < 3 || end + 3 >= width || y + side + 3 >= height) continue;
+                    if (!Framed(left, y, side))
+                    {
+                        // A rounded corner shortens the very first wood row.
+                        // Measure the width just inside the rim, then demand
+                        // the same four independent edge checks as before.
+                        int row = y + Math.Clamp(side / 95, 3, 10);
+                        int start = left, limit = end;
+                        while (start > 0 && At(start - 1, row).Wood) start--;
+                        while (limit < width && At(limit, row).Wood) limit++;
+                        if (start < 3 || limit + 3 >= width || limit - start == side ||
+                            y + limit - start + 3 >= height || !Framed(start, y, limit - start)) continue;
+                        left = start;
+                        side = limit - start;
+                    }
                     var candidate = Read(left, y, side, ct, out bool grid);
                     if (!grid) continue;
                     if (candidate == null || found != null) return null;
@@ -80,8 +93,10 @@ public sealed record IntersectionGrid(int Size, int Left, int Top, int Right, in
             {
                 if (!At(x + i, y + 2).Wood || !At(x + i, y + side - 4).Wood ||
                     !At(x + 2, y + i).Wood || !At(x + side - 3, y + i).Wood ||
-                    At(x + i, y - 3).Wood || At(x + i, y + side + 3).Wood ||
-                    At(x - 3, y + i).Wood || At(x + side + 3, y + i).Wood) return false;
+                    At(x + i, y - 3).Wood && At(x + i, y - 2).Wood ||
+                    At(x + i, y + side + 2).Wood && At(x + i, y + side + 3).Wood ||
+                    At(x - 3, y + i).Wood && At(x - 2, y + i).Wood ||
+                    At(x + side + 2, y + i).Wood && At(x + side + 3, y + i).Wood) return false;
             }
             return true;
         }
@@ -125,7 +140,7 @@ public sealed record IntersectionGrid(int Size, int Left, int Top, int Right, in
             if (count != Lines || weight != 0 || Math.Abs(lines[0] + lines[^1] - side) > 4) return false;
             double pitch = (lines[^1] - lines[0]) / (Lines - 1);
             double first = lines[0];
-            if (pitch < 14 || lines[0] < pitch * .7 || lines[0] > pitch * 1.8) return false;
+            if (pitch < 14 || lines[0] < pitch * .62 || lines[0] > pitch * 1.8) return false;
             for (int i = 0; i < Lines; i++)
             {
                 if (Math.Abs(first + i * pitch - lines[i]) > 1.2) return false;
@@ -201,8 +216,8 @@ public sealed record IntersectionGrid(int Size, int Left, int Top, int Right, in
                     if (d2 < inner * inner || d2 > outer * outer) continue;
                     var p = At(i, j);
                     if (p.Warm) warm++;
-                    else if (p.Neutral && p.G < 130) black++;
-                    else if (p.Neutral && p.G > 202) white++;
+                    else if (p.Neutral && p.G < 172) black++;
+                    else if (p.Neutral && p.G > 193) white++;
                     level += p.G;
                     samples++;
                 }
@@ -222,7 +237,7 @@ public sealed record IntersectionGrid(int Size, int Left, int Top, int Right, in
                 white * 100 >= 98 * samples && level > 218 * samples ? 'W' : '?';
             if (value == '?') return '?';
             var middle = At((int)x, (int)y);
-            if (!middle.Red && (!middle.Neutral || (value == 'B' ? middle.G >= 130 : middle.G <= 202))) return '?';
+            if (!middle.Red && (!middle.Neutral || (value == 'B' ? middle.G >= 194 : middle.G <= 202))) return '?';
             // A neutral square occlusion must not be mistaken for a disk.
             for (int sy = -1; sy <= 1; sy += 2)
                 for (int sx = -1; sx <= 1; sx += 2)

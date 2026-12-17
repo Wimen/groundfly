@@ -1,13 +1,11 @@
 using Groundfly.Core;
 using Groundfly.Windows;
-using System.IO;
 using System.Text.Json;
 using System.Windows;
-using System.Windows.Media.Imaging;
 
 static partial class Program
 {
-    static int CollaborationBoard(bool online,bool cancel,bool interrupt=false,bool vision=false)
+    static int CollaborationBoard(bool online,bool cancel,bool interrupt=false,bool vision=false,bool existing=false)
     {
         if (!NotepadJob(online) || cancel && !DayRecorder.Allowed) return 2;
         var app=new Application { ShutdownMode=ShutdownMode.OnExplicitShutdown };
@@ -15,7 +13,7 @@ static partial class Program
         {
             try
             {
-                await PlayBoardGoal(online,cancel,interrupt,vision);
+                await PlayBoardGoal(online,cancel,interrupt,vision,existing);
                 app.Shutdown(0);
             }
             catch (Exception ex)
@@ -29,12 +27,23 @@ static partial class Program
         return app.Run();
     }
 
-    static async Task PlayBoardGoal(bool online,bool cancel,bool interrupt,bool vision)
+    static async Task<DesktopTarget> UserBrowser(IsolatedEdge edge,CancellationToken ct)
+    {
+        var app=BrowserLaunch.Resolve("edge",ct) ?? throw new PracticeFailure("expected Edge");
+        app.Open();
+        Answer($"EDGE {await edge.ObserverPortAsync(ct)}");
+        await Expect("READY",ct);
+        nint window=Native.GetForegroundWindow();
+        if (!edge.Owns(window) || !app.Matches(window)) throw new PracticeFailure("expected the user browser");
+        return DesktopTarget.ForDesktop(window);
+    }
+
+    static async Task PlayBoardGoal(bool online,bool cancel,bool interrupt,bool vision,bool existing)
     {
         using var deadline=new CancellationTokenSource(TimeSpan.FromSeconds(Collaboration.Seconds+35));
         var ct=deadline.Token;
         await using var edge=new IsolatedEdge(observe:true);
-        var bar=new DesktopBar(DesktopTarget.ForDesktop(0));
+        var bar=new DesktopBar(existing ? await UserBrowser(edge,ct) : DesktopTarget.ForDesktop(0));
         MeetingFilm? film=null;
         Clock.Restart();
         try
@@ -42,11 +51,11 @@ static partial class Program
             bar.Show();
             bar.Activate();
             await Task.Delay(250,ct);
-            if (!bar.IsActive || !bar.CurrentTarget.Background || edge.Started)
-                throw new PracticeFailure("expected a desktop with no browser");
-            var speech=online || interrupt ? new MatchSpeech(online,interrupt) : null;
-            const string replayGoal="打开浏览器，陪我下一盘五子棋，我先手。";
-            Mark(online ? "one voice goal, browser not started, Qwen chooses every following step" :
+            if (!bar.IsActive || bar.CurrentTarget.Background==existing || edge.Started!=existing)
+                throw new PracticeFailure("wrong initial desktop state");
+            var speech=!existing && (online || interrupt) ? new MatchSpeech(online,interrupt) : null;
+            string replayGoal=existing ? "就在这个棋盘上陪我下一盘五子棋，我先手。" : "打开浏览器，陪我下一盘五子棋，我先手。";
+            Mark(existing ? "one invitation on an already open local board, no navigation or selection" : online ? "one voice goal, browser not started, Qwen chooses every following step" :
                 "offline replay with fixed decisions, no browser started");
             List<SessionWire> wires=[];
             int hidden=0;
@@ -67,7 +76,8 @@ static partial class Program
                 Mark($"opening visual connection {wires.Count}");
                 return new(wire,t=>ConnectForTest(client,t),client);
             },ct);
-            bool site=false,connected=false,finished=false;
+            bool site=existing,connected=false,finished=false;
+            bool aim=existing && !online && DayRecorder.Allowed;
             int waits=0,stones=0,proposals=0,claims=0,clicks=0;
             int paintedMoves=0,paintedWaits=0;
             long lastPreview=0;
@@ -76,16 +86,24 @@ static partial class Program
             BrowserControls.Settings? current=null;
             byte[] desktop=SyntheticSurface(false),blank=SyntheticSurface(true);
 
-            byte[] Restricted(DesktopTarget target,WindowFrame? frame)
+            byte[] Restricted(CollaborationView scene)
             {
+                var target=scene.Target;
+                var frame=scene.Frame;
                 if (target.Background && !edge.Started && frame==null) return desktop;
                 if (!edge.Owns(target.Handle) || !BrowserWindow.IsBrowser(target,true) ||
                     Native.GetForegroundWindow()!=target.Handle || frame?.IsClientCurrent(target)!=true)
                     throw new PracticeFailure("wrong browser source");
                 if (!site) return blank;
-                current=BrowserControls.Observe(target,ct);
-                if (!frame.Matches(current.Scope)) throw new PracticeFailure("wrong site source");
-                return VisibleSite(frame,current);
+                current=scene.Page;
+                if (current==null || current.Existing!=existing || !frame.Matches(current.Scope))
+                    throw new PracticeFailure("wrong site source");
+                if (!vision && scene.Board!=null)
+                {
+                    if (scene.Board.Grid!=frame.Grid) throw new PracticeFailure("unbound grid");
+                    return scene.PlanningImage();
+                }
+                return CollaborationView.Crop(frame,current.Scope,current.Viewport);
             }
 
             async Task<Collaboration.Decision?> Propose(Collaboration.Turn turn,byte[] jpeg,Action check,CancellationToken token)
@@ -95,15 +113,16 @@ static partial class Program
                     throw new PracticeFailure("unpaired decisions");
                 if (turn.Receipt=="Rejected")
                     Mark("an unissued proposal contradicted the page, requesting another observation");
-                if (current is { Mode:"与朋友对战",Size:"15×15",Renju:false } && !connected)
+                if (current is { Mode:"与朋友对战" or "本机双人",Size:"15×15",Renju:false } && !connected)
                 {
-                    int port=await edge.ObserverPortAsync(token);
-                    var initial=await Task.Run(()=>BoardPage.Read(bar.CurrentTarget,token,true),token);
+                    var initial=await Task.Run(()=>existing ? ExistingBoard.Observe(bar.CurrentTarget,token,false).Board! :
+                        BoardPage.Read(bar.CurrentTarget,token,true),token);
+                    if (existing!=initial.Existing) throw new PracticeFailure("wrong observation path");
                     if (initial.Grid.Cells.Any(c=>c!='.')) throw new PracticeFailure("board was not empty");
                     boardArea=new Rect(initial.Position(new(0,0)),initial.Position(new(14,14)));
                     boardArea.Inflate(boardArea.Width/14,boardArea.Height/14);
-                    if (online) film=MeetingFilm.StartMatch(bar.CurrentTarget,initial,bar,Clock);
-                    Answer($"EDGE {port}");
+                    if (online && !existing) film=MeetingFilm.StartMatch(bar.CurrentTarget,initial,bar,Clock);
+                    if (!existing) Answer($"EDGE {await edge.ObserverPortAsync(token)}");
                     connected=true;
                 }
                 if (planner!=null)
@@ -126,12 +145,13 @@ static partial class Program
                     throw new PracticeFailure("old preview had no cancellation receipt");
                 // The site still shows a turn after three black stones. An
                 // invented victory may not reach the overlay or the executor.
-                if (!cancel && turn.Number==10 && turn.Receipt!="Rejected")
+                int number=turn.Number+(existing ? 3 : 0);
+                if (!cancel && number==10 && turn.Receipt!="Rejected")
                     throw new PracticeFailure("false finish did not receive its own rejection");
-                int sequence=!cancel && turn.Number>9 ? turn.Number-1 : turn.Number;
+                int sequence=!cancel && number>9 ? number-1 : number;
                 var (action,value)=sequence switch
                 {
-                    9 when turn.Number==9 => ("finish","白方获胜！"),
+                    9 when number==9 => ("finish","白方获胜！"),
                     1 => ("open_app","edge"),
                     2 => ("visit","playgomokuonline.com"),
                     3 => ("select","与朋友对战"),
@@ -153,7 +173,8 @@ static partial class Program
                 {
                     if (pending==null || cue.Text!=$"我下 {pending}。") return;
                     lastPreview=cue.FirstPaint;
-                    if (speech!=null && !bar.TaskMic.IsVisible) throw new PracticeFailure("microphone indicator hidden");
+                    if (bar.TaskMic.IsVisible!=(speech!=null) || bar.SharingNotice.IsVisible)
+                        throw new PracticeFailure("wrong microphone status or duplicate disclosure");
                     paintedMoves++;
                     speech?.InterruptPreview();
                     Mark("painted the proposed white cell beside the board");
@@ -172,6 +193,8 @@ static partial class Program
             bar.CollaborationStep+=step=>
             {
                 Mark($"proposal {proposals} {step.Action}");
+                if (existing && step.Action is not ("click" or "wait" or "finish"))
+                    throw new PracticeFailure("unexpected action on the open board");
                 switch (step.Action)
                 {
                     case "open_app" when !edge.Started && proposals==1 && step.Value=="edge": break;
@@ -182,7 +205,7 @@ static partial class Program
                             throw new PracticeFailure("no invitation to play first");
                         waits++;
                         if (interrupt && waits==2) speech!.EndGame();
-                        else Answer("WAIT");
+                        else if (!aim || waits!=1) Answer("WAIT");
                         break;
                     case "click" when connected && waits==stones+1 && current is { Turn:"白方回合",Result:null } &&
                         BoardPoint.Parse(step.Value) is { Color:'W' } point:
@@ -234,6 +257,23 @@ static partial class Program
                 return result ?? throw new PracticeFailure("missing visual result");
             }
             var run=Start();
+            if (aim)
+            {
+                while (!run.IsCompleted && waits==0) await Task.Delay(15,ct);
+                var until=Environment.TickCount64+2600;
+                bool reverse=false;
+                while (!run.IsCompleted && Environment.TickCount64<until)
+                {
+                    FloatingTests.MoveDuringBoardPreview(bar.CurrentTarget,reverse);
+                    reverse=!reverse;
+                    await Task.Delay(12,ct);
+                }
+                if (run.IsCompleted) await run;
+                if (proposals!=1 || waits!=1 || clicks!=0 || !bar.IsVisible || run.IsCompleted)
+                    throw new PracticeFailure("movement during a player turn interrupted the game");
+                Mark("PASS / prolonged pointer movement on a user turn, still waiting without another proposal");
+                Answer("WAIT");
+            }
             if (cancel)
             {
                 while (!run.IsCompleted && (bar.ActiveTaskCue?.Preview!=true || paintedMoves==0)) await Task.Delay(10,ct);
@@ -274,7 +314,7 @@ static partial class Program
                 var report=await run;
                 Mark($"report {report.Reason}, views {report.Frames}, actions {report.Actions}, waits {report.Waits}");
                 if (!finished || report.Reason!=Collaboration.Stop.Finished || report.Frames!=proposals ||
-                    report.Waits!=waits || report.Actions!=stones+3 || claims!=stones+1 || clicks!=stones ||
+                    report.Waits!=waits || report.Actions!=stones+(existing?0:3) || claims!=stones+(existing?0:1) || clicks!=stones ||
                     !bar.IsVisible || !bar.CollaborationOpen || !edge.Owns(bar.CurrentTarget.Handle) ||
                     online && (wires.Sum(w=>w.Images)!=proposals || wires.Sum(w=>w.Responses)!=proposals ||
                         wires.Sum(w=>w.Receipts)!=proposals-1 || wires.SkipLast(1).Any(w=>w.Images!=w.Receipts)))
@@ -291,28 +331,5 @@ static partial class Program
             if (film!=null) await film.DisposeAsync();
             if (bar.IsVisible) bar.Close();
         }
-    }
-
-    // The test sends only the authorized public document viewport. The
-    // browser chrome, desktop, overlay and other windows are excluded.
-    static byte[] VisibleSite(WindowFrame frame,BrowserControls.Settings page)
-    {
-        var area=page.Scope.Client;
-        var view=Rect.Intersect(page.Viewport,area);
-        if (view.IsEmpty) throw new PracticeFailure("missing site viewport");
-        var image=frame.Preview;
-        double x=image.PixelWidth/area.Width, y=image.PixelHeight/area.Height;
-        int left=(int)Math.Ceiling((view.Left-area.Left)*x),top=(int)Math.Ceiling((view.Top-area.Top)*y);
-        int right=(int)Math.Floor((view.Right-area.Left)*x),bottom=(int)Math.Floor((view.Bottom-area.Top)*y);
-        var crop=new CroppedBitmap(image,new Int32Rect(left,top,right-left,bottom-top));
-        foreach (int quality in new[]{86,72,50,35})
-        {
-            var encoder=new JpegBitmapEncoder { QualityLevel=quality };
-            encoder.Frames.Add(BitmapFrame.Create(crop));
-            using var bytes=new MemoryStream();
-            encoder.Save(bytes);
-            if (bytes.Length<=194560) return bytes.ToArray();
-        }
-        throw new PracticeFailure("page image too large");
     }
 }

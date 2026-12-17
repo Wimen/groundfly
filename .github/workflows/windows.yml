@@ -187,6 +187,9 @@ jobs:
         env:
           GROUNDFLY_RECORD_HANDOFF: ${{ inputs.handoff_only && 'true' || 'false' }}
         run: ./scripts/browser-test.ps1 -Handoff
+      - name: Play on a second public board that the user already opened
+        if: inputs.source_run == '' && inputs.match_only
+        run: ./scripts/browser-test.ps1 -Match -Existing
       - name: Rehearse waiting, observing and writing in a fresh Notepad
         if: inputs.source_run == '' && inputs.match_only
         run: dotnet tests/Groundfly.Windows.Tests/bin/Release/net10.0-windows/Groundfly.Windows.Tests.dll --collaboration-notepad
@@ -217,6 +220,8 @@ jobs:
             artifacts/browser/
             artifacts/browser-match/
             artifacts/replay-board/
+            artifacts/replay-existing-board/
+            artifacts/replay-voice-board/
             artifacts/cancel-board/
             artifacts/browser-handoff/history-01.png
             artifacts/smoke/packaged-text-size*.png

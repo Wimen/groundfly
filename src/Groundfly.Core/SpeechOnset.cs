@@ -7,7 +7,7 @@ namespace Groundfly.Core;
 internal sealed class SpeechOnset
 {
     const int SamplesPerMs = 16;
-    const int Attack = 80 * SamplesPerMs;
+    internal const int Attack = 80 * SamplesPerMs;
     const int Release = 200 * SamplesPerMs;
     const int StableWindow = 480 * SamplesPerMs;
     const int MaxSpike = 60 * SamplesPerMs;

@@ -93,7 +93,12 @@ public sealed class QwenCollaboration(IRealtimeWire wire,Func<CancellationToken,
                 ct=round.Token;
                 ct.ThrowIfCancellationRequested();
                 Collaboration.Turn? resume=null;
-                if (active!=null && frames>=SegmentFrames && turn.CompleteState)
+                // Prefer a checkpoint just after our verified board move.
+                // Setting up the next session while the user thinks avoids
+                // doing so on the critical path from their move to our reply.
+                // Keep the ceiling, ordering and one-connection invariant.
+                if (active!=null && turn.CompleteState && (frames>=SegmentFrames ||
+                    frames==SegmentFrames-1 && turn.AfterBoardMove))
                 {
                     await active.SettleAsync(turn,check,ct);
                     ct.ThrowIfCancellationRequested();

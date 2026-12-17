@@ -104,7 +104,7 @@ sealed class SessionWire(IRealtimeWire inner, Action<string> log) : IRealtimeWir
             case "conversation.item.create" when e.GetProperty("item").GetProperty("type").GetString() == "function_call_output":
                 using (var value = JsonDocument.Parse(e.GetProperty("item").GetProperty("output").GetString()!))
                     Outcomes.Add(value.RootElement.GetProperty("outcome").GetString()!);
-                log($"receipt {++Receipts}");
+                log($"receipt {++Receipts}, accepted {Outcomes[^1]=="Done"}");
                 break;
         }
     }
@@ -164,6 +164,17 @@ sealed class SessionWire(IRealtimeWire inner, Action<string> log) : IRealtimeWir
             case "response.function_call_arguments.done":
                 log("tool proposal received");
                 if (packet.GetProperty("name").GetString() == "propose_steps") Inspect(packet.GetProperty("arguments").GetString()!);
+                if (packet.GetProperty("name").GetString()==TaskVoice.Tool)
+                {
+                    try
+                    {
+                        using var args=JsonDocument.Parse(packet.GetProperty("arguments").GetString()!);
+                        var action=RealtimeResponse.Str(args.RootElement,"action");
+                        if (action is "pause" or "resume" or "stop" or "revise")
+                            log($"task control {action}, fields {args.RootElement.EnumerateObject().Count()}");
+                    }
+                    catch (JsonException) { log("invalid task control data"); }
+                }
                 break;
             case "response.done":
                 Responses++;

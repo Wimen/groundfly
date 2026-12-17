@@ -1,4 +1,6 @@
 using Groundfly.Core;
+using System.IO;
+using System.Windows;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 
@@ -10,7 +12,7 @@ internal sealed record CollaborationView(DesktopTarget Target, WindowFrame? Fram
     uint? Tick, string Facts, BrowserControls.Settings? Page, BoardPage? Board)
 {
     public static CollaborationView Read(DesktopTarget target, long revision, bool requirePage,
-        bool restricted, CancellationToken ct)
+        bool restricted, CancellationToken ct, bool offerExisting=false, bool boundExisting=false)
     {
         ct.ThrowIfCancellationRequested();
         var before = Native.LastInputTick();
@@ -20,18 +22,32 @@ internal sealed record CollaborationView(DesktopTarget Target, WindowFrame? Fram
 
         BrowserControls.Settings? page = null;
         BoardPage? board = null;
+        WindowFrame? capture=null;
+        WindowFrame BoardFrame()=>capture??=WindowFrame.CaptureBoard(target,ct);
         string facts = "当前应用的客户区画面。";
         if (BrowserWindow.IsBrowser(target,true))
         {
-            try { page = BrowserControls.Observe(target,ct); }
-            catch (BoardException) when (!requirePage) { }
+            if (boundExisting) (page,board)=ExistingBoard.Observe(target,ct,true,BoardFrame());
+            else
+            {
+                try { page = BrowserControls.Observe(target,ct); }
+                catch (BoardException) when (!requirePage)
+                {
+                    if (offerExisting)
+                    {
+                        try { (page,board)=ExistingBoard.Observe(target,ct,false,BoardFrame()); }
+                        catch (BoardException) { } // No recognized local board in this browser.
+                    }
+                }
+            }
             facts = "浏览器已在前台。";
             if (page != null)
             {
-                facts += "已打开 playgomokuonline.com。" + page.Description;
+                facts += (page.Existing ? "" : "已打开 playgomokuonline.com。") + page.Description;
                 if (page is { Mode:"与朋友对战",Size:"15×15",Renju:false,Result:null })
+                    board = BoardPage.Read(target,ct,true,BoardFrame());
+                if (board!=null)
                 {
-                    board = BoardPage.Read(target,ct,true);
                     if (board.DocumentId != page.DocumentId || board.Viewport != page.Viewport ||
                         board.Scope != page.Scope) throw new BoardException("标签页发生变化，协作已暂停。");
                     string Stones(char color) => string.Join(' ',board.Grid.Cells
@@ -43,15 +59,68 @@ internal sealed record CollaborationView(DesktopTarget Target, WindowFrame? Fram
         }
         if (requirePage && page == null) throw new BoardException("已离开对局页面。");
         ct.ThrowIfCancellationRequested();
-        var frame = WindowFrame.Capture(target);
-        if (page != null && (!frame.Matches(page.Scope) || page != BrowserControls.Observe(target,ct)))
-            throw new BoardException("页面正在变化。");
-        if (WindowCatalog.TitleStamp(target)!=stamp.Title || before!=Native.LastInputTick())
-            throw new Moving();
+        var frame = capture ?? WindowFrame.Capture(target);
+        if (page!=null)
+        {
+            if (!frame.Matches(page.Scope) || (page.Existing ?
+                (page,board)!=ExistingBoard.Observe(target,ct,true,BoardFrame()) : page!=BrowserControls.Observe(target,ct)))
+                throw new BoardException("页面正在变化。");
+        }
+        if (WindowCatalog.TitleStamp(target)!=stamp.Title) throw new Moving();
+        if (before!=Native.LastInputTick()) throw new Moving(pointer:true);
         return new(target,frame,stamp,before,facts,page,board);
     }
 
-    internal sealed class Moving : Exception;
+    byte[]? crop;
+
+    // Only a verified local game can be reduced to the board and its
+    // coordinate rim. Setup and terminal screens retain the public viewport.
+    // Reuse an unchanged observation without repeatedly re-encoding it.
+    internal byte[] PlanningImage()
+    {
+        if (Page==null) return Frame!.Jpeg;
+        if (crop!=null) return crop;
+        var viewport=Page.Viewport;
+        if (Board!=null)
+        {
+            if (Frame?.Grid!=Board.Grid || Board.Scope!=Page.Scope ||
+                Board.DocumentId!=Page.DocumentId || Board.Viewport!=viewport) throw new Moving();
+            var grid=new Rect(Board.Position(new(0,0)),Board.Position(new(14,14)));
+            if (!viewport.Contains(grid)) throw new Moving();
+            double rim=grid.Width/14*1.55;
+            grid.Inflate(rim,rim);
+            viewport.Intersect(grid);
+        }
+        return crop=Crop(Frame!,Page.Scope,viewport);
+    }
+
+    internal static byte[] Crop(WindowFrame frame,ControlScope scope,Rect viewport)
+    {
+        var view=Rect.Intersect(viewport,scope.Client);
+        if (!frame.Matches(scope) || view.IsEmpty) throw new Moving();
+        var image=frame.Preview;
+        double x=image.PixelWidth/scope.Client.Width, y=image.PixelHeight/scope.Client.Height;
+        int left=(int)Math.Ceiling((view.Left-scope.Client.Left)*x);
+        int top=(int)Math.Ceiling((view.Top-scope.Client.Top)*y);
+        int right=(int)Math.Floor((view.Right-scope.Client.Left)*x);
+        int bottom=(int)Math.Floor((view.Bottom-scope.Client.Top)*y);
+        if (right-left<160 || bottom-top<160) throw new BoardException("请放大棋盘所在窗口。");
+        var region=new CroppedBitmap(image,new Int32Rect(left,top,right-left,bottom-top));
+        foreach (int quality in new[]{84,68,50,35})
+        {
+            var encoder=new JpegBitmapEncoder { QualityLevel=quality };
+            encoder.Frames.Add(BitmapFrame.Create(region));
+            using var bytes=new MemoryStream();
+            encoder.Save(bytes);
+            if (bytes.Length<=194560) return bytes.ToArray();
+        }
+        throw new InvalidDataException("Board image too large");
+    }
+
+    internal sealed class Moving(bool pointer=false) : Exception
+    {
+        internal bool InputChanged { get; }=pointer;
+    }
 
     // Suppress a caret blink or animated decoration while the planner waits.
     // Never promote a changed page, document or location to an input receipt.

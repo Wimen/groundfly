@@ -9,6 +9,9 @@ namespace Groundfly.Windows;
 // board change invalidates the previous observation, even in the same HWND.
 internal sealed record BoardPage(ControlScope Scope, string DocumentId, Rect Viewport, IntersectionGrid Grid)
 {
+    // Only the collaboration observer can bind a board that was already
+    // open. Single commands and navigation retain the original site allowlist.
+    internal bool Existing { get; init; }
     const string Site = "playgomokuonline.com";
     internal const string PlayUrl = "https://" + Site + "/zh-hans/play/";
     internal static bool ApprovedLocation(string? location, bool omnibox, bool simplified=false)
@@ -41,33 +44,46 @@ internal sealed record BoardPage(ControlScope Scope, string DocumentId, Rect Vie
         return false;
     }
 
-    static bool HasVerifiedAddress(AutomationElement window, AutomationElement document, Rect viewport,
-        CancellationToken ct, bool simplified)
+    static string? AddressIdentity(AutomationElement window, AutomationElement document, Rect viewport,
+        CancellationToken ct, bool simplified, bool existing)
     {
         static string? Value(AutomationElement element)
         {
             try { return element.GetCurrentPropertyValue(ValuePattern.ValueProperty, true) as string; }
             catch (Exception ex) when (ex is InvalidOperationException or COMException) { return null; }
         }
+        string? Check(string? address, bool omnibox)
+        {
+            if (!existing) return ApprovedLocation(address,omnibox,simplified) ? "" : null;
+            // Bind a user-opened page without sending its address to the
+            // model or retaining any query parameters in the observation.
+            if (address is not { Length:>0 and <=4096 } || address.Contains('\\') ||
+                address.Any(char.IsWhiteSpace)) return null;
+            if (omnibox && !address.Contains("://",StringComparison.Ordinal)) address="https://"+address;
+            if (!Uri.TryCreate(address,UriKind.Absolute,out var url) || url.Scheme!="https" ||
+                url.UserInfo!="" || url.Host==Site || !url.IsDefaultPort) return null;
+            return "."+Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(
+                System.Text.Encoding.UTF8.GetBytes(url.AbsoluteUri)));
+        }
         // Only a document URL or the browser's own address control can establish
         // origin. A matching page title, link, text field or tab name cannot.
         var url = Value(document);
-        if (!string.IsNullOrEmpty(url)) return ApprovedLocation(url,false,simplified);
+        if (!string.IsNullOrEmpty(url)) return Check(url,false);
         var fields = window.FindAll(TreeScope.Descendants,
             new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Edit));
-        if (fields.Count > 64) return false;
+        if (fields.Count > 64) return null;
         foreach (AutomationElement field in fields)
         {
             ct.ThrowIfCancellationRequested();
             var info = field.Current;
             if (!info.HasKeyboardFocus && info.BoundingRectangle.Bottom <= viewport.Top + 1 && AddressField(window,field))
-                return ApprovedLocation(Value(field),true,simplified);
+                return Check(Value(field),true);
         }
-        return false;
+        return null;
     }
 
     internal static (ControlScope Scope, string Id, Rect Viewport, AutomationElement Document) DocumentFor(
-        DesktopTarget target, CancellationToken ct, bool simplified=false)
+        DesktopTarget target, CancellationToken ct, bool simplified=false, bool existing=false)
     {
         ct.ThrowIfCancellationRequested();
         var scope = ControlScope.Read(target);
@@ -87,15 +103,16 @@ internal sealed record BoardPage(ControlScope Scope, string DocumentId, Rect Vie
             throw new BoardException("请在浏览器中只显示一个完整的棋盘页面。");
         var document = visible[0];
         var viewport = document.Current.BoundingRectangle;
-        if (!HasVerifiedAddress(root,document,viewport,ct,simplified))
+        if (AddressIdentity(root,document,viewport,ct,simplified,existing) is not { } address)
             throw new BoardException("无法核对棋盘网址，请打开 playgomokuonline.com 的对局页面。");
         var id = string.Join(',',document.GetRuntimeId());
         if (id.Length == 0) throw new BoardException("无法核对当前标签页。");
         ct.ThrowIfCancellationRequested();
-        return (scope,id,viewport,document);
+        return (scope,id+address,viewport,document);
     }
 
-    internal static BoardPage Read(DesktopTarget target, CancellationToken ct, bool match = false)
+    internal static BoardPage Read(DesktopTarget target, CancellationToken ct, bool match = false,
+        WindowFrame? observed=null)
     {
         var (scope,id,viewport,document) = DocumentFor(target,ct);
         if (match)
@@ -104,13 +121,22 @@ internal sealed record BoardPage(ControlScope Scope, string DocumentId, Rect Vie
             if (current.Mode != "与朋友对战" || current.Size != "15×15" || current.Renju)
                 throw new BoardException("请使用 15×15 的「与朋友对战」棋盘，关闭禁手规则。");
         }
-        var pixels = ReadGrid(target,scope,ct);
+        var page=FromPixels(target,scope,id,viewport,document,ct,observed);
+        if (match) _ = VisibleTurn(document);
+        return page;
+    }
+
+    internal static BoardPage FromPixels(DesktopTarget target,ControlScope scope,string id,Rect viewport,
+        AutomationElement document,CancellationToken ct,WindowFrame? observed)
+    {
+        var pixels = observed==null ? ReadGrid(target,scope,ct) :
+            observed.Matches(scope) && observed.Grid!=null ? observed.Grid :
+            throw new BoardException("请完整显示一张 15×15 木色棋盘。");
         var area = new Rect(scope.Client.Left + pixels.Left,scope.Client.Top + pixels.Top,
             pixels.Right - pixels.Left,pixels.Bottom - pixels.Top);
         if (!viewport.Contains(area) || !document.Current.IsEnabled ||
             document.Current.IsOffscreen || document.Current.BoundingRectangle != viewport)
             throw new BoardException("请将完整棋盘滚动到浏览器可见区域。");
-        if (match) _ = VisibleTurn(document);
         return new(scope,id,viewport,pixels);
     }
 

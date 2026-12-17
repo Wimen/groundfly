@@ -23,15 +23,19 @@ public static partial class Collaboration
 
     // Local routing only. The original wording, including role and opening
     // order, travels to the same planner as any other ongoing instruction.
-    [GeneratedRegex(@"\A(?:请(?:你)?|麻烦你)?(?:打开(?:浏览器|Edge|Chrome)[，,。]?(?:然后)?)?(?:陪我|和我|跟我|我们(?:一起)?|我想(?:和你|跟你)|咱们)?(?:一起)?(?:来|玩|下|对弈)(?:一?[盘局把])?五子棋(?:吧)?(?:[，,。]?(?:我先(?:下|手)?|你先(?:下|手)?|[你我](?:执|下)[黑白](?:棋|子)?))?[。！!]?\z",RegexOptions.IgnoreCase)]
+    [GeneratedRegex(@"\A(?:请(?:你)?|麻烦你)?(?:(?:打开(?:浏览器|Edge|Chrome)[，,。]?(?:然后)?)|(?<here>就?(?:在|用)(?:这里|这儿|(?:当前|这[个张]?)(?:网页|页面|棋盘)上?))[，,。]?)?(?:你?陪我|和我|跟我|我们(?:一起)?|我想(?:和你|跟你)|咱们)?(?:一起)?(?:来|玩|下|对弈)(?:一?[盘局把])?五子棋(?:吧)?(?:[，,。]?(?:我先(?:下|手)?|你先(?:下|手)?|[你我](?:执|下)[黑白](?:棋|子)?))?[。！!]?\z",RegexOptions.IgnoreCase)]
     private static partial Regex Invite();
 
     // Bind the requested side only for an actual game invitation. Opening
     // the site or annotating a position is not consent to play a whole game.
+    public static bool CurrentBoard(string goal) =>
+        goal.Trim().Equals("play gomoku here",StringComparison.OrdinalIgnoreCase) ||
+        Invite().Match(goal.Replace(" ","").Trim()).Groups["here"].Success;
+
     public static char? AssistantSide(string goal)
     {
         string s=goal.Trim().ToLowerInvariant();
-        if (s is "play gomoku" or "play gomoku as white") return 'W';
+        if (s is "play gomoku" or "play gomoku here" or "play gomoku as white") return 'W';
         if (s=="play gomoku as black") return 'B';
         s=s.Replace(" ","");
         if (!Invite().IsMatch(s)) return null;
@@ -46,8 +50,7 @@ public static partial class Collaboration
         foreach (var prefix in new[] {"持续协作 ", "持续协作：", "collaborate "})
             if (s.StartsWith(prefix,StringComparison.OrdinalIgnoreCase))
                 return s[prefix.Length..].Trim() is { Length: >0 } goal ? goal : null;
-        return Invite().IsMatch(s.Replace(" ","")) ||
-            s.ToLowerInvariant() is "play gomoku" or "play gomoku as black" or "play gomoku as white" ? s : null;
+        return AssistantSide(s)!=null ? s : null;
     }
 
     internal static object Config => new
@@ -81,6 +84,8 @@ public static partial class Collaboration
         public int Number { get; }
         public bool Reconsidering => Receipt=="Rejected";
         internal bool CompleteState { get; }
+        internal bool AfterBoardMove => CompleteState && Receipt=="Done" &&
+            last?.Command is { Action:DesktopAction.Click } step && BoardPoint.Parse(step.Value)?.Color!=null;
         internal string Text { get; }
         internal string Receipt { get; }
         internal bool CanCheck { get; init; }

@@ -16,17 +16,18 @@ percentages and choose Apply, or press Esc to leave the setting unchanged.
 Choose Restore on the result to return to the previous text size.
 When the bar offers instructions only, use the slider in Windows Settings.
 
-With Qwen configured, enter “play gomoku”. Let Edge reach the two-player board.
-When the message appears, play black. A white move is previewed before each
-click. If you take over, Continue asks for a new observation. Esc ends the game
-session. Groundfly's microphone is off during this task.
+With Qwen configured, enter “play gomoku” or invite Groundfly by voice in
+automatic preview mode. Wait for the message beside the board, then play
+black. The ring shows the proposed white move. Move the pointer to pause.
+A spoken invitation keeps the mic on for Pause, Continue and End the game.
+A typed invitation leaves it off. Continue checks the board again. Esc stops.
 
 For a window task, type a goal and press Ctrl+Shift+Enter. Check the preview
 and confirm each step. Qwen stays connected for this task only. It receives up
 to five images of this window in 60 seconds. The microphone stays off.
 
 Right-click the wing to reopen Quick Start.
-F8 skips the current request. Esc stops sharing and returns to the wing.
+F8 skips one request in live chat. Esc ends the current session.
 To quit Groundfly, hover over the wing and click × or use its right-click menu.
 
 User guide     https://github.com/Wimen/groundfly#start-a-conversation
@@ -49,21 +50,19 @@ Verification   https://github.com/Wimen/groundfly/blob/main/docs/validation.md
 • 输入「把系统字体放大」。先看原来的百分比和目标值，再点「应用」。
   按 Esc 则保持原值。改好后，点「还原」可以回到刚才的大小。
   如果浮条提示手动调整，在 Windows 设置里拖动「文字大小」滑块并点「应用」。
-• 配好 Qwen 后，输入「打开浏览器，陪我下一盘五子棋，我先手」。
-  等棋盘旁出现提示再下黑棋。白棋落子前会先标出位置。
-  如果你接管了鼠标，点「继续」让它重新看棋盘，或按 Esc 结束协作。
-  对局期间麦克风关闭，保留完整棋盘、回合提示和落子记录。
+• 在「预览后自动执行」模式下说「打开浏览器，陪我下一盘五子棋，我先手」。
+  等棋盘旁出现提示，再下黑棋。白棋落子前会先圈出位置。
+  语音开局时麦克风会保持开启。可以说「先等等」「继续」或「结束这局」。
+  打字开局不开麦。预览时移动鼠标可暂停，点「继续」重新看棋盘。
 
 单窗口分步任务
 
 输入目标后，点「分步」或按 Ctrl+Shift+Enter。预览目标窗口并点「开始分步」。
-每一步都由你确认，Windows 核对结果后才发送新图。用同一条 Qwen 连接，
-最多 60 秒、5 张图、4 步操作。百炼可参考本次任务中先前的画面，每轮可能计费。
-分步任务不使用麦克风，不沿用语音授权。连接中断时停止，不会自动重试。
+每一步都由你确认。分步操作只看这个窗口，不开麦。连接中断时会停止。
 
 随时接管
 
-F8                  语音期间跳过当前请求，继续听下一句
+F8                  在日常语音对话中跳过当前请求
 Esc                 停止协作，回到待机
 翼标旁的 ×          完全退出 Groundfly，也可以右键翼标选择「退出 Groundfly」
 按住 Shift 点麦克风   调整本次协作选项

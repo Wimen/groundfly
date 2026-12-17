@@ -94,7 +94,58 @@ static partial class ConversationTests
         await run.WaitAsync(ct);
         check(stopped && voice.Stopped && wire.MicClosed && desktopPlans==1 && started==1,
             "a voice stop closes the microphone and joins the visual task");
+        await TaskSpeechBoundaries(check,ct);
         await InterventionRaces(check,ct);
+    }
+
+    static async Task TaskSpeechBoundaries(Action<bool,string> check,CancellationToken timeout)
+    {
+        using var limit=CancellationTokenSource.CreateLinkedTokenSource(timeout);
+        var ct=limit.Token;
+        var wire=new Script();
+        var voice=new TaskVoice((_,_,_)=>Task.CompletedTask);
+        voice.Begin("陪我下一局五子棋");
+        var mic=new PcmStream(Source(wire,_=>{}),voice.Capture);
+        var listen=mic.ListenAsync(ct);
+        await using var read=mic.ReadAll(ct).GetAsyncEnumerator(ct);
+        async Task Audio(byte[] data,int count)
+        {
+            for (int i=0;i<count;i++)
+            {
+                wire.Pcm.Writer.TryWrite(data);
+                if (!await read.MoveNextAsync()) throw new Exception("Audio ended");
+            }
+        }
+        try
+        {
+            await Audio(Sound,2);
+            voice.SpeechStarted(mic.TakeStart(0).Apply);
+            await Audio(Quiet,5);
+            await Audio(Sound,2);
+            check(voice.Control.Revision==2 && mic.TakeContinuation(0,300)==null &&
+                mic.TakeContinuation(0,5000)==null,"a later syllable cannot be claimed by a short or future VAD interval");
+            mic.TakeContinuation(0,360)?.Invoke();
+            check(voice.Apply("""{"action":"resume"}""")=="resumed" && !voice.Control.Paused &&
+                mic.TakeContinuation(0,360)==null,"a single VAD item can cover a local syllable break exactly once");
+            await Audio(Quiet,5);
+            await Audio(Sound,2);
+            voice.SpeechStarted(mic.TakeStart(560).Apply);
+            await Audio(Quiet,5);
+            await Audio(Sound,2);
+            mic.TakeContinuation(560,840)?.Invoke();
+            check(voice.Apply("""{"action":"resume"}""")=="ignored" && voice.Control.Paused,
+                "a new sound after the server speech boundary blocks a delayed resume");
+            voice.SpeechStarted(mic.TakeStart(840).Apply);
+            voice.Control.Pause();
+            long held=voice.Control.Revision;
+            check(voice.Apply("""{"action":"pause"}""")=="paused" && voice.Control.Paused && held==voice.Control.Revision,
+                "acknowledging an existing pause cannot release or replace its newer hold");
+        }
+        finally
+        {
+            limit.Cancel();
+            try { await listen; } catch (OperationCanceledException) when (ct.IsCancellationRequested) { }
+        }
     }
 
     static async Task InterventionRaces(Action<bool,string> check,CancellationToken ct)

@@ -94,8 +94,10 @@ static partial class Program
         bool Has(string text) => OwnEditor(bar.CurrentTarget) && (text.Length == 0
             ? BlankNote(child,note) : ClassicEdit.Matches(note,edit,text));
 
-        byte[] Restrict(DesktopTarget target,WindowFrame? frame)
+        byte[] Restrict(CollaborationView scene)
         {
+            var target=scene.Target;
+            var frame=scene.Frame;
             if (!OwnEditor(target) || frame == null || !frame.Matches(scope) || !frame.IsClientCurrent(note))
                 throw new PracticeFailure("unexpected image source");
             approved = frame.Jpeg;

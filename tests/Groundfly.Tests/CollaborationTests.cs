@@ -25,6 +25,13 @@ static class CollaborationTests
 
     static async Task ScreenEvidence(Action<bool,string> check)
     {
+        check(new[]{"就在这个棋盘上陪我下一局五子棋，我先手","在当前页面，陪我下五子棋",
+            "就用这张棋盘跟我下一盘五子棋","在这里下五子棋","play gomoku here"}
+                .All(s=>CurrentBoard(s) && AssistantSide(s)=='W' && Collaboration.Goal(s)==s),
+            "asking to play here preserves the user's current page and the original goal");
+        check(!CurrentBoard("打开浏览器，陪我下五子棋") && !CurrentBoard("指一下这个棋盘")
+            && !CurrentBoard("不要在这里下五子棋") && !CurrentBoard("play gomoku here then open a browser"),
+            "a new browser request or an unrelated sentence cannot opt into the current board");
         check(AssistantSide("打开浏览器，陪我下一盘五子棋，我先手。")=='W' &&
             AssistantSide("我想和你下一盘五子棋，我执白棋")=='B' &&
             AssistantSide("跟我玩一局五子棋，你先手")=='B' && AssistantSide("陪我下五子棋")=='W' &&
@@ -288,7 +295,7 @@ static class CollaborationTests
 
     static async Task Checkpoints(Action<bool,string> check)
     {
-        foreach (var mode in new[]{"complete","history","wrong","cancel"})
+        foreach (var mode in new[]{"complete","history","wrong","cancel","after-click"})
         {
             int views=0,closes=0,echoes=0,writes=0;
             List<WindowTaskWire> connections=[];
@@ -299,7 +306,8 @@ static class CollaborationTests
                 if (closes!=connections.Count) throw new Exception("Overlapping task transports");
                 var wire=new WindowTaskWire(frame=>frame[2] switch
                 {
-                    6 => Step("click","棋盘 D5 白子"), 14 => Finish, _=>Wait
+                    5 when mode=="after-click" => Step("click","棋盘 D5 白子"),
+                    6 when mode!="after-click" => Step("click","棋盘 D5 白子"), 14 => Finish, _=>Wait
                 });
                 connections.Add(wire);
                 wire.Observe=e=>
@@ -310,7 +318,7 @@ static class CollaborationTests
                     var root=text.RootElement;
                     if (root.GetProperty("frame").GetInt32()!=views || root.GetProperty("goal").GetString()!="test" ||
                         root.GetProperty("facts").GetString()!="view "+views ||
-                        views==7 && (root.GetProperty("previous").GetString()!="Done" ||
+                        views==(mode=="after-click" ? 6 : 7) && (root.GetProperty("previous").GetString()!="Done" ||
                             (mode=="history" ? root.TryGetProperty("lastAction",out _) :
                             root.GetProperty("lastAction").GetProperty("value").GetString()!="棋盘 D5 白子")))
                         throw new Exception("Lost task boundary or repeated old observation");
@@ -343,7 +351,8 @@ static class CollaborationTests
                 (mode is "cancel" or "wrong"
                     ? rejected && report==null && closes==1 && echoes==6 && connections[0].Images==6
                     : report==new Report(Stop.Finished,14,1,12) && echoes==13 && !rejected &&
-                      connections.Select(w=>w.Images).SequenceEqual(mode=="history" ? [14] : new[]{6,6,2}) &&
+                      connections.Select(w=>w.Images).SequenceEqual(mode=="history" ? [14] :
+                          mode=="after-click" ? [5,6,3] : new[]{6,6,2}) &&
                       connections.Sum(w=>w.Requests)==14 && connections.Sum(w=>w.Receipts)==13),
                 $"checkpoint {mode} preserves the original goal and routes each observed effect to its own connection");
         }

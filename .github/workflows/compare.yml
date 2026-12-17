@@ -5,7 +5,7 @@ on:
       scenario:
         description: Use Qwen for window-task, launch, direct, pause, Notepad and board tasks. Window-task uses a synthetic form without audio recording.
         type: choice
-        options: [guide, meeting, direct, pause, launch, text-size, window-task, collaboration-notepad, short-checks, notepad, draft, redirect, redirect-quiet, redirect-ambient, dual, vision, move, position, repeat, switch, gomoku, gomoku-match, gomoku-vision, gomoku-voice, board-conversation, handoff]
+        options: [guide, meeting, direct, pause, launch, text-size, window-task, collaboration-notepad, short-checks, notepad, draft, redirect, redirect-quiet, redirect-ambient, dual, vision, move, position, repeat, switch, gomoku, gomoku-match, gomoku-vision, gomoku-voice, gomoku-existing, board-conversation, handoff]
       provider:
         description: Qwen only for collaboration. Short checks use eight independent Qwen turns and eight decision questions.
         type: choice
@@ -161,6 +161,7 @@ jobs:
           elseif ($env:CASE -eq 'board-conversation') { ./scripts/browser-test.ps1 -Conversation }
           elseif ($env:CASE -in 'gomoku-match','gomoku-vision') { ./scripts/browser-test.ps1 -Match }
           elseif ($env:CASE -eq 'gomoku-voice') { ./scripts/browser-test.ps1 -Match -TaskVoice }
+          elseif ($env:CASE -eq 'gomoku-existing') { ./scripts/browser-test.ps1 -Match -Existing }
           else { ./scripts/browser-test.ps1 -Short }
       - name: Verify the board task and any requested Notepad handoff with Qwen
         env:
@@ -177,6 +178,7 @@ jobs:
           elseif ($env:CASE -eq 'gomoku-match') { ./scripts/browser-test.ps1 -Match -Qwen }
           elseif ($env:CASE -eq 'gomoku-vision') { ./scripts/browser-test.ps1 -Match -Qwen -Vision }
           elseif ($env:CASE -eq 'gomoku-voice') { ./scripts/browser-test.ps1 -Match -TaskVoice -Qwen }
+          elseif ($env:CASE -eq 'gomoku-existing') { ./scripts/browser-test.ps1 -Match -Existing -Qwen }
           else { ./scripts/browser-test.ps1 -Qwen }
       - name: Save the verified Edge and Notepad windows and audio offsets
         if: inputs.scenario == 'handoff' && inputs.record_fixture
@@ -205,5 +207,6 @@ jobs:
             artifacts/model-board/
             artifacts/model-voice-board/
             artifacts/model-vision-board/
+            artifacts/model-existing-board/
           if-no-files-found: error
           retention-days: 5

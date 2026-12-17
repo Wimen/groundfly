@@ -13,7 +13,9 @@ internal static class BrowserControls
     internal sealed record Settings(string Mode, string Size, bool Renju, string Turn, string? Result,
         string DocumentId, Rect Viewport, ControlScope Scope)
     {
-        internal string Description =>
+        internal bool Existing { get; init; }
+        internal string Description => Existing ?
+            $"眼前就是用户已打开的本机双人棋盘，15×15，{Result ?? Turn}。留在此页面直接对弈，无需设置。" :
             $"游戏模式「{Mode}」，棋盘大小 {Size}，禁手规则{(Renju ? "开启" : "关闭")}，{Result ?? Turn}。";
     }
 

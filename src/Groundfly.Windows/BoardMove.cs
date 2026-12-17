@@ -44,6 +44,9 @@ internal static class BoardMove
             board.Scope != ControlScope.Read(target)) throw new InvalidOperationException("Cannot confirm move");
         var ct = ticket.Token;
         ct.ThrowIfCancellationRequested();
+        if (board.Existing && !matchPlay) throw new BoardException("当前棋盘只在本局对弈中可用。");
+        BoardPage? Recheck() => board.Existing ? ExistingBoard.Observe(target,ct,true).Board :
+            BoardPage.Read(target,ct,matchPlay);
         if (target.Handle != bar && !SetForegroundWindow(target.Handle)) throw new InvalidOperationException("Browser not activated");
         var center = board.Position(cell);
         var pixel = new WindowNavigation.Point { X=(int)center.X, Y=(int)center.Y };
@@ -54,7 +57,7 @@ internal static class BoardMove
                 if (ct.WaitHandle.WaitOne(15)) ct.ThrowIfCancellationRequested();
             }
             // Re-read the tab and every intersection, not just the requested spot.
-            if (GetForegroundWindow() != target.Handle || BoardPage.Read(target,ct,matchPlay) != board)
+            if (GetForegroundWindow() != target.Handle || Recheck() != board)
                 throw new BoardException("棋局或标签页已变化，没有落子。");
             var (x,y) = Absolute(center,GetSystemMetrics(76),GetSystemMetrics(77),GetSystemMetrics(78),GetSystemMetrics(79));
             const uint move = 1, down = 2, up = 4, absolute = 0x8000, virtualDesk = 0x4000;
@@ -80,7 +83,7 @@ internal static class BoardMove
                 {
                     var fresh = BoardPage.ReadGrid(target,board.Scope,ct);
                     if (fresh == board.Grid) continue;
-                    if (cell.Verified(board.Grid,fresh) && BoardPage.Read(target,ct,matchPlay) == (board with { Grid = fresh }))
+                    if (cell.Verified(board.Grid,fresh) && Recheck() == (board with { Grid = fresh }))
                         return new(Outcome.Done, $"已核对 {cell.Cell} 的{(cell.Expected(board.Grid)=='B' ? "黑" : "白")}子")
                             { GestureTick = tick, VerifiedBoard = fresh };
                     if (!matchPlay) break;
@@ -95,6 +98,18 @@ internal static class BoardMove
                 // Do not synthesize pixels or decide whether play is over.
                 try
                 {
+                    if (board.Existing)
+                    {
+                        // A winner banner may hide the last intersection.
+                        // Acknowledge the visible result, never an unseen cell.
+                        var (page,_)=ExistingBoard.Observe(target,ct,true);
+                        if (page.DocumentId!=board.DocumentId || page.Scope!=board.Scope ||
+                            page.Viewport!=board.Viewport || GetForegroundWindow()!=target.Handle ||
+                            tick!=LastInputTick()) break;
+                        if (page.Result==null) continue;
+                        if (page.Result!=(cell.Expected(board.Grid)=='W' ? "白方获胜！" : "黑方获胜！")) break;
+                        return new(Outcome.Done,"网页已显示对局结果，最后一手位置被遮挡。") { GestureTick=tick };
+                    }
                     if (board.Result(target,ct) is not { Move: { } last } result) continue;
                     if (last.Index!=cell.Index || result.Winner!=cell.Expected(board.Grid) ||
                         GetForegroundWindow()!=target.Handle || tick!=LastInputTick()) break;

@@ -3,10 +3,13 @@
 The app opens Edge, visits the site, prepares the board and plays white.
 The observer attaches after setup, plays only black and checks the site's
 public history. Live runs use random black moves. Replays use a fixed
-fixture, including an Escape check. The only message to the driver is QUIT.
+fixture, including an Escape check. The existing-board case opens a second
+public site as the user before the assistant is invoked. The only messages
+to the driver are READY (existing board) and QUIT. No positions flow back.
 """
 import argparse
 import csv
+import hashlib
 import os
 from pathlib import Path
 import queue
@@ -41,7 +44,10 @@ def options():
     mode.add_argument("--cancel", action="store_true", help="replay Escape at the first white preview")
     parser.add_argument("--voice", action="store_true", help="interrupt and resume a white preview, then end by voice")
     parser.add_argument("--vision", action="store_true", help="withhold textual board state from the live model")
+    parser.add_argument("--existing", action="store_true", help="start from a different user-opened public board")
     args = parser.parse_args()
+    if args.existing and (args.vision or args.voice or args.cancel):
+        parser.error("existing is a separate full game")
     if args.vision and (not args.qwen or args.voice or args.cancel):
         parser.error("vision requires a full live game")
     if args.voice and args.cancel:
@@ -160,6 +166,15 @@ class Observer:
         self.page.screenshot(path=self.folder / f"{label}-{len(self.moves):02}.jpg",
                              type="jpeg", quality=76, scale="css", caret="initial")
 
+    def point(self, cell):
+        return (ord(cell[0]) - 64) / 16, int(cell[1:]) / 16
+
+    def black_received(self):
+        expect(self.history).to_contain_text(self.expected_history(), use_inner_text=True)
+
+    def caught_up(self):
+        return " ".join(self.history.inner_text().split()) == self.expected_history()
+
     def black(self, events):
         if self.winner or len(self.moves) % 2:
             raise Failure("WAIT did not correspond to a black turn")
@@ -180,8 +195,9 @@ class Observer:
         box = self.canvas.bounding_box()
         if not box:
             raise Failure("board is no longer visible")
-        x = box["x"] + box["width"] * (ord(cell[0]) - 64) / 16
-        y = box["y"] + box["height"] * int(cell[1:]) / 16
+        col, row = self.point(cell)
+        x = box["x"] + box["width"] * col
+        y = box["y"] + box["height"] * row
         if not self.canvas.evaluate("(board, p) => document.elementFromPoint(...p) === board", [x, y]):
             raise Failure("the chosen black intersection is covered")
         self.identity()
@@ -196,7 +212,7 @@ class Observer:
         else:
             # The app may already have replied by the time Playwright reads
             # the log. The next STONE must still match every row exactly.
-            expect(self.history).to_contain_text(self.expected_history(), use_inner_text=True)
+            self.black_received()
         return cell, at
 
     def white(self, cell):
@@ -208,6 +224,66 @@ class Observer:
         if has_five(self.moves[1::2]):
             self.winner = "white"
         self.verify()
+
+
+class ExistingObserver(Observer):
+    """A different, unmodified public application. Only this independent
+    observer knows the site's URL, selectors or JavaScript history format.
+    The .NET client must discover the grid from pixels and the selected mode
+    from visible accessibility controls, without navigating or configuring it.
+    """
+    site = "https://mountmyj.github.io/gomoku/"
+    digest = "20ef11aee1e514e89c8754878b34aed330ec63769969e9d3574a443baac7faba"
+
+    def __init__(self, page, folder, seed):
+        self.page = page
+        self.folder = folder
+        self.rng = random.Random(seed) if seed is not None else None
+        self.moves = []
+        self.winner = None
+        page.set_default_timeout(8_000)
+        response = page.goto(self.site, wait_until="load", timeout=20_000)
+        if not response or response.status != 200 or hashlib.sha256(response.body()).hexdigest() != self.digest:
+            raise Failure("public board version changed")
+        self.canvas = page.locator("canvas#board")
+        self.mode = page.locator("#mode")
+        self.mode.select_option("pvp")
+        self.canvas.scroll_into_view_if_needed()
+        self.page.mouse.move(4, 4)
+        self.verify()
+
+    def identity(self):
+        if (self.page.url != self.site or self.page.context.pages != [self.page]
+                or not self.page.evaluate("() => document.visibilityState === 'visible'")):
+            raise Failure("left the original user board")
+
+    def point(self, cell):
+        def axis(index):
+            return (26 + 468 * index / 14) / 520
+        return axis(ord(cell[0]) - 65), axis(int(cell[1:]) - 1)
+
+    def caught_up(self):
+        expected = [[ord(cell[0]) - 65, int(cell[1:]) - 1, 1 + i % 2] for i, cell in enumerate(self.moves)]
+        return self.page.evaluate("() => history.map(({x,y,color}) => [x,y,color])") == expected
+
+    def black_received(self):
+        self.verify()
+        if len(self.moves) == 1:
+            self.page.wait_for_timeout(350)
+            self.identity()
+            self.page.screenshot(path=self.folder / "first-stone.png", scale="device")
+
+    def verify(self):
+        self.identity()
+        if self.mode.input_value() != "pvp" or not self.caught_up():
+            raise Failure(f"local mode or move history mismatch at move {len(self.moves)}")
+        expect(self.canvas).to_be_in_viewport(ratio=1)
+        expect(self.mode).to_be_in_viewport(ratio=1)
+        label = self.page.locator("#turn-text")
+        if self.winner:
+            expect(label).to_have_text("黑棋胜利" if self.winner == "black" else "白棋胜利")
+        else:
+            expect(label).to_contain_text("白方行棋" if len(self.moves) % 2 else "黑方行棋")
 
 
 def play(board, events, record, cancel=False, voice=False):
@@ -258,7 +334,7 @@ def play(board, events, record, cancel=False, voice=False):
             record(click, "black", len(board.moves), cell)
             if cancel:
                 board.verify()
-            if " ".join(board.history.inner_text().split()) == board.expected_history():
+            if board.caught_up():
                 board.snapshot()
         elif match := STONE.fullmatch(event):
             if click is None or at < click or voice and not held:
@@ -284,7 +360,8 @@ def play(board, events, record, cancel=False, voice=False):
 
 
 def exercise(pw, args, env, folder, record):
-    flag = "--collaboration-board" + ("-voice" if args.voice else "-vision" if args.vision else "") + ("-qwen" if args.qwen else "-cancel" if args.cancel else "")
+    variant = "-voice" if args.voice else "-vision" if args.vision else "-existing" if args.existing else ""
+    flag = "--collaboration-board" + variant + ("-qwen" if args.qwen else "-cancel" if args.cancel else "")
     events = queue.Queue()
     with subprocess.Popen(["dotnet", str(args.driver.resolve()), flag], stdin=subprocess.PIPE,
                           stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=env,
@@ -301,7 +378,11 @@ def exercise(pw, args, env, folder, record):
                                                   no_defaults=True, timeout=10_000)
             if len(browser.contexts) != 1 or len(browser.contexts[0].pages) != 1:
                 raise Failure("expected one isolated page")
-            board = Observer(browser.contexts[0].pages[0], folder, args.seed)
+            observer = ExistingObserver if args.existing else Observer
+            board = observer(browser.contexts[0].pages[0], folder, args.seed)
+            if args.existing:
+                proc.stdin.write(b"READY\n")
+                proc.stdin.flush()
             try:
                 winner = play(board, events, record, args.cancel, args.voice)
             except AssertionError:
@@ -338,6 +419,8 @@ def main():
         args.mode += "-voice"
     if args.vision:
         args.mode += "-vision"
+    if args.existing:
+        args.mode += "-existing"
     args.seed = secrets.randbits(64) if args.qwen else None
     seed_hex = f"{args.seed:#018x}" if args.qwen else ""
     folder = Path("artifacts") / (args.mode + "-board")

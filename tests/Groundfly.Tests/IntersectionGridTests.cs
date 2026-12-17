@@ -102,6 +102,28 @@ static class IntersectionGridTests
             corners.Center(0, 0) == (342, 68) && corners.Center(14, 14) == (594, 320),
             "scaled and translated grid includes both outermost intersections");
         Array.Clear(pixels);
+        Grid();
+        // Trim a square rim to 2/3 of a pitch. A rounded top row alone
+        // underestimates its size. The four complete edges are still visible.
+        Paint(24,40,384,8,0);
+        Paint(24,416,384,8,0);
+        Paint(24,48,8,368,0);
+        Paint(400,48,8,368,0);
+        Paint(32,48,3,2,0);
+        Paint(397,48,3,2,0);
+        Disk(216,232,10,Dark);
+        Disk(216,232,3,0xAAAAAA);
+        Disk(240,232,10,0xE6E1D5);
+        Disk(240,232,3,0xD46A5A);
+        var rounded=Read();
+        check(rounded==pair,"rounded edges, shorter margins and tinted disks need no page-specific coordinates");
+        Disk(240,232,10,0xE3D5A1);
+        check(Read()==null,"a warm blank occlusion cannot be a white disk");
+        Disk(240,232,10,0xE6E1D5);
+        Paint(397,70,6,64,0);
+        check(Read()==null,"rounded corner recovery still requires uninterrupted sides");
+
+        Array.Clear(pixels);
         Grid(100, 80, 22, 13);
         check(Read() == null, "unsupported grid dimensions cannot masquerade as 15 by 15");
         bool cancelled = false;

@@ -369,6 +369,21 @@ internal sealed class PcmStream(LiveCapture input, Func<Action?>? captureStart =
         if (serverMs is { } ms && Math.Abs(ms - local.Sample / 16) > 500) return default;
         return new(local.Apply,false);
     }
+    // Short pauses can trigger several local onsets inside one provider
+    // utterance. Join only a rise whose *entire attack* falls inside the
+    // server's audio interval. Never consume a later correction by arrival order.
+    internal Action? TakeContinuation(long startMs,long endMs)
+    {
+        lock (focusGate)
+        {
+            if (startMs<0 || endMs<=startMs || endMs>Captured/16 || keepNextFocus ||
+                unconfirmed!=CancelledAudio.None || pendingStart is not { Skipped:false } rise ||
+                rise.Sample<startMs*16 || rise.Sample+SpeechOnset.Attack>endMs*16) return null;
+            pendingStart=null;
+            multipleOnsets=false;
+            return rise.Apply;
+        }
+    }
     public Task<bool> NextOnset(CancellationToken ct) => onsets.Reader.ReadAsync(ct).AsTask();
     // Keep the channel wake-up on the sender's scheduler. ReadAllAsync first
     // resumes its own wait on the thread pool, which can be busy encoding frames.
@@ -476,6 +491,7 @@ internal sealed class LiveMedia(IRealtimeWire wire, LiveCapture input) : IDispos
     public Task<bool> NextOnset(CancellationToken ct) => mic.NextOnset(ct);
     public void SkipStart() => mic.SkipStart();
     public PcmStream.StartMatch TakeStart(long? serverMs) => mic.TakeStart(serverMs);
+    public Action? TakeContinuation(long startMs,long endMs) => mic.TakeContinuation(startMs,endMs);
 
     public async Task<bool> SendAsync(string json, CancellationToken ct, int? frameVersion = null,
         FrameWrite? frame = null, bool audio = false)

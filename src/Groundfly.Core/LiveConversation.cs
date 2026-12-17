@@ -31,6 +31,7 @@ internal sealed class LiveConversation<T>(
     string? callId;
     bool hasPreview, drawingOnly;
     TaskVoice? voice;
+    long? taskSpeechStart;
     Task? taskRun;
     bool endedByVoice;
     TaskCompletionSource? controlReady;
@@ -284,6 +285,7 @@ internal sealed class LiveConversation<T>(
                 }
                 if (voice!=null)
                 {
+                    taskSpeechStart=startMs;
                     voice.SpeechStarted(local.Apply);
                     reviewItem=null;
                     break;
@@ -337,7 +339,15 @@ internal sealed class LiveConversation<T>(
                 }
                 break;
             case "input_audio_buffer.speech_stopped":
-                if (speaking != skipped && Str(e, "item_id") == speaking) input.Update(VoicePhase.Thinking, "正在理解这句话…");
+                if (speaking != skipped && Str(e, "item_id") == speaking)
+                {
+                    if (voice!=null && taskSpeechStart is { } first &&
+                        e.TryGetProperty("audio_end_ms",out var last) && last.ValueKind==JsonValueKind.Number &&
+                        last.TryGetInt32(out int endMs))
+                        media.TakeContinuation(first,endMs)?.Invoke();
+                    taskSpeechStart=null;
+                    input.Update(VoicePhase.Thinking, "正在理解这句话…");
+                }
                 break;
             case "input_audio_buffer.committed":
                 var committed = Id(e, "item_id");

@@ -444,7 +444,8 @@ public partial class DesktopBar
             if (CollaborationOpen && IsVisible)
             {
                 CloseOverlay();
-                TaskStatus("协作已停止",ProviderErrors.Explain(ex) ?? "请检查当前窗口和语音连接。");
+                TaskStatus("协作已停止",ex is LocalMiss or BoardException ? ex.Message :
+                    ProviderErrors.Explain(ex) ?? "请检查当前窗口和语音连接。");
                 return;
             }
             if (request == source)

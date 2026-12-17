@@ -268,11 +268,11 @@ static partial class FloatingTests
         [FieldOffset(20)] public uint Flags;
     }
 
-    internal static void MoveDuringBoardPreview(DesktopTarget browser)
+    internal static void MoveDuringBoardPreview(DesktopTarget browser,bool reverse=false)
     {
         if (!DayRecorder.Allowed || !Environment.Is64BitProcess || !BrowserWindow.IsBrowser(browser,true) ||
             !InputSurface.Available(browser.Handle) || GetForegroundWindow()!=browser.Handle ||
-            SendInput(1,[new() { Dx=3, Flags=1 }],Marshal.SizeOf<MouseInput>())!=1)
+            SendInput(1,[new() { Dx=reverse ? -3 : 3, Flags=1 }],Marshal.SizeOf<MouseInput>())!=1)
             throw new InvalidOperationException("Expected a simulated pointer move over the test page");
     }
 

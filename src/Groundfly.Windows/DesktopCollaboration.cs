@@ -63,6 +63,9 @@ public partial class DesktopBar
         taskEscape=RegisterHotKey(host,LeaveTaskKey,0x4000,0x1b);
         if (!taskEscape) throw new LocalMiss("Esc 被其他程序占用，未开始协作。");
         ComposerCard.Visibility=Visibility.Collapsed;
+        // The task strip takes over the microphone indicator and stop key.
+        // Do not leave a second, orphaned notice below the hidden composer.
+        LivePanel.Visibility=Visibility.Collapsed;
         TaskStrip.Visibility=Visibility.Visible;
         providerTick=null;
         lastWrite=null;
@@ -150,7 +153,7 @@ public partial class DesktopBar
 
     internal async Task<Collaboration.Report> RunCollaborationAsync(string goal,
         Func<Collaboration.Turn,byte[],Action,CancellationToken,Task<Collaboration.Decision?>> propose,
-        CancellationToken token,Func<DesktopTarget,WindowFrame?,byte[]>? restrict=null,TaskIntervention? control=null)
+        CancellationToken token,Func<CollaborationView,byte[]>? restrict=null,TaskIntervention? control=null)
     {
         if (request!=null || !IsVisible || dispatch.Busy || RequireFreshReview || CollaborationOpen)
             throw new InvalidOperationException("Another desktop action is active");
@@ -160,8 +163,9 @@ public partial class DesktopBar
         var host=taskHandle=new WindowInteropHelper(this).Handle;
         CollaborationView? seen=null;
         BrowserControls.Settings? page=null;
-        bool visited=false, opened=false, resumed=false, rechecking=false;
+        bool visited=false, opened=false, resumed=false, rechecking=false, waitingForPlayer=false;
         char? playing=Collaboration.AssistantSide(goal);
+        bool here=Collaboration.CurrentBoard(goal);
         var subject=Rect.Empty;
         bool leaveResult=false;
         long observed=control?.Revision ?? 0;
@@ -206,20 +210,36 @@ public partial class DesktopBar
         async Task<CollaborationView> Read(CancellationToken cancel)
         {
             var selected=target;
-            for (int retry=0;;retry++)
+            int retry=0;
+            while (true)
             {
                 Check();
                 try
                 {
+                    // Accessibility can take longer to initialize on the
+                    // first cold browser tab. Never retry a timed-out input.
+                    int seconds=opened && !visited ? 12 : 5;
                     var frame=await Task.Run(()=>CollaborationView.Read(selected,dispatch.ScreenRevision,
-                        visited,restrict!=null,cancel),cancel).WaitAsync(TimeSpan.FromSeconds(5),cancel);
+                        visited,restrict!=null,cancel,offerExisting:playing!=null && !opened && !visited,
+                        boundExisting:page?.Existing==true),cancel).WaitAsync(TimeSpan.FromSeconds(seconds),cancel);
                     Check();
-                    if (page!=null && (frame.Page?.DocumentId!=page.DocumentId || frame.Page.Scope!=page.Scope ||
+                    if (here && frame.Board==null && frame.Page?.Result==null)
+                        throw new LocalMiss("请在当前页选择本机双人模式，完整显示 15×15 木色棋盘。");
+                    if (page!=null && (frame.Page?.DocumentId!=page.DocumentId || frame.Page.Existing!=page.Existing ||
+                        frame.Page.Scope!=page.Scope ||
                         frame.Page.Viewport!=page.Viewport)) throw new LocalMiss("当前标签页发生变化。");
                     return frame;
                 }
+                catch (CollaborationView.Moving ex) when (ex.InputChanged && waitingForPlayer)
+                {
+                    // Let the player aim for as long as the task is active.
+                    // Never publish an image captured across their input.
+                    retry=0;
+                    await Task.Delay(120,cancel);
+                }
                 catch (Exception ex) when (retry<7 && ex is BoardException or CollaborationView.Moving)
                 {
+                    retry++;
                     await Task.Delay(120,cancel);
                 }
             }
@@ -266,7 +286,7 @@ public partial class DesktopBar
                 anchor=new Point(area.X+area.Width/2,WorkArea(target.Handle).Top+3);
                 SchedulePosition();
             }
-            var image=restrict!=null ? restrict(target,seen.Frame) : seen.Frame!.Jpeg;
+            var image=restrict!=null ? restrict(seen) : seen.PlanningImage();
             // The board adapter can reconstruct all occupied points and
             // the current turn without retaining previous screenshots.
             var role=playing switch { 'W'=>"助手执白，用户执黑。", 'B'=>"助手执黑，用户执白。", _=>"" };
@@ -300,7 +320,7 @@ public partial class DesktopBar
                     Dispatcher.BeginInvoke(()=>
                     {
                         if (request==source && IsVisible && ActiveTaskCue==cue && !cue.ScreenBounds.IsEmpty)
-                            TaskStatus("轮到你了","按 Esc 结束对局");
+                            TaskStatus("轮到你了",control==null ? "按 Esc 结束对局" : "语音协作中 · Esc 结束");
                     });
             };
             DrawOverlay(frame.Bounds,caption,move==null ? null : [move]);
@@ -310,6 +330,7 @@ public partial class DesktopBar
         {
             Current();
             if (Interrupted()) return;
+            waitingForPlayer=step.Waiting && seen?.Board!=null;
             switch (step.Action)
             {
                 case "wait":
@@ -373,7 +394,7 @@ public partial class DesktopBar
             bool launch=command?.Action==DesktopAction.OpenApp;
             if (launch)
             {
-                if (!selected.Desktop || opened || visited) return Outcome.Rejected;
+                if (here || !selected.Desktop || opened || visited) return Outcome.Rejected;
                 var (choices,application)=await Task.Run(()=>ResolveSwitch(command!,cancel),cancel).WaitAsync(cancel);
                 if (application?.CanPreview!=true || choices.Length>1) return Outcome.Rejected;
                 match=new(command!,target.Frame,target.Frame,[],Mechanism.Switch)
@@ -381,7 +402,7 @@ public partial class DesktopBar
             }
             else if (step.Action is "select" or "visit")
             {
-                if (!BrowserWindow.IsBrowser(selected,true) || step.Action=="visit" && visited ||
+                if (here || view.Page?.Existing==true || !BrowserWindow.IsBrowser(selected,true) || step.Action=="visit" && visited ||
                     step.Action=="select" && (view.Page==null || view.Board!=null || view.Page.Result!=null))
                     return Outcome.Rejected;
             }
@@ -413,11 +434,12 @@ public partial class DesktopBar
                 // The preview and the input use the very same model point.
                 // Give the message a full reading interval after layout.
                 var line=$"我下 {move.Cell}。";
-                TaskStatus(line,"按 Esc 可阻止这一步");
+                string stopHint=control==null ? "移动鼠标暂停 · Esc 结束" : "说「暂停」 · Esc 结束";
+                TaskStatus(line,stopHint);
                 Comment(line,match);
                 await System.Windows.Threading.Dispatcher.Yield(System.Windows.Threading.DispatcherPriority.ApplicationIdle);
                 Current();
-                if (ActiveTaskCue?.FirstPaint>0) TaskStatus("准备落子","按 Esc 可阻止这一步");
+                if (ActiveTaskCue?.FirstPaint>0) TaskStatus("准备落子",stopHint);
                 long until=Environment.TickCount64+Math.Max(MoveNoticeMs,PreviewMs);
                 while (until>Environment.TickCount64)
                 {

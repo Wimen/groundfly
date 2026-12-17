@@ -1,4 +1,4 @@
-param([switch]$Build, [switch]$Short, [switch]$Qwen, [switch]$Conversation, [switch]$Handoff, [switch]$Match, [switch]$Packaged, [switch]$TaskVoice, [switch]$Vision)
+param([switch]$Build, [switch]$Short, [switch]$Qwen, [switch]$Conversation, [switch]$Handoff, [switch]$Match, [switch]$Packaged, [switch]$TaskVoice, [switch]$Vision, [switch]$Existing)
 $ErrorActionPreference = "Stop"
 if ($env:RUNNER_ENVIRONMENT -ne "github-hosted" -or $env:GITHUB_ACTIONS -ne "true") {
     throw "Use the disposable hosted Windows desktop for input tests."
@@ -18,9 +18,10 @@ if ($Match -and !$Packaged) {
     if ($Qwen) { $arguments += "--qwen" }
     if ($TaskVoice) { $arguments += "--voice" }
     if ($Vision) { $arguments += "--vision" }
+    if ($Existing) { $arguments += "--existing" }
     python tests/browser/collaboration.py @arguments
     if ($LASTEXITCODE) { throw "Board collaboration failed." }
-    if (!$TaskVoice -and !$Qwen -and $env:GITHUB_WORKFLOW -eq "Windows validation") {
+    if (!$TaskVoice -and !$Existing -and !$Qwen -and $env:GITHUB_WORKFLOW -eq "Windows validation") {
         python tests/browser/collaboration.py @arguments --cancel
         if ($LASTEXITCODE) { throw "Board cancellation failed." }
     }

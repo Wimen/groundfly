@@ -123,8 +123,12 @@ public sealed class TaskVoice(Func<string,TaskIntervention,CancellationToken,Tas
         {
             using var doc=JsonDocument.Parse(arguments,new JsonDocumentOptions{AllowDuplicateProperties=false,MaxDepth=3});
             var data=doc.RootElement;
-            if (data.ValueKind!=JsonValueKind.Object || !Control.Paused || Control.Revision!=stamp) return "ignored";
+            if (data.ValueKind!=JsonValueKind.Object || !Control.Paused) return "ignored";
             var action=RealtimeResponse.Str(data,"action");
+            // A repeated pause merely acknowledges a hold that already
+            // exists. Every state-changing directive still needs its own stamp.
+            if (action=="pause" && data.EnumerateObject().Count()==1) return "paused";
+            if (Control.Revision!=stamp) return "ignored";
             if (action=="revise" && data.EnumerateObject().Count()==2 &&
                 RealtimeResponse.Str(data,"instruction") is { } text && Control.Resume(stamp,text))
                 return "revised";
@@ -132,7 +136,6 @@ public sealed class TaskVoice(Func<string,TaskIntervention,CancellationToken,Tas
             if (action=="stop") { Stopped=true; return "stopped"; }
             return action switch
             {
-                "pause"=>"paused",
                 "resume" when Control.Resume(stamp)=>"resumed",
                 _=>"ignored"
             };

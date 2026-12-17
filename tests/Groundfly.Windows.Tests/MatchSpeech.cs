@@ -44,8 +44,9 @@ static partial class Program
                     await Task.Delay(40,ct);
                     if (requested==2 && wire.Receipts==2 && Environment.TickCount64-paused>1200)
                     {
-                        if (paused==0 || bar.Highlighted || !bar.TaskResume.IsEnabled || wire.Outcomes.Last()!="Done")
+                        if (paused==0 || bar.Highlighted || !bar.TaskResume.IsEnabled)
                             throw new PracticeFailure("voice hold did not revoke the pending click");
+                        if (wire.Outcomes.Last()!="Done") throw new PracticeFailure("voice hold receipt not accepted");
                         Answer("HELD");
                         requested=3;
                     }

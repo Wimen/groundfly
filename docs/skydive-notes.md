@@ -15,6 +15,32 @@ A search box makes the difference between sending an action and seeing its effec
 
 Read the published speedups with their denominators. OpenAI’s 17× and 26× compare response to new visual information in a single-click task at two service tiers. The separate OSWorld 2.1 result is about 11 minutes to about 2 minutes per task. Neither figure predicts performance with Qwen or MOSS. The report’s 345 ms search timeline illustrates how to measure a delay. It is not an observed benchmark.
 
+## What OpenDive found in Skydive
+
+[OpenDive's launch walkthrough](https://github.com/wenfengwang/opendive/blob/f78268a3ad07d1299f60fea0d160c58f53ea95d0/docs/research/skydive-ux.md) collects 13 screenshots from the [OpenAI broadcast](https://www.youtube.com/watch?v=suIHOhNhgao). The last column suggests Windows tests based on those scenes.
+
+| Visible in the broadcast | Groundfly today | Test to run |
+| --- | --- | --- |
+| [02:17](https://www.youtube.com/watch?v=suIHOhNhgao&t=137s) to [02:23](https://www.youtube.com/watch?v=suIHOhNhgao&t=143s) · The same reply becomes larger and red. | [Local commands](../src/Groundfly.Windows/LocalCommands.cs) can refer back to a valid mark and move it to a neighboring control. | Point to Save, ask to enlarge the label, then clear it. Only that mark should change. The document should stay untouched. |
+| [06:50](https://www.youtube.com/watch?v=suIHOhNhgao&t=410s) to [07:03](https://www.youtube.com/watch?v=suIHOhNhgao&t=423s) · A video search ends on the person wearing sunglasses. | A new utterance can withdraw a pending preview. The earlier proposal may still arrive late. | On the [Gomoku board](qwen-handoff.md#try-it-on-windows), change H8 to J8 before dispatch. Deliver the H8 proposal late. Verify a single stone at J8 and an empty H8. |
+| [09:24](https://www.youtube.com/watch?v=suIHOhNhgao&t=564s) to [10:27](https://www.youtube.com/watch?v=suIHOhNhgao&t=627s) · A design proposal remains beside the artboard. The revised clock appears beside three checked items. | [GuideLayer](../src/Groundfly.Windows/GuideLayer.cs) draws multiple numbered marks. It has no persistent checklist. | Keep a three-step guide visible while editing a form. Mark each step complete only after reading back the result. Leave an unverified step open. |
+
+### When a proposed action becomes stale
+
+OpenDive's [static analysis of the Mac client](https://github.com/wenfengwang/opendive/blob/f78268a3ad07d1299f60fea0d160c58f53ea95d0/docs/research/skydive-teardown.md) reports an update ID, phases (`begin`, `delta`, `ready`, `cancelled`), a preview and `input_video_capture_ntp_ms`. Its [media analysis](https://github.com/wenfengwang/opendive/blob/f78268a3ad07d1299f60fea0d160c58f53ea95d0/docs/research/skydive-media-path.md) revises an earlier account of local text parsing. The v1 decoder accepts structured updates. The authors infer where parsing occurs from the installed files. They did not inspect live traffic.
+
+Groundfly can [time the latest frame it sent](../src/Groundfly.Core/LiveCapture.cs). Neither provider adapter identifies the exact frame the model used. If the user changes apps between a hint and a click, the client must discard the hint and recheck the target in the new foreground. A recent socket write alone cannot establish that the old action still applies.
+
+### What OpenDive implements
+
+The public macOS code at [`f78268a`](https://github.com/wenfengwang/opendive/tree/f78268a3ad07d1299f60fea0d160c58f53ea95d0) illustrates three design choices.
+
+- [LiveDrawing](https://github.com/wenfengwang/opendive/blob/f78268a3ad07d1299f60fea0d160c58f53ea95d0/macos/Sources/OpenDiveCore/Live/LiveDrawing.swift#L298-L374) keeps drawings until they are cleared. A label ID lets a later instruction change its text, position, color or style without replacing the whole scene.
+- [LiveCommands](https://github.com/wenfengwang/opendive/blob/f78268a3ad07d1299f60fea0d160c58f53ea95d0/macos/Sources/OpenDiveCore/Live/LiveCommands.swift#L138-L150) passes completed input commands to the executor only when they reach `ready`.
+- [LiveActionGate](https://github.com/wenfengwang/opendive/blob/f78268a3ad07d1299f60fea0d160c58f53ea95d0/macos/Sources/OpenDiveCore/Live/LiveActionGate.swift#L38-L46) blocks input while the user has control. With a capture timestamp it also rejects commands based on a view from before the user released control or the display changed. Pointer presses get an extra check against drawing changes. A missing timestamp skips these time comparisons.
+
+OpenDive's [correction experiment](https://github.com/wenfengwang/opendive/blob/f78268a3ad07d1299f60fea0d160c58f53ea95d0/docs/research/realtime-experiments.md) rejected eight superseded answers on a simulated desktop. Six trials opened the intended app and two stopped. For a Windows comparison, count stale actions, correct replacements and deliberate stops separately. Verify the actual application state after each trial.
+
 ## What changed in this build
 
 1. **Separate a field readback from a list refresh.** [ResultGate](../src/Groundfly.Windows/ResultGate.cs) records the identities of matching suggestions before an eligible search field is filled. A subsequent click needs a new identity, a stable target on two observations, and a final lookup in the same application. [AutocompleteTests](../tests/Groundfly.Windows.Tests/AutocompleteTests.cs) keeps an old, identically named button at the same position, replaces it late, leaves it unchanged or cancels before a late replacement. A provider that reuses an identity can cause a conservative stop. A new identity alone cannot prove the semantic relevance of a result.

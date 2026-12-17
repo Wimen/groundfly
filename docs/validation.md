@@ -159,7 +159,7 @@ Fifteen [WAV fixtures](../tests/Groundfly.Windows.Tests) use offline [MeloTTS](h
 
 1. Launch the app as a standard user. Open a blank unsaved note. Press **Ctrl+Alt+G**, type `输入 项目复盘` and press **Enter**. Check the four characters. Use **Shift+Enter** for a manual preview. Change a pending command and confirm the old text never appears.
 2. Open a second app. Try `切回记事本`. During a desktop voice share, change apps again before an edit begins. The old mark should disappear. **F8** skips an utterance. **Esc** stops the share. Check any action already sent to Windows.
-3. For the [three-label request](../README.md#try-it-in-an-app), launch `.\Groundfly.exe --practice` in addition to the normal floating control. Verify that the labels avoid the controls and the app stays unchanged.
+3. For the [three-label request in Chinese](../README.zh-CN.md#在真实应用里试试), launch `.\Groundfly.exe --practice` in addition to the normal floating control. Verify that the labels avoid the controls and the app stays unchanged.
 4. On a PC with Microsoft Simplified Chinese Speech Recognition, hold **F9** in the focused command field. Check the transcribed text, release behavior and handling of background noise. This local feature requires an installed recognizer.
 5. Repeat across DPI settings and monitor layouts. Check caption legibility, keyboard focus, hotkeys and recovery after a microphone change.
 

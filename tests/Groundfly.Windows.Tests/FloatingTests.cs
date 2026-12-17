@@ -264,7 +264,16 @@ static partial class FloatingTests
     struct MouseInput
     {
         [FieldOffset(0)] public uint Type;
+        [FieldOffset(8)] public int Dx;
         [FieldOffset(20)] public uint Flags;
+    }
+
+    internal static void MoveDuringBoardPreview(DesktopTarget browser)
+    {
+        if (!DayRecorder.Allowed || !Environment.Is64BitProcess || !BrowserWindow.IsBrowser(browser,true) ||
+            !InputSurface.Available(browser.Handle) || GetForegroundWindow()!=browser.Handle ||
+            SendInput(1,[new() { Dx=3, Flags=1 }],Marshal.SizeOf<MouseInput>())!=1)
+            throw new InvalidOperationException("Expected a simulated pointer move over the test page");
     }
 
     internal static void BrowserEscape(DesktopTarget browser)

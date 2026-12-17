@@ -69,9 +69,9 @@ internal static class WindowTaskChecks
             dialog.ModeChoice == Permission.Ask && dialog.Mode.Visibility == Visibility.Collapsed &&
             dialog.More.Visibility == Visibility.Collapsed && !dialog.DecisionOptIn.IsEnabled &&
             dialog.LiveOptions.Visibility == Visibility.Collapsed && dialog.Snapshot.Source == pixels &&
-            dialog.Scope.Text.Contains("麦克风关闭") && dialog.Summary.Text.Contains($"{WindowTask.MaxImages} 张") &&
-            dialog.Summary.Text.Contains($"{WindowTask.Seconds} 秒") && dialog.Summary.Text.Contains("同一会话") &&
-            dialog.Summary.Text.Contains("等待确认") && dialog.Recipients.Text.Contains("百炼") &&
+            dialog.Scope.Text.Contains("麦克风关闭") && dialog.Summary.Text.Contains("每一步都等你确认") &&
+            dialog.Summary.Text.Contains("更新后的窗口") && dialog.Recipients.Text.Length==0 &&
+            !new[]{"秒","费用","张","百炼"}.Any(dialog.Summary.Text.Contains) && dialog.ScopeNote.Text.Contains("Esc") &&
             dialog.Explanation.Text.Contains($"{WindowTask.MaxSteps} 步"), "bounded manual window consent");
         dialog.Close();
         var single = Review(desktop,false,ShareMode.Text);

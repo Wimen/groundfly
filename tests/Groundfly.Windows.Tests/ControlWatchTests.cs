@@ -57,14 +57,30 @@ internal static class ControlWatchTests
             Console.WriteLine("PASS / window change, unregister, independent subscriptions and timed wake-up");
 
             var button = new DesktopCommand(DesktopAction.Click, "Popup action");
-            await Change("close");
-            var pending = ControlWatch.WaitForStableAsync(target, button, ct);
-            await Task.Delay(150, ct);
-            if (pending.IsCompleted) throw new InvalidOperationException("Hidden control reported as stable");
+            // The child acknowledges WPF layout before the cross-process
+            // automation provider has necessarily published its peers.
+            await Task.Run(() => ControlSnapshotTests.Published(target, "action", ct), ct).WaitAsync(ct);
+            var crowded = Stopwatch.StartNew();
+            int baseline = await ControlWatch.WaitForStableAsync(target, button, ct);
+            if (baseline < 2) throw new InvalidOperationException("Missing stable control in crowded window");
+            Console.WriteLine($"PASS / crowded control stable, {baseline} queries, {crowded.ElapsedMilliseconds} ms");
+
+            // Two successful queries are necessary after reopening. A fixed
+            // delay could let the first cold query see the already open menu.
+            await Change("watch-close");
+            var hidden = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var pending = ControlWatch.WaitForStableAsync(target, button, ct,
+                sampled: found => { if (!found) hidden.TrySetResult(); });
+            await Task.WhenAny(hidden.Task, pending);
+            if (pending.IsCompleted)
+            {
+                await pending;
+                throw new InvalidOperationException("Hidden control reported as stable");
+            }
             var elapsed = Stopwatch.StartNew();
             await Change("open");
             int attempts = await pending;
-            if (attempts < 2) throw new InvalidOperationException("Missing a fresh target observation");
+            if (attempts < 3) throw new InvalidOperationException("Missing hidden or fresh target observations");
             Console.WriteLine($"PASS / fresh control after menu reopen, {attempts} queries, {elapsed.ElapsedMilliseconds} ms");
             if (await ControlWatch.WaitForStableAsync(target, new(DesktopAction.Explain, "Review"), ct) != 0 ||
                 await ControlWatch.WaitForStableAsync(target, new(DesktopAction.Key, "ctrl+f"), ct) < 2)

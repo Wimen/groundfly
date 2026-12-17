@@ -90,7 +90,15 @@ internal static class ControlSnapshotTests
                 await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
                 Console.WriteLine($"{firstHandle} {otherHandle} {clicks}");
                 var command = await Task.Run(Console.ReadLine);
-                if (command == "close") popup.Visibility = Visibility.Collapsed;
+                if (command == "watch-close")
+                {
+                    // The watcher has already checked this populated tree. Its
+                    // hide/reopen case exercises transitions independently of
+                    // the cost of scanning the 200 unrelated fields each time.
+                    surface.Children.Remove(list);
+                    popup.Visibility = Visibility.Collapsed;
+                }
+                else if (command == "close") popup.Visibility = Visibility.Collapsed;
                 else if (command == "open") popup.Visibility = Visibility.Visible;
                 else if (command == "reveal") hidden.Visibility = Visibility.Visible;
                 else if (command == "hide") hidden.Visibility = Visibility.Collapsed;
@@ -138,7 +146,7 @@ internal static class ControlSnapshotTests
 
     // The child signals WPF layout completion. Independently witness the
     // synthetic peer from this process before testing the real cue pathway.
-    static async Task<int[]> Published(DesktopTarget target, string id, CancellationToken ct)
+    internal static async Task<int[]> Published(DesktopTarget target, string id, CancellationToken ct)
     {
         var expected = new PropertyCondition(AutomationElement.AutomationIdProperty, id);
         var timer = Stopwatch.StartNew();

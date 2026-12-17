@@ -310,7 +310,8 @@ public partial class DesktopBar : Window
 
     internal void FitWidth(double available)
     {
-        Backing.Width = Math.Clamp(Math.Floor(available) - 8, 256, CollaborationOpen ? (TaskApply.IsEnabled ? 398 : 326) : 480);
+        Backing.Width = Math.Clamp(Math.Floor(available) - 8, 256, CollaborationOpen ?
+            (TaskApply.IsEnabled || TaskResume.IsEnabled ? 398 : 326) : 480);
     }
 
     // Exclude the visible cards and their shadows, not the transparent

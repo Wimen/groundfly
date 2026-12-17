@@ -142,10 +142,10 @@ internal sealed class ControlWatch : IDisposable
         return new(scope, match, thread, focused);
     }
 
-    // Return a diagnostic query count only. No element or authorization flows
-    // into the next step, which must do its own normal resolution and review.
+    // Report completed probes without exposing an element or authorizing an
+    // action. The next step still performs its own normal resolution and review.
     internal static async Task<int> WaitForStableAsync(DesktopTarget selected, DesktopCommand next, CancellationToken ct,
-        ResultGate? result = null, Action? current = null)
+        ResultGate? result = null, Action? current = null, Action<bool>? sampled = null)
     {
         ct.ThrowIfCancellationRequested();
         if (next.Action == DesktopAction.Explain) return 0;
@@ -169,6 +169,7 @@ internal sealed class ControlWatch : IDisposable
                 token.ThrowIfCancellationRequested();
                 current?.Invoke();
                 if (sample != null && result != null && !result.Changed(sample.Match)) sample = null;
+                sampled?.Invoke(sample != null);
                 if (watch.Version == observed && sample?.SameAs(previous) == true)
                 {
                     result?.Bind(sample.Match);

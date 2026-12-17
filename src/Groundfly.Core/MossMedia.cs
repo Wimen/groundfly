@@ -65,7 +65,7 @@ public sealed partial class MossTurn
             ct.ThrowIfCancellationRequested();
             if (frame != null && !frame.Begin()) return false;
             mic?.BeginWrite();
-            try { await wire.SendBinaryAsync(data,ct).ConfigureAwait(false); }
+            try { await gate.Complete(wire.SendBinaryAsync(data,ct)); }
             catch (Exception error)
             {
                 ProviderErrors.AtStage(error, frame == null ? MediaStage.AudioUpload : MediaStage.ScreenUpload, ct);
@@ -79,6 +79,7 @@ public sealed partial class MossTurn
 
     async Task Audio(PcmStream mic, CancellationToken ct)
     {
+        gate.BindSender();
         await foreach (var pcm in mic.ReadAll(ct))
         {
             // tagged-v1 microphone prefix 0, PCM S16LE, including silence.

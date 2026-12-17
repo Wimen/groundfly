@@ -45,9 +45,9 @@ public static class GroundflyInstallerProbe
     [DllImport("kernel32.dll", SetLastError = true)] static extern bool GetExitCodeProcess(IntPtr process, out int code);
     [DllImport("kernel32.dll", SetLastError = true)] static extern bool TerminateProcess(IntPtr process, uint code);
     [DllImport("kernel32.dll")] static extern bool CloseHandle(IntPtr handle);
-    [DllImport("user32.dll")] static extern IntPtr WindowFromPoint(Point point);
+    [DllImport("user32.dll")] static extern IntPtr WindowFromPhysicalPoint(Point point);
     [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr window, out int pid);
-    [DllImport("user32.dll")] static extern bool SetCursorPos(int x, int y);
+    [DllImport("user32.dll", SetLastError = true)] static extern bool SetPhysicalCursorPos(int x, int y);
 
     public static string FileSha256(string path)
     {
@@ -56,11 +56,16 @@ public static class GroundflyInstallerProbe
             return BitConverter.ToString(sha.ComputeHash(stream)).Replace("-", "").ToLowerInvariant();
     }
 
-    public static bool HoverWing(int owner, int x, int y)
+    public static string HoverWing(int owner, int x, int y)
     {
+        // UI Automation always returns physical coordinates, even from
+        // a DPI-unaware Windows PowerShell host.
         int pid;
-        return GetWindowThreadProcessId(WindowFromPoint(new Point { X = x, Y = y }), out pid) != 0 &&
-            pid == owner && SetCursorPos(x, y);
+        if (GetWindowThreadProcessId(WindowFromPhysicalPoint(new Point { X = x, Y = y }), out pid) == 0)
+            return "no hit";
+        if (pid != owner) return "not our window";
+        if (!SetPhysicalCursorPos(x, y)) return "pointer error " + Marshal.GetLastWin32Error();
+        return "hovered";
     }
 
     public static bool IsStandardUser()

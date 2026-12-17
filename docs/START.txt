@@ -11,6 +11,15 @@ Quick start
    Click the microphone. If Windows asks for access, follow the prompt and try
    again. Approve desktop collaboration once. On later calls, just click the mic.
 
+To enlarge system text, enter “increase Windows text size”. Review the two
+percentages and choose Apply, or press Esc to leave the setting unchanged.
+You can enter “set Windows text size to 100%” to restore the default.
+
+With Qwen configured, enter “play gomoku”. Let Edge reach the two-player board.
+When the message appears, play black. A white move is previewed before each
+click. If you take over, Continue asks for a new observation. Esc ends the game
+session. Groundfly's microphone is off during this task.
+
 For a window task, type a goal and press Ctrl+Shift+Enter. Check the preview
 and confirm each step. Qwen stays connected for this task only. It receives up
 to five images of this window in 60 seconds. The microphone stays off.
@@ -34,6 +43,15 @@ Verification   https://github.com/Wimen/groundfly/blob/main/docs/validation.md
    把鼠标移到翼标上，点麦克风。若 Windows 提示权限或设备问题，按提示设置后再点一次。
    第一次点「允许并开始」。此后直接点麦克风，看到「正在听」就可以说话。
 
+两个可以直接试的例子
+
+• 输入「把系统字体放大」。先看原来的百分比和目标值，再点「应用」。
+  按 Esc 则保持原值。想恢复默认值，可以输入「把系统字体恢复到100%」。
+• 配好 Qwen 后，输入「打开浏览器，陪我下一盘五子棋，我先手」。
+  等棋盘旁出现提示再下黑棋。白棋落子前会先标出位置。
+  如果你接管了鼠标，点「继续」让它重新看棋盘，或按 Esc 结束协作。
+  对局期间麦克风关闭，保留完整棋盘、回合提示和落子记录。
+
 单窗口分步任务
 
 输入目标后，点「分步」或按 Ctrl+Shift+Enter。预览目标窗口并点「开始分步」。
@@ -43,7 +61,7 @@ Verification   https://github.com/Wimen/groundfly/blob/main/docs/validation.md
 
 随时接管
 
-F8                  跳过当前请求，继续协作
+F8                  语音期间跳过当前请求，继续听下一句
 Esc                 停止协作，回到待机
 翼标旁的 ×          完全退出 Groundfly，也可以右键翼标选择「退出 Groundfly」
 按住 Shift 点麦克风   调整本次协作选项

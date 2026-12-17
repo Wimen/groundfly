@@ -37,6 +37,7 @@ static partial class ConversationTests
         await MissingMicrophone(check,ct);
         await IndependentAudio(check,ct);
         await PausedDesktop(check,ct);
+        await DesktopWorkers(check,ct);
         await AudioPermissionAfterWait(check,ct);
         await BacklogPriority(check,ct);
         var device = new Device();
@@ -62,7 +63,10 @@ static partial class ConversationTests
         {
             bool refused = false;
             try { await reader.MoveNextAsync(); }
-            catch (AudioDelayException ex) { refused = ProviderErrors.Explain(ex)?.Contains("延迟")==true; }
+            catch (AudioDelayException ex)
+            {
+                refused = ex.Stage == AudioDelayStage.DeviceQueue && ProviderErrors.Explain(ex)?.Contains("延迟")==true;
+            }
             check(refused && full.Closed==1, "microphone overflow rejects the whole backlog before the first write");
         }
 
@@ -269,7 +273,8 @@ static partial class ConversationTests
         }
         check(device.Closed==1,"worker microphone shutdown joins before returning");
 
-        using var gate = new SemaphoreSlim(0,1);
+        using var gate = new SocketGate();
+        await gate.WaitAsync(ct);
         var busy = new FrameWrite(0,0,500,null,0);
         var next = busy.WaitAsync(gate,ct,avoidQueue:true);
         var single = new FrameWrite(0,0,Timeout.Infinite,null,0);
@@ -304,6 +309,67 @@ static partial class ConversationTests
             stop.Cancel();
             try { await pump; } catch (OperationCanceledException) when (stop.IsCancellationRequested) { }
         }
+    }
+
+    static async Task DesktopWorkers(Action<bool,string> check,CancellationToken ct)
+    {
+        // Leave the process-wide pool limits alone. Observe actual threads
+        // across channel waits, a contended write, pacing and idle shutdown.
+        var reads = new ConcurrentQueue<Thread>();
+        var writes = new ConcurrentQueue<Thread>();
+        var device = new Device();
+        var wire = new Script { BlockAudio = new(TaskCreationOptions.RunContinuationsAsynchronously) };
+        using var stop = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        using var media = new LiveMedia(wire,Source(wire,_=>{}) with
+        {
+            Audio=device, ReadMicrophoneOffThread=true,
+            Level=_=>reads.Enqueue(Thread.CurrentThread),
+            CanSendAudioOffThread=()=>{ writes.Enqueue(Thread.CurrentThread); return true; }
+        });
+        var send = media.AudioAsync(stop.Token);
+        var pump = media.ListenAsync(stop.Token);
+        try
+        {
+            device.Push(Quiet);
+            await wire.Blocked.Task.WaitAsync(ct);
+            var control = media.SendAsync("""{"type":"control"}""",stop.Token);
+            for (int i=0; i<5; i++) device.Push(Quiet);
+            await wire.WaitUntil(()=>reads.Count==6,ct);
+            check(!control.IsCompleted && writes.Count==1, "socket contention leaves microphone capture running");
+            wire.BlockAudio.TrySetResult();
+            await control.WaitAsync(ct);
+            await wire.WaitFor("input_audio_buffer.append",6,ct);
+            device.Push(Quiet);
+            await wire.WaitFor("input_audio_buffer.append",7,ct);
+            check(reads.Count==7 && writes.Count==7 && wire.MaxWrites==1 && wire.Sent.Count==8 &&
+                reads.Distinct().Count()==1 && writes.Distinct().Count()==1 && reads.First()!=writes.First() &&
+                reads.Concat(writes).All(t=>t.IsBackground && !t.IsThreadPoolThread),
+                "dedicated read and send loops retain their threads through asynchronous socket and channel waits");
+        }
+        finally
+        {
+            wire.BlockAudio.TrySetResult();
+            stop.Cancel();
+            try { await Task.WhenAll(send,pump).WaitAsync(TimeSpan.FromSeconds(2)); }
+            catch (OperationCanceledException) when (stop.IsCancellationRequested) { }
+        }
+        // The final task continuation may run inline on the departing
+        // worker itself. Join from a separate thread to avoid self-join.
+        var joined = await Task.Run(()=>reads.First().Join(1000) && writes.First().Join(1000),ct);
+        check(send.IsCanceled && pump.IsCanceled && device.Closed==1 && joined,
+            "cancellation with no new PCM closes the device once and joins both desktop workers");
+
+        using var gate = new SocketGate();
+        await gate.WaitAsync(ct);
+        using var abandon = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        var queued = gate.WaitAsync(abandon.Token);
+        abandon.Cancel();
+        bool cancelled=false;
+        try { await queued; }
+        catch (OperationCanceledException) when (abandon.IsCancellationRequested) { cancelled=true; }
+        gate.Release();
+        check(cancelled && await gate.WaitAsync(0,ct) && !await gate.WaitAsync(0,ct),
+            "a cancelled wire waiter neither takes nor duplicates the next socket lease");
     }
 
     static async Task AudioPermissionAfterWait(Action<bool,string> check,CancellationToken ct)
@@ -372,7 +438,7 @@ static partial class ConversationTests
             {
                 bool rejected = false;
                 try { await sender.WaitAsync(ct); }
-                catch (AudioDelayException) { rejected=true; }
+                catch (AudioDelayException ex) { rejected=ex.AgeMs >= 1000; }
                 check(rejected && writes.Count==1, "speech older than a second cannot start a send after the gate opens");
             }
             else

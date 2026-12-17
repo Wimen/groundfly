@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Runtime.CompilerServices;
 using System.Threading.Channels;
@@ -108,6 +109,34 @@ public sealed record LiveCapture(
     }
 }
 
+// One lease for a single WebSocket. A cancellable SemaphoreSlim wait can
+// need a pool turn even after it wins the semaphore. A channel wakes the
+// waiting audio context directly and preserves cancellation while queued.
+internal sealed class SocketGate : IDisposable
+{
+    readonly Channel<bool> available = Channel.CreateBounded<bool>(1);
+    volatile AudioWorker? sender;
+    internal SocketGate() => Release();
+    internal void BindSender() => sender = SynchronizationContext.Current as AudioWorker;
+    internal AudioWorker.Write Complete(Task write) => new(write,sender);
+    internal ValueTask<bool> WaitAsync(CancellationToken ct) => available.Reader.ReadAsync(ct);
+    internal async ValueTask<bool> WaitAsync(int milliseconds, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        if (milliseconds == 0) return available.Reader.TryRead(out _);
+        if (milliseconds == Timeout.Infinite) return await WaitAsync(ct);
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        deadline.CancelAfter(milliseconds);
+        try { return await WaitAsync(deadline.Token); }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested) { return false; }
+    }
+    internal void Release()
+    {
+        if (!available.Writer.TryWrite(true)) throw new InvalidOperationException("Socket already released");
+    }
+    public void Dispose() => available.Writer.TryComplete();
+}
+
 // A queued image is replaceable once another local sample would be due.
 // Bound only the wait for the shared sender. A slow encoder still gets a
 // chance to send and an in-progress WebSocket write is never interrupted.
@@ -117,14 +146,14 @@ internal sealed class FrameWrite(long started, long captured, int waitMs, Func<l
     long encoded, sending;
     internal long Sent { get; private set; }
     bool Current => readRevision == null || readRevision() == revision;
-    internal Task<bool> WaitAsync(SemaphoreSlim gate, CancellationToken ct, bool avoidQueue = false)
+    internal ValueTask<bool> WaitAsync(SocketGate gate, CancellationToken ct, bool avoidQueue = false)
     {
         encoded = Stopwatch.GetTimestamp();
         // A desktop frame queued behind PCM could acquire the gate and
         // then hold it waiting for WPF. Resample after the normal interval.
         // A single approved picture has no replacement and must wait.
         int wait = avoidQueue && waitMs != Timeout.Infinite ? 0 : waitMs;
-        return Current ? gate.WaitAsync(wait, ct) : Task.FromResult(false);
+        return Current ? gate.WaitAsync(wait, ct) : ValueTask.FromResult(false);
     }
     // The continuation can run late even when WaitAsync won the semaphore.
     internal bool Begin()
@@ -166,6 +195,74 @@ internal sealed class FrameReports(Action<FrameTiming>? observer)
     }
 }
 
+// A long-running async delegate alone goes back to the pool on its first
+// await. Keep channel and socket continuations on the same dedicated worker.
+// Listening must continue while the other worker is waiting for the wire.
+internal sealed class AudioWorker : SynchronizationContext
+{
+    readonly BlockingCollection<(SendOrPostCallback Run,object? State)> pending = new();
+    readonly Lock gate = new();
+    bool closed;
+    public override void Post(SendOrPostCallback d, object? state)
+    {
+        lock (gate)
+        {
+            if (!closed) { pending.Add((d,state)); return; }
+        }
+        // A frame already on the wire can complete after mic cancellation.
+        // Its gate still has to be released before the transport is disposed.
+        base.Post(d,state);
+    }
+
+    // Register only the write completion on the sender. Permission checks,
+    // image acquisition and the caller's continuation keep their own context.
+    // No WPF or pool turn is needed to unlock the socket for the next PCM.
+    internal readonly struct Write(Task operation, AudioWorker? sender) : INotifyCompletion
+    {
+        public Write GetAwaiter() => this;
+        public bool IsCompleted => operation.IsCompleted;
+        public void GetResult() => operation.GetAwaiter().GetResult();
+        public void OnCompleted(Action resume)
+        {
+            var prior = Current;
+            try
+            {
+                if (sender != null) SetSynchronizationContext(sender);
+                operation.ConfigureAwait(sender != null).GetAwaiter().OnCompleted(resume);
+            }
+            finally { SetSynchronizationContext(prior); }
+        }
+    }
+
+    internal static Task Run(string name, Func<CancellationToken,Task> work, CancellationToken ct) =>
+        Task.Factory.StartNew(() =>
+        {
+            Thread.CurrentThread.Name = name;
+            var worker = new AudioWorker();
+            using var callbacks = worker.pending;
+            async Task RunLoop()
+            {
+                try { await work(ct); }
+                finally
+                {
+                    lock (worker.gate)
+                    {
+                        worker.closed = true;
+                        callbacks.CompleteAdding();
+                    }
+                }
+            }
+            SetSynchronizationContext(worker);
+            try
+            {
+                var task = RunLoop();
+                foreach (var callback in callbacks.GetConsumingEnumerable()) callback.Run(callback.State);
+                return task;
+            }
+            finally { SetSynchronizationContext(null); }
+        },ct,TaskCreationOptions.LongRunning | TaskCreationOptions.DenyChildAttach,TaskScheduler.Default).Unwrap();
+}
+
 // Use the same local speech onset, interruption queue and backpressure
 // for both transports. Count samples at capture, not after network delay.
 internal sealed class PcmStream(LiveCapture input, Func<Action?>? captureStart = null)
@@ -190,15 +287,15 @@ internal sealed class PcmStream(LiveCapture input, Func<Action?>? captureStart =
     // Give at least two queued blocks priority over a replaceable frame.
     internal bool DeferFrame => ReadsOnWorker && samples.Reader.Count >= 2;
     internal Task StartSender(Func<CancellationToken,Task> send, CancellationToken ct) =>
-        Worker ? Task.Run(() => send(ct),ct) : send(ct);
+        Worker ? AudioWorker.Run("Groundfly audio send",send,ct) : send(ct);
     internal bool CanSend() => Worker ? input.CanSendAudioOffThread!() : input.CanShare();
     internal long Measure() => microphone?.MeasureHandoff == true ? Stopwatch.GetTimestamp() : 0;
     internal void BeginWrite(long waiting = 0,long acquired = 0)
     {
-        microphone?.BeginWrite();
         if (waiting != 0 && microphone != null)
             microphone.LastHandoff = microphone.LastHandoff with
                 { Waiting=waiting, Acquired=acquired, Checked=Stopwatch.GetTimestamp() };
+        microphone?.BeginWrite();
     }
     long total;
     public long Captured => Interlocked.Read(ref total);
@@ -282,9 +379,11 @@ internal sealed class PcmStream(LiveCapture input, Func<Action?>? captureStart =
                 if (microphone != null)
                 {
                     long dequeued = Measure();
+                    if (dequeued != 0)
+                        microphone.LastHandoff = new(block.Tick,block.Read,dequeued,0);
                     await microphone.Pace(block.Tick,block.Pcm.Length,ct);
                     if (dequeued != 0)
-                        microphone.LastHandoff = new(block.Tick,block.Read,dequeued,Stopwatch.GetTimestamp());
+                        microphone.LastHandoff = microphone.LastHandoff with { Paced=Stopwatch.GetTimestamp() };
                 }
                 yield return block.Pcm;
             }
@@ -292,7 +391,7 @@ internal sealed class PcmStream(LiveCapture input, Func<Action?>? captureStart =
     // Keep local interruption independent of a slow WebSocket or JPEG upload.
     // A backlog of one second of normal 40 ms blocks ends the session.
     public Task ListenAsync(CancellationToken ct) =>
-        ReadsOnWorker ? Task.Run(() => Pump(ct),ct) : Pump(ct);
+        ReadsOnWorker ? AudioWorker.Run("Groundfly audio read",Pump,ct) : Pump(ct);
 
     async Task Pump(CancellationToken ct)
     {
@@ -329,7 +428,7 @@ internal sealed class PcmStream(LiveCapture input, Func<Action?>? captureStart =
             input.Level?.Invoke(detector.Level);
             if (!samples.Writer.TryWrite((pcm,microphone?.CaptureTick ?? 0,read)))
             {
-                if (microphone != null) throw new AudioDelayException();
+                if (microphone != null) throw new AudioDelayException(AudioDelayStage.SenderQueue);
                 throw new InvalidDataException("Audio sender fell behind");
             }
             // After a dispatcher pause, several microphone reads can complete
@@ -346,7 +445,7 @@ internal sealed class PcmStream(LiveCapture input, Func<Action?>? captureStart =
 // neither block microphone reads nor overlap a tool receipt on the wire.
 internal sealed class LiveMedia(IRealtimeWire wire, LiveCapture input) : IDisposable
 {
-    readonly SemaphoreSlim sender = new(1, 1);
+    readonly SocketGate sender = new();
     readonly PcmStream mic = new(input,()=>input.CaptureUtteranceStart?.Invoke());
     readonly TaskCompletionSource firstAudio = new(TaskCreationOptions.RunContinuationsAsynchronously);
     int bufferVersion, audioVersion = -1;
@@ -392,7 +491,7 @@ internal sealed class LiveMedia(IRealtimeWire wire, LiveCapture input) : IDispos
             if (frame != null && !frame.Begin()) return false;
             if (audio) mic.BeginWrite(waiting, acquired);
             // Record completion and release the sender without a UI round trip.
-            try { await wire.SendAsync(json, ct).ConfigureAwait(false); }
+            try { await sender.Complete(wire.SendAsync(json, ct)); }
             catch (Exception error) when (audio || frame != null)
             {
                 ProviderErrors.AtStage(error, audio ? MediaStage.AudioUpload : MediaStage.ScreenUpload, ct);
@@ -414,6 +513,7 @@ internal sealed class LiveMedia(IRealtimeWire wire, LiveCapture input) : IDispos
 
     async Task WriteAudio(CancellationToken ct)
     {
+        sender.BindSender();
         await foreach (var pcm in mic.ReadAll(ct))
         {
             int version = Volatile.Read(ref bufferVersion);

@@ -17,6 +17,13 @@ public partial class DesktopBar
     const int LeaveTaskKey = 0x474D;
     nint taskHandle;
     bool taskEscape;
+    TaskCompletionSource? resumeObservation;
+
+    void ResumeObservation(object sender,RoutedEventArgs e)
+    {
+        if (CollaborationOpen && IsVisible && TaskResume.IsEnabled && TaskForeground())
+            resumeObservation?.TrySetResult();
+    }
 
     bool TaskForeground()
     {
@@ -139,7 +146,7 @@ public partial class DesktopBar
         var host=taskHandle=new WindowInteropHelper(this).Handle;
         CollaborationView? seen=null;
         BrowserControls.Settings? page=null;
-        bool visited=false, opened=false;
+        bool visited=false, opened=false, resumed=false;
         char? playing=null;
         var subject=Rect.Empty;
         bool leaveResult=false;
@@ -214,15 +221,29 @@ public partial class DesktopBar
             // The board adapter can reconstruct all occupied points and
             // the current turn without retaining previous screenshots.
             var role=playing switch { 'W'=>"助手执白，用户执黑。", 'B'=>"助手执黑，用户执白。", _=>"" };
-            return new(image,seen.Facts+role,playing!=null && (seen.Board!=null || seen.Page?.Result!=null));
+            var fresh=resumed;
+            resumed=false;
+            return new(image,seen.Facts+role,playing!=null && (seen.Board!=null || seen.Page?.Result!=null),fresh);
         }
 
-        void Comment(string text,DesktopMatch? move=null)
+        void Comment(string text,DesktopMatch? move=null,bool waiting=false)
         {
             if (seen?.Frame is not { Scope:{ } scope } frame) return;
             var available=seen.Page?.Viewport ?? scope.Client;
             var caption=new TaskCue(text,frame,available,subject,move);
-            caption.Painted+=cue=>CuePainted?.Invoke(cue);
+            caption.Painted+=cue=>
+            {
+                CuePainted?.Invoke(cue);
+                // Keep the complete instruction in the bar if the page has
+                // no clear margin. Once it is actually legible on the page,
+                // the bar only needs to show whose turn it is and how to stop.
+                if (waiting && seen.Board!=null)
+                    Dispatcher.BeginInvoke(()=>
+                    {
+                        if (request==source && IsVisible && ActiveTaskCue==cue && !cue.ScreenBounds.IsEmpty)
+                            TaskStatus("轮到你了","按 Esc 结束对局");
+                    });
+            };
             DrawOverlay(frame.Bounds,caption,move==null ? null : [move]);
         }
 
@@ -233,7 +254,7 @@ public partial class DesktopBar
             {
                 case "wait":
                     TaskStatus("等你操作",step.Value);
-                    Comment(step.Value);
+                    Comment(step.Value,waiting:true);
                     break;
                 case "finish":
                     TaskStatus("协作完成",step.Value);
@@ -246,6 +267,33 @@ public partial class DesktopBar
                 default: TaskStatus(step.Command!.Label,"按 Esc 可随时结束"); break;
             }
             CollaborationStep?.Invoke(step);
+        }
+
+        async Task<Outcome> PauseMove(Collaboration.Decision step,CancellationToken cancel)
+        {
+            // The user moved during inference or preview. Retire the point
+            // before offering to resume. Resume only authorizes a new look.
+            CloseOverlay();
+            Current();
+            var gate=resumeObservation=new(TaskCreationOptions.RunContinuationsAsynchronously);
+            TaskStatus("已暂停落子","继续后会重新看棋盘");
+            TaskResume.IsEnabled=true;
+            FitDisplay(VisualTreeHelper.GetDpi(this).DpiScaleX);
+            CollaborationReceipt?.Invoke(step,Outcome.Stale);
+            try { await gate.Task.WaitAsync(cancel); }
+            finally
+            {
+                resumeObservation=null;
+                TaskResume.IsEnabled=false;
+                if (IsVisible) FitDisplay(VisualTreeHelper.GetDpi(this).DpiScaleX);
+            }
+            cancel.ThrowIfCancellationRequested();
+            Current();
+            if (GetForegroundWindow()!=target.Handle && !SetForegroundWindow(target.Handle))
+                throw new LocalMiss("请切回棋盘再继续。");
+            seen=null;
+            resumed=true;
+            return Outcome.Stale;
         }
 
         async Task<Outcome> Act(Collaboration.Decision step,CancellationToken cancel)
@@ -288,7 +336,8 @@ public partial class DesktopBar
                 match=new WindowStepGuard(view.Frame,[],view.Stamp).Bind(native);
             }
             Current();
-            if (view.Tick is not { } tick || tick!=LastInputTick()) return Outcome.Stale;
+            if (view.Tick is not { } tick) return Outcome.Stale;
+            if (tick!=LastInputTick()) return match?.Board!=null ? await PauseMove(step,cancel) : Outcome.Stale;
             var evidence=new DesktopDispatch.PreviewInput(tick,LastInputTick);
             if (match?.Board!=null && BoardPoint.Parse(match.Command.Value) is { } move)
             {
@@ -300,7 +349,12 @@ public partial class DesktopBar
                 await System.Windows.Threading.Dispatcher.Yield(System.Windows.Threading.DispatcherPriority.ApplicationIdle);
                 Current();
                 if (ActiveTaskCue?.FirstPaint>0) TaskStatus("准备落子","按 Esc 可阻止这一步");
-                await Task.Delay(Math.Max(MoveNoticeMs,PreviewMs),cancel);
+                long until=Environment.TickCount64+Math.Max(MoveNoticeMs,PreviewMs);
+                while (until>Environment.TickCount64)
+                {
+                    await Task.Delay((int)Math.Clamp(until-Environment.TickCount64,1,50),cancel);
+                    if (!evidence.Current) return await PauseMove(step,cancel);
+                }
             }
             else
             {
@@ -310,6 +364,7 @@ public partial class DesktopBar
             }
             CloseOverlay();
             Current();
+            if (match?.Board!=null && !evidence.Current) return await PauseMove(step,cancel);
             evidence.Check();
             if (!launch && GetForegroundWindow()!=selected.Handle) return Outcome.Stale;
             using var limit=CancellationTokenSource.CreateLinkedTokenSource(cancel);
@@ -353,7 +408,7 @@ public partial class DesktopBar
             {
                 Current();
                 CloseOverlay();
-                TaskStatus(turn.Number==1 ? "正在查看" : "正在看新画面","按 Esc 随时结束");
+                TaskStatus(seen?.Board!=null ? "正在看棋盘" : "正在查看","按 Esc 随时结束");
                 return propose(turn,jpeg,Current,cancel);
             },Act,Display,ct);
             if (report.Reason is not (Collaboration.Stop.Finished or Collaboration.Stop.Blocked))

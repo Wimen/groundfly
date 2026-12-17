@@ -242,9 +242,11 @@ static partial class Program
                 var last = microphone.LastHandoff;
                 long now = Stopwatch.GetTimestamp();
                 long Age(long tick) => tick == 0 ? -1 : (long)Stopwatch.GetElapsedTime(tick,now).TotalMilliseconds;
-                Console.Error.WriteLine($"Launch PCM delay at {error.TargetSite?.Name}, {exchange.SentBlocks} sent, " +
+                Console.Error.WriteLine($"Launch PCM delay at {error.Stage}, block age {error.AgeMs} ms, {exchange.SentBlocks} sent, " +
                     $"{wire.SpeechStarts} starts, {wire.Receipts} receipts, ages in ms at shutdown: " +
                     $"last read sample {Age(microphone.CaptureTick)}, sender sample {Age(last.Captured)}, " +
+                    $"read {Age(last.Read)}, dequeue {Age(last.Dequeued)}, paced {Age(last.Paced)}, " +
+                    $"waiting {Age(last.Waiting)}, acquired {Age(last.Acquired)}, " +
                     $"sender check {Age(last.Checked)}");
                 throw;
             }

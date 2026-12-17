@@ -96,30 +96,54 @@ function Test-ProbeDock([string]$File) {
             Wait-ProbeControl $app 'CloseQuickStart' -Absent
             Write-ProbeResult 'PASS / first-run guide dismissed before dock hover'
         }
-        $wing = Wait-ProbeControl $app 'OpenBar'
-        $box = $wing.Current.BoundingRectangle
-        $x = [int]($box.Left + $box.Width / 2)
-        $y = [int]($box.Top + $box.Height / 2)
         $timer = [Diagnostics.Stopwatch]::StartNew()
-        while (![GroundflyInstallerProbe]::HoverWing($app.Id, $x, $y)) {
-            if ($app.HasExited -or $timer.ElapsedMilliseconds -gt 2500) { throw 'Wing is obscured.' }
+        do {
+            $wing = Wait-ProbeControl $app 'OpenBar'
+            $box = $wing.Current.BoundingRectangle
+            $x = [int][Math]::Floor($box.Left + $box.Width / 2)
+            $y = [int][Math]::Floor($box.Top + $box.Height / 2)
+            $point = [GroundflyInstallerProbe]::HoverWing($app.Id, $x, $y)
+            if ($point -eq 'hovered') { break }
+            if ($app.HasExited) { throw 'The installed app quit during first launch.' }
             [Threading.Thread]::Sleep(60)
+        } while ($timer.ElapsedMilliseconds -lt 3200)
+        Write-ProbeResult "Dock access / $point"
+        if ($point -ne 'hovered') {
+            # A restricted user on a hosted desktop can lack cursor access.
+            # The same exit control must also work via accessibility focus.
+            if (!$wing.Current.IsKeyboardFocusable) { throw 'The wing cannot take accessibility focus.' }
+            $wing.SetFocus()
+            Write-ProbeResult 'Dock access / requested keyboard focus via UI Automation'
         }
         $exit = Wait-ProbeControl $app 'ExitDock'
+        Write-ProbeResult "Dock access / installed process $($app.Id)"
         $exit.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
         if (!$app.WaitForExit(8000) -or $app.ExitCode -ne 0) { throw 'The installed app did not exit normally.' }
     } finally {
         if (!$app.HasExited) { $app.Kill(); $null = $app.WaitForExit(3000) }
         $app.Dispose()
     }
-    Write-ProbeResult 'PASS / installed app opened the wing, exposed configuration and exited via the hover control'
+    Write-ProbeResult 'PASS / installed app opened the wing, exposed configuration and exited via the dock control'
+    # UI Automation may hold a reference to a finished process. Require both
+    # a signaled handle and a zero exit code above, then watch for a relaunch.
+    $watch = [Diagnostics.Stopwatch]::StartNew()
+    while ($watch.ElapsedMilliseconds -lt 3000) {
+        Assert-ProbeIdle
+        [Threading.Thread]::Sleep(150)
+    }
+    Write-ProbeResult 'PASS / no live app or installer returned after exit'
 }
 
 function Assert-ProbeIdle {
     foreach ($name in @('Groundfly','Groundfly-Setup')) {
         $active = [Diagnostics.Process]::GetProcessesByName($name)
-        foreach ($process in $active) { $process.Dispose() }
-        if ($active.Length -ne 0) { throw "Unexpected running $name process." }
+        try {
+            foreach ($process in $active) {
+                if (!$process.HasExited) { throw "Unexpected running $name process $($process.Id)." }
+            }
+        } finally {
+            foreach ($process in $active) { $process.Dispose() }
+        }
     }
 }
 

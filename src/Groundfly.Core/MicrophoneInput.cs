@@ -9,7 +9,13 @@ namespace Groundfly.Core;
 internal readonly record struct AudioHandoff(long Captured, long Read, long Dequeued,
     long Paced, long Waiting = 0, long Acquired = 0, long Checked = 0);
 
-internal sealed class AudioDelayException() : IOException("Microphone audio fell behind");
+internal enum AudioDelayStage { Unknown, DeviceQueue, Read, SenderQueue, Dequeue, Pacing, BeforeWrite }
+internal sealed class AudioDelayException(AudioDelayStage stage = AudioDelayStage.Unknown, long captured = 0)
+    : IOException("Microphone audio fell behind")
+{
+    internal AudioDelayStage Stage { get; } = stage;
+    internal long AgeMs { get; } = captured == 0 ? -1 : (long)Stopwatch.GetElapsedTime(captured).TotalMilliseconds;
+}
 public enum MicrophoneIssue { None, Denied, Missing, Busy, Unavailable }
 
 // Keep only a local category. Driver messages can contain device identifiers.
@@ -40,7 +46,7 @@ public abstract class MicrophoneInput(CancellationToken stop = default) : IAsync
         if (pcm.IsEmpty || Volatile.Read(ref fault) != null) return;
         long tick = Stopwatch.GetTimestamp();
         Volatile.Write(ref lastPcm,tick);
-        if (!queue.Writer.TryWrite((pcm.ToArray(),tick))) Stopped(new AudioDelayException());
+        if (!queue.Writer.TryWrite((pcm.ToArray(),tick))) Stopped(new AudioDelayException(AudioDelayStage.DeviceQueue));
     }
 
     protected void Stopped(Exception? error)
@@ -51,35 +57,42 @@ public abstract class MicrophoneInput(CancellationToken stop = default) : IAsync
         queue.Writer.TryComplete();
     }
 
-    void Check(long tick)
+    void Check(long tick, AudioDelayStage stage)
     {
         if (Volatile.Read(ref fault) is { } failure) throw failure;
         // The existing live sender permits 25 normal 40 ms blocks. Apply
         // the same one-second limit to total age across both queues.
-        if (Stopwatch.GetElapsedTime(tick) >= TimeSpan.FromSeconds(1)) throw new AudioDelayException();
+        if (Stopwatch.GetElapsedTime(tick) >= TimeSpan.FromSeconds(1)) throw new AudioDelayException(stage,tick);
     }
 
     internal async Task Pace(long tick, int bytes, CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
-        Check(tick);
+        Check(tick,AudioDelayStage.Dequeue);
         while (lastWrite != 0)
         {
             double remaining = spacingMs - Stopwatch.GetElapsedTime(lastWrite).TotalMilliseconds;
             if (remaining <= 0) break;
-            await Task.Delay((int)Math.Ceiling(remaining),ct);
+            int delay = (int)Math.Ceiling(remaining);
+            // The dedicated sender can wait on the cancellation handle. A
+            // timer callback on a busy pool can otherwise turn 20 ms into 1 s.
+            if (SynchronizationContext.Current is AudioWorker)
+            {
+                if (ct.WaitHandle.WaitOne(delay)) ct.ThrowIfCancellationRequested();
+            }
+            else await Task.Delay(delay,ct);
         }
         pendingTick = tick;
         // PCM16 mono at 16 kHz. Catch up after a short pause at up to 2x.
         spacingMs = bytes / 64d;
-        BeginWrite();
+        BeginWrite(AudioDelayStage.Pacing);
     }
 
     // Called again after waiting for a shared socket, immediately before
     // invoking the transport. A slow picture cannot release stale speech.
-    internal void BeginWrite()
+    internal void BeginWrite(AudioDelayStage stage = AudioDelayStage.BeforeWrite)
     {
-        Check(pendingTick);
+        Check(pendingTick,stage);
         lastWrite = Stopwatch.GetTimestamp();
     }
 
@@ -111,14 +124,18 @@ public abstract class MicrophoneInput(CancellationToken stop = default) : IAsync
                 if (tick != 0 && !token.IsCancellationRequested && Stopwatch.GetElapsedTime(tick) >= StallTimeout &&
                     Interlocked.CompareExchange(ref lastPcm,0,tick) == tick) Stopped(null);
             },null,StallTimeout,TimeSpan.FromMilliseconds(200));
-            await foreach (var block in queue.Reader.ReadAllAsync(token))
+            // ReadAllAsync resumes its own channel wait on the pool. Await
+            // the channel directly so a desktop worker can receive each block
+            // even when the pool is occupied with native desktop calls.
+            while (await queue.Reader.WaitToReadAsync(token))
+            while (queue.Reader.TryRead(out var block))
             {
                 token.ThrowIfCancellationRequested();
                 CaptureTick = block.Tick;
                 // Continuous sessions pace on the sender so interruption
                 // detection stays responsive even while a write is blocked.
                 if (direct) await Pace(block.Tick,block.Pcm.Length,token);
-                else Check(block.Tick);
+                else Check(block.Tick,AudioDelayStage.Read);
                 yield return block.Pcm;
             }
             token.ThrowIfCancellationRequested();
@@ -127,7 +144,11 @@ public abstract class MicrophoneInput(CancellationToken stop = default) : IAsync
         finally
         {
             // Some audio drivers wait for callbacks during disposal.
-            try { await Task.Run(Stop); }
+            try
+            {
+                if (SynchronizationContext.Current is AudioWorker) Stop();
+                else await Task.Run(Stop);
+            }
             catch (Exception) when (token.IsCancellationRequested || Volatile.Read(ref fault) != null) { }
             catch (Exception) { throw new MicrophoneStalledException(); }
         }

@@ -101,11 +101,14 @@ static partial class Program
                 // Deliberately fixed, offline transport rehearsal. The real run
                 // has no access to this script or to the observer's black moves.
                 string[] script=["H8","I8","J8","K8","L8"];
+                if (cancel && turn.Number==6 && turn.Receipt!="Stale")
+                    throw new PracticeFailure("old preview had no cancellation receipt");
                 var (action,value)=turn.Number switch
                 {
                     1 => ("open_app","edge"),
                     2 => ("visit","playgomokuonline.com"),
                     3 => ("select","与朋友对战"),
+                    6 when cancel => ("click","棋盘 G7 白子"),
                     14 => ("finish","白方获胜"),
                     int n when n%2==0 => ("wait",stones==0 ? "你先下黑，我执白。" : "轮到你了。"),
                     _ => ("click","棋盘 "+script[stones]+" 白子")
@@ -165,6 +168,12 @@ static partial class Program
             bar.CollaborationReceipt+=(step,outcome)=>
             {
                 Mark($"{step.Action} receipt {outcome}");
+                if (cancel && step.Action=="click" && outcome==Outcome.Stale && pending=="H8" &&
+                    clicks==0 && paintedMoves==1 && bar.TaskResume.IsEnabled && !bar.Highlighted)
+                {
+                    pending=null;
+                    return;
+                }
                 if (outcome!=Outcome.Done) throw new PracticeFailure("action not verified");
                 if (step.Action=="visit") site=true;
                 if (step.Action!="click") return;
@@ -186,6 +195,20 @@ static partial class Program
                 if (paintedMoves!=1 || paintedWaits!=1 || !bar.Highlighted || !bar.CollaborationOpen || !edge.Owns(bar.CurrentTarget.Handle) ||
                     waits!=1 || stones!=0 || pending==null || clicks!=0)
                     throw new PracticeFailure("no cancellable white preview");
+                FloatingTests.MoveDuringBoardPreview(bar.CurrentTarget);
+                while (!run.IsCompleted && !bar.TaskResume.IsEnabled) await Task.Delay(15,ct);
+                if (run.IsCompleted) await run;
+                await Task.Delay(DesktopBar.MoveNoticeMs+300,ct);
+                if (run.IsCompleted || !bar.TaskResume.IsVisible || !bar.TaskResume.IsEnabled ||
+                    bar.Highlighted || clicks!=0 || pending!=null || proposals!=5)
+                    throw new PracticeFailure("handover did not discard and pause the old point");
+                var location=bar.TaskResume.PointToScreen(new Point(bar.TaskResume.ActualWidth/2,bar.TaskResume.ActualHeight/2));
+                await FloatingTests.ClickAt(Environment.ProcessId,(int)location.X,(int)location.Y);
+                while (!run.IsCompleted && paintedMoves<2) await Task.Delay(15,ct);
+                if (run.IsCompleted) await run;
+                if (pending!="G7" || clicks!=0 || bar.TaskResume.IsEnabled || proposals!=6 || paintedMoves!=2)
+                    throw new PracticeFailure("resume did not reobserve and obtain a new point");
+                Mark("PASS / pointer takeover retired H8, manual resume acquired G7, neither issued");
                 FloatingTests.BrowserEscape(bar.CurrentTarget);
                 try { await run.WaitAsync(TimeSpan.FromSeconds(3),ct); }
                 catch (OperationCanceledException) when (!ct.IsCancellationRequested) { }

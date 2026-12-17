@@ -37,7 +37,7 @@ public sealed partial class MossTurn(IMossWire wire, Action<string>? trace = nul
         scroll 限 up、down。key 限 tab、shift+tab、pageup、pagedown、home、end、left、right、up、down、ctrl+f、ctrl+z、ctrl+b、ctrl+i。
         """;
 
-    readonly SemaphoreSlim gate = new(1,1);
+    readonly SocketGate gate = new();
     Task<string>? incoming;
     bool attached, closed, serverClosing;
     int started;
@@ -87,7 +87,7 @@ public sealed partial class MossTurn(IMossWire wire, Action<string>? trace = nul
         {
             ct.ThrowIfCancellationRequested();
             if (allowed?.Invoke() == false) throw new OperationCanceledException("Target changed");
-            await wire.SendAsync(json,ct);
+            await gate.Complete(wire.SendAsync(json,ct));
         }
         finally { gate.Release(); }
     }

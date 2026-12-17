@@ -58,7 +58,9 @@ internal sealed class TaskCue : MarkLayer
             {
                 min=Math.Min(min,x);
                 max=Math.Max(max,x);
-                if (max-min>24) return false;
+                // Light panel dividers barely change the background tone
+                // but are still obvious when a line of ink crosses them.
+                if (max-min>9) return false;
             }
         }
         dark=max<=105;
@@ -76,7 +78,7 @@ internal sealed class TaskCue : MarkLayer
         {
             foreach (bool right in new[]{true,false})
             {
-                var x=right ? focus.Right+20 : focus.Left-20-size.Width;
+                var x=right ? focus.Right+32 : focus.Left-32-size.Width;
                 double start=Math.Max(available.Top,focus.Top+12);
                 var end=Math.Min(available.Bottom-size.Height,focus.Bottom+24);
                 for (var y=start;y<=end;y+=8)

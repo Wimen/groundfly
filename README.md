@@ -3,7 +3,8 @@
 <p align="center"><strong>Control Windows apps by voice or text from one floating bar.</strong></p>
 <p align="center">
   <a href="#get-started">Download for Windows x64</a> ·
-  <a href="docs/v0.1.0/Edge-Notepad-Native.mp4">24-second demo (Mandarin)</a> ·
+  <a href="docs/Gomoku-Match.mp4">Watch a full game</a> ·
+  <a href="docs/v0.1.0/Edge-Notepad-Native.mp4">Voice demo</a> ·
   <a href="docs/architecture.md">Architecture</a> ·
   <a href="README.zh-CN.md">Simplified Chinese</a>
 </p>
@@ -47,6 +48,8 @@ Sign in with repository access. The ZIP includes .NET. The executable is unsigne
 **Open a browser.** Type `open browser`, `open Edge`, `open Chrome` or `open Firefox`. Groundfly reuses a matching window or starts the app, then checks which window came forward. If several match, choose one. `switch to Edge` only looks for an existing window.
 
 Try `open Calculator`, `open Paint`, `open File Explorer` or a locally installed Word, Excel or PowerPoint. Some other apps work by exact Start menu name and require confirmation. [Supported installations and limits](docs/windows-automation.md#opening-an-application)
+
+**Change the Windows text size.** In the new build, enter `increase Windows text size`. Review the current value and the proposed increase in Settings. Choose **Apply** or press **Esc** to leave it unchanged. Use `set Windows text size to 100%` to return to the default. This works without a key. [Preview](docs/text-size.png) · [Supported settings](docs/windows-automation.md#windows-text-size)
 
 **Try a screen note.** Enter each command separately in the bar. No key is needed. The note stays above the app and leaves the document untouched.
 
@@ -97,7 +100,9 @@ Groundfly checks the stone’s color and position against the visible grid. The 
 
 ### Let Groundfly wait for you
 
-**Experimental in source builds after 0.1.0.** With Qwen configured, enter `play gomoku` from the desktop and review the preview. Groundfly can open Edge and navigate to the [supported two-player board](https://playgomokuonline.com/zh-hans/play/). Leave the full board and the turn indicator visible. Once invited to move, click a black stone. Wait for the white preview before taking your next turn.
+**Experimental in source builds after 0.1.0.** With Qwen configured, enter `play gomoku` from the desktop and review the preview. Groundfly can open Edge and navigate to the [supported two-player board](https://playgomokuonline.com/zh-hans/play/). Leave the full board and the turn indicator visible. When the message appears beside the board, place a black stone. Groundfly previews its white move, checks the new board and waits for you. Let the white stone appear before you play again.
+
+[Watch the 42-second board recording](docs/Gomoku-Match.mp4) from a [live Qwen run](https://github.com/Wimen/groundfly/actions/runs/50030045426/job/154225170482). A test player chose random black moves. Qwen chose all five white moves, then read the result and stopped. The recording starts at the empty board and has no audio. If you take over during a move preview in the current build, **Continue** requests a new observation.
 
 The same [task loop](docs/architecture.md#ongoing-tasks) can also watch an editor. In a blank Notepad window try `collaborate Wait for me to enter four digits. Remember them. When I clear them, type them in reverse order and check the result.`
 

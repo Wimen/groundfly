@@ -26,6 +26,7 @@ static class AnnotationTests
             Render(false, 1);
             Render(true, 1.5);
             CheckEdges();
+            CheckTaskCaptions();
             foreach (var scale in new[] { 1, 1.25, 1.5 }) CheckPlacement(scale);
         }
         finally { PointerTrail.MotionPreference = old; }
@@ -115,6 +116,28 @@ static class AnnotationTests
                 throw new InvalidOperationException("An unknown caret left the draft under the floating bar");
             prior = change.Verified(match);
         }
+    }
+
+    static void CheckTaskCaptions()
+    {
+        byte[] pane=Enumerable.Repeat((byte)246,90*45).ToArray();
+        Int32Rect region=new(5,4,74,32);
+        if (!TaskCue.Blank(pane,90,region,out var light) || light)
+            throw new InvalidOperationException("Expected a plain light background");
+        for (int y=0;y<45;y++) pane[y*90+21]=232;
+        if (TaskCue.Blank(pane,90,region,out _))
+            throw new InvalidOperationException("Caption crossed a low-contrast divider");
+        Array.Fill(pane,(byte)31);
+        if (!TaskCue.Blank(pane,90,region,out var dark) || !dark ||
+            TaskCue.Blank(pane,90,new Int32Rect(30,5,64,25),out _))
+            throw new InvalidOperationException("Unexpected dark caption contrast or clipping");
+        var available=new Rect(-1920,90,1700,850);
+        var focus=new Rect(-1300,180,440,440);
+        var control=new Rect(-840,188,320,64);
+        var slots=TaskCue.Slots(available,focus,new Size(145,42),control).ToArray();
+        if (slots.Length==0 || slots[0].Left<=focus.Right ||
+            slots.Any(r=>r.IntersectsWith(control)||r.IntersectsWith(focus)||!available.Contains(r)))
+            throw new InvalidOperationException("Caption covered the subject, bar or viewport edge");
     }
 
     static void CheckEdges()

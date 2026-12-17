@@ -4,6 +4,16 @@
 
 Use `open browser` to start a supported browser or bring an existing instance forward. Use `switch to Edge` to find an existing window. Once the destination is in front, give the next instruction. The [three-request voice check](validation.md#opening-apps-by-voice) covers opening the default browser, opening Notepad and writing a title.
 
+## Windows text size
+
+Try `increase Windows text size`, `decrease Windows text size` or `set Windows text size to 125%` in the bar. These explicit [local requests](../src/Groundfly.Core/TextSizeRequest.cs) need no provider key. A live Qwen desktop session can also propose the single `text_size` operation. This ends microphone capture and opens a local review. The optional reviewer and guidance-only mode do not authorize that handoff.
+
+1. Groundfly opens **Settings → Accessibility → Text size** through the Windows Settings URI. It checks the Settings process, visible text-size slider and matching Apply button. Pending or ambiguous changes stop the operation.
+2. The [floating prompt](../src/Groundfly.Windows/DesktopTextSize.cs) shows the current and requested percentages. Press **Esc** to dismiss it without moving the slider. Only a deliberate click on **Apply** proceeds, even in automatic preview mode.
+3. The [Windows adapter](../src/Groundfly.Windows/SystemTextSize.cs) checks the same controls again, sets the slider through UI Automation and invokes the system Apply button once. It reads back both the slider and Windows' stored text scale. Groundfly never writes the registry. An uncertain result prompts you to inspect Settings.
+
+The range is 100–150%. A relative adjustment is ten percentage points, with a minimum of 100%. Windows may redraw applications briefly. The setting affects the whole user account. Use the original percentage to restore it. Browser zoom, monitor scaling and font sizes inside documents are separate.
+
 ## What happens when the active app changes
 
 1. **Follow the user.** The [floating control](../src/Groundfly.Windows/DesktopHost.cs) opens over the foreground app. A live desktop share listens for foreground events and checks the active window every 100 ms as a fallback. [DesktopFocus](../src/Groundfly.Windows/DesktopFocus.cs) retires the old preview and its control vocabulary. An individual window share cannot expand into a desktop share.

@@ -28,7 +28,7 @@ The probe uses Windows PowerShell for its built-in UI Automation assemblies. On 
 
 1. Install silently with default choices. Compare the files with the portable build. Verify the Start menu shortcut, per-user uninstall registration and absence of a desktop shortcut or login entry.
 2. Reinstall in place with the desktop shortcut selected. Check both shortcuts and the payload again.
-3. Start the installed app without arguments. Locate its wing and configuration control, hover over the wing and invoke the visible exit button.
+3. Start the installed app without arguments. Locate its wing and configuration control. Reveal the exit button by hovering or, if the hosted desktop restricts the cursor, keyboard focus. Invoke the visible button, check the process exit code and watch for a restart. The separate portable test exercises the physical pointer.
 4. Uninstall silently. Verify that files, shortcuts and registration are gone, Groundfly has exited, and a temporary marker in the user data directory survived. Remove only the test marker.
 
 The test never enters a model key or starts a voice session. The interactive wizard and SmartScreen behavior still need a visual check for a signed release.

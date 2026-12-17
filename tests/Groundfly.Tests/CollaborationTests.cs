@@ -27,11 +27,13 @@ static class CollaborationTests
         static bool Resolves(string text,string value) =>
             TextSizeRequest.Parse(text)==new DesktopCommand(DesktopAction.TextSize,value);
         check(new[]{"帮我把 Windows 系统文字调大一点。","把系统字体放大","请将系统字号调大一点儿",
-            "Windows 字体增大","increase Windows text size"}
+            "Windows 字体增大","increase Windows text size","放大系统字体","帮我调大一点系统文字","把系统文字调大一级"}
             .All(text=>Resolves(text,"larger")) && Resolves("帮我把系统的文字缩小一点","smaller") &&
             Resolves("decrease Windows text size","smaller"),"system text requests distinguish direction and the OS setting");
         check(Resolves("Windows 字体大小调整到 125％","125") && Resolves("系统文字设为150%","150") &&
-            Resolves("系统字号恢复到 100","100"),"allow explicit system text percentages in the supported range");
+            Resolves("系统字号恢复到 100","100") && Resolves("把系统字体恢复默认大小","100") &&
+            Resolves("设置 Windows 文字大小为 125%","125") && Resolves("set Windows text size to 110%","110"),
+            "allow explicit system text percentages in the supported range");
         check(new string?[]{null,"","放大一点","不要把系统字体放大","把网页字体放大","Word 字体调大一点","把它调大",
             "系统显示缩放调大","帮我把系统字体调到 151%","系统文字设为99%","请问怎么调大系统文字？",
             "把系统文字调大，再写一行字","输入 把系统字体放大","系统字体调到115.5%","Windows text size"}
@@ -205,7 +207,8 @@ static class CollaborationTests
         {
             using var doc=JsonDocument.Parse(text);
             var m=doc.RootElement;
-            return m.GetProperty("goal").GetString()==goal && m.GetProperty("frame").GetInt32()==i+1 &&
+            return !m.TryGetProperty("lastAction",out _) && !text.Contains("42") &&
+                m.GetProperty("goal").GetString()==goal && m.GetProperty("frame").GetInt32()==i+1 &&
                 m.GetProperty("facts").GetString()=="Notepad" && m.GetProperty("previous").GetString()==prior[i];
         }).All(x=>x),"one original goal, ordered observations and call-bound Changed, Changed, Done receipts");
     }
@@ -228,7 +231,7 @@ static class CollaborationTests
                 if (closes!=connections.Count) throw new Exception("Overlapping task transports");
                 var wire=new WindowTaskWire(frame=>frame[2] switch
                 {
-                    6 => Fill, 14 => Finish, _=>Wait
+                    6 => Step("click","棋盘 D5 白子"), 14 => Finish, _=>Wait
                 });
                 connections.Add(wire);
                 wire.Observe=e=>
@@ -240,7 +243,8 @@ static class CollaborationTests
                     if (root.GetProperty("frame").GetInt32()!=views || root.GetProperty("goal").GetString()!="test" ||
                         root.GetProperty("facts").GetString()!="view "+views ||
                         views==7 && (root.GetProperty("previous").GetString()!="Done" ||
-                            root.GetProperty("lastAction").GetProperty("value").GetString()!="42"))
+                            (mode=="history" ? root.TryGetProperty("lastAction",out _) :
+                            root.GetProperty("lastAction").GetProperty("value").GetString()!="棋盘 D5 白子")))
                         throw new Exception("Lost task boundary or repeated old observation");
                 };
                 var peer=new Peer(wire)
@@ -321,6 +325,22 @@ static class CollaborationTests
 
     static async Task Boundaries(Action<bool,string> check)
     {
+        foreach (var (first,result,resumed,expect) in new[]
+        {
+            (Step("click","棋盘 D8 白子"),Outcome.Stale,true,Stop.Finished),
+            (Step("click","棋盘 D8 白子"),Outcome.Stale,false,Stop.Unchanged),
+            (Step("click","棋盘 D8 白子"),Outcome.Done,true,Stop.Unchanged),
+            (Step("click","棋盘 D8 白子"),Outcome.Unverified,true,Stop.Unverified),
+            (Fill,Outcome.Stale,true,Stop.Unchanged)
+        })
+        {
+            int proposed=0,sent=0;
+            var attempt=await RunAsync("reinspect",_=>Task.FromResult(new View(Image(1),"unchanged",true,resumed)),
+                (turn,_,_)=>Task.FromResult(Decision.Decode(++proposed==1 ? first : Finish)),
+                (_,_)=>{sent++;return Task.FromResult(result);},_=>{},CancellationToken.None);
+            check(attempt.Reason==expect && sent==1 && proposed==(expect==Stop.Finished ? 2 : 1),
+                $"only a consciously resumed, unissued board move can request a fresh look at an identical view ({result}, {resumed})");
+        }
         int reads=0, attempts=0, displayed=0;
         Task<Report> Scenario(Func<int,string> response,Outcome result=Outcome.Done,bool frozen=false,string facts="")
         {

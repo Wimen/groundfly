@@ -60,8 +60,8 @@ public partial class ShareDialog : Window
         }
         Summary.Text = mode switch
         {
-            ShareMode.Steps => $"百炼将在同一会话中收到目标、已核对的步骤和窗口画面。等待确认时保持连接，核对后才发送新图。前后画面可一起用于判断。最多 {WindowTask.MaxImages} 张，最长 {WindowTask.Seconds} 秒，可能产生费用。",
-            ShareMode.Continuous => "查看当前画面，等你操作后继续。麦克风关闭。",
+            ShareMode.Steps => "每一步都等你确认。完成后，Groundfly 会查看更新后的窗口，再提出下一步。",
+            ShareMode.Continuous => "Groundfly 会根据画面变化继续任务，轮到你时会停下等待。麦克风关闭。",
             ShareMode.Text => "发送这张截图和文字。麦克风保持关闭。",
             ShareMode.Once => "发送这张截图和你接下来的一句语音。",
             _ => "使用麦克风并共享屏幕。按 Esc 随时结束。"
@@ -102,13 +102,13 @@ public partial class ShareDialog : Window
         {
             Mode.Visibility = Visibility.Collapsed;
             Recipients.Text = "";
-            Explanation.Text = "按任务预览后自动操作，可填写内容、打开浏览器和在支持的网站下棋。";
+            Explanation.Text = "操作前会先预览，随后自动执行。已完成的修改会保留。";
         }
         else if (steps)
         {
             Mode.Visibility = Visibility.Collapsed;
-            Recipients.Text = "百炼 · Qwen";
-            Explanation.Text = $"每一步都等你确认，最多 {WindowTask.MaxSteps} 步。仅在当前窗口填空、勾选、点击或滚动。无法核对时停止，已执行的操作不会撤销。";
+            Recipients.Text = "";
+            Explanation.Text = $"可以填空、勾选、点击或滚动，最多 {WindowTask.MaxSteps} 步。停止后保留已完成的修改。";
         }
         else
         {

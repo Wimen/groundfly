@@ -86,7 +86,7 @@ The [offline tests](validation.md#offline-checks) separate provider protocol che
 
 In 0.1.0, a live Qwen desktop session exposes [one tool](../src/Groundfly.Core/DesktopPlanner.cs) called `propose_steps`. Its JSON arguments can contain one to five steps. The [decoder](../src/Groundfly.Core/DesktopCommand.cs) checks each step and which combinations can appear together.
 
-The release has 15 live actions. Source builds add `collaborate` as a sixteenth action in live control mode. Live guidance allows only `point`, `explain`, `screen_note` and `annotation`. A one-shot request omits the last two, leaving 13 actions in regular mode and two in guidance mode.
+The published ZIP has 15 live actions. Current builds also offer `collaborate` and `text_size` in live control mode, for 17 in all. Live guidance allows only `point`, `explain`, `screen_note` and `annotation`. A one-shot request excludes `screen_note`, `annotation`, `collaborate` and `text_size`, leaving 13 actions in regular mode and two in guidance mode.
 
 The [window task](#window-tasks) in source builds has a separate list. Qwen chooses one of `type`, `check`, `uncheck`, `click`, `scroll` or `finish` per image. A `blocked` result ends the task. A new event cannot resume it.
 
@@ -97,6 +97,7 @@ The [window task](#window-tasks) in source builds has a separate list. Qwen choo
 | Text | `type`, `append`, `new_line`, `replace_last` | An initial write needs an eligible empty field. Continuing a [draft](desktop-editing.md) requires its verified editor and contents. One text step accepts up to 256 UTF-16 units. |
 | Apps | `open_app`, `switch` | Either action occupies a whole plan. [Windows](windows-automation.md) verifies the foreground before the next request. |
 | Visual guidance and replies | `point`, `screen_note`, `annotation`, `explain` | Outlines, circles, arrows, labels and notes are drawn on a separate WPF layer. Standalone line segments and freehand strokes are unavailable. |
+| Windows text size | `text_size` | A standalone request opens the system slider. Only a separate click on **Apply** can change the setting. [Details](windows-automation.md#windows-text-size) |
 | Ongoing tasks in source builds | `collaborate` | One goal starts a new model conversation. Each action depends on a fresh observation. |
 | Waiting and inspection | Separate task mode | The client can [wait for refreshed results](../src/Groundfly.Windows/ResultGate.cs) and verify changes. An external event alone cannot start a new intent. |
 
@@ -174,11 +175,13 @@ The shared action set includes pointing, explaining, typing into an eligible fie
 
 ### Ongoing tasks
 
-One typed goal or a live `collaborate` proposal starts the [Windows task view](../src/Groundfly.Windows/DesktopCollaboration.cs). A spoken task hands its wording to a separate, manual Qwen image conversation and closes the microphone. A typed task has its own preview. The [controller](../src/Groundfly.Core/Collaboration.cs) sends the goal, the latest client image, visible facts and the preceding receipt. The same connection is kept for the task.
+One typed goal or a live `collaborate` proposal starts the [Windows task view](../src/Groundfly.Windows/DesktopCollaboration.cs). A spoken task hands its wording to a separate, manual Qwen image conversation and closes the microphone. A typed task has its own preview. The [controller](../src/Groundfly.Core/Collaboration.cs) sends the goal, the latest client image, visible facts and the preceding receipt. A task keeps one logical history. A self-contained observation can start a new model connection after six frames. Tasks that need earlier images, such as remembering digits in a cleared document, keep their original connection.
 
-Qwen chooses one of `wait`, `finish`, `blocked`, `open_app`, `visit`, `select`, `click`, `type`, `check`, `uncheck` or `scroll`. A wait sends no input. Unchanged observations stay local. Each new proposal must follow the exact preceding decision in the same conversation. The client can decline an unsupported or stale action. It never selects a substitute move.
+Qwen chooses one of `wait`, `finish`, `blocked`, `open_app`, `visit`, `select`, `click`, `type`, `check`, `uncheck` or `scroll`. A wait sends no input. Unchanged observations stay local. Each new proposal must follow the preceding decision, with the same task identity and next frame number. The client can decline an unsupported or stale action. It never selects a substitute move.
 
-The board adapter reads the visible mode, occupied locations, turn text and result dialog. It supports a single Simplified Chinese page in local two-player mode, with 15 × 15 lines and Renju off. Each real click is checked against the previous grid or, under a result dialog, the complete numbered history. The [independent observer](validation.md#one-invitation-on-the-public-board) is test-only.
+The board adapter reads the visible mode, occupied locations, turn text and result dialog. It supports a single Simplified Chinese page in local two-player mode, with 15 × 15 lines and Renju off. Each real click is checked against the previous grid or, under a result dialog, the complete numbered history. A [click-through caption](../src/Groundfly.Windows/TaskCue.cs) looks for an unobstructed margin next to the board. If none fits, the bar still shows the instruction. A move stays in preview for at least 1.05 seconds. The [independent observer](validation.md#one-invitation-on-the-public-board) runs only in tests.
+
+Two hosted runs rejected the ninth manual image before the server committed it. This observation does not establish a documented provider limit. With a complete board state, the [conversation controller](../src/Groundfly.Core/QwenWindowSession.cs) first sends the preceding outcome to the original socket and checks its echoed call ID. It retires the reader before starting a new one with the original goal, previous action and outcome, current playing color, visible facts and one fresh image. Neither call IDs nor past inputs are replayed. Escape, an unrelated receipt or a lost socket ends the task. The application never asks a local solver to continue the game.
 
 ### Drawing over the active app
 

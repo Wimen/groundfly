@@ -131,15 +131,48 @@ The probe timestamps connection start, connection open, session readiness, each 
 
 [A live Windows probe](https://github.com/Wimen/groundfly/actions/runs/50016184228/job/154177785435) completed the check, fill and finish sequence in one Qwen connection. The [native dispatch run](https://github.com/Wimen/groundfly/actions/runs/50016185208/job/154177780502) is separate.
 
+## Windows setup and system text
+
+The [standard-user installer test](https://github.com/Wimen/groundfly/actions/runs/50031479962/job/154230095163) exercised a silent per-user install, in-place reinstall, both shortcut choices, a first launch, the exit control, a three-second check for relaunch and an uninstall that retained a user-data marker. The hosted desktop restricted pointer movement from the medium-integrity process. UI Automation used keyboard focus to reveal the same exit control. A separate packaged input test used physical mouse events.
+
+| Entry point | What Windows verified |
+| --- | --- |
+| [Typed prompt and cancellation](https://github.com/Wimen/groundfly/actions/runs/50028495780/job/154219851160) | Escape dismissed the preview with the slider and saved value still at 100%. A second attempt applied 110% and restored 100%. |
+| [Synthetic Mandarin and real Qwen](https://github.com/Wimen/groundfly/actions/runs/50030040861/job/154225154326) | The model received one utterance and a neutral image. It proposed one `text_size` increase. The WPF test invoked Apply once, read 110% in Settings and the stored scale, then restored 100%. No Settings pixels went to the model. |
+| [Standalone executable](https://github.com/Wimen/groundfly/actions/runs/50031479962/job/154230095163) | The test opened the actual wing twice, typed requests, checked the [preview](text-size.png) and clicked Apply with the mouse. The same app changed 100% to 110% and back, then exited. No key or provider was used. |
+
+All of these ran on disposable Windows hosts. A missing Windows value represents the default 100%. Restoring through Settings can leave an explicit 100% entry. The tests do not change the user's PC.
+
 ## One invitation on the public board
+
+Two [initial](https://github.com/Wimen/groundfly/actions/runs/50027421621) [runs](https://github.com/Wimen/groundfly/actions/runs/50028566021) ended on a provider error at the ninth image. The next two runs used [verified checkpoints](architecture.md#ongoing-tasks) and completed the game. Each began with one spoken request and no open browser.
+
+| Live session | Black, random test inputs | White, chosen by Qwen | Median black click to verified white stone |
+| --- | --- | --- | ---: |
+| [First game](https://github.com/Wimen/groundfly/actions/runs/50030045426/job/154225170482) | K4 G13 H8 B5 A6 | K5 K6 K7 K8 K9 | 3.63 s |
+| [Second game](https://github.com/Wimen/groundfly/actions/runs/50030957385/job/154228275695) | J4 E15 A8 N2 O15 | H8 I8 G8 F8 J8 | 3.25 s |
+
+Each game took 14 model decisions after the voice handoff, including five waits and one final decision. The public site reported a white win in both games. The ten measured delays ranged from 3.06 to 5.75 seconds, including the cancellable preview. These runs test interaction with a random opponent. They do not establish competitive playing strength.
+
+[First game, unaccelerated](Gomoku-Match.mp4) shows the public Edge window and WPF overlays from the empty board through the result. The recorder captured 994 timestamped frames over 42 seconds. The clip has no audio. It excludes the earlier voice invitation, startup and navigation. It predates the follow-up changes to caption placement and interruption handling.
 
 The [offline rehearsal](https://github.com/Wimen/groundfly/actions/runs/50024086028/job/154204695206) opened Edge, visited the public page, selected local play, completed ten moves and stopped on the result. Another run pressed Escape during the first white preview and left exactly one black stone. Both players used fixed test data. This tests the Windows client and does not measure model play.
 
 Choose `gomoku-match` in the Qwen workflow to test live decisions. The first call hears one synthetic invitation over a neutral image. A new conversation receives the goal, neutral desktop and blank browser placeholders, then fresh crops of the verified public page. Each model proposal must agree with the next native receipt. An [independent observer](../tests/browser/collaboration.py) attaches only once local play is ready. It plays random black moves and verifies the public history, a five-in-a-row, the result modal and a final model decision. It cannot choose white stones or pass positions to the app.
 
-The same offline rehearsal also tested a native Notepad with two user changes. Choose `collaboration-notepad` for the live memory test. Only the temporary editor client images carry the four random digits. After the user clears the editor, the model must propose the exact reversal, then verify the result and finish.
+The [live Notepad test](https://github.com/Wimen/groundfly/actions/runs/50025640548/job/154210005356) completed in 8.16 seconds. Qwen waited for the first edit, waited for the user to clear it, typed the four digits in reverse and reported completion after a fresh image. The separate offline rehearsal used scripted decisions. Choose `collaboration-notepad` for the live memory test. Only the temporary editor client images carry the four random digits. After the user clears the editor, the model must propose the exact reversal, then verify the result and finish.
 
-Use `short-checks` to compare eight synthetic yes/no questions with and without a second vote. No command runs. Speech cases use transcripts, so the result cannot measure speaker identification.
+### Short decisions
+
+The [eight-case comparison](https://github.com/Wimen/groundfly/actions/runs/50026380616/job/154212611230) used synthetic transcripts and images. It compared direct requests with quotations, black with white turns, finished exports with pending ones and matching numbers with transposed digits. No input was sent to the desktop.
+
+| Policy | Correct | Finding |
+| --- | ---: | --- |
+| Qwen Omni | 8/8 | Baseline for these cases |
+| Decision model alone | 7/8 | Accepted one quoted instruction |
+| Omni with a decision-model veto at confidence 0.75 | 8/8 | No improvement on this small set |
+
+The median second-model request took 404 ms. The eight times ranged from 376 to 1,013 ms. These samples measure short judgments, not speaker identification or general accuracy. The optional reviewer remains off by default. Select `short-checks` to repeat the comparison.
 
 ## Four-turn voice checks
 

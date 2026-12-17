@@ -1,12 +1,12 @@
 # Continue a note without retyping it
 
-[Setup](../README.md#get-started) · [中文说明](../README.zh-CN.md) · [Windows checks](validation.md) · [Design references](windows-automation.md#december-16-review)
+[Setup](../README.md#get-started) · [中文说明](../README.zh-CN.md) · [Windows checks](validation.md) · [Window focus](windows-automation.md#what-happens-when-the-active-app-changes)
 
-[Watch the continuous session](Groundfly-Notepad-Native.mp4) · [1080p with Mandarin captions](Groundfly-Notepad.mp4) · [Per-turn results and limits](qwen-continuation.md)
+[Watch the continuous session](v0.1.0/Notepad-Native.mp4) · [1080p with Mandarin captions](v0.1.0/Notepad.mp4) · [Per-turn results and limits](validation.md#voice-on-windows)
 
 ## Try one document
 
-Open an empty classic Notepad window. Click the wing and enter one instruction at a time. Keep the same bar open. The text commands run locally. For a voice session, start with the microphone and approve the desktop preview before speaking. Wait for the previous line to appear before asking for the next change.
+Open an empty classic Notepad window. Click the wing and enter one instruction at a time. Keep the same bar open. The text commands run locally. For voice, click the microphone. Allow desktop collaboration on first use and wait for the listening indicator. Wait for the previous line to appear before asking for the next change.
 
 | Action | Type in the floating bar | Spoken test input | Expected document after the edit |
 | --- | --- | --- | --- |

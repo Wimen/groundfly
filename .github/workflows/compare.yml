@@ -3,9 +3,9 @@ on:
   workflow_dispatch:
     inputs:
       scenario:
-        description: Use Qwen for launch, direct, pause, Notepad and board tasks. Redirect-quiet and redirect-ambient test hands-free corrections. Dual can add 4 reviews.
+        description: Use Qwen for window-task, launch, direct, pause, Notepad and board tasks. Window-task uses a synthetic form without audio recording.
         type: choice
-        options: [guide, meeting, direct, pause, launch, notepad, draft, redirect, redirect-quiet, redirect-ambient, dual, vision, move, repeat, switch, gomoku, board-conversation, handoff]
+        options: [guide, meeting, direct, pause, launch, window-task, notepad, draft, redirect, redirect-quiet, redirect-ambient, dual, vision, move, repeat, switch, gomoku, board-conversation, handoff]
       provider:
         description: One connection per provider, or two short Qwen requests for Gomoku
         type: choice
@@ -56,9 +56,9 @@ jobs:
       - name: Require Qwen for direct voice cases
         if: ((inputs.scenario == 'direct' || inputs.scenario == 'pause' || inputs.scenario == 'notepad' || inputs.scenario == 'draft') && inputs.provider != 'qwen') || (inputs.scenario == 'pause' && inputs.record_fixture)
         run: throw "Select Qwen. Keep recording off for pause. No sessions started."
-      - name: Require Qwen without recording for app launch
-        if: inputs.scenario == 'launch' && (inputs.provider != 'qwen' || inputs.record_fixture)
-        run: throw "Select Qwen and keep recording off for app launch. No sessions started."
+      - name: Require Qwen without recording for app launch and window tasks
+        if: (inputs.scenario == 'launch' || inputs.scenario == 'window-task') && (inputs.provider != 'qwen' || inputs.record_fixture)
+        run: throw "Select Qwen and keep recording off for this test. No sessions started."
       - name: Keep hands-free corrections on the default Qwen profile without recording
         if: (inputs.scenario == 'redirect-quiet' || inputs.scenario == 'redirect-ambient') && (inputs.provider != 'qwen' || inputs.record_fixture)
         run: throw "Select Qwen and keep recording off for hands-free corrections. No sessions started."
@@ -76,6 +76,7 @@ jobs:
             "guide"    { "--guide" }
             "meeting"  { "--practice" }
             "launch"   { "--launch" }
+            "window-task" { "--window-task-images" }
             "notepad"  { "--notepad-voice" }
             "draft"    { "--notepad-draft" }
             "direct"   { "--direct" }
@@ -98,7 +99,7 @@ jobs:
         env:
           GROUNDFLY_RECORD_PRACTICE: ${{ inputs.record_fixture && (inputs.scenario == 'meeting' || inputs.scenario == 'direct' || inputs.scenario == 'notepad' || inputs.scenario == 'draft' || inputs.scenario == 'redirect' || inputs.scenario == 'dual') && 'true' || 'false' }}
           GROUNDFLY_FIXTURE_VAD: ${{ inputs.qwen_vad }}
-          FIXTURE: ${{ steps.fixture.outputs.flag }}-live
+          FIXTURE: ${{ inputs.scenario == 'window-task' && '--window-task-qwen' || format('{0}-live', steps.fixture.outputs.flag) }}
           DASHSCOPE_API_KEY: ${{ secrets.DASHSCOPE_API_KEY }}
           DASHSCOPE_BASE_URL: ${{ vars.DASHSCOPE_BASE_URL }}
           GROUNDFLY_REGION: cn

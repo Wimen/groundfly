@@ -23,17 +23,6 @@
 
 浮条会显示 Windows 核对过的结果。“仅回答，未操作”表示模型只回了文字。等应用完成变化，再说下一句。说话期间按 **F8** 可跳过本轮，按 **Esc** 结束共享。
 
-<details>
-<summary>更多演示</summary>
-
-[上一版跨应用演示](docs/Groundfly-Handoff-Native.mp4) · [上一版动图](docs/Groundfly-Handoff-Native.gif) · [当时的六次测试](docs/qwen-handoff.md)
-
-[记事本、连续操作与改口](docs/Groundfly-Qwen-Windows.mp4)使用真实 Qwen。改口一段由测试脚本确认新标题。[查看八次测试记录](docs/qwen-desktop.md)。
-
-[跨应用与五子棋](docs/Groundfly-Windows.mp4)按原速播放。会议便笺使用预设模型事件，[记事本](docs/notepad.mp4)和 [Edge 网页](docs/gomoku.mp4)使用本机指令。
-
-</details>
-
 ## 第一次使用
 
 [**下载 Groundfly 0.1.0 · Windows x64**](https://github.com/Wimen/groundfly/releases/download/v0.1.0/Groundfly-0.1.0-win-x64.zip) · [发布说明](https://github.com/Wimen/groundfly/releases/tag/v0.1.0)
@@ -79,14 +68,12 @@
 | 切回刚才的笔记 | `切回记事本` | 恢复已打开的记事本。如果同时开了多个匹配窗口，会列出来让你选。 |
 | 标注同名按钮 | `指一下第二个保存，旁边写上先保存草稿` | 找到第二个可识别的“保存”，旁边出现箭头和注释。 |
 | 临时改口 | `换成上面那个` | 如果前一个标注仍然有效，箭头会移到上方的同名控件。 |
-| 一次讲解几个位置 | `指引 会议主题：先填名称；显示议程：按需勾选；指向 预览：最后查看` | 在[会议便笺示例](docs/validation.md)中，同时出现三个带编号的标记。 |
+| 一次讲解几个位置 | `指引 会议主题：先填名称；显示议程：按需勾选；指向 预览：最后查看` | 表单上能找到这三个控件时，同时显示三条带编号的指引。 |
 | 翻页后接着往下 | `向下翻`，再输入 `再往下一点` | 在同一个滚动区域继续翻页。需要模拟键盘时会先询问。 |
 
 试着对一组指引说“把第二个标注改成红色”“第二个改成「按需开启」”“第二个移到左边”。用 `把第一个清掉` 移除第一条后，第二条依然是 ②。说明文字会避让悬浮条和控件，箭头仍指向原来的目标。
 
-**浏览器五子棋**　用 Edge 或 Chrome 打开[在线五子棋](https://playgomokuonline.com/zh-hans/play/)，选择 **与朋友对战**，让 15×15 棋盘完整出现在屏幕上。先试 `在棋盘左上角画个箭头`，再试 `指一下棋盘正中央，旁边写上改到这里`。在空棋盘输入 `在棋盘正中央落一颗黑子` 或 `落子 H8`，就会下第一手。Groundfly 根据屏幕画面定位交点，点击后核对新增棋子的颜色和位置。目前只适配这个网页的本机双人场景。四次[本机指令测试](docs/validation.md#reproducible-windows-evidence)共走了 40 手，全部核对成功。从输入指令到确认落子，中位耗时为 1.21 秒，包含预览时间。
-
-<p align="center"><a href="docs/gomoku.mp4"><img src="docs/gomoku.png" width="720" alt="Groundfly 在真实 Edge 网页里用箭头和文字标出五子棋交点。"></a></p>
+**浏览器五子棋**　用 Edge 或 Chrome 打开[在线五子棋](https://playgomokuonline.com/zh-hans/play/)，选择 **与朋友对战**，让 15×15 棋盘完整出现在屏幕上。先试 `在棋盘左上角画个箭头`，再试 `指一下棋盘正中央，旁边写上改到这里`。在空棋盘输入 `在棋盘正中央落一颗黑子` 或 `落子 H8`，就会下第一手。Groundfly 根据屏幕画面定位交点，点击后核对新增棋子的颜色和位置。目前只适配这个网页的本机双人场景。[0.1.0 实录](docs/v0.1.0/Edge-Notepad-Native.mp4)展示了指定位置落一子。这个版本每下一手都需要新指令，无法自行应手。
 
 ### 根据窗口变化分步操作
 
@@ -108,9 +95,9 @@
 
 听音时，状态行只显示“正在听”。鼠标移到状态文字或“共享中”上可以查看共享范围和权限。最后十秒会提示“即将结束”。结束按钮始终可见。切换应用会撤下旧请求，即使切回原窗口也不会恢复。等新画面就绪后再说下一句。
 
-打开 **实时字幕与提前定位** 后，说话时就可能看到蓝框。关闭字幕后，Qwen 在返回第一个完整步骤时仍能尝试[标出目标](docs/open-skydive.md)。
+打开 **实时字幕与提前定位** 后，说话时就可能看到蓝框。关闭字幕后，Qwen 在返回第一个完整步骤时仍能尝试[标出目标](docs/open-skydive.md#one-utterance-two-steps)。
 
-**临时改口**时，可以在[持续底噪和短促敲击声](docs/review.zh-CN.md#有底噪时能否改口)中重新检测到说话声，尝试撤掉待执行的预览。轻声说话仍可能漏检。按 **F8** 可跳过本轮，快捷键被占用时可点浮条上的“跳过本轮”。操作一旦发给应用，改口无法将它撤回。
+**临时改口**时，趁预览还在，直接说出新的要求。Groundfly 检测到说话声后会尝试取消原来的操作。[有底噪时也能打断](docs/review.zh-CN.md#可以怎样体验)，但声音太轻可能漏检。按 **F8** 或点浮条上的“跳过本轮”也能取消预览。已经发给应用的操作无法撤回。
 
 要[演示语音改口](docs/review.zh-CN.md#预览应该留多久)，配置完成后在[设置](docs/settings-qwen.png)的「操作速度」里选 **正常**。需要更多时间可以选 **慢**。退出后恢复默认的 **快**。如果翼标提示[语音已中断](docs/dock-retry.png)，点麦克风重新开始。
 
@@ -154,7 +141,7 @@
 
 本机直接指令和 Qwen 的桌面预览模式可以填写空白框、续写或改刚才写的内容、切换复选框、滚动、打开常用应用、切到唯一匹配的窗口或落一手棋。预览时修改指令或移动鼠标可以打断。普通按钮、快捷键和不确定的目标仍会要求确认。选择 **只做指引** 时，模型只能解释和标注。已发给应用的操作无法靠停止会话撤回。
 
-Groundfly 使用 Windows 辅助功能接口和有限的原生操作。管理员窗口、受保护界面、复杂编辑器和自绘画布可能无法操作。这是一个独立开发的 Windows 应用，参考了 [Skydive](https://openai.com/index/meet-skydive/)、[Freefall](https://github.com/walidboulanouar/freefall)、[OpenSky](https://github.com/saadkamal/opensky)、[Open Skydive](docs/open-skydive.md) 和 [Qwen Live Harness](https://github.com/QwenLM/Qwen-Live-Harness)。
+Groundfly 使用 Windows 辅助功能接口和有限的原生操作。管理员窗口、受保护界面、复杂编辑器和自绘画布可能无法操作。这是一个独立开发的 Windows 应用，参考了 [Skydive](https://openai.com/index/meet-skydive/)、[Freefall](https://github.com/walidboulanouar/freefall)、[OpenSky](https://github.com/saadkamal/opensky)、[Open Skydive](https://github.com/Valen-Team/open-skydive) 和 [Qwen Live Harness](https://github.com/QwenLM/Qwen-Live-Harness)。
 
 ## 技术架构
 
@@ -162,7 +149,7 @@ Groundfly 使用 Windows 辅助功能接口和有限的原生操作。管理员�
 
 [![Groundfly Windows 实时桌面协作架构](docs/windows-flow.zh-CN.png)](docs/windows-flow.zh-CN.png)
 
-[高清 PNG](docs/windows-flow.zh-CN.png) · [矢量图](docs/windows-flow.zh-CN.svg) · [Mermaid 源码](docs/windows-flow.zh-CN.mmd) · [实现细节](docs/architecture.md) · [Open Skydive 对照分析](docs/open-skydive.md)
+[高清 PNG](docs/windows-flow.zh-CN.png) · [矢量图](docs/windows-flow.zh-CN.svg) · [Mermaid 源码](docs/windows-flow.zh-CN.mmd) · [实现细节](docs/architecture.md) · [实时交互设计](docs/open-skydive.md#one-utterance-two-steps)
 
 ## 构建与验证
 
@@ -170,4 +157,4 @@ Groundfly 使用 Windows 辅助功能接口和有限的原生操作。管理员�
 
 Windows x64 需要 .NET 10 和 PowerShell 7。运行 `./scripts/test-windows.ps1` 完成构建和测试，输出位于 `artifacts/app`。跨平台核心测试用 `dotnet run --project tests/Groundfly.Tests -c Release`。常规提交测试不使用模型密钥。
 
-[Windows 验收记录](docs/validation.md) · [Skydive 技术报告核对](docs/skydive-notes.md) · [Windows 自动化参考](docs/windows-automation.md) · [Mermaid 源码](docs/flow.mmd) · [第三方许可](docs/THIRD-PARTY-NOTICES.txt)
+[文档目录](docs/README.md) · [Windows 验收记录](docs/validation.md) · [Skydive 技术报告核对](docs/skydive-notes.md) · [Windows 自动化](docs/windows-automation.md) · [英文 Mermaid 源码](docs/flow.mmd) · [第三方许可](docs/THIRD-PARTY-NOTICES.txt)

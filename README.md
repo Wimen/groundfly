@@ -26,12 +26,6 @@ These two recordings use the [0.1.0 release code](https://github.com/Wimen/groun
 
 The median delay from the end of speech was **1.71 s** to a visible arrow or preview across eight turns and **2.18 s** to readback across seven actions. [Timings and limits](docs/validation.md#voice-on-windows) · [Try the four edits](docs/desktop-editing.md#try-one-document)
 
-**Earlier recordings**
-
-- [Edge to Notepad](docs/Groundfly-Handoff-Native.mp4) · [GIF](docs/Groundfly-Handoff-Native.gif) · [Six sessions](docs/qwen-handoff.md)
-- [Notepad and form corrections](docs/Groundfly-Qwen-Windows.mp4) used live Qwen responses and one scripted approval. [All eight runs](docs/qwen-desktop.md)
-- [App switching and Gomoku](docs/Groundfly-Windows.mp4) used scripted meeting events and local commands for [Notepad](docs/notepad.mp4) and [Edge](docs/gomoku.mp4).
-
 </details>
 
 ## Get started
@@ -99,11 +93,11 @@ Use `mark 2 red`, `mark 2 text Enter your work email` and `mark 2 left` to revis
 
 **Try the board from the recording.** Open [Play Gomoku Online](https://playgomokuonline.com/zh-hans/play/) in Edge or Chrome. Choose local two-player mode and keep the entire 15 × 15 board visible. On an empty board, enter `arrow H8` to mark the center. Check the arrow, then enter `click H8` to play the first black stone.
 
-Groundfly checks the stone’s color and position against the visible grid. The board adapter supports local play on this specific page. [Watch the move](docs/gomoku.mp4) · [View the screenshot](docs/gomoku.png) · [Results for 40 moves](docs/validation.md#reproducible-windows-evidence)
+Groundfly checks the stone’s color and position against the visible grid. The board adapter supports local play on this specific page. The [0.1.0 recording](docs/v0.1.0/Edge-Notepad-Native.mp4) shows a requested move. That release waits for another instruction after each move.
 
 ### Let the next step depend on what appears
 
-The v0.1.0 download above predates the **分步** button. In a build with this button, open a form, type a goal such as `Show the details and enter Friday in the date field that appears`, then press **Ctrl+Shift+Enter** or select **分步** beside Send. Review the single window and the provider. Choose **开始分步** to begin.
+**Available in source builds after 0.1.0.** Open a form and type a goal such as `Show the details and enter Friday in the date field that appears`. Press **Ctrl+Shift+Enter** or use the step-by-step button beside Send. Review the window preview and confirm to start.
 
 Groundfly shows one proposed action at a time. Confirm it and wait for a check mark. Windows reads the result before the assistant sends an updated window image to decide what to do next. Press **Esc** to stop. Changes already sent to the app may remain.
 
@@ -123,7 +117,7 @@ The limit is four actions. A changed title, a changed image during approval, a l
 
 While listening, the bar shows a single status line. Hover over the status to check the capture scope and permissions. The bar warns you near the end of the session. The stop control stays visible. A switch retires the old request, even if you return to the original window. Wait for a fresh view before issuing a new request.
 
-Groundfly shows text and marks on screen. Check the target app to confirm an edit. This preview has no spoken playback.
+Groundfly shows text and marks on screen. Check the target app to confirm an edit. Version 0.1.0 has no spoken playback.
 
 **Qwen 3.8 Omni** uses one DashScope key. No workspace ID is required. The client sends up to one JPEG per second. Captions and the Bailian **decision-model** are optional. Review requires a dedicated Base URL and sends requests, steps and selected app images to Bailian.
 
@@ -142,7 +136,7 @@ From left to right, the wing shows first launch, standby and hover. Click the wi
 - If Windows blocks the microphone, use [Open system settings](docs/microphone-denied.png). Enable microphone access for desktop apps. If [no microphone is found](docs/microphone-missing.png), check **System → Sound → Input**. Return and click the microphone again when ready.
 - If [microphone data stops](docs/dock-microphone.png), check the Windows input device and microphone permissions. Sharing ends after about three seconds without audio packets.
 - For [spoken corrections](docs/microphone-interruptions.md#is-the-preview-long-enough), choose **Normal** in [settings](docs/settings-qwen.png). The three options are Slow, Normal and Fast. Fast is the default. Slower modes give you more time to interrupt a preview. This choice lasts until you exit.
-- Learn how the client detects [speech over background noise](docs/microphone-interruptions.md). [Qwen correction tests](docs/qwen-corrections.md) describe the original issue.
+- Learn how the client detects [speech over background noise](docs/microphone-interruptions.md). See the [correction test](docs/validation.md#spoken-correction) for timing and limitations.
 
 </details>
 
@@ -180,11 +174,11 @@ Local commands and Qwen preview mode can fill an empty field, continue a verifie
 
 ## Architecture
 
-The realtime model processes the shared screen and microphone audio and proposes actions. The Windows client finds each target, draws the overlay and verifies the result. An [early outline](docs/open-skydive.md) is a visual hint. Changing apps cancels the old preview and drops queued images of the previous app.
+The realtime model processes the shared screen and microphone audio and proposes actions. The Windows client finds each target, draws the overlay and verifies the result. An [early outline](docs/architecture.md#from-speech-to-a-windows-action) is a visual hint. Changing apps cancels the old preview and drops queued images of the previous app.
 
 Groundfly relies on Windows accessibility information and native input. Elevated apps, protected windows, complex editors and custom canvases may be inaccessible.
 
-[Implementation](docs/architecture.md) · [Mermaid source](docs/flow.mmd) · [Windows diagram in Chinese](docs/windows-flow.zh-CN.png) · [Automation references](docs/windows-automation.md)
+[Implementation](docs/architecture.md) · [Mermaid source](docs/flow.mmd) · [Windows diagram in Chinese](docs/windows-flow.zh-CN.png) · [Windows automation](docs/windows-automation.md)
 
 ## Build and inspect
 
@@ -192,6 +186,6 @@ Desktop voice uses Qwen only. The MOSS adapter remains available for [developer 
 
 Use .NET 10 and PowerShell 7 on Windows x64. Run `./scripts/test-windows.ps1` to build, test and publish to `artifacts/app`. Run `dotnet run --project tests/Groundfly.Tests -c Release` for cross-platform checks. Push builds need no model credentials.
 
-[Windows evidence](docs/validation.md) · [Skydive reports](docs/skydive-notes.md) · [OpenDive research and proposed tests](docs/skydive-notes.md#what-opendive-found-in-skydive) · [Notices](docs/THIRD-PARTY-NOTICES.txt)
+[Documentation](docs/README.md) · [Windows validation](docs/validation.md) · [Skydive research](docs/skydive-notes.md) · [Notices](docs/THIRD-PARTY-NOTICES.txt)
 
-Groundfly is an independent Windows app inspired by [Skydive](https://openai.com/index/meet-skydive/) and its [launch demonstration](https://www.youtube.com/watch?v=suIHOhNhgao). Related projects include [OpenDive](https://github.com/wenfengwang/opendive), [Freefall](https://github.com/walidboulanouar/freefall), [OpenSky](https://github.com/saadkamal/opensky), [Open Skydive](docs/open-skydive.md) and [Qwen Live Harness](https://github.com/QwenLM/Qwen-Live-Harness).
+Groundfly is an independent Windows app inspired by [Skydive](https://openai.com/index/meet-skydive/) and its [launch demonstration](https://www.youtube.com/watch?v=suIHOhNhgao). Related projects include [OpenDive](https://github.com/wenfengwang/opendive), [Freefall](https://github.com/walidboulanouar/freefall), [OpenSky](https://github.com/saadkamal/opensky), [Open Skydive](https://github.com/Valen-Team/open-skydive) and [Qwen Live Harness](https://github.com/QwenLM/Qwen-Live-Harness).

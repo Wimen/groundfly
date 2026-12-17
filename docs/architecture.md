@@ -55,7 +55,7 @@ Before a voice connection, [MicrophoneAccess](../src/Groundfly.Windows/Microphon
 
 | | Qwen 3.8 Omni Flash Realtime | MOSS-Live 1.1 |
 | --- | --- | --- |
-| Session | [LiveConversation](../src/Groundfly.Core/LiveConversation.cs) with [semantic VAD EC with 680 ms of requested silence on Qwen 3.8](qwen-continuation.md) and semantic VAD on 3.5 | [MossLive](../src/Groundfly.Core/MossLive.cs) with server speech events |
+| Session | [LiveConversation](../src/Groundfly.Core/LiveConversation.cs) with [semantic VAD EC with 680 ms of requested silence on Qwen 3.8](voice-trials.md#speech-detection) and semantic VAD on 3.5 | [MossLive](../src/Groundfly.Core/MossLive.cs) with server speech events |
 | Live visuals | [LiveCapture](../src/Groundfly.Core/LiveCapture.cs) samples the approved source about four times per second locally. At most one JPEG per second goes to Qwen. Refresh once after speech starts even if a quiet lead-in already contained the same image. During a pending proposal local observation continues and image upload waits. | [MossMedia](../src/Groundfly.Core/MossMedia.cs) negotiates tagged binary transport. [MossVideo](../src/Groundfly.Windows/MossVideo.cs) encodes independent VP8 frames, up to 960 px on the long edge, 5 fps and 1,200 kb/s subject to negotiation. Unchanged frames generally refresh once per second. |
 | Captions | Optional Qwen ASR. Replace the display with the stable prefix and revisable suffix. ASR can incur an additional charge. | The live model supplies the current full transcript. Never append the stable prefix twice. An explicit revision invalidates the previous proposal. |
 | Tool identity | Bind the response to the input, compare final arguments and completed tool output, consume each call ID once. Tool summaries cannot authorize another step. | Bind the completed user turn to a non-backchannel speech reply by `run_id`. The tool's `response_id` is separate. [MossCalls](../src/Groundfly.Core/MossCalls.cs) tracks call IDs, task revisions and argument digests. After a cancellation or overlapping reply, an unbound call cannot borrow a newer turn. Check the explicit run binding before review. |
@@ -82,9 +82,26 @@ Ordinary typed cloud requests and the single-utterance shortcut use one approved
 
 The [offline tests](validation.md#offline-checks) separate provider protocol checks, window image tests and actual dispatch. The published 0.1.0 archive predates this feature. Run these checks from source.
 
+## Commands available to the model
+
+In 0.1.0, a live Qwen desktop session exposes [one tool](../src/Groundfly.Core/DesktopPlanner.cs) called `propose_steps`. Its JSON arguments can contain one to five steps. The [decoder](../src/Groundfly.Core/DesktopCommand.cs) checks each step and which combinations can appear together.
+
+The live action list has 15 entries. Live guidance allows only `point`, `explain`, `screen_note` and `annotation`. A one-shot request omits the last two, leaving 13 actions in regular mode and two in guidance mode.
+
+The [window task](#window-tasks) in source builds has a separate list. Qwen chooses one of `type`, `check`, `uncheck`, `click`, `scroll` or `finish` per image. A `blocked` result ends the task. A new event cannot resume it.
+
+| Purpose | Actions in live desktop mode | Execution boundary |
+| --- | --- | --- |
+| Controls and scrolling | `click`, `check`, `uncheck`, `scroll` | Windows resolves a control, a vertical scroll area or a supported board intersection. A coordinate alone cannot authorize a click. The virtual pointer only illustrates a target. General mouse movement and dragging are unavailable. |
+| Keyboard | `key` | The [14 allowed inputs](../src/Groundfly.Core/DesktopCommand.cs#L51-L54) include navigation keys and a few chords. Windows pairs key-down and key-up. The model cannot hold a key across steps. |
+| Text | `type`, `append`, `new_line`, `replace_last` | An initial write needs an eligible empty field. Continuing a [draft](desktop-editing.md) requires its verified editor and contents. One text step accepts up to 256 UTF-16 units. |
+| Apps | `open_app`, `switch` | Either action occupies a whole plan. [Windows](windows-automation.md) verifies the foreground before the next request. |
+| Visual guidance and replies | `point`, `screen_note`, `annotation`, `explain` | Outlines, circles, arrows, labels and notes are drawn on a separate WPF layer. Standalone line segments and freehand strokes are unavailable. |
+| Waiting and inspection | No model command | The client can [wait for refreshed results](../src/Groundfly.Windows/ResultGate.cs) and verify changes. An external event alone cannot start a new intent. |
+
 ## From speech to a Windows action
 
-[LiveIntent](../src/Groundfly.Core/LiveIntent.cs) assigns one local ID to each recognized utterance. A partial caption or streamed target can update the display. Only the full, validated proposal can enter `Ready`. The client ends the turn with `Completed` or `Cancelled`. Some providers deliver a complete proposal without any deltas.
+[LiveIntent](../src/Groundfly.Core/LiveIntent.cs) tracks one utterance. While the WebSocket streams JSON argument fragments, a caption or [the first complete step](../src/Groundfly.Core/ProposalHint.cs) can identify a target. [A two-step example](open-skydive.md#one-utterance-two-steps) shows what appears on screen. Only [the complete tool response](../src/Groundfly.Core/LiveConversation.cs) can enter `Ready` and proceed to local checks. No partial text is typed during generation. Cancellation stops pending work. Changes already delivered to another application can persist.
 
 At the input boundary, [ScreenTimeline](../src/Groundfly.Core/ScreenTimeline.cs) records the local sequence, capture and send times and desktop revision for the last available upload. It uses a hash of the source JPEG to compare observations, including before VP8 encoding. An identical local sample can refresh the observation time without changing the transmission timestamp. Neither API identifies the frame the model consumed.
 
@@ -147,9 +164,9 @@ For Qwen desktop requests, [the tool configuration](../src/Groundfly.Core/Deskto
 
 The shared action set includes pointing, explaining, typing into an eligible field, [continuing a verified draft](desktop-editing.md), clicking a named control, changing checkbox state, scrolling, a restricted set of keys, app launch and switching to an existing window. Cloud suggestions cannot run arbitrary code. A coordinate supplied by a model may place a visual hint. A coordinate alone cannot dispatch a click.
 
-- A direct command or a Qwen desktop request in preview mode can proceed after a cancellable 430 ms preview by default. The permitted set covers empty fields, supported checkbox changes, UI Automation scrolls, one verified board move, opening a supported application or switching to a unique window. The manual path remains available with Shift+Enter for local commands. MOSS and ambiguous destinations use explicit approval. Generic buttons and key sequences still require review.
+- A direct command or a Qwen desktop request in preview mode can proceed after a cancellable 430 ms preview by default. The permitted set covers empty fields, supported checkbox changes, UI Automation scrolls, one verified board move, opening a supported application or switching to a unique window. The manual path remains available with Shift+Enter for local commands. Ambiguous destinations and experimental MOSS requests require explicit approval. Generic buttons and key sequences still require review.
 - [Opening an application](windows-automation.md#opening-an-application) and switching to an existing window each require a single-step plan. The next action starts with the new app’s pixels and a new lookup.
-- [UI Automation](../src/Groundfly.Windows/DesktopTarget.cs) rechecks identity, geometry, visibility, enabled state and the role of each target. Direct editing is limited to supported empty fields. A verified scroll can anchor “再往下一点” for twelve seconds if the same container is still at the verified position. The preview reports a full page when that is the actual step.
+- [UI Automation](../src/Groundfly.Windows/DesktopTarget.cs) rechecks identity, geometry, visibility, enabled state and the role of each target. An initial write requires a supported empty field. Later edits require the same verified draft. A verified scroll can anchor “再往下一点” for twelve seconds if the same container is still at the verified position. The preview reports a full page when that is the actual step.
 - For a recognized search box followed by a result click, [ResultGate](../src/Groundfly.Windows/ResultGate.cs) records matching UI Automation identities before the edit. It requires a fresh and stable identity after the edit. Reused rows can lead to a stop. Explicit search buttons are not treated as suggestions.
 - [GuideLayer](../src/Groundfly.Windows/GuideLayer.cs) draws click-through labels and arrows. The client places labels away from controls, the floating bar and other marks, using a compact fallback if space is tight. The virtual pointer never drives the physical mouse.
 - [BoardPoint](../src/Groundfly.Core/BoardPoint.cs) converts explicit local requests for the center, four corners and four edge midpoints into a row and column. A requested stone color travels with the address. The check applies when the local parser or the model includes a color. [BoardPage](../src/Groundfly.Windows/BoardPage.cs) verifies the browser, document, origin and viewport. [IntersectionGrid](../src/Groundfly.Core/IntersectionGrid.cs) estimates a single 15×15 board and all stones from client pixels. [BoardMove](../src/Groundfly.Windows/BoardMove.cs) allows one click at a named empty intersection. It checks foreground ownership, modifiers, user input and the unchanged board immediately before dispatch. A successful result requires exactly one additional stone at the expected cell, of the expected color. An ambiguous outcome never triggers a retry.
@@ -161,7 +178,7 @@ The shared action set includes pointing, explaining, typing into an eligible fie
   <img src="annotations-dark.png" width="47%" alt="The same marks over a dark form">
 </p>
 
-These [WPF rendering tests](../tests/Groundfly.Windows.Tests/AnnotationTests.cs) compare contrast, spacing and marker placement on synthetic surfaces. The [desktop recording](notepad.mp4) shows the layer on a running application. A click-through window draws the marks independently of the receiving app. Its pointer can travel between controls without moving the user's cursor. A real board move uses a separate native click.
+These [WPF rendering tests](../tests/Groundfly.Windows.Tests/AnnotationTests.cs) compare contrast, spacing and marker placement on synthetic surfaces. The [Edge and Notepad recording](v0.1.0/Edge-Notepad-Native.mp4) shows these marks at their measured positions over the test windows. A click-through window draws the marks independently of the receiving app. Its pointer can travel between controls without moving the user's cursor. A real board move uses a separate native click.
 
 ## Isolated examples
 
@@ -184,7 +201,7 @@ On explicit request, [ExcelSample](../src/Groundfly.Windows/ExcelSample.cs) star
 | [OpenSky turns](https://github.com/saadkamal/opensky/blob/647fc0ca4ef5788a09e205302eed31bd5a32a4dc/app/realtime.js) and [pointing](https://github.com/saadkamal/opensky/blob/647fc0ca4ef5788a09e205302eed31bd5a32a4dc/app/pointing.js) | Fresh observations, visible target markers and cancelling pending work on interruption. |
 | [Freefall planner](https://github.com/walidboulanouar/freefall/blob/736c8378bb37fabd003f4554ce3ec6a4c71f6af8/src/freefall/brain/loop.py), [decider](https://github.com/walidboulanouar/freefall/blob/736c8378bb37fabd003f4554ce3ec6a4c71f6af8/src/freefall/decide/base.py) and [drawing layer](https://github.com/walidboulanouar/freefall/blob/736c8378bb37fabd003f4554ce3ec6a4c71f6af8/app/Sources/FreefallClient/UI/DrawOverlay.swift) | The planner stream and the serial dispatcher serve different roles. A second model answers limited questions. The visual layer has an independent lifetime. Ordinary commands wait for a complete plan. Window tasks observe the result after each verified action before requesting the next one. |
 | [Open Skydive](open-skydive.md) | Draw a provisional target while the rest of a plan arrives. Invalidate buffered frames as the desktop changes. Measure verified results separately from early feedback. |
-| [Windows-MCP, Freefall for Windows and DeepSeek Harness](windows-automation.md) | Foreground verification, per-layer control lookup, physical client geometry and capture experiments. |
+| [Windows automation](windows-automation.md) | Foreground verification, per-layer control lookup and physical client geometry. |
 | [Qwen Realtime](https://help.aliyun.com/zh/model-studio/realtime) and [MOSS Live reference](https://platform.moss.cn/docs/reference/moss-live/) | The two services have different media, turn boundaries and tool events. Each has its own adapter. |
 
 The Windows implementation uses documented application and provider interfaces. Skydive is a product reference. Its unpublished service internals cannot be established from a client demonstration.

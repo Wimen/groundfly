@@ -13,7 +13,7 @@ public partial class DesktopBar
     internal const int MoveNoticeMs=1050;
     internal bool CollaborationOpen => TaskStrip.Visibility == Visibility.Visible;
     internal event Action<Collaboration.Decision>? CollaborationStep;
-    internal event Action<Collaboration.Decision,Outcome>? CollaborationReceipt;
+    internal event Action<Collaboration.Decision,Applied>? CollaborationReceipt;
     const int LeaveTaskKey = 0x474D;
     nint taskHandle;
     bool taskEscape;
@@ -164,6 +164,9 @@ public partial class DesktopBar
         CollaborationView? seen=null;
         BrowserControls.Settings? page=null;
         bool visited=false, opened=false, resumed=false, rechecking=false, waitingForPlayer=false;
+        // Show a confirmed click immediately even while the planner is
+        // still considering its next wait. Only it may issue that wait.
+        string? justPlayed=null,closingLabel=null;
         char? playing=Collaboration.AssistantSide(goal);
         bool here=Collaboration.CurrentBoard(goal);
         var subject=Rect.Empty;
@@ -276,6 +279,8 @@ public partial class DesktopBar
             seen=next;
             Current();
             if (seen.Page!=null) { visited=true; page=seen.Page; }
+            if (closingLabel!=null && BoardTurn.ResultLabel(seen.Page?.Result)!=closingLabel)
+                throw new LocalMiss("结束提示已变化，请核对结果。");
             if (seen.Board!=null)
             {
                 var area=new Rect(seen.Board.Position(new(0,0)),seen.Board.Position(new(14,14)));
@@ -330,6 +335,7 @@ public partial class DesktopBar
         {
             Current();
             if (Interrupted()) return;
+            justPlayed=null;
             waitingForPlayer=step.Waiting && seen?.Board!=null;
             switch (step.Action)
             {
@@ -359,14 +365,14 @@ public partial class DesktopBar
             if (control!=null)
             {
                 if (!Interrupted()) control.Pause();
-                CollaborationReceipt?.Invoke(step,Outcome.Stale);
+                CollaborationReceipt?.Invoke(step,new(Outcome.Stale,""));
                 return Outcome.Stale;
             }
             var gate=resumeObservation=new(TaskCreationOptions.RunContinuationsAsynchronously);
             TaskStatus("已暂停落子","继续后会重新看棋盘");
             TaskResume.IsEnabled=true;
             FitDisplay(VisualTreeHelper.GetDpi(this).DpiScaleX);
-            CollaborationReceipt?.Invoke(step,Outcome.Stale);
+            CollaborationReceipt?.Invoke(step,new(Outcome.Stale,""));
             try { await gate.Task.WaitAsync(cancel); }
             finally
             {
@@ -485,7 +491,24 @@ public partial class DesktopBar
             }
             Check();
             if (receipt.Outcome==Outcome.Unverified) RequireFreshReview=true;
-            CollaborationReceipt?.Invoke(step,receipt.Outcome);
+            if (receipt.Outcome==Outcome.Done && match?.Board!=null &&
+                BoardPoint.Parse(step.Value) is { Color:{ } colorPlayed } placed)
+            {
+                if (receipt.BoardEvidence is BoardEvidence.ResultOnly or BoardEvidence.MoveList)
+                {
+                    // A banner on a covered board authorizes a final read
+                    // only. Never let it lead to another mouse gesture.
+                    closingLabel=colorPlayed=='W' ? "白方获胜！" : "黑方获胜！";
+                    if (!Interrupted()) TaskStatus("正在核对结果","按 Esc 结束对局");
+                }
+                else if (receipt.BoardEvidence==BoardEvidence.Pixels)
+                {
+                    waitingForPlayer=true;
+                    justPlayed=$"已下 {placed.Cell}";
+                    if (!Interrupted()) TaskStatus(justPlayed,control==null ? "按 Esc 结束对局" : "语音协作中 · Esc 结束");
+                }
+            }
+            CollaborationReceipt?.Invoke(step,receipt);
             if (receipt.Outcome==Outcome.Done) await Task.Delay(160,cancel);
             return receipt.Outcome;
         }
@@ -507,8 +530,11 @@ public partial class DesktopBar
             {
                 Current();
                 CloseOverlay();
-                TaskStatus(turn.Reconsidering ? "正在重新核对棋盘" :
-                    seen?.Board!=null ? "正在看棋盘" : "正在查看","按 Esc 随时结束");
+                if (!turn.Reconsidering && justPlayed!=null && seen?.Page?.Turn==
+                    (playing=='W' ? "黑方回合" : "白方回合"))
+                    TaskStatus(justPlayed,control==null ? "按 Esc 结束对局" : "语音协作中 · Esc 结束");
+                else TaskStatus(turn.Reconsidering ? "正在重新核对棋盘" : seen?.Page?.Result!=null ?
+                    "正在核对结果" : seen?.Board!=null ? "正在看棋盘" : "正在查看","按 Esc 随时结束");
                 return propose(turn,jpeg,Current,cancel);
             },Act,Display,ct,control);
             if (report.Reason is not (Collaboration.Stop.Finished or Collaboration.Stop.Blocked))

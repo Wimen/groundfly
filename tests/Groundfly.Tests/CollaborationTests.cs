@@ -58,6 +58,16 @@ static class CollaborationTests
             result.Conflict(Decision.Decode(Step("finish","黑方获胜"))!)!=null &&
             (result with {Result="平局！"}).Conflict(Decision.Decode(Step("finish","平局"))!)==null,
             "only the page result can confirm a declared winner or draw");
+        foreach (var (page,spoken) in new[]{("白方获胜！","白棋胜利"),("白棋胜利","白方获胜！"),
+            ("黑方获胜！","黑棋胜利。"),("black wins","黑方胜利"),("平局","Draw!")})
+            check((result with { Result=page }).Conflict(Decision.Decode(Step("finish",spoken))!)==null,
+                $"equivalent confirmed result {page} and {spoken}");
+        foreach (var text in new[]{"黑棋胜利","白棋即将胜利","白方获胜？","黑棋胜利或白棋胜利","白方获胜后再来一局","draw"})
+            check(result.Conflict(Decision.Decode(Step("finish",text))!)!=null,
+                $"rejected contradictory or ambiguous winner {text}");
+        check((result with {Result="游戏结束"}).Conflict(Decision.Decode(Step("finish","游戏结束"))!)!=null &&
+            board.Conflict(Decision.Decode(Step("finish","白棋胜利"))!)!=null,
+            "an unknown label or absent result cannot end a game");
         Queue<string> replies=new([win,taken,move,win]);
         var wire=new WindowTaskWire(_=>replies.Dequeue());
         var peer=new Peer(wire);

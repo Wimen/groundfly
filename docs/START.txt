@@ -16,11 +16,13 @@ percentages and choose Apply, or press Esc to leave the setting unchanged.
 Choose Restore on the result to return to the previous text size.
 When the bar offers instructions only, use the slider in Windows Settings.
 
-With Qwen configured, enter “play gomoku” or invite Groundfly by voice in
-automatic preview mode. Wait for the message beside the board, then play
-black. The ring shows the proposed white move. Move the pointer to pause.
-A spoken invitation keeps the mic on for Pause, Continue and End the game.
-A typed invitation leaves it off. Continue checks the board again. Esc stops.
+With Qwen configured, enter “play gomoku” or invite Groundfly by voice
+with the default preview option. Wait for the message beside the board,
+then play black. Move the pointer during a preview to pause. Continue
+checks the board again. Esc stops. A spoken game keeps the microphone
+on for pause, resume and stop. A typed game leaves it off.
+On an open two-player board, try “play gomoku here”. Keep the full
+15 by 15 wood grid and the local play selector visible.
 
 For a window task, type a goal and press Ctrl+Shift+Enter. Check the preview
 and confirm each step. Qwen stays connected for this task only. It receives up
@@ -50,10 +52,12 @@ Verification   https://github.com/Wimen/groundfly/blob/main/docs/validation.md
 • 输入「把系统字体放大」。先看原来的百分比和目标值，再点「应用」。
   按 Esc 则保持原值。改好后，点「还原」可以回到刚才的大小。
   如果浮条提示手动调整，在 Windows 设置里拖动「文字大小」滑块并点「应用」。
-• 在「预览后自动执行」模式下说「打开浏览器，陪我下一盘五子棋，我先手」。
+• 保持默认的「预览后自动点击或输入」，说「打开浏览器，陪我下一盘五子棋，我先手」。
   等棋盘旁出现提示，再下黑棋。白棋落子前会先圈出位置。
   语音开局时麦克风会保持开启。可以说「先等等」「继续」或「结束这局」。
   打字开局不开麦。预览时移动鼠标可暂停，点「继续」重新看棋盘。
+  已打开棋盘时，先选本机双人模式，完整显示 15×15 木色棋盘和模式选项，
+  再输入「就在这个棋盘上陪我下一盘五子棋，我先手」。
 
 单窗口分步任务
 

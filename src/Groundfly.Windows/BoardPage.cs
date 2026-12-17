@@ -104,7 +104,8 @@ internal sealed record BoardPage(ControlScope Scope, string DocumentId, Rect Vie
         var document = visible[0];
         var viewport = document.Current.BoundingRectangle;
         if (AddressIdentity(root,document,viewport,ct,simplified,existing) is not { } address)
-            throw new BoardException("无法核对棋盘网址，请打开 playgomokuonline.com 的对局页面。");
+            throw new BoardException(existing ? "请在原来的网页上完整显示棋盘。" :
+                "无法核对棋盘网址，请打开 playgomokuonline.com 的对局页面。");
         var id = string.Join(',',document.GetRuntimeId());
         if (id.Length == 0) throw new BoardException("无法核对当前标签页。");
         ct.ThrowIfCancellationRequested();

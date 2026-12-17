@@ -83,19 +83,26 @@ internal static class BoardMove
                 {
                     var fresh = BoardPage.ReadGrid(target,board.Scope,ct);
                     if (fresh == board.Grid) continue;
-                    if (cell.Verified(board.Grid,fresh) && Recheck() == (board with { Grid = fresh }))
+                    if (!cell.Verified(board.Grid,fresh))
+                    {
+                        // Let animations settle. An inconsistent visible grid
+                        // cannot be overruled by a winner label in this sample.
+                        if (!matchPlay) break;
+                        continue;
+                    }
+                    if (Recheck() == (board with { Grid = fresh }) &&
+                        GetForegroundWindow()==target.Handle && tick==LastInputTick())
                         return new(Outcome.Done, $"已核对 {cell.Cell} 的{(cell.Expected(board.Grid)=='B' ? "黑" : "白")}子")
-                            { GestureTick = tick, VerifiedBoard = fresh };
+                            { GestureTick = tick, BoardEvidence = BoardEvidence.Pixels };
                     if (!matchPlay) break;
                 }
                 catch (BoardException)
                 {
                     if (!matchPlay) continue;
                 }
-                // The website covers the board on its final move. Only a
-                // matching dialog AND a history extending the exact prior
-                // position by our one click can acknowledge that gesture.
-                // Do not synthesize pixels or decide whether play is over.
+                // A modal may obscure the closing stone. Only a matching
+                // move list extending the previous position can prove its
+                // exact cell in the absence of a readable grid.
                 try
                 {
                     if (board.Existing)
@@ -108,12 +115,14 @@ internal static class BoardMove
                             tick!=LastInputTick()) break;
                         if (page.Result==null) continue;
                         if (page.Result!=(cell.Expected(board.Grid)=='W' ? "白方获胜！" : "黑方获胜！")) break;
-                        return new(Outcome.Done,"网页已显示对局结果，最后一手位置被遮挡。") { GestureTick=tick };
+                        return new(Outcome.Done,"网页已显示对局结果，未核对最后一手的位置。")
+                            { GestureTick=tick, BoardEvidence=BoardEvidence.ResultOnly };
                     }
                     if (board.Result(target,ct) is not { Move: { } last } result) continue;
                     if (last.Index!=cell.Index || result.Winner!=cell.Expected(board.Grid) ||
                         GetForegroundWindow()!=target.Handle || tick!=LastInputTick()) break;
-                    return new(Outcome.Done,$"已在网页记录中核对 {cell.Cell} 的落子。") { GestureTick=tick };
+                    return new(Outcome.Done,$"已在网页记录中核对 {cell.Cell} 的落子。")
+                        { GestureTick=tick, BoardEvidence=BoardEvidence.MoveList };
                 }
                 catch (BoardException)
                 {

@@ -152,9 +152,9 @@ static partial class Program
                     throw new PracticeFailure($"incorrect proposal at observation {steps}");
             }
         };
-        bar.CollaborationReceipt += (step,outcome) =>
+        bar.CollaborationReceipt += (step,receipt) =>
         {
-            if (++receipts != 1 || steps != 3 || outcome != Outcome.Done || step.Value != answer || !Has(answer))
+            if (++receipts != 1 || steps != 3 || receipt.Outcome != Outcome.Done || step.Value != answer || !Has(answer))
                 throw new PracticeFailure("unexpected receipt or native readback");
             Mark("one Done receipt, native document and caret verified");
         };

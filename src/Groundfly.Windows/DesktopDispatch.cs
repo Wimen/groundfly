@@ -2,6 +2,10 @@ using Groundfly.Core;
 
 namespace Groundfly.Windows;
 
+// Only the first two non-empty receipts establish the exact played cell.
+// A visible result can end a game without revealing the covered intersection.
+internal enum BoardEvidence { None, Pixels, MoveList, ResultOnly }
+
 internal readonly record struct Applied(Outcome Outcome, string Message)
 {
     // Only a normally returned gesture can be checked against a new screen.
@@ -9,7 +13,7 @@ internal readonly record struct Applied(Outcome Outcome, string Message)
     // The board gesture updates LastInputInfo. Only its own observed tick
     // can permit foreground recovery after a confirmed click.
     internal uint? GestureTick { get; init; }
-    internal IntersectionGrid? VerifiedBoard { get; init; }
+    internal BoardEvidence BoardEvidence { get; init; }
     internal double? VerifiedScrollPercent { get; init; }
     internal static Applied Unknown => new(Outcome.Unverified, "操作已发出，结果未知。请核对窗口，不会自动重试。");
 }

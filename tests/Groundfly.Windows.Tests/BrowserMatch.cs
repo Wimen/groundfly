@@ -130,6 +130,11 @@ static partial class Program
                     bool trial=vision && connected;
                     if (trial) expected=turn.Text;
                     var decision=await planner.ProposeAsync(turn,jpeg,check,token);
+                    if (decision?.Action=="finish")
+                    {
+                        var label=BoardTurn.ResultLabel(decision.Value);
+                        Mark($"finish label recognized {label!=null}, equivalent {label!=null && label==current?.Result}");
+                    }
                     if (trial)
                     {
                         if (expected!=null) throw new PracticeFailure("board facts were not withheld");
@@ -158,7 +163,7 @@ static partial class Program
                     6 when cancel => ("click","棋盘 G7 白子"),
                     6 when interrupt => ("click","棋盘 H8 白子"),
                     7 when interrupt => ("wait","轮到你了。"),
-                    14 => ("finish","白方获胜"),
+                    14 => ("finish",existing ? "白棋胜利" : "白方获胜"),
                     int n when n%2==0 => ("wait",stones==0 ? "你先下黑，我执白。" : "轮到你了。"),
                     _ => ("click","棋盘 "+script[stones]+" 白子")
                 };
@@ -213,15 +218,16 @@ static partial class Program
                         Mark($"white proposal {pending}");
                         break;
                     case "finish" when connected && current?.Result is { } result && stones>=4:
-                        if (!step.Value.Contains(result[0]) && !step.Value.Contains(result[0]=='白' ? "我赢" : "你赢"))
+                        if (BoardTurn.ResultLabel(step.Value)!=result)
                             throw new PracticeFailure("winner not stated in finish");
                         finished=true;
                         break;
                     default: throw new PracticeFailure("unexpected decision or wrong side");
                 }
             };
-            bar.CollaborationReceipt+=(step,outcome)=>
+            bar.CollaborationReceipt+=(step,receipt)=>
             {
+                var outcome=receipt.Outcome;
                 Mark($"{step.Action} receipt {outcome}");
                 if ((interrupt && pending!=null || cancel && pending=="H8") &&
                     step.Action=="click" && outcome==Outcome.Stale &&
@@ -238,6 +244,13 @@ static partial class Program
                     throw new PracticeFailure("move lacked a readable on-board preview");
                 if (pending==null || pending!=BoardPoint.Parse(step.Value)?.Cell || cancel)
                     throw new PracticeFailure("wrong click receipt");
+                Mark($"board evidence {receipt.BoardEvidence}");
+                if (receipt.BoardEvidence==BoardEvidence.None ||
+                    receipt.BoardEvidence==BoardEvidence.Pixels && bar.TaskTitle.Text!=$"已下 {pending}" ||
+                    receipt.BoardEvidence==BoardEvidence.ResultOnly && (!existing || bar.TaskTitle.Text!="正在核对结果") ||
+                    receipt.BoardEvidence==BoardEvidence.MoveList && existing ||
+                    stones<4 && receipt.BoardEvidence!=BoardEvidence.Pixels)
+                    throw new PracticeFailure("inconsistent board evidence or immediate feedback");
                 stones++;
                 Answer("STONE "+pending);
                 pending=null;

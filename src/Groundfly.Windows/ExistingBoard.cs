@@ -39,14 +39,6 @@ internal static class ExistingBoard
         return found==1;
     }
 
-    internal static string? Result(string? label) => label?.Trim().TrimEnd('！','!','。').ToLowerInvariant() switch
-    {
-        "白棋胜利" or "白棋获胜" or "白方获胜" or "白棋胜" or "白方胜" or "white wins" => "白方获胜！",
-        "黑棋胜利" or "黑棋获胜" or "黑方获胜" or "黑棋胜" or "黑方胜" or "black wins" => "黑方获胜！",
-        "平局" or "draw" => "平局！",
-        _=>null
-    };
-
     static string? VisibleResult(AutomationElement doc,CancellationToken ct)
     {
         var cache=new CacheRequest { TreeScope=TreeScope.Element, AutomationElementMode=AutomationElementMode.None };
@@ -63,7 +55,7 @@ internal static class ExistingBoard
             foreach (AutomationElement label in labels)
             {
                 ct.ThrowIfCancellationRequested();
-                if (Result(label.Cached.Name) is not { } side || label.Cached.BoundingRectangle.IsEmpty ||
+                if (BoardTurn.ResultLabel(label.Cached.Name) is not { } side || label.Cached.BoundingRectangle.IsEmpty ||
                     !area.Contains(label.Cached.BoundingRectangle)) continue;
                 if (result!=null && result!=side) throw new BoardException("页面有多条对局结果。");
                 result=side;

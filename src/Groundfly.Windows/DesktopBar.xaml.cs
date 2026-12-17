@@ -32,6 +32,7 @@ public partial class DesktopBar : Window
     TaskCompletionSource? approval;
     WindowNavigation.Point? guard;
     uint? foregroundInput;
+    DesktopDispatch.PreviewInput? previewInput;
     bool submitting;
     uint? providerTick;
     int version;
@@ -92,7 +93,7 @@ public partial class DesktopBar : Window
                 else if (!OwnsFocus()) { Close(); return; }
             }
             if (pending != null && pending.Frame != target.Frame) Withdraw("位置已变化，请重新指示");
-            if (guard != null && MouseTakenOver()) Withdraw("你已接管，后续操作已停止");
+            if (guard != null && InputTakenOver()) Withdraw("你已接管，后续操作已停止");
             if (sharedUntil > 0)
             {
                 var seconds = Math.Max(0, (sharedUntil - Environment.TickCount64 + 999) / 1000);
@@ -220,11 +221,14 @@ public partial class DesktopBar : Window
             // A UI Automation provider can keep the native foreground after
             // a write. WPF may still own keyboard focus. Use that exact input
             // epoch through CommitAsync, including in a window-only session.
-            if (!switchingWindow && IsActive && providerTick == stamp) { guard = cursor; return true; }
-            if (!Following) return false;
-            foregroundInput = stamp;
+            if (switchingWindow || !IsActive || providerTick != stamp)
+            {
+                if (!Following) return false;
+                foregroundInput = stamp;
+            }
         }
         else if (!IsActive) return false;
+        if (Following && input is { } tick) previewInput = new(tick, LastInputTick);
         guard = cursor;
         return true;
     }
@@ -233,10 +237,12 @@ public partial class DesktopBar : Window
     {
         guard = null;
         foregroundInput = null;
+        previewInput = null;
     }
 
-    bool MouseTakenOver() => guard is { } origin && (foregroundInput is { } stamp &&
-        (!Following || GetForegroundWindow() != target.Handle || LastInputTick() != stamp) ||
+    bool InputTakenOver() => guard is { } origin && (
+        previewInput != null && (!Following || !previewInput.Current) ||
+        foregroundInput != null && GetForegroundWindow() != target.Handle ||
         !WindowNavigation.GetCursorPos(out var now) ||
         Math.Abs(now.X - origin.X) > 10 || Math.Abs(now.Y - origin.Y) > 10 ||
         Mouse.LeftButton == MouseButtonState.Pressed || Mouse.RightButton == MouseButtonState.Pressed);
@@ -634,7 +640,7 @@ public partial class DesktopBar : Window
         {
             await Task.Delay(PreviewMs,source.Token);
             if (request != source || !ReferenceEquals(pending,match) || guard == null) return;
-            if (MouseTakenOver()) { Cancel("你已接管，操作已停止"); return; }
+            if (InputTakenOver()) { Cancel("你已接管，操作已停止"); return; }
             var result = await CommitAsync(match,source.Token);
             if (request != source) return;
             if (result.Outcome == Outcome.Done) ReadyForText(result.Message + "，继续输入…");
@@ -708,12 +714,14 @@ public partial class DesktopBar : Window
     {
         ct.ThrowIfCancellationRequested();
         var retained = foregroundInput;
-        if (submitting || (!IsActive && retained == null) || !ReferenceEquals(pending,match) ||
-            MouseTakenOver()) throw new InvalidOperationException();
+        var input = previewInput;
+        if (submitting || (!IsActive && retained == null) || !ReferenceEquals(pending,match))
+            throw new InvalidOperationException();
+        if (InputTakenOver()) throw new DesktopDispatch.InputChanged();
         DisarmPreview();
         if (match.Edit?.Prior is { } draft && !ReferenceEquals(draft,lastWrite))
             throw EditorIssue.Changed();
-        if (match.Destination is { } next) return await ActivateWindow(match,next,retained,ct);
+        if (match.Destination is { } next) return await ActivateWindow(match,next,retained,input,ct);
         int generation = version;
         var hwnd = new WindowInteropHelper(this).Handle;
         Confirm.IsEnabled = false;
@@ -732,8 +740,9 @@ public partial class DesktopBar : Window
             token.ThrowIfCancellationRequested();
             if (generation != version || !ReferenceEquals(pending,match)) throw new OperationCanceledException();
             if (!OwnsFocus()) throw new InvalidOperationException($"Review window lost focus ({FocusOwner()})");
-            if (retained != null && (!Following || GetForegroundWindow() != target.Handle || LastInputTick() != retained))
+            if (input != null && !Following || retained != null && GetForegroundWindow() != target.Handle)
                 throw new OperationCanceledException();
+            input?.Check();
             var inherited = GetForegroundWindow() == target.Handle ? retained ?? providerTick : null;
             var before = LastInputTick();
             if (match.Board != null)
@@ -748,7 +757,7 @@ public partial class DesktopBar : Window
             // publish a new text context from an accepted, verified receipt.
             lastWrite = null;
             var result = await dispatch.RunAsync(step => selected.Commit(match, source, inherited, step),
-                token, dispatchSession, DispatchStarted is { } started ? () => started(match) : null);
+                token, dispatchSession, DispatchStarted is { } started ? () => started(match) : null, input);
             RequireFreshReview = result.Outcome != Outcome.Done;
             // Cancellation may stop foreground recovery but cannot change a
             // completed readback into a report that nothing was dispatched.

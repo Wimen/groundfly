@@ -115,6 +115,7 @@ dotnet run --project tests/Groundfly.Tests -c Release
 | --- | --- |
 | `Groundfly.Tests` | Grammar, bounded plans, tool identity, interruption, provisional labels, PCM scheduling, delayed frames, codecs, task revisions, acknowledgments and partial outcomes. |
 | `--offline`, `--correction`, `--chart-workspace` | Chart pixels, a revised color, numeric edits, simulated Excel interop and detachment after cancellation. |
+| `--dispatch-checks` | Delayed lookup with a changed or missing input timestamp, cancellation before and after dispatch, a fresh manual action, checkbox readback and partial key delivery. Uses fake input and a simulated clock. |
 | `--window-task-checks` | Synthetic client geometry, scope and consent for both providers, changed pixels, search results, key fallbacks and narrow layouts. No window needs to be shown. |
 | `--window-task-images` | A separate WPF form chooses a color after the first transition. Three client JPEGs go to a scripted planner. UI Automation reads the newly visible field. The form changes its own state. |
 | `--window-task` | On an interactive desktop the same fixture requires two confirmations and two native dispatches. A later change during approval must stop a third dispatch. This also runs in the hosted offline suite. |
@@ -136,6 +137,7 @@ Use a source build of this branch. Each command runs with scripted replies and s
 
 ```powershell
 dotnet run --project tests/Groundfly.Tests -c Release
+dotnet run --project tests/Groundfly.Windows.Tests -c Release -- --dispatch-checks
 dotnet run --project tests/Groundfly.Windows.Tests -c Release -- --window-task-checks
 dotnet run --project tests/Groundfly.Windows.Tests -c Release -- --window-task-images
 dotnet run --project tests/Groundfly.Windows.Tests -c Release -- --window-task

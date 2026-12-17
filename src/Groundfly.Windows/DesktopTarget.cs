@@ -346,6 +346,7 @@ internal sealed partial class DesktopTarget
             var owner = GetForegroundWindow();
             if (owner != bar && (owner != Handle || providerTick == null || LastInputTick() != providerTick))
                 throw new InvalidOperationException("Foreground changed before dispatch");
+            if (dispatch.Issued) dispatch.CheckInput(); // A text provider may block again after Claim.
             ct.ThrowIfCancellationRequested();
         }
         Applied Result(Func<bool> verify, string message)

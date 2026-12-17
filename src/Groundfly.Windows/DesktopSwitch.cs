@@ -123,6 +123,11 @@ public partial class DesktopBar
             if (approval==gate) InterruptPlan();
             return Outcome.Stopped;
         }
+        catch (DesktopDispatch.InputChanged changed)
+        {
+            if (approval==gate) Withdraw(changed.Message);
+            return Outcome.Stopped;
+        }
         catch (Exception)
         {
             if (approval==gate) InterruptPlan();
@@ -132,7 +137,8 @@ public partial class DesktopBar
         finally { if (approval==gate) approval=null; }
     }
 
-    async Task<Applied> ActivateWindow(DesktopMatch match, WindowChoice next, uint? retained, CancellationToken ct)
+    async Task<Applied> ActivateWindow(DesktopMatch match, WindowChoice next, uint? retained,
+        DesktopDispatch.PreviewInput? input, CancellationToken ct)
     {
         int generation = version;
         var foreground = new WindowInteropHelper(this).Handle;
@@ -158,7 +164,7 @@ public partial class DesktopBar
         try
         {
             var receipt = await dispatch.RunAsync(ticket => WindowCatalog.Activate(next,foreground,ticket,uniqueRequest,source),
-                limit.Token,dispatchSession,DispatchStarted is { } started ? () => started(match) : null);
+                limit.Token,dispatchSession,DispatchStarted is { } started ? () => started(match) : null,input);
             // The focus change was issued. Any loss of identity now leaves an
             // unknown result, even if attaching the new source throws.
             RequireFreshReview = true;

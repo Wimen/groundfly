@@ -51,6 +51,12 @@ static partial class Program
     static int Main(string[] args)
     {
         using var profileIsolation = ProfileStore.UseTemporaryDirectoryForTests();
+        if (args is ["--dispatch-checks"])
+        {
+            DesktopDispatchTests.Run().GetAwaiter().GetResult();
+            KeyDeliveryTests.Run().GetAwaiter().GetResult();
+            return 0;
+        }
         if (args is ["--window-task-fixture"]) return WindowTaskScenario.Fixture();
         if (args is ["--window-task"] or ["--window-task-images"])
             return WindowTaskScenario.Start(args[0] == "--window-task-images");

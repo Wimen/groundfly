@@ -310,6 +310,12 @@ public partial class DesktopBar
             if (explanation != null) Hint.Text = explanation;
             return touched ? Outcome.Done : Outcome.Pointed;
         }
+        catch (DesktopDispatch.InputChanged changed)
+        {
+            if (issued) RequireFreshReview = true;
+            if (ticket == version) Withdraw(changed.Message);
+            return issued ? Outcome.Unverified : Outcome.Stopped;
+        }
         catch (OperationCanceledException) when (ct.IsCancellationRequested || ticket != version)
         {
             if (issued) RequireFreshReview = true;

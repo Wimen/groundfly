@@ -147,7 +147,7 @@ internal static class WindowCatalog
             if (foreground == 0 || GetForegroundWindow() != foreground || !InputSurface.Available(foreground))
                 return false;
             if (source == null)
-                return GetWindowThreadProcessId(foreground, out int pid) != 0 && pid == Environment.ProcessId &&
+                return ticket.InputCurrent && GetWindowThreadProcessId(foreground, out int pid) != 0 && pid == Environment.ProcessId &&
                     GetForegroundWindow() == foreground;
             var app = source.Owner;
             return app.Desktop && !app.Background && app.Handle == foreground && app.Visible &&
@@ -177,7 +177,7 @@ internal static class WindowCatalog
                 if (!OwnsFocus() || !Pause()) return unknown;
             if (Read(choice.Handle) != restored || !OwnsFocus()) return unknown;
         }
-        if (!InTime()) return unknown;
+        if (!InTime() || !ticket.InputCurrent) return unknown;
         if (choice.Handle != foreground && !SetForegroundWindow(choice.Handle))
             return OwnsFocus() && InTime()
                 ? new Applied(Outcome.Unverified, "Windows 未切换窗口，请从任务栏手动切换。") : unknown;
@@ -186,7 +186,7 @@ internal static class WindowCatalog
             var current = GetForegroundWindow();
             if (current == choice.Handle)
                 return InputSurface.Available(current) && Read(current) == restored &&
-                    GetForegroundWindow() == current && (source == null || LastInputTick() == source.Tick) && InTime()
+                    GetForegroundWindow() == current && ticket.InputCurrent && (source == null || LastInputTick() == source.Tick) && InTime()
                     ? new Applied(Outcome.Done, "已切换窗口。") : unknown;
             if (current != 0 && current != foreground || !DesktopScreen.CanInteract()) break;
         } while (Pause());

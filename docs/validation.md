@@ -4,60 +4,76 @@
 
 ## Groundfly 0.1.0
 
-[Download Windows x64](https://github.com/Wimen/groundfly/releases/download/v0.1.0/Groundfly-0.1.0-win-x64.zip) · [Release](https://github.com/Wimen/groundfly/releases/tag/v0.1.0) · [Source](https://github.com/Wimen/groundfly/commit/c4d7d53609e68845ad6ba112d63956eb320cb8bb) · [Windows run](https://github.com/Wimen/groundfly/actions/runs/49970265331)
+[Download Windows x64](https://github.com/Wimen/groundfly/releases/download/v0.1.0/Groundfly-0.1.0-win-x64.zip) · [Release](https://github.com/Wimen/groundfly/releases/tag/v0.1.0) · [Source](https://github.com/Wimen/groundfly/commit/b4b3b70de6f0ff50727bc5cdfba5d2bcdd368026) · [Windows run](https://github.com/Wimen/groundfly/actions/runs/49999591558)
+
+The rebuilt ZIP replaces the first 0.1.0 package under the same name. Exit the earlier copy before extracting this ZIP to a new folder. Check the file hashes below to distinguish them. The download from the updated release matched the [Windows build artifact](https://github.com/Wimen/groundfly/actions/runs/49999591558/artifacts/17091616854) byte for byte.
 
 The release contains a self-contained Windows x64 executable, `START.txt`, `SHA256SUMS.txt` and `NOTICES.txt`. No separate runtime is needed. The executable is unsigned. A matching SHA-256 identifies this build. It does not certify a publisher.
 
 | File | SHA-256 |
 | --- | --- |
-| Groundfly-0.1.0-win-x64.zip | `b67bb1587755ea19def3d3ba5474d4367ed05822b6fc542ee52fdff52cf22c33` |
-| Groundfly.exe | `aab094774cca897dfdf4e7576b6c6067ece7e9249c91471d6375a77648bdc47a` |
+| Groundfly-0.1.0-win-x64.zip | `2fae478a678a9cae8d1820fa32fd7700c6a57ce072704f4c4b868f9af6cee7fd` |
+| Groundfly.exe | `916c9f67fcd01e3781058c0e0e1c941364e55e6c75da585b602fb0b6f7e036ce` |
 
 To verify both files in PowerShell 7, put the ZIP and its extracted folder in the current directory. Use the folder name below or adjust the path.
 
 ~~~powershell
 $zip = 'Groundfly-0.1.0-win-x64.zip'
-if ((Get-FileHash $zip -Algorithm SHA256).Hash -ne 'b67bb1587755ea19def3d3ba5474d4367ed05822b6fc542ee52fdff52cf22c33') { throw 'Wrong ZIP' }
+if ((Get-FileHash $zip -Algorithm SHA256).Hash -ne '2fae478a678a9cae8d1820fa32fd7700c6a57ce072704f4c4b868f9af6cee7fd') { throw 'Wrong ZIP' }
 $folder = 'Groundfly-0.1.0-win-x64'
-if ((Get-FileHash (Join-Path $folder 'Groundfly.exe') -Algorithm SHA256).Hash -ne 'aab094774cca897dfdf4e7576b6c6067ece7e9249c91471d6375a77648bdc47a') { throw 'Wrong EXE' }
+if ((Get-FileHash (Join-Path $folder 'Groundfly.exe') -Algorithm SHA256).Hash -ne '916c9f67fcd01e3781058c0e0e1c941364e55e6c75da585b602fb0b6f7e036ce') { throw 'Wrong EXE' }
 ~~~
 
-The [verification script](../scripts/verify-windows.ps1) also checks the PE header, product name, version, full revision, package manifest and Authenticode result. From a trusted checkout, pass `-Folder`, `-ExpectedSha256` with the **executable** digest, `-Commit c4d7d53609e68845ad6ba112d63956eb320cb8bb` and `-AllowUnsignedRelease`. The default requires a valid signature.
+The [verification script](../scripts/verify-windows.ps1) also checks the PE header, product name, version, full revision, package manifest and Authenticode result. From a trusted checkout, pass `-Folder`, `-ExpectedSha256` with the **executable** digest, `-Commit b4b3b70de6f0ff50727bc5cdfba5d2bcdd368026` and `-AllowUnsignedRelease`. The default requires a valid signature.
 
 ### Windows acceptance
 
-- The hosted runner ran 925 Core checks, 14 comparison tests and the MOSS usage examples. The Core tests also ran against the assembly extracted from this ZIP.
-- Windows detected the resident dock **1486 ms** after launching the packaged executable without test flags. The test polls every 100 ms. The application closed normally. The packaged UI test exercised setup, sharing, cancellation, Notepad and returning to standby.
-- Full-desktop replay withdrew the old preview **70 ms** after an application switch. Changing tabs in the same window required a fresh request. A delayed response after F8 produced no edit. A simulated provider overlap left a retry notice without stealing the keyboard.
+- The hosted runner ran 950 Core checks, 14 comparison tests and the MOSS usage examples. The Core tests also ran against the assembly extracted from this ZIP.
+- Windows detected the resident dock **1380 ms** after launching the packaged executable without test flags. The test polls every 100 ms. The application closed normally. The [portable UI test](../tests/Groundfly.Windows.Tests/FloatingTests.cs) dismissed and reopened Quick Start, checked the single-key settings, verified a missing-device prompt, exercised typed Notepad commands, quit using the hover control and relaunched explicitly. It checked that a duplicate launch did not add another dock, both hotkeys were released and the app stayed closed for the two-second observation window.
+- [Desktop grants](../tests/Groundfly.Windows.Tests/VoiceGrantTests.cs) were checked in separate Windows processes with isolated current-user storage. A new account key, endpoint or display layout required fresh approval. Revocation left the saved key intact. The runner had no input device. The [microphone checks](../tests/Groundfly.Windows.Tests/MicrophoneAccessTests.cs) also exercised simulated denials and device errors.
+- The portable binary rejected all four test entry points. Inspection found no example windows, practice workbook, test hooks or test assemblies in the 391 bundled items. Only the development build contains those example windows.
+- Full-desktop replay withdrew the old preview **62 ms** after an application switch. Changing tabs in the same window required a fresh request. A delayed response after F8 produced no edit. A simulated provider overlap left a retry notice without stealing the keyboard.
 - [Native rendering](../tests/Groundfly.Windows.Tests/DrawingSessionTests.cs) edited the same screen note and kept it cleared after F8. [Guidance](../tests/Groundfly.Windows.Tests/SpokenVision.cs) accepted only four display operations. Target movement and replacement were tested with scripted provider events.
 - The runner had one display. The test for moving between physical monitors with different scaling was skipped. The rendering tests covered 100% and 150% scaling.
-- [Initial failure](https://github.com/Wimen/groundfly/actions/runs/49961433968/job/154008365824) included a stale test schema, a foreground case and a final audio packet 127 ms late. The audio limits stayed at 240 ms peak and 120 ms final. The diagnostic now reports the final block separately. A single passing run cannot rule out host scheduling delays.
-- [A full-desktop trace](https://github.com/Wimen/groundfly/actions/runs/49969154774/job/154022846333) isolated a blinking 1 × 18 pixel caret. [Follow-up checks](https://github.com/Wimen/groundfly/actions/runs/49969861937/job/154025178988) wrote to the empty foreground editor without a confirmation. The change applies only to a small, solid, black native EDIT caret on flat white in the capture copy. The visible cursor and keyboard focus are untouched. [A changed digit](../tests/Groundfly.Windows.Tests/ScreenCaptureTests.cs) still requires review.
+
+### Opening apps by voice
+
+A [single Qwen connection](https://github.com/Wimen/groundfly/actions/runs/50000164707/job/154124257607) on a fresh hosted Windows desktop received three synthetic Mandarin requests. Edge and Notepad were real processes. The first two images supplied to the model were synthetic so that the test did not send the runner desktop or browser profile. The final request used the checked blank editor. Windows verified both foreground transitions, the exact text and the caret. No action required a manual approval.
+
+All times below are milliseconds from the end of each spoken request. Connection setup is excluded.
+
+| Task | Proposal | Preview | Verified result |
+| --- | ---: | ---: | ---: |
+| Open the default browser (Edge) | 1,479 | 1,514 | 2,707 |
+| Open Notepad | 1,628 | 1,642 | 2,251 |
+| Type the project title | 1,790 | 1,865 | 2,330 |
+
+The [first attempt](https://github.com/Wimen/groundfly/actions/runs/49999609063/job/154122445302) opened Edge. The test stopped during the next request after a 255 ms delay on the first speech block. The read-to-dequeue interval was 222 ms and the final block was 4 ms late. The test kept the 240 ms peak and 120 ms end-of-clip limits. A [second attempt](https://github.com/Wimen/groundfly/actions/runs/50000164707/job/154124257607) on the same revision completed all three turns with a 143 ms peak. A [third independent run](https://github.com/Wimen/groundfly/actions/runs/50000584313/job/154125625031) also finished all three steps. Peak delay was 207 ms. It verified Edge, Notepad and the text after 3,036, 2,406 and 2,380 ms respectively. This small sample leaves startup contention as a risk.
 
 ### Voice on Windows
 
-[Edge to Notepad, 25 seconds](v0.1.0/Edge-Notepad-Native.mp4) · [Four edits, 22 seconds](v0.1.0/Notepad-Native.mp4) · [Edge job](https://github.com/Wimen/groundfly/actions/runs/49970317674/job/154026687204) · [Editing job](https://github.com/Wimen/groundfly/actions/runs/49970321635/job/154026699594)
+[Edge to Notepad, 23.6 seconds](v0.1.0/Edge-Notepad-Native.mp4) · [Four edits, 22.5 seconds](v0.1.0/Notepad-Native.mp4) · [Edge job](https://github.com/Wimen/groundfly/actions/runs/49999614235/job/154122460588) · [Editing job](https://github.com/Wimen/groundfly/actions/runs/49999655366/job/154122597171)
 
-Each session used one live Qwen 3.8 connection with the default detector and four synthetic Mandarin requests. No step needed a click to confirm. Both tests ran the Windows client through the integration harness at the release revision. The packaged launch and UI checks ran separately. The tests uploaded checked app surfaces only. Normal desktop sharing includes all displays.
+Each recording used one live Qwen 3.8 connection and four synthetic Mandarin requests with the default speech detector. The Windows integration harness ran at the release revision. No step required manual approval. The tests sent only the verified app surfaces. The portable executable and user interface were tested separately. Normal desktop sharing includes all displays.
 
-Times below are milliseconds from the end of the phrase. Connection setup is excluded. The first proposal drew an arrow without changing the app. For each of the other seven requests, Windows or an independent browser observer verified the result.
+These measurements use the same time origin as the launch test. Across the eight recorded turns the median time to an arrow or preview was 1,706 ms. Across the seven actions the median time to a verified result was 2,179 ms. The recordings exclude the launch and correction tests. The [previous recording set](https://github.com/Wimen/groundfly/blob/1cc6e25492ae2a6bebe8d27b2248fb86def6f386/docs/validation.md#voice-on-windows) had medians of 1.69 s and 2.17 s.
 
 | Task | Proposal | Visible arrow or preview | Verified result |
 | --- | ---: | ---: | ---: |
-| Mark H8 in Edge | 1,469 | 1,753 | Arrow only |
-| Place the first stone at H8 | 1,914 | 2,116 | 3,031 |
-| Bring Notepad forward | 1,439 | 1,460 | 1,991 |
-| Type the opening heading | 1,457 | 1,630 | 2,165 |
-| Write a new title | 1,815 | 2,003 | 2,553 |
-| Add a line | 1,397 | 1,558 | 2,070 |
-| Replace a time | 1,619 | 1,763 | 2,270 |
-| Append a reminder | 1,357 | 1,533 | 2,092 |
+| Mark H8 in Edge | 1,458 | 1,760 | Arrow only |
+| Place one black stone at H8 | 1,467 | 1,721 | 2,518 |
+| Bring Notepad forward | 1,489 | 1,507 | 2,036 |
+| Type the opening heading | 1,374 | 1,525 | 2,061 |
+| Write a new title | 2,276 | 2,435 | 2,922 |
+| Add a line | 1,427 | 1,585 | 2,088 |
+| Replace a time | 1,564 | 1,691 | 2,179 |
+| Append a reminder | 1,865 | 2,013 | 2,534 |
 
-In the [correction trial](https://github.com/Wimen/groundfly/actions/runs/49970500890/job/154027308715) a continuous 150 Hz tone played at −35.9 dBFS RMS. Permission to send the old title ended 170 ms after the second clip began, 49 ms from its first audible block and before the second server speech event. The field was still blank. The replacement appeared in preview after 1,525 ms and passed readback after 2,212 ms. Only one edit reached the application. Qwen reported 11,454, 13,011 and 5,814 tokens for the three sessions.
+In the [correction trial](https://github.com/Wimen/groundfly/actions/runs/49999725085/job/154122830000) a continuous 150 Hz tone played at −35.9 dBFS RMS. The old edit lost permission 164 ms after the correction began, 34 ms after its first audible block. The field was still empty. The replacement preview appeared 1,679 ms after speech ended. Readback completed at 2,405 ms. The app received only the corrected edit. Qwen reported 11,956 tokens for Edge to Notepad, 13,431 for editing and 6,024 for the correction.
 
-The recorder captured 480 samples of Edge and Notepad and 599 of the separate editing session. The real bar and markers were composited at their measured positions. The recorder kept the last unobscured Edge image behind Notepad. The videos preserve the speaker offsets and waiting time. The 1080p editions add a Mandarin sidebar. Neither video is a recording of the entire desktop.
+The recorder captured 632 frames of Edge and Notepad and 647 for the editing session. The actual floating bar and marks are composited at their measured positions. Notepad appears over the last unobscured Edge frame. The two videos retain the original audio offsets and waits. The 1080p editions add a Mandarin sidebar. The clips cover just the test windows.
 
-These trials cover a small set of tasks. They cannot predict a physical microphone, varied accents, mixed-DPI hardware, consumer Windows 11 Notepad variants or arbitrary Office documents. The live results apply to Qwen. MOSS still requires approval per edit.
+The checks use hosted Windows. Physical microphone capture, personal accents, multiple monitors at different scaling factors, consumer Windows 11 Notepad and installed Office apps remain unverified. MOSS is limited to development comparisons.
 
 ## Earlier development tests
 
@@ -145,6 +161,7 @@ dotnet run --project tests/Groundfly.Tests -c Release
 | `--speech-vision`, `--speech-move`, `--speech-switch` | A randomly named target, movement and a change in which control is blue. The last case changes a visual target within one window. |
 | `--day`, `--guide` | Schedule and quantity changes, read-only marks, collision checks, fresh lookups, provisional labels without captions and retirement after corrections. |
 | `--practice`, `--dual`, `--redirect`, `--redirect-twice`, `--cancel-plan` | Simulated provider calls, corrections before approval, the final text, the checkbox, optional review and F8 without dropping the connection. |
+| `--launch` | Replay opening Edge, starting Notepad and writing text, then verify the editor and caret on an isolated Windows host. |
 | Hosted desktop runs | The default packaged launcher, persistent floating control, foreground changes, real Notepad, the voice replay, the exact executable digest and `--notepad-voice`. |
 
 The [Windows workflow](../.github/workflows/windows.yml) has three optional checks on a hosted desktop. The default push job avoids the public site. None of these checks uses a model key.
@@ -184,11 +201,12 @@ The fifteen [baseline WAV fixtures](../tests/Groundfly.Windows.Tests) and two [a
 
 ## Manual acceptance on a Windows PC
 
-1. Launch the app as a standard user. Open a blank unsaved note. Press **Ctrl+Alt+G**, type `输入 项目复盘` and press **Enter**. Check the four characters. Use **Shift+Enter** for a manual preview. Change a pending command and confirm the old text never appears.
+1. Launch the app as a standard user. Dismiss Quick Start, right-click the wing to reopen it and then click the wing. Try `open browser` and `open Notepad` one at a time. Open a blank unsaved note. Press **Ctrl+Alt+G**, type `输入 项目复盘` and press **Enter**. Check the four characters. Use **Shift+Enter** for a manual preview. Change a pending command and confirm the old text never appears.
 2. Open a second app. Try `切回记事本`. During a desktop voice share, change apps again before an edit begins. The old mark should disappear. **F8** skips an utterance. **Esc** stops the share. Check any action already sent to Windows.
 3. For the [three-label request in Chinese](../README.zh-CN.md#在真实应用里试试), use `dotnet run --project src/Groundfly.Windows -c Release -- --practice` from a source checkout alongside the portable app. Verify that the labels avoid the controls and the app stays unchanged.
 4. On a PC with Microsoft Simplified Chinese Speech Recognition, hold **F9** in the focused command field. Check the transcribed text, release behavior and handling of background noise. This local feature requires an installed recognizer.
-5. Repeat across DPI settings and monitor layouts. Check caption legibility, keyboard focus, hotkeys and recovery after a microphone change.
+5. Set up voice with a DashScope key. Check the first microphone tap, end with Esc and tap again. Revoke the grant from Settings, then check that the next call asks again. Hover over the wing and click × to exit.
+6. Repeat across DPI settings and monitor layouts. Check caption legibility, keyboard focus, hotkeys and recovery after a microphone change.
 
 Hosted runs cover Windows Server with synthetic audio. A physical microphone, acoustic interruption, a consumer Windows desktop, mixed-DPI hardware, Word and installed Excel still need device-specific testing.
 

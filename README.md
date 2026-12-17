@@ -3,7 +3,7 @@
 <p align="center"><strong>Control Windows apps by voice or text from one floating bar.</strong></p>
 <p align="center">
   <a href="#get-started">Download for Windows x64</a> ·
-  <a href="docs/v0.1.0/Edge-Notepad-Native.mp4">25-second demo (Mandarin)</a> ·
+  <a href="docs/v0.1.0/Edge-Notepad-Native.mp4">24-second demo (Mandarin)</a> ·
   <a href="docs/architecture.md">Architecture</a> ·
   <a href="README.zh-CN.md">Simplified Chinese</a>
 </p>
@@ -19,12 +19,12 @@ The Windows interface is in Simplified Chinese. You can try the **English text c
 
 | Task | Original recording | With Mandarin captions |
 | --- | --- | --- |
-| Point, play, switch apps and type a heading | [Edge to Notepad · 25s](docs/v0.1.0/Edge-Notepad-Native.mp4) | [1080p](docs/v0.1.0/Edge-Notepad.mp4) |
-| Write a note, change the time and add a reminder | [Four edits · 22s](docs/v0.1.0/Notepad-Native.mp4) | [1080p](docs/v0.1.0/Notepad.mp4) |
+| Point, play, switch apps and type a heading | [Edge to Notepad · 23.6s](docs/v0.1.0/Edge-Notepad-Native.mp4) | [1080p](docs/v0.1.0/Edge-Notepad.mp4) |
+| Write a note, change the time and add a reminder | [Four edits · 22.5s](docs/v0.1.0/Notepad-Native.mp4) | [1080p](docs/v0.1.0/Notepad.mp4) |
 
-These two recordings use the [original 0.1.0 build](https://github.com/Wimen/groundfly/commit/c4d7d53609e68845ad6ba112d63956eb320cb8bb) and live Qwen 3.8 on hosted Windows. Each keeps one connection open for four synthetic Mandarin requests. The test shared only the test apps and preserved the time between instructions. Neither session needed a click to confirm a step.
+These two recordings use the [0.1.0 release code](https://github.com/Wimen/groundfly/commit/b4b3b70de6f0ff50727bc5cdfba5d2bcdd368026) and live Qwen 3.8 on hosted Windows. Each keeps one connection open for four synthetic Mandarin requests. The recorder captured the test windows and the Groundfly overlays at their measured positions. Both sessions preserve the pauses between requests and run without manual step approvals. The [Windows integration harness](docs/validation.md#voice-on-windows) sent only the test app surfaces.
 
-The median delay from the end of speech was **1.69 s** to a visible arrow or preview across eight turns and **2.17 s** to readback across seven actions. [Timings and limits](docs/validation.md#voice-on-windows) · [Try the four edits](docs/desktop-editing.md#try-one-document)
+The median delay from the end of speech was **1.71 s** to a visible arrow or preview across eight turns and **2.18 s** to readback across seven actions. [Timings and limits](docs/validation.md#voice-on-windows) · [Try the four edits](docs/desktop-editing.md#try-one-document)
 
 **Earlier recordings**
 
@@ -107,7 +107,7 @@ Groundfly checks the stone’s color and position against the visible grid. The 
 
 1. Click the gear or press **Ctrl+Alt+Shift+G** from standby. Paste a DashScope API key for Qwen in [Settings](docs/dock-setup.png) and click the blue button.
 2. Hover over the wing and click the microphone. If Windows needs microphone access, follow the prompt and click the microphone again. On first use, check [microphone, screen and desktop controls](docs/share-desktop.png) and approve. The blue action label also lets you choose guidance only or ask before each step.
-3. Say “Open the browser.” Wait for it to come forward, then say “Open Notepad.” Once a blank editor is in front, dictate a heading. Use the taskbar if Windows blocks a switch.
+3. Say “Open the browser.” Wait for it to come forward, then say “Open Notepad.” Once a blank editor is in front, dictate a heading. Use the taskbar if Windows blocks a switch. [See the three-turn test](docs/validation.md#opening-apps-by-voice)
 
 **Next time, click the microphone once.** Groundfly remembers the mode for the same Windows account, provider endpoint, key and display layout. Key storage is optional. **Shift-click** the microphone for one session with different options. Captions and secondary review stay off on a quick start. [Revoke access in Settings](docs/settings-voice-grant.png) to see the first-use prompt again. Text with a screenshot and single-utterance sharing still ask each time.
 

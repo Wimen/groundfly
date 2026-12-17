@@ -78,6 +78,7 @@ SpeechOnsetTests.Run(Check);
 await VoiceTests.Run(Check);
 TextDraftTests.Run(Check);
 await PlanTests.Run(Check);
+await WindowTaskTests.Run(Check);
 await MossUsageTests.Run(Check);
 await MossTests.Run(Check);
 await MossLiveTests.Run(Check);

@@ -4,34 +4,37 @@
 
 ## Current Windows build
 
-[Installer ZIP](https://github.com/Wimen/groundfly/actions/runs/50038184302/artifacts/17108882103) · [Portable ZIP](https://github.com/Wimen/groundfly/actions/runs/50038184302/artifacts/17108162395) · [Source c3d20b2](https://github.com/Wimen/groundfly/commit/c3d20b2b5bcfcb6b32bbce17b88b0f9cae26e6c7) · [Build and install log](https://github.com/Wimen/groundfly/actions/runs/50038184302/job/154253163419)
+[Installer ZIP](https://github.com/Wimen/groundfly/actions/runs/50047838594/artifacts/17116245112) · [Portable ZIP](https://github.com/Wimen/groundfly/actions/runs/50047838594/artifacts/17114186579) · [Source 6524b91](https://github.com/Wimen/groundfly/commit/6524b914fc620e17b685e0d1d210ec2997226ae9) · [Build and install log](https://github.com/Wimen/groundfly/actions/runs/50047838594/job/154286347819)
 
 Both packages contain the same self-contained x64 application. This build still reports 0.1.0. Use the hashes below to distinguish it from the [earlier published ZIP](#groundfly-010). Sign in with repository access. The build downloads expire on January 16, 2027.
 
 | File | SHA-256 |
 | --- | --- |
-| Groundfly-Setup-win-x64.zip | `50a9c69ad36fd2596288fd99345b63f1580d59fdf18ab17b69125878b2ca572f` |
-| Groundfly-Setup.exe | `1edad91e4649690bcbd891e4d1bd740e106e16db038fcf7d5bc5489e3801410a` |
-| Groundfly-win-x64.zip | `d61e6026385c8d9d608d3cf5259d352279078963888e0e1d442d9c3f78c77813` |
-| Groundfly.exe | `fd712abaa1c72107a3858fc520b93c49bec686ba8cd1d6fc8f706d6a071e4dcd` |
+| Groundfly-Setup-win-x64.zip | `622d3e3993948c669c0be9f38173911b5f0b8181a588aa42d5a30f4d909ed861` |
+| Groundfly-Setup.exe | `7f5042aed38ec967307a67a0ddb61b7120abade3c7dcb3142dcf05c44ddf7874` |
+| Groundfly-win-x64.zip | `c6982b5a1003b3c6515d04f9b56916c960b2f18c944fcc5a9aa4fdf2e54b95cd` |
+| Groundfly.exe | `d06d271bcc9cad0b360947c9d6b2015d11b251b6f42786ff5414f0f0500b211f` |
 
 Run `Get-FileHash .\Groundfly-Setup.exe -Algorithm SHA256` in the extracted folder. Both executables are unsigned. A hash verifies the file contents against a trusted reference.
 
-- The Windows build passed 1,130 Core checks and 14 comparison tests. A standard account completed the [installation, first launch and removal](#windows-setup-and-system-text). The portable build rejected all four development entry points. The first visible portable wing was observed after 947 ms on this host with 100 ms polling.
-- A [second Windows host](https://github.com/Wimen/groundfly/actions/runs/50040993099/job/154262808970) downloaded the portable ZIP, checked its GitHub digest and executable hash, then opened the unmodified app. With no key, a game invitation led to configuration and left the board empty. An explicit H8 request placed one stone after approval. Escape and exit left only that stone. The same executable then [changed and restored the system text size](#windows-setup-and-system-text).
-- [Live voice](#opening-apps-by-voice), [ongoing games](#one-invitation-on-the-public-board) and [editor memory](#remembering-a-previous-screen) used the integration harness at the same source revision. Speech was synthetic. The model tests and the clean package tests ran separately.
+- The build passed 1,134 Core checks and 19 Python tests. It rejected all four development entry points in the portable app. The first visible wing appeared after 1,317 ms on this host with 100 ms polling.
+- A [second Windows host](https://github.com/Wimen/groundfly/actions/runs/50049686499/job/154292636156) downloaded both ZIPs, checked the archive digests and executable hashes, and started the installed app from **Finish**. See [the first requests and the two Settings paths](#windows-setup-and-system-text).
+- A [third Windows host](https://github.com/Wimen/groundfly/actions/runs/50049691748/job/154292653319) downloaded the same portable app. With no key, a game invitation led to configuration and left the board empty. A request for H8 placed one stone after approval. Escape and exit left only that stone.
+- Package tests used no provider key. Each live Qwen test below used synthetic speech or a fixed goal and test surfaces. The linked runs identify the source revision. Earlier recordings retain their original timings.
 
 ### Opening apps by voice
 
-A [single Qwen connection](https://github.com/Wimen/groundfly/actions/runs/50038199137/job/154253230070) received three synthetic Mandarin requests on hosted Windows. Edge and Notepad were real processes. The first two turns used synthetic pictures to keep the runner desktop and browser profile private. The last used the verified blank editor. Windows checked both foreground transitions, the exact text and the caret. No step needed manual approval.
+A [single Qwen connection](https://github.com/Wimen/groundfly/actions/runs/50048465693/job/154288479813) received three synthetic Mandarin requests on hosted Windows. Edge and Notepad were real processes. The first two turns used synthetic pictures to keep the runner desktop and browser profile private. The last used the verified blank editor. Windows checked both foreground transitions, the exact text and the caret. No step needed manual approval.
 
 Times are milliseconds from the end of each spoken request. Connection setup is excluded.
 
 | Task | Proposal | Preview | Verified result |
 | --- | ---: | ---: | ---: |
-| Open the default browser (Edge) | 1,526 | 1,557 | 2,934 |
-| Open Notepad | 1,742 | 1,754 | 2,356 |
-| Type the project title | 1,537 | 1,615 | 2,088 |
+| Open the default browser (Edge) | 1,365 | 1,395 | 2,743 |
+| Open Notepad | 1,629 | 1,639 | 2,226 |
+| Type the project title | 1,488 | 1,557 | 2,016 |
+
+A [four-turn edit on this build](https://github.com/Wimen/groundfly/actions/runs/50048469976/job/154288506475) also kept one live session open. The title, new line, correction and appended reminder reached verified readback after 2,317, 2,042, 2,215 and 1,876 ms. Windows checked the actual text, UI Automation and the caret after every edit. There were no manual approvals.
 
 An [earlier run](https://github.com/Wimen/groundfly/actions/runs/49999609063/job/154122445302) stopped during the second request after a 255 ms delay on its first speech block. Two [subsequent](https://github.com/Wimen/groundfly/actions/runs/50000164707/job/154124257607) [runs](https://github.com/Wimen/groundfly/actions/runs/50000584313/job/154125625031) at that earlier revision passed the same 240 ms peak and 120 ms end-of-clip limits. The sample remains small.
 
@@ -121,15 +124,17 @@ The probe timestamps connection start, connection open, session readiness, each 
 
 ## Windows setup and system text
 
-The [installer test](https://github.com/Wimen/groundfly/actions/runs/50038184302/job/154253163419) used a non-administrator account. It chose [Install](windows-setup.png) and [Finish](windows-ready.png) and checked for exactly one installed process. The installed files matched the portable payload. Setup added a Start menu entry without adding a desktop shortcut or login task. The test reinstalled in place with a desktop shortcut, then uninstalled and verified that the shortcuts disappeared and a user-data marker survived. The hosted desktop restricted cursor access for the standard account, so UI Automation focused the wing and invoked Exit. Windows reported exit code 0 both times and no restart within three seconds. The portable test exercised pointer input separately.
+The [installer test](https://github.com/Wimen/groundfly/actions/runs/50047838594/job/154286347819) used a non-administrator account. It chose [Install](windows-setup.png) and [Finish](windows-ready.png) and checked for exactly one installed process. The installed files matched the portable payload. Setup added a Start menu entry without adding a desktop shortcut or login task. The test reinstalled in place with a desktop shortcut, then uninstalled and verified that the shortcuts disappeared and a user-data marker survived. The hosted desktop restricted cursor access for the standard account, so UI Automation focused the wing and invoked Exit. Windows reported exit code 0 both times and no restart within three seconds. The portable test exercised pointer input separately.
+
+[First use after download](https://github.com/Wimen/groundfly/actions/runs/50049686499/job/154292636156) ran in the app that the wizard opened. After dismissing Quick Start, the driver entered “打开记事本” and activated Send. One new system Notepad came to the front at standard user privileges. The next request asked to enlarge system text. On this hosted desktop, the system Settings process ran at higher integrity than the app. Groundfly showed instructions for adjusting the slider by hand after 2,349 ms, left Windows at 100% and exposed no Apply or Restore action. Closing the instruction returned to the wing. On a separate pass at matching privileges, the same app binary could access both controls.
 
 | Input path | What Windows verified |
 | --- | --- |
-| [Unmodified executable](https://github.com/Wimen/groundfly/actions/runs/50040993099/job/154262808970) | A test driver clicked the wing, entered a Chinese request and pressed Enter. Escape dismissed [the preview](text-size.png) without changing either reading. Repeating the request and clicking Apply changed 100% → 110% → 120%. A click on [Restore](text-size-restore.png) returned to 110%. A final explicit request returned to 100%. The test checked the slider and saved value after each change. |
-| [Synthetic Mandarin and live Qwen](https://github.com/Wimen/groundfly/actions/runs/50038188206/job/154253188944) | The model heard one utterance over a neutral image, then proposed a single `text_size` increase. The harness saw the proposal 1,421 ms after sending the audio and verified the visible preview at 2,267 ms, including a deliberate 380 ms settling period. It invoked Apply once. Both Windows readings reached 110% in another 936 ms. Cleanup restored 100%. No Settings pixels went to the model. |
-| [Manual takeover](https://github.com/Wimen/groundfly/actions/runs/50036568703/job/154247620724) | After applying 110%, the test moved the system slider to 125% without saving. The old Restore button left both the pending 125% and the saved 110% intact. |
+| [Unmodified executable](https://github.com/Wimen/groundfly/actions/runs/50049686499/job/154292636156) | A test driver clicked the wing, entered a Chinese request and pressed Enter. Escape dismissed [the preview](text-size.png) without changing either reading. Repeating the request and clicking Apply changed 100% → 110% → 120%. A click on [Restore](text-size-restore.png) returned to 110%. A final explicit request returned to 100%. The test checked the slider and saved value after each change. |
+| [Synthetic Mandarin and live Qwen](https://github.com/Wimen/groundfly/actions/runs/50047864320/job/154286443698) | Qwen heard one utterance over a neutral image, then proposed a single `text_size` increase. The harness received the proposal 1,788 ms after sending the audio and verified the visible preview at 2,509 ms, including a deliberate 380 ms settling period. It invoked Apply once. Both Windows readings reached 110% in another 715 ms. Cleanup restored 100%. No Settings pixels went to the model. |
+| [Manual takeover](https://github.com/Wimen/groundfly/actions/runs/50046398967/job/154281439841) | After applying 110%, the test moved the system slider to 125% without saving. The old Restore button left both the pending 125% and the saved 110% intact. |
 
-These are the Windows Settings samples from the package test. The driver captured only the text panel and its slider.
+These [Windows Settings samples](https://github.com/Wimen/groundfly/actions/runs/50049686499/job/154292636156) come from the downloaded app on the second host. The driver captured only the text panel and its slider.
 
 | Before · 100% | Two increases · 120% | One Restore click · 110% |
 | --- | --- | --- |
@@ -139,30 +144,42 @@ All of these ran on disposable Windows hosts. An absent value represents the def
 
 ## One invitation on the public board
 
-The [current build](#current-windows-build) started from a desktop with no open browser. Qwen heard one synthetic invitation. It requested Edge, navigation to the [public game](https://playgomokuonline.com/zh-hans/play/) and local two-player mode. The Windows client reported the current turn and occupied intersections along with the verified board image. Qwen chose all white moves. An independent test player chose black moves at random.
+Each run started from a desktop with no open browser. Qwen heard one synthetic invitation. The first two runs used [c3d20b2](https://github.com/Wimen/groundfly/commit/c3d20b2b5bcfcb6b32bbce17b88b0f9cae26e6c7). The last used the [current build](#current-windows-build). Qwen requested Edge, navigation to the [public game](https://playgomokuonline.com/zh-hans/play/) and local two-player mode. The Windows client reported the current turn and occupied intersections along with the verified board image. Qwen chose all white moves. An independent test player chose black moves at random.
 
 | Live session | Black | White | Decisions / waits | Median black click to verified white |
 | --- | --- | --- | ---: | ---: |
 | [Recorded game](https://github.com/Wimen/groundfly/actions/runs/50038183513/job/154253171779) | D15 E2 K8 E3 N5 | E15 F15 G15 H15 I15 | 14 / 5 | 3.98 s |
 | [Repeat](https://github.com/Wimen/groundfly/actions/runs/50039621277/job/154258091349) | D3 K14 A10 O9 M3 J3 | D4 H8 I8 J8 K8 L8 | 16 / 6 | 3.45 s |
+| [Current build](https://github.com/Wimen/groundfly/actions/runs/50047942178/job/154286694955) | O1 L4 L5 E8 H4 | H8 I8 J8 K8 G8 | 14 / 5 | 3.56 s |
 
-In both games, the site declared a white win and Qwen selected Finish. The eleven delays ranged from 3.20 to 6.34 seconds with a median of 3.95 seconds. These results measure interaction against random moves. They say little about competitive strength or longer games.
+In all three games, the site declared a white win and Qwen selected Finish. The sixteen delays ranged from 3.20 to 6.34 seconds with a median of 3.80 seconds. These results measure interaction against random moves. They say little about competitive strength or longer games.
 
 [The silent recording](Gomoku-Match.mp4) preserves the original timing of 901 timestamped frames over 43.6 seconds. It starts with the empty board and ends after the result. It excludes the invitation audio, startup and navigation. [Opening cue](gomoku-invitation.png) · [Last preview before the white click](gomoku-move.png)
 
 ### Where the wait went
 
-Two [early](https://github.com/Wimen/groundfly/actions/runs/50027421621) [runs](https://github.com/Wimen/groundfly/actions/runs/50028566021) failed at the ninth manual image. The client now starts a [new visual connection](../src/Groundfly.Core/QwenWindowSession.cs) at a complete board observation after six images. On both current runs, the second and fifth white replies followed a handoff. These were the four slowest replies.
+Two [early](https://github.com/Wimen/groundfly/actions/runs/50027421621) [runs](https://github.com/Wimen/groundfly/actions/runs/50028566021) failed at the ninth manual image. The client now starts a [new visual connection](../src/Groundfly.Core/QwenWindowSession.cs) at a complete board observation after six images. In all three games, the second and fifth white replies followed a handoff. These were the six slowest replies. Each exceeded five seconds. All ten replies on existing connections took under four seconds. The observations do not isolate a causal effect.
 
-| Median time in milliseconds | Same connection, 7 moves | New connection, 4 moves |
+| Median time in milliseconds | Same connection, 10 moves | New connection, 6 moves |
 | --- | ---: | ---: |
-| Black click to verified white stone | 3,515 | 5,602 |
-| Open to session ready | — | 1,110 |
-| Client commit to server acknowledgement | 276 | 1,019 |
-| Server acknowledgement to accepted proposal | 1,001 | 979 |
-| Proposal to painted marker | 22 | 23 |
+| Black click to verified white stone | 3,453 | 5,469 |
+| Open to session ready | — | 1,083 |
+| Client commit to server acknowledgement | 273.5 | 1,019 |
+| Server acknowledgement to accepted proposal | 1,001.5 | 978.5 |
+| Proposal to painted marker | 21.5 | 20.5 |
+| Painted marker to verified click | 1,302.5 | 1,338.5 |
 
-The first row uses the independent observer's clock. Other rows come from timestamps in the Windows driver. They omit several steps, including capture, the reading interval before each click and readback. Do not add the medians together. No connection prewarming was enabled. See [the comparison with Skydive-Research](skydive-notes.md#which-delay-to-reduce).
+The first row uses the independent observer's clock. Other rows come from timestamps in the Windows driver. The last row includes the deliberate 1,050 ms reading interval and verification. Capture and checks between stages also take time. Do not add the medians together. No connection prewarming was enabled. See [the comparison with Skydive-Research](skydive-notes.md#which-delay-to-reduce).
+
+**Would an earlier connection help?** The [test player](../tests/browser/collaboration.py#L155-L186) deliberately waits before clicking. On the six turns that needed a new connection, the observer measured 828 to 1,078 ms between the wait signal and the black click. For each turn, subtracting the smaller of this interval and the connection setup time gives the following estimate. It assumes perfect overlap, unchanged later stages and no cost from holding a second connection. It does not shorten the move preview.
+
+| Black click to verified white | Observed | Calculated with overlap |
+| --- | ---: | ---: |
+| Median across six connection changes | 5,469 ms | 4,625 ms |
+| Median across all sixteen replies | 3,804.5 ms | 3,804.5 ms |
+| Replies over five seconds | 6 | 1 |
+
+This calculation estimates which delays to target. The app still connects on demand. A live comparison would need to measure idle time, disconnects, cancelled turns and the delay of each reply.
 
 ### Recovery and intervention
 
@@ -178,7 +195,7 @@ In [one run](https://github.com/Wimen/groundfly/actions/runs/50038193278/job/154
 
 ### Tracking a changed button
 
-Three [Windows trials](../tests/Groundfly.Windows.Tests/SpokenVision.cs) played the same recorded Mandarin request to circle the blue button and give its full name. The two buttons in a dedicated test window had randomized labels. Only images of that window went to Qwen. Each run began with an offline rehearsal. The timings below come from the subsequent live calls.
+Three [earlier Windows trials](../tests/Groundfly.Windows.Tests/SpokenVision.cs) played the same recorded Mandarin request to circle the blue button and give its full name. The two buttons in a dedicated test window had randomized labels. Only images of that window went to Qwen. Each run began with an offline rehearsal. The timings below come from the subsequent live calls.
 
 | Live trial | Change during speech | First changed image sent before end of clip | End of clip to visible mark |
 | --- | --- | ---: | ---: |
@@ -187,6 +204,24 @@ Three [Windows trials](../tests/Groundfly.Windows.Tests/SpokenVision.cs) played 
 | [Reassigned](https://github.com/Wimen/groundfly/actions/runs/50044039770/job/154273313984) | The other control became blue and received a new name | 2,709 ms | 1,846 ms |
 
 All three model replies contained the current label and coordinates inside the blue button. Windows independently checked its identity through UI Automation. Each run displayed one circle over the current control with zero clicks. The separate offline replay also swapped controls *after* a click preview. The old confirmation failed and a new guide followed the label. That last result tests the local executor. One live sample per condition cannot establish a speed ranking or performance on other apps.
+
+#### Late movement with unchanged labels
+
+The [position-only test](../tests/Groundfly.Windows.Tests/SpokenVision.cs) kept the same recorded request. In each trial, two controls swapped places about 1.2 seconds before the clip ended. Both controls kept their original text, color and UI Automation identity. The driver inspected the transmitted JPEGs and verified both identities again after the swap.
+
+| Qwen trial | New layout sent before clip end | Raw point from the model | End of clip to visible mark | Final circle |
+| --- | ---: | --- | ---: | --- |
+| [Trial 1](https://github.com/Wimen/groundfly/actions/runs/50047859168/job/154286425476) | 903 ms | On the old button row | 1,576 ms | Current blue button |
+| [Trial 2](https://github.com/Wimen/groundfly/actions/runs/50048372945/job/154288163004) | 865 ms | Outside both buttons | 1,768 ms | Current blue button |
+| [Trial 3](https://github.com/Wimen/groundfly/actions/runs/50048377171/job/154288178906) | 948 ms | On the old button row | 1,550 ms | Current blue button |
+
+Three more runs on this build kept the buttons stationary ([1](https://github.com/Wimen/groundfly/actions/runs/50049401716/job/154291663911), [2](https://github.com/Wimen/groundfly/actions/runs/50049406048/job/154291678812), [3](https://github.com/Wimen/groundfly/actions/runs/50049410607/job/154291692640)). Their annotation delays were 1,402, 1,470 and 1,847 ms. The first two replies provided only the label. The third also gave a point inside the button. All three labels and final marks were correct. Missing coordinates are distinct from incorrect ones. Each run randomized labels and starting positions, so the two groups are independent samples.
+
+In the late-movement group, Qwen returned the correct name in **3 of 3** trials. Its raw point was inside the current button in **0 of 3**. Windows matched the name to the live control and placed all three circles correctly. No click was attempted. Send time measures what the client transmitted. It cannot establish which frame the model used. A canvas without accessible controls might not offer this correction. These trials do not establish a general accuracy rate.
+
+#### When the original screen returns
+
+In a separate [offline regression test](../tests/Groundfly.Tests/LiveIntentTests.cs#L103-L125), a request finished while the client was showing image A. Before the proposal arrived, the same foreground window changed to B and then back to A. The old proposal now requires review even if B was seen only locally. The test repeats with both changes uploaded. A fresh request on the restored screen may proceed in either case. This check can only catch changes the client observed.
 
 ### Short decisions
 

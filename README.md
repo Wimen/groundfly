@@ -34,7 +34,7 @@ The median delay from the end of speech was **1.71 s** to a visible arrow or pre
 
 ## Get started
 
-[**Download the Windows x64 installer**](https://github.com/Wimen/groundfly/actions/runs/50038184302/artifacts/17108882103) · [Portable ZIP](https://github.com/Wimen/groundfly/actions/runs/50038184302/artifacts/17108162395) · [File hashes and tests](docs/validation.md#current-windows-build)
+[**Download the Windows x64 installer**](https://github.com/Wimen/groundfly/actions/runs/50047838594/artifacts/17116245112) · [Portable ZIP](https://github.com/Wimen/groundfly/actions/runs/50047838594/artifacts/17114186579) · [File hashes and tests](docs/validation.md#current-windows-build)
 
 Sign in to GitHub with repository access. Both downloads contain the same unsigned app with .NET included. Quit any earlier copy first. These build links expire on January 16, 2027. [Find the latest successful build](https://github.com/Wimen/groundfly/actions/workflows/windows.yml?query=branch%3Amain+event%3Apush+is%3Asuccess) if you need a newer copy.
 
@@ -52,7 +52,7 @@ Sign in to GitHub with repository access. Both downloads contain the same unsign
 
 Try `open Calculator`, `open Paint`, `open File Explorer` or a locally installed Word, Excel or PowerPoint. Some other apps work by exact Start menu name and require confirmation. [Supported installations and limits](docs/windows-automation.md#opening-an-application)
 
-**Change the Windows text size.** Enter `increase Windows text size`. Review the current value and the proposed increase in Settings. Choose **Apply** or press **Esc** to leave it unchanged. Choose [Restore](docs/text-size-restore.png) on the result to return to the previous value. This works without a key. [Preview](docs/text-size.png) · [Before and after](docs/validation.md#windows-setup-and-system-text) · [Supported settings](docs/windows-automation.md#windows-text-size)
+**Change the Windows text size.** Enter `increase Windows text size`. Review the current value and the proposed increase in Settings. Choose **Apply** or press **Esc** to leave it unchanged. Choose [Restore](docs/text-size-restore.png) on the result to return to the previous value. No key is needed. If Groundfly cannot reach the slider, follow the instructions in Windows Settings. [Preview](docs/text-size.png) · [Before and after](docs/validation.md#windows-setup-and-system-text) · [Supported settings](docs/windows-automation.md#windows-text-size)
 
 **Try a screen note.** Enter each command separately in the bar. No key is needed. The note stays above the app and leaves the document untouched.
 
@@ -105,7 +105,7 @@ Groundfly checks the stone’s color and position against the visible grid. The 
 
 **Experimental.** With Qwen configured, enter `play gomoku` from the desktop and review the preview. Groundfly can open Edge and navigate to the [supported two-player board](https://playgomokuonline.com/zh-hans/play/). Leave the full board and the turn indicator visible. When the message appears beside the board, place a black stone. Groundfly previews its white move, checks the new board and waits for you. Let the white stone appear before you play again.
 
-In the [recorded game](https://github.com/Wimen/groundfly/actions/runs/50038183513/job/154253171779), an independent test player chose random black moves and Qwen chose all five white moves. The silent [recording](docs/Gomoku-Match.mp4) starts at the empty board and preserves the pauses. Across [two games](docs/validation.md#one-invitation-on-the-public-board), the median time from a black click to a verified white stone was 3.95 seconds.
+In the [recorded game](https://github.com/Wimen/groundfly/actions/runs/50038183513/job/154253171779), an independent test player chose random black moves and Qwen chose all five white moves. The silent [recording](docs/Gomoku-Match.mp4) starts at the empty board and preserves the pauses. Across [three games and 16 white replies](docs/validation.md#one-invitation-on-the-public-board), the median time from a black click to a verified white stone was 3.80 seconds.
 
 Move the pointer during a white preview to pause. **Continue** requests a new observation. A move already sent to the site cannot be undone this way.
 

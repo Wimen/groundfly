@@ -31,7 +31,7 @@ Groundfly 打开 Edge，进入双人棋盘，在旁边写下“你先下黑，�
 
 ## 第一次使用
 
-[**下载 Windows x64 安装包**](https://github.com/Wimen/groundfly/actions/runs/50038184302/artifacts/17108882103) · [免安装包](https://github.com/Wimen/groundfly/actions/runs/50038184302/artifacts/17108162395) · [文件校验与验收](docs/validation.md#current-windows-build)
+[**下载 Windows x64 安装包**](https://github.com/Wimen/groundfly/actions/runs/50047838594/artifacts/17116245112) · [免安装包](https://github.com/Wimen/groundfly/actions/runs/50047838594/artifacts/17114186579) · [文件校验与验收](docs/validation.md#current-windows-build)
 
 请登录有仓库访问权限的 GitHub 账号。两个包里的程序相同，已内置 .NET，尚未签名。更新前先退出旧版。链接于 2027 年 1 月 16 日到期，之后可查看[最新通过的 Windows 构建](https://github.com/Wimen/groundfly/actions/workflows/windows.yml?query=branch%3Amain+event%3Apush+is%3Asuccess)。
 
@@ -51,7 +51,7 @@ Groundfly 打开 Edge，进入双人棋盘，在旁边写下“你先下黑，�
 
 ## 在真实应用里试试
 
-**调整系统文字大小**　在浮条输入 `把系统字体放大`，无需密钥。Windows 会打开「辅助功能 → 文字大小」。如果原来是 100%，浮条会显示 **100% → 110%**。点 **应用** 后才会调整，按 **Esc** 则保留原值。改好后，点浮条上的 [**还原**](docs/text-size-restore.png) 就能回到原先的比例。收起浮条后，也可以输入 `把系统字体恢复到100%`，将数字换成你的原值。支持 100% 至 150%，只调整当前账户的系统文字。[查看实际提示](docs/text-size.png) · [查看 Windows 调整前后对比](docs/review.zh-CN.md#调大以后能还原到多少)
+**调整系统文字大小**　在浮条输入 `把系统字体放大`，无需密钥。Windows 会打开「辅助功能 → 文字大小」。如果原来是 100%，浮条会显示 **100% → 110%**。点 **应用** 后才会调整，按 **Esc** 则保留原值。改好后，点浮条上的 [**还原**](docs/text-size-restore.png) 就能回到原先的比例。收起浮条后，也可以输入 `把系统字体恢复到100%`，将数字换成你的原值。支持 100% 至 150%，只调整当前账户的系统文字。如提示手动调整，请在系统设置中拖动滑块并点「应用」。[查看实际提示](docs/text-size.png) · [查看 Windows 调整前后对比](docs/review.zh-CN.md#调大以后能还原到多少)
 
 **打开或切换应用。** `打开浏览器` 会优先使用受支持的默认浏览器，也可以说 `打开 Edge`、`打开 Chrome` 或 `打开火狐浏览器`。有匹配的窗口就切过去，有多个先让你选，没有才启动。`切到浏览器` 只找已打开的窗口。
 
@@ -87,7 +87,7 @@ Groundfly 打开 Edge，进入双人棋盘，在旁边写下“你先下黑，�
 
 **实验功能。** 配好 Qwen 后，在浮条输入 `打开浏览器，陪我下一盘五子棋，我先手`，按 Enter 预览。也可以在自动预览模式下直接说出这句话，额外复核需关闭。先从没有打开浏览器的桌面开始，等它打开 Edge、进入[在线五子棋](https://playgomokuonline.com/zh-hans/play/)并选择双人模式。棋盘旁出现先手提示后，用鼠标下黑棋。Groundfly 会先在旁边写出要下的位置，落下白棋后再等你。保持完整的 15×15 棋盘和回合信息可见。
 
-[44 秒原速实录](docs/Gomoku-Match.mp4)从空棋盘开始，无声。独立测试程序模拟用户随机下黑棋，Qwen 选择每手白棋的位置，最后读到胜负并结束。[两局共 11 手](docs/validation.md#one-invitation-on-the-public-board)，从黑棋落下到白棋核对完成，中位数是 3.95 秒。
+[44 秒原速实录](docs/Gomoku-Match.mp4)从空棋盘开始，无声。独立测试程序模拟用户随机下黑棋，Qwen 选择每手白棋的位置，最后读到胜负并结束。[三局共 16 手白棋](docs/validation.md#one-invitation-on-the-public-board)，从黑棋落下到白棋核对完成，中位数约 3.8 秒。
 
 在白棋预览时移动鼠标可以暂停。点 **继续** 后会重新观察棋盘、重新选点。已落下的棋子不会撤回。
 

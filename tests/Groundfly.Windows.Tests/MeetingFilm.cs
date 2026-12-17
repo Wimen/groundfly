@@ -175,7 +175,7 @@ sealed partial class MeetingFilm : IAsyncDisposable
             if (handoff != null && frame.Note != null)
                 handoff.DrawNote(context, frame.Note);
             foreach (Window overlay in Application.Current.Windows)
-                if (overlay.Tag is DesktopMarker or GuideLayer) Include(overlay);
+                if (overlay.Tag is DesktopMarker or GuideLayer or TaskCue) Include(overlay);
             if (!Include(bar)) throw new PracticeFailure("floating bar unavailable");
 
             bool Include(Window overlay)

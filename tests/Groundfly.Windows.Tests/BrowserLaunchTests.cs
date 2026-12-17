@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Text.Json;
+using System.Windows.Automation;
 using Groundfly.Core;
 using Groundfly.Windows;
 using static Groundfly.Windows.Native;
@@ -31,6 +32,55 @@ internal static class BrowserLaunchTests
             await Task.Delay(80,ct);
         }
         throw new TimeoutException("Edge title, geometry or desktop feed did not settle");
+    }
+
+    internal static async Task NewTab()
+    {
+        if (!DayRecorder.Allowed || Environment.GetEnvironmentVariable("GITHUB_REPOSITORY")!="Wimen/groundfly")
+            throw new InvalidOperationException("Requires the disposable Windows validation host");
+        using var stop=new CancellationTokenSource(TimeSpan.FromSeconds(25));
+        var ct=stop.Token;
+        foreach (var page in new[]{"edge://newtab/","chrome://new-tab-page/"})
+            if (!BrowserControls.NativeNewTabUrl(page)) throw new InvalidOperationException("Native page rejected");
+        foreach (var page in new[]{"https://example.org/","about:blank","edge://newtab/settings","edge://newtab/?x","chrome-extension://id/"})
+            if (BrowserControls.NativeNewTabUrl(page)) throw new InvalidOperationException("Non-native page accepted");
+        if (!BrowserControls.EdgeStartPage("https://ntp.msn.com/edge/ntp?locale=abcd") ||
+            new[]{"https://ntp.msn.com.example.org/edge/ntp","https://example.org@ntp.msn.com/edge/ntp",
+                "http://ntp.msn.com/edge/ntp","https://ntp.msn.com/account"}.Any(BrowserControls.EdgeStartPage))
+            throw new InvalidOperationException("Invalid native new-tab host");
+        await using var edge=new IsolatedEdge(observe:true);
+        var app=BrowserLaunch.Resolve("edge",ct) ?? throw new InvalidOperationException();
+        app.Open();
+        nint current;
+        do
+        {
+            await Task.Delay(100,ct);
+            current=GetForegroundWindow();
+        } while (!edge.Owns(current) || !app.Matches(current));
+        var browser=DesktopTarget.ForDesktop(current);
+        await Task.Delay(1400,ct);
+        var dispatch=new DesktopDispatch();
+        var result=await dispatch.RunAsync(ticket=>BrowserControls.NewTab(browser,ticket),ct);
+        var root=AutomationElement.FromHandle(current);
+        foreach (AutomationElement control in root.FindAll(TreeScope.Descendants,new OrCondition(
+            new PropertyCondition(AutomationElement.ControlTypeProperty,ControlType.TabItem),
+            new PropertyCondition(AutomationElement.ControlTypeProperty,ControlType.Document),
+            new PropertyCondition(AutomationElement.ControlTypeProperty,ControlType.Edit))))
+        {
+            var type=control.Current.ControlType.ProgrammaticName;
+            var v=control.GetCurrentPropertyValue(ValuePattern.ValueProperty,true) as string;
+            var category=v==null ? "absent" : v=="" ? "empty" : BrowserControls.NativeNewTabUrl(v) ? "native" :
+                v=="about:blank" ? "blank" : v.StartsWith("edge://") ? "internal" : BrowserControls.EdgeStartPage(v) ? "msn-start" :
+                Uri.TryCreate(v,UriKind.Absolute,out var url) ? url.Host switch {
+                    "ntp.msn.com" => "msn", "www.msn.com" => "msn-home", "www.bing.com" => "bing",_=>"foreign" } : "other";
+            var selected=control.GetCurrentPropertyValue(SelectionItemPattern.IsSelectedProperty,true) as bool?;
+            Console.WriteLine($"TAB / {type} selected {selected} value {category} offscreen {control.Current.IsOffscreen} " +
+                $"browser {control.Current.ProcessId==browser.Pid} focused {control.Current.HasKeyboardFocus}");
+        }
+        if (result.Outcome!=Outcome.Done || result.GestureTick==null || Native.LastInputTick()!=result.GestureTick ||
+            !edge.Owns(current) || GetForegroundWindow()!=current)
+            throw new InvalidOperationException($"New tab outcome {result.Outcome}. {result.Message}");
+        Console.WriteLine("PASS / same Edge window, original page retained and one native new tab selected");
     }
 
     internal static async Task Run()

@@ -8,6 +8,9 @@ namespace Groundfly.Windows;
 
 public partial class DesktopBar
 {
+    internal TaskCue? ActiveTaskCue => ring?.Tag as TaskCue;
+    internal event Action<TaskCue>? CuePainted;
+    internal const int MoveNoticeMs=1050;
     internal bool CollaborationOpen => TaskStrip.Visibility == Visibility.Visible;
     internal event Action<Collaboration.Decision>? CollaborationStep;
     internal event Action<Collaboration.Decision,Outcome>? CollaborationReceipt;
@@ -45,6 +48,7 @@ public partial class DesktopBar
     {
         TaskTitle.Text=title;
         TaskDetail.Text=detail;
+        TaskDetail.Visibility=detail.Length>0 ? Visibility.Visible : Visibility.Collapsed;
     }
 
     // A voice handoff is already authorized for desktop preview. A typed
@@ -121,6 +125,8 @@ public partial class DesktopBar
         BrowserControls.Settings? page=null;
         bool visited=false, opened=false;
         char? playing=null;
+        var subject=Rect.Empty;
+        bool leaveResult=false;
 
         void Check()
         {
@@ -183,6 +189,7 @@ public partial class DesktopBar
                 var area=new Rect(seen.Board.Position(new(0,0)),seen.Board.Position(new(14,14)));
                 double border=area.Width/14;
                 area.Inflate(border,border);
+                subject=area;
                 guideBounds=[area];
                 anchor=new Point(area.X+area.Width/2,WorkArea(target.Handle).Top+3);
                 SchedulePosition();
@@ -191,13 +198,29 @@ public partial class DesktopBar
             return new(image,seen.Facts);
         }
 
+        void Comment(string text,DesktopMatch? move=null)
+        {
+            if (seen?.Frame is not { Scope:{ } scope } frame) return;
+            var available=seen.Page?.Viewport ?? scope.Client;
+            var caption=new TaskCue(text,frame,available,subject,move);
+            caption.Painted+=cue=>CuePainted?.Invoke(cue);
+            DrawOverlay(frame.Bounds,caption,move==null ? null : [move]);
+        }
+
         void Display(Collaboration.Decision step)
         {
             Current();
             switch (step.Action)
             {
-                case "wait": TaskStatus("等你操作",step.Value); break;
-                case "finish": TaskStatus("协作完成",step.Value); break;
+                case "wait":
+                    TaskStatus("等你操作",step.Value);
+                    Comment(step.Value);
+                    break;
+                case "finish":
+                    TaskStatus("协作完成",step.Value);
+                    Comment(step.Value);
+                    leaveResult=true;
+                    break;
                 case "blocked": TaskStatus("需要你帮忙",step.Value); break;
                 case "visit": TaskStatus("正在访问",step.Value); break;
                 case "select": TaskStatus("选择选项",step.Value); break;
@@ -248,9 +271,24 @@ public partial class DesktopBar
             Current();
             if (view.Tick is not { } tick || tick!=LastInputTick()) return Outcome.Stale;
             var evidence=new DesktopDispatch.PreviewInput(tick,LastInputTick);
-            if (match!=null && !launch)
-                DrawOverlay(match.Frame,new DesktopMarker(match.Board==null ? MarkerShape.Box : MarkerShape.Circle,match),[match]);
-            await Task.Delay(PreviewMs,cancel);
+            if (match?.Board!=null && BoardPoint.Parse(match.Command.Value) is { } move)
+            {
+                // The preview and the input use the very same model point.
+                // Give the message a full reading interval after layout.
+                var line=$"我下 {move.Cell}。";
+                TaskStatus(line,"按 Esc 可阻止这一步");
+                Comment(line,match);
+                await System.Windows.Threading.Dispatcher.Yield(System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+                Current();
+                if (ActiveTaskCue?.FirstPaint>0) TaskStatus("准备落子","按 Esc 可阻止这一步");
+                await Task.Delay(Math.Max(MoveNoticeMs,PreviewMs),cancel);
+            }
+            else
+            {
+                if (match!=null && !launch)
+                    DrawOverlay(match.Frame,new DesktopMarker(MarkerShape.Box,match),[match]);
+                await Task.Delay(PreviewMs,cancel);
+            }
             CloseOverlay();
             Current();
             evidence.Check();
@@ -302,6 +340,7 @@ public partial class DesktopBar
             var report=await Collaboration.RunAsync(goal,Observe,(turn,jpeg,cancel)=>
             {
                 Current();
+                CloseOverlay();
                 TaskStatus(turn.Number==1 ? "正在查看" : "正在看新画面","按 Esc 随时结束");
                 return propose(turn,jpeg,Current,cancel);
             },Act,Display,ct);
@@ -316,7 +355,7 @@ public partial class DesktopBar
         }
         finally
         {
-            CloseOverlay();
+            if (!leaveResult) CloseOverlay();
             if (request==source) request=null;
             if (!CollaborationOpen) EndTaskKeys();
         }

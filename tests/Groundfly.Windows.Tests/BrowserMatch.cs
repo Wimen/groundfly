@@ -56,6 +56,9 @@ static partial class Program
             await using var planner=wire==null ? null : new QwenCollaboration(wire,t=>ConnectForTest(client!,t),ct);
             bool site=false,connected=false,finished=false;
             int waits=0,stones=0,proposals=0,claims=0,clicks=0;
+            int paintedMoves=0,paintedWaits=0;
+            long lastPreview=0;
+            Rect boardArea=Rect.Empty;
             string? pending=null;
             BrowserControls.Settings? current=null;
             byte[] desktop=SyntheticSurface(false),blank=SyntheticSurface(true);
@@ -82,6 +85,8 @@ static partial class Program
                     int port=await edge.ObserverPortAsync(token);
                     var initial=await Task.Run(()=>BoardPage.Read(bar.CurrentTarget,token,true),token);
                     if (initial.Grid.Cells.Any(c=>c!='.')) throw new PracticeFailure("board was not empty");
+                    boardArea=new Rect(initial.Position(new(0,0)),initial.Position(new(14,14)));
+                    boardArea.Inflate(boardArea.Width/14,boardArea.Height/14);
                     if (online) film=MeetingFilm.StartMatch(bar.CurrentTarget,initial,bar,Clock);
                     Answer($"EDGE {port}");
                     connected=true;
@@ -97,12 +102,29 @@ static partial class Program
                     2 => ("visit","playgomokuonline.com"),
                     3 => ("select","与朋友对战"),
                     14 => ("finish","白方获胜"),
-                    int n when n%2==0 => ("wait","你执黑，请落子"),
+                    int n when n%2==0 => ("wait",stones==0 ? "你先下黑，我执白。" : "轮到你了。"),
                     _ => ("click","棋盘 "+script[stones]+" 白子")
                 };
                 return Collaboration.Decision.Decode(JsonSerializer.Serialize(new { steps=new[] { new { action,value } } }));
             }
 
+            bar.CuePainted+=cue=>
+            {
+                if (cue.ScreenBounds.IsEmpty || cue.ScreenBounds.IntersectsWith(boardArea) || current==null ||
+                    !current.Viewport.Contains(cue.ScreenBounds)) return;
+                if (cue.Preview)
+                {
+                    if (pending==null || cue.Text!=$"我下 {pending}。") return;
+                    lastPreview=cue.FirstPaint;
+                    paintedMoves++;
+                    Mark("painted the proposed white cell beside the board");
+                }
+                else if (!finished)
+                {
+                    paintedWaits++;
+                    Mark("painted the waiting instruction beside the board");
+                }
+            };
             bar.DispatchStarted+=m=>
             {
                 Interlocked.Increment(ref claims);
@@ -141,6 +163,9 @@ static partial class Program
                 if (outcome!=Outcome.Done) throw new PracticeFailure("action not verified");
                 if (step.Action=="visit") site=true;
                 if (step.Action!="click") return;
+                if (paintedMoves!=stones+1 || paintedWaits!=waits || lastPreview==0 ||
+                    Environment.TickCount64-lastPreview < DesktopBar.MoveNoticeMs-30)
+                    throw new PracticeFailure("move lacked a readable on-board preview");
                 if (pending==null || pending!=BoardPoint.Parse(step.Value)?.Cell || cancel)
                     throw new PracticeFailure("wrong click receipt");
                 stones++;
@@ -151,9 +176,9 @@ static partial class Program
             var run=bar.RunCollaborationAsync(goal,Propose,planner?.Token ?? ct,Restricted);
             if (cancel)
             {
-                while (!run.IsCompleted && !bar.Highlighted) await Task.Delay(10,ct);
+                while (!run.IsCompleted && (bar.ActiveTaskCue?.Preview!=true || paintedMoves==0)) await Task.Delay(10,ct);
                 if (run.IsCompleted) await run;
-                if (!bar.Highlighted || !bar.CollaborationOpen || !edge.Owns(bar.CurrentTarget.Handle) ||
+                if (paintedMoves!=1 || paintedWaits!=1 || !bar.Highlighted || !bar.CollaborationOpen || !edge.Owns(bar.CurrentTarget.Handle) ||
                     waits!=1 || stones!=0 || pending==null || clicks!=0)
                     throw new PracticeFailure("no cancellable white preview");
                 FloatingTests.BrowserEscape(bar.CurrentTarget);

@@ -58,6 +58,21 @@ static partial class Program
             KeyDeliveryTests.Run().GetAwaiter().GetResult();
             return 0;
         }
+        if (args is ["--text-size-apply"])
+        {
+            SystemTextSizeTests.RunAsync().GetAwaiter().GetResult();
+            return 0;
+        }
+        if (args is ["--text-size-probe"])
+        {
+            SystemTextSizeTests.DiagnoseAsync().GetAwaiter().GetResult();
+            return 0;
+        }
+        if (args is ["--new-tab"])
+        {
+            BrowserLaunchTests.NewTab().GetAwaiter().GetResult();
+            return 0;
+        }
         if (args is ["--window-task-fixture"]) return WindowTaskScenario.Fixture();
         if (args is ["--window-task-qwen"]) return WindowTaskScenario.Start(imagesOnly:true, live:true);
         if (args is ["--window-task"] or ["--window-task-images"])

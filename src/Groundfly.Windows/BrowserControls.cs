@@ -121,16 +121,21 @@ internal static class BrowserControls
 
     static void Key(DesktopTarget target, ref uint? tick, ushort key, CancellationToken ct)
     {
-        if (key is not (0x0D or 0x23 or 0x26 or 0x28) || GetAsyncKeyState(key)<0)
+        if (key is not (0x0D or 0x23 or 0x26 or 0x28 or 0x54) || GetAsyncKeyState(key)<0)
             throw new BoardException("按键被占用，已停止操作。");
-        var down = new WindowNavigation.Input { Type=1, Code=key, Flags=key==0x0D ? 0u : 1u };
+        bool newTab = key==0x54; // T is only ever sent as part of Ctrl+T.
+        var control = new WindowNavigation.Input { Type=1, Code=0x11 };
+        var release = control with { Flags=2 };
+        var down = new WindowNavigation.Input { Type=1, Code=key, Flags=key is 0x23 or 0x26 or 0x28 ? 1u : 0u };
         var up = down with { Flags = down.Flags | 2 };
+        WindowNavigation.Input[] sequence = newTab ? [control,down,up,release] : [down,up];
         int size = Marshal.SizeOf<WindowNavigation.Input>();
         Guard(target,tick,ct);
-        uint sent = SendInput(2,[down,up],size);
-        if (sent!=2)
+        uint sent = SendInput((uint)sequence.Length,sequence,size);
+        if (sent!=sequence.Length)
         {
-            if (sent==1) SendInput(1,[up],size);
+            if (sent==(newTab ? 2 : 1)) SendInput(1,[up],size);
+            if (newTab && sent is >0 and <4) SendInput(1,[release],size);
             throw new BoardException("没有完整发送按键，请查看浏览器。");
         }
         tick = LastInputTick();
@@ -145,16 +150,83 @@ internal static class BrowserControls
         return matches.Length == 1 ? matches[0] : null;
     }
 
-    static bool BlankTab(AutomationElement root, ValuePattern address)
+    static bool BrowserOwned(AutomationElement root, AutomationElement element)
     {
-        var value = address.Current.Value;
-        if (value=="about:blank") return true;
-        // A cleared address bar is not evidence that the current page is empty.
-        if (value!="") return false;
+        // Do not accept an in-page ARIA tab strip or an embedded web frame.
+        var walker=TreeWalker.RawViewWalker;
+        for (int depth=0; depth<30; depth++)
+        {
+            element=walker.GetParent(element);
+            if (element==null || element.Current.ControlType==ControlType.Document) return false;
+            if (Automation.Compare(element,root)) return true;
+        }
+        return false;
+    }
+
+    static AutomationElement? SelectedTab(AutomationElement root)
+    {
+        var tabs = root.FindAll(TreeScope.Descendants,new AndCondition(
+            new PropertyCondition(AutomationElement.ControlTypeProperty,ControlType.TabItem),
+            new PropertyCondition(SelectionItemPattern.IsSelectedProperty,true)));
+        var matches = tabs.Cast<AutomationElement>().Where(t => t.Current.ProcessId==root.Current.ProcessId &&
+            BrowserOwned(root,t)).Take(2).ToArray();
+        return matches.Length==1 ? matches[0] : null;
+    }
+
+    internal static bool NativeNewTabUrl(string? url) => url is
+        "edge://newtab/" or "edge://newtab" or "edge://new-tab-page/" or
+        "chrome://newtab/" or "chrome://newtab" or "chrome://new-tab-page/";
+
+    // Recent Edge versions expose the first-party web origin of the new
+    // tab through UIA. Accept that surface only after a verified Ctrl+T,
+    // with an empty browser-owned address bar and the original tab intact.
+    internal static bool EdgeStartPage(string? url) =>
+        Uri.TryCreate(url,UriKind.Absolute,out var uri) && uri.Scheme=="https" &&
+        uri.UserInfo=="" && uri.IsDefaultPort && uri.Host=="ntp.msn.com" &&
+        uri.AbsolutePath.TrimEnd('/') is "/edge/ntp" or "/edge/ntp/index.html";
+
+    static bool BlankTab(AutomationElement root, ValuePattern address, bool opened=false)
+    {
+        var value=address.Current.Value;
+        if (!opened && value=="about:blank") return true;
+        // A cleared address bar is not evidence that a page is empty. Check
+        // the main document URL independently and reject extension overrides.
+        if (value!="" && !NativeNewTabUrl(value)) return false;
         var docs = root.FindAll(TreeScope.Descendants,new AndCondition(
             new PropertyCondition(AutomationElement.ControlTypeProperty,ControlType.Document),
             new PropertyCondition(AutomationElement.IsOffscreenProperty,false)));
-        return docs.Count==1 && docs[0].GetCurrentPropertyValue(ValuePattern.ValueProperty,true) is "about:blank";
+        var pages = docs.Cast<AutomationElement>().Where(d=>BrowserOwned(root,d) &&
+            d.Current.BoundingRectangle.Height>=220 && d.Current.BoundingRectangle.Width>=220).Take(2).ToArray();
+        if (pages.Length!=1) return false;
+        var url=pages[0].GetCurrentPropertyValue(ValuePattern.ValueProperty,true) as string;
+        return NativeNewTabUrl(url) || (!opened && url=="about:blank") ||
+            (opened && value=="" && EdgeStartPage(url));
+    }
+
+    static (AutomationElement Address, ValuePattern Value) OpenTab(DesktopTarget target, AutomationElement root,
+        ref uint? tick, CancellationToken ct)
+    {
+        var original=SelectedTab(root) ?? throw new BoardException("无法确认浏览器当前标签页。");
+        Key(target,ref tick,0x54,ct);
+        long deadline=Environment.TickCount64+5000;
+        while (Environment.TickCount64<deadline)
+        {
+            Pause(80,ct);
+            Guard(target,tick,ct);
+            if (original.GetCurrentPropertyValue(SelectionItemPattern.IsSelectedProperty,true) is not false ||
+                SelectedTab(root) is not { } active || Automation.Compare(original,active)) continue;
+            try
+            {
+                if (Address(root) is not { } field || !field.TryGetCurrentPattern(ValuePattern.Pattern,out var p) ||
+                    p is not ValuePattern value || value.Current.IsReadOnly || !BlankTab(root,value,true)) continue;
+                Pause(150,ct);
+                Guard(target,tick,ct);
+                if (SelectedTab(root) is { } current && Automation.Compare(active,current) &&
+                    BrowserOwned(root,original) && BlankTab(root,value,true)) return (field,value);
+            }
+            catch (ElementNotAvailableException) { /* The native new-tab view is still loading. */ }
+        }
+        throw new BoardException("无法确认原生新标签页，已保留原页面并停止导航。");
     }
 
     static void Focus(AutomationElement field, CancellationToken ct)
@@ -168,7 +240,14 @@ internal static class BrowserControls
         throw new BoardException("无法确认浏览器输入焦点。");
     }
 
-    internal static Applied Visit(DesktopTarget target, DesktopDispatch.Ticket ticket)
+#if GROUNDFLY_FIXTURES
+    // The hosted desktop test can stop before navigation and verify Ctrl+T
+    // independently, using the same native path as the shipping executable.
+    internal static Applied NewTab(DesktopTarget target, DesktopDispatch.Ticket ticket) => Navigate(target,ticket,true);
+#endif
+    internal static Applied Visit(DesktopTarget target, DesktopDispatch.Ticket ticket) => Navigate(target,ticket,false);
+
+    static Applied Navigate(DesktopTarget target, DesktopDispatch.Ticket ticket, bool tabOnly)
     {
         var ct = ticket.Token;
         var tick = LastInputTick();
@@ -181,8 +260,9 @@ internal static class BrowserControls
             if (address==null) Pause(80,ct);
         }
         if (address == null || !address.TryGetCurrentPattern(ValuePattern.Pattern, out var pattern) ||
-            pattern is not ValuePattern value || value.Current.IsReadOnly || !BlankTab(root,value))
-            throw new BoardException("未找到空白标签页的地址栏，已停止导航。");
+            pattern is not ValuePattern value || value.Current.IsReadOnly)
+            throw new BoardException("未找到浏览器地址栏，已停止导航。");
+        bool needsTab = tabOnly || !BlankTab(root,value);
         Guard(target,tick,ct);
         ticket.Claim();
         try
@@ -193,8 +273,14 @@ internal static class BrowserControls
                 for (int i=0; i<20 && !IsZoomed(target.Handle); i++) Pause(30,ct);
             }
             Guard(target,tick,ct);
+            if (needsTab)
+            {
+                (address,value) = OpenTab(target,root,ref tick,ct);
+                Guard(target,tick,ct);
+                if (tabOnly) return new(Outcome.Done,"已在同一窗口打开新标签页。") { GestureTick=tick };
+            }
             Focus(address,ct);
-            if (!BoardPage.AddressField(root,address) || !BlankTab(root,value))
+            if (!BoardPage.AddressField(root,address) || !BlankTab(root,value,needsTab))
                 throw new BoardException("标签页已改变，已停止导航。");
             Guard(target,tick,ct);
             value.SetValue(BoardPage.PlayUrl);

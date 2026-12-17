@@ -60,6 +60,15 @@ static class CollaborationTests
             Decision.Decode("""{"steps":[{"action":"type","target":"Subject","value":"Friday"}]}""")?.Command
                 == new DesktopCommand(DesktopAction.Fill,"Friday","Subject"),
             "navigation, menu selection and named editors preserve the model's specific decision");
+        const string named="""{"steps":[{"action":"select","value":"与朋友对战","target":"游戏模式"}]}""";
+        const string cell="""{"steps":[{"action":"click","value":"K11 白子","target":"棋盘"}]}""";
+        check(Decision.Decode(named) is { Action:"select",Value:"与朋友对战" } &&
+            Decision.Decode(named.Replace("游戏模式","棋盘大小"))==null &&
+            Decision.Decode(named.Replace("与朋友对战","对战AI"))==null &&
+            Decision.Decode(Step("select","对战AI"))==null,"accept a redundant exact menu label but reject a different option or menu");
+        check(Decision.Decode(cell)?.Command==new DesktopCommand(DesktopAction.Click,"棋盘 K11 白子") &&
+            Decision.Decode(cell.Replace("棋盘","确定"))==null && Decision.Decode(cell.Replace(" 白子",""))==null,
+            "only a board-qualified colored click can carry a redundant board target");
         string?[] invalid=[null,"{}",Wait+Wait,PlanTests.Good,Wait.Replace("请先输入",@"\ud800"),
             """{"steps":[{"action":"type","value":"a","value":"b"}]}""",
             """{"steps":[{"action":"wait","value":"text","target":"Title"}]}""",

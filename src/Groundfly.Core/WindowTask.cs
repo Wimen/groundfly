@@ -69,6 +69,16 @@ public static class WindowTask
                         _ => null
                     };
                 }
+                // Qwen sometimes echoes the same checkbox label in both
+                // fields. Never prefer one name over another. The regular
+                // decoder still enforces the label limit and action rules.
+                if (RealtimeResponse.Str(item, "action") is "check" or "uncheck" or "click" &&
+                    item.TryGetProperty("target", out _))
+                {
+                    if (RealtimeResponse.Str(item, "value") is not { } label ||
+                        RealtimeResponse.Str(item, "target") != label) return null;
+                    item = JsonSerializer.SerializeToElement(new { action = RealtimeResponse.Str(item,"action"), value = label });
+                }
                 var command = DesktopPlan.DecodeStep(item);
                 return command switch
                 {

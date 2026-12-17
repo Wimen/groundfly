@@ -13,6 +13,16 @@ static class WindowTaskTests
     {
         check(DesktopPlan.Decode(Finish) == null && DesktopPlan.Decode(Blocked) == null,
             "task finish signals do not extend voice or ordinary text permissions");
+        const string mirror = """{"steps":[{"action":"check","value":"Show details","target":"Show details"}]}""";
+        foreach (var action in new[] { "check", "uncheck", "click" })
+        {
+            string same = mirror.Replace("check",action);
+            check(Step.Decode(same)?.Command == Step.Decode(First.Replace("check",action).Replace("Details","Show details"))?.Command
+                && Step.Decode(same)?.Command is { Value:"Show details", Target:null } && DesktopPlan.Decode(same)==null,
+                "only the task decoder canonicalizes an identical repeated label for " + action);
+            check(Step.Decode(same.Replace("\"target\":\"Show details\"", "\"target\":\"Other button\""))==null,
+                "different task names of equal length are ambiguous");
+        }
         foreach (var invalid in new string?[]
         {
             null, "done", "{}", PlanTests.Good, First + First, First.Replace("Details",@"\ud800"), First.Replace("check","key"),
@@ -27,6 +37,8 @@ static class WindowTaskTests
             """{"steps":[{"action":"check","value":"Save","x":5,"y":7}]}""",
             """{"steps":[{"action":"click","value":"OK","value":"Next"}]}""",
             """{"steps":[{"action":"finish","value":"done","target":"A"}]}""",
+            mirror.Replace("check","scroll"), mirror.Replace("Show details","棋盘 H8").Replace("check","click"),
+            mirror.Replace("Show details",new string('a',81)), mirror.Replace("\"target\"", "\"target\":null,\"target\""),
             Finish.Replace("done","yes"), Finish.Replace("done","done "),"[\"done\"]"
         })
             check(Step.Decode(invalid) == null, "task rejects non-single, ambiguous and out-of-scope proposals");

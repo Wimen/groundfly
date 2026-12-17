@@ -287,9 +287,21 @@ public partial class DesktopBar
                 // actual proposal still goes through a separate fresh lookup.
                 using var watch = new ControlWatch(selected);
                 var before = watch.Version;
-                match = await Task.Run(() => watch.Registered
-                    ? selected.Controls(token,point.Value,popup).Ordinal(point,ordinal,popup)
-                    : selected.Ordinal(point.Value,ordinal,popup,point.Shape,null,token),token).WaitAsync(token);
+                match = await Task.Run(() =>
+                {
+                    if (!watch.Registered) return selected.Ordinal(point.Value,ordinal,popup,point.Shape,null,token);
+                    var controls = selected.Controls(token,point.Value,popup);
+                    // A slow provider can exhaust the first lookup without
+                    // returning a single node. Retry only that empty read,
+                    // under the original cancellation and event fence.
+                    if (!controls.Complete && controls.Visited==0 && watch.Version==before &&
+                        controls.Elapsed.TotalMilliseconds < 2400 && controls.IsCurrent(selected))
+                    {
+                        token.ThrowIfCancellationRequested();
+                        controls = selected.Controls(token,point.Value,popup);
+                    }
+                    return controls.Ordinal(point,ordinal,popup);
+                },token).WaitAsync(token);
                 if (watch.Version != before)
                     match = await Task.Run(() => selected.Ordinal(point.Value,ordinal,popup,point.Shape,null,token),token)
                         .WaitAsync(token);

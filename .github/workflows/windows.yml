@@ -30,7 +30,7 @@ on:
         type: string
         default: ''
       draft_id:
-        description: Optional existing private preview draft ID. Leave empty for a new build.
+        description: Optional existing private release draft ID. Leave empty for a new build.
         type: string
         default: ''
 permissions:
@@ -156,9 +156,9 @@ jobs:
           revision=$(jq -r .head_sha <<<"$run")
           [[ "$revision" =~ ^[a-f0-9]{40}$ ]]
           draft=$(gh api "$base/releases/$DRAFT_ID")
-          jq -e --arg sha "$revision" '.draft and .prerelease and .target_commitish == $sha and (.assets|length) == 0' <<<"$draft" >/dev/null
+          jq -e --arg sha "$revision" '.draft and (.prerelease == (.tag_name | contains("-preview."))) and .target_commitish == $sha and (.assets|length) == 0' <<<"$draft" >/dev/null
           tag=$(jq -r .tag_name <<<"$draft")
-          [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+-preview\.[0-9]+$ ]]
+          [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-preview\.[0-9]+)?$ ]]
           file="Groundfly-${tag#v}-win-x64.zip"
           artifact=$(gh api "$base/actions/runs/$RUN_ID/artifacts" | jq -ce '[.artifacts[]|select(.name == "Groundfly-win-x64" and .expired == false)] | select(length == 1) | .[0]')
           id=$(jq -r .id <<<"$artifact")
@@ -167,10 +167,13 @@ jobs:
           gh api "$base/actions/artifacts/$id/zip" > "$file"
           echo "${digest#sha256:}  $file" | sha256sum --check
           test "$(unzip -Z1 "$file" | sort | paste -sd, -)" = "Groundfly.exe,NOTICES.txt,SHA256SUMS.txt,START.txt"
+          header=$(unzip -p "$file" START.txt | tr -d '\r' | sed -n '1p')
+          test "$header" = "Groundfly ${tag#v}    Windows x64"
           executable=$(unzip -p "$file" Groundfly.exe | sha256sum | cut -d' ' -f1)
           unzip -p "$file" SHA256SUMS.txt | tr -d '\r' | grep -Fxq "$executable  Groundfly.exe"
           # Do not create a tag, publish, overwrite or accept a user-supplied upload host.
-          gh api "$base/releases/$DRAFT_ID" --jq '.draft' | grep -qx true
+          gh api "$base/releases/$DRAFT_ID" | jq -e --arg tag "$tag" --arg sha "$revision" \
+            '.draft and .tag_name == $tag and .target_commitish == $sha and (.assets|length) == 0' >/dev/null
           curl --fail --silent --show-error --max-time 120 --request POST \
             --header "Authorization: Bearer $GH_TOKEN" --header 'Content-Type: application/zip' \
             --data-binary "@$file" "https://uploads.github.com/$base/releases/$DRAFT_ID/assets?name=$file" > result.json

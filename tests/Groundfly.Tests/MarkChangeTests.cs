@@ -156,6 +156,9 @@ static class MarkChangeTests
             var choices = spec.GetProperty("parameters").GetProperty("properties").GetProperty("steps")
                 .GetProperty("items").GetProperty("properties").GetProperty("action").GetProperty("enum")
                 .EnumerateArray().Select(v=>v.GetString()).ToArray();
+            if (guide)
+                check(choices.Order(StringComparer.Ordinal).SequenceEqual(["annotation","explain","point","screen_note"]),
+                    $"{(moss?"MOSS":"Qwen")} voice guidance only exposes display operations");
             check(choices.Contains("screen_note") && choices.Contains("annotation") && choices.Contains("type") != guide &&
                 setup.GetProperty("instructions").GetString()!.Contains("screen_note"),
                 $"{(moss?"MOSS":"Qwen")} offers read-only drawings with guidance={guide}");

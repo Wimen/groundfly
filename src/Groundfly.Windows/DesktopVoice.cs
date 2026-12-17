@@ -145,7 +145,7 @@ public partial class DesktopBar
             if (utterance == null && VisibleDrawing is ScreenNote) Clear();
             Hint.Text = InterruptedHint;
         }
-        if (phase == VoicePhase.RestartRequired && Following && IsVisible && !IsActive)
+        if (phase == VoicePhase.RestartRequired && Following && PassiveDesktop)
             DockNotice = RestartNotice;
         if (phase is VoicePhase.Starting or VoicePhase.Hearing) Hint.Text = "";
     }
@@ -351,7 +351,7 @@ public partial class DesktopBar
             {
                 // A passive desktop session returns to the wing. Its normal bar
                 // closes immediately, so a failure hint there would disappear.
-                if (target.Desktop && IsVisible && !IsActive && !ct.IsCancellationRequested)
+                if (PassiveDesktop && !ct.IsCancellationRequested)
                     DockNotice = ProviderErrors.Brief(ex);
                 Cancel(ProviderErrors.Explain(ex) ?? (ct.IsCancellationRequested ? "本次会话已结束。请核对窗口中已完成的操作。" :
                     "已停止。请检查窗口是否可见、模型设置、网络及麦克风权限。"));
@@ -364,7 +364,7 @@ public partial class DesktopBar
             sharing = false;
             Command.IsReadOnly = false;
             EndSharing();
-            if (target.Desktop && IsVisible && !IsActive) Close();
+            if (PassiveDesktop) Close();
         }
     }
 

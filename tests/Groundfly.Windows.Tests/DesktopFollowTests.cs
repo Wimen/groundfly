@@ -52,6 +52,25 @@ internal static partial class DesktopFollowTests
         return ((TextPattern)field.GetCurrentPattern(TextPattern.Pattern)).DocumentRange.GetText(64).TrimEnd();
     }
 
+    // A visible WPF bar can be active on this thread while another process
+    // still owns the native foreground. Establish the same user gesture as
+    // opening the bar or looking at a pending review on the hosted desktop.
+    static async Task FocusTestBar(DesktopBar bar)
+    {
+        var handle = new System.Windows.Interop.WindowInteropHelper(bar).Handle;
+        if (Native.GetForegroundWindow() != handle)
+        {
+            var label = bar.LivePanel.IsVisible ? (FrameworkElement)bar.LiveState : bar.Command;
+            if (!label.IsVisible || label.ActualWidth < 10 || label.ActualHeight < 8)
+                throw new InvalidOperationException("No visible focus target on the test bar");
+            var center = label.PointToScreen(new Point(label.ActualWidth/2,label.ActualHeight/2));
+            await FloatingTests.ClickAt(Environment.ProcessId,(int)center.X,(int)center.Y);
+            await Task.Delay(100);
+        }
+        if (!bar.IsActive || Native.GetForegroundWindow() != handle)
+            throw new InvalidOperationException($"Test bar did not receive keyboard focus ({bar.FocusOwner()})");
+    }
+
     internal static async Task Run()
     {
         if (!DayRecorder.Allowed)
@@ -82,6 +101,7 @@ internal static partial class DesktopFollowTests
                     bar.Show();
                     bar.Activate();
                     await Task.Delay(300);
+                    await FocusTestBar(bar);
                     await Follow(bar, note, meeting);
                     await SkipDelayedInForeground(bar,note,meeting);
                     await DirectInForeground(bar,note,meeting);
@@ -172,7 +192,8 @@ internal static partial class DesktopFollowTests
             if (bar.CurrentCommand?.Value != "项目复盘" || !previews.SequenceEqual([note.Handle]))
                 throw new InvalidOperationException("Unexpected first proposal");
             var clock = Stopwatch.StartNew();
-            Native.SetForegroundWindow(meeting.Handle);
+            if (!Native.SetForegroundWindow(meeting.Handle))
+                throw new InvalidOperationException($"Windows declined the test switch ({bar.FocusOwner()})");
             await Wait(() => Native.GetForegroundWindow() == meeting.Handle && bar.CurrentTarget.Handle == meeting.Handle &&
                 !bar.Ready && !bar.Highlighted && revoked == 1, "automatic withdrawal");
             Console.WriteLine($"Desktop switch withdrew the old preview in {clock.ElapsedMilliseconds} ms");
@@ -189,7 +210,7 @@ internal static partial class DesktopFollowTests
             if (!previews.SequenceEqual([note.Handle, meeting.Handle]) || revoked != 1 || edits.Count != 0 ||
                 !await Task.Run(() => Read(note) == "" && Read(meeting) == ""))
                 throw new InvalidOperationException("Proposal crossed between applications");
-            bar.Activate();
+            await FocusTestBar(bar);
             await Wait(() => bar.IsActive && bar.Ready, "confirmation focus");
             await bar.ConfirmAsync();
             await Wait(() => wire.Outcomes.SequenceEqual(["Stopped", "Done"]), "result receipts");
@@ -339,7 +360,12 @@ internal static partial class DesktopFollowTests
         try
         {
             await Wait(() => wire.Images > 0, "starting");
-            Native.SetForegroundWindow(meeting.Handle); // User focus change before speech.
+            // The resized editor leaves the right edge of the test form
+            // visible. Click the margin as a user would before speaking.
+            var area = meeting.Frame;
+            var edge = new Point(area.Right - 24, area.Top + area.Height/2);
+            if (note.Frame.Contains(edge)) throw new InvalidOperationException("Test form is covered");
+            await FloatingTests.ClickAt(meeting.Pid,(int)edge.X,(int)edge.Y);
             await Wait(() => bar.CurrentTarget.Handle == meeting.Handle &&
                 Native.GetForegroundWindow() == meeting.Handle && bar.CurrentViewSent, "meeting focus and fresh image");
             replay.Start(2);

@@ -4,6 +4,7 @@ using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using System.Windows.Threading;
+using Groundfly.Core;
 using Groundfly.Windows;
 
 internal static class ScreenCaptureTests
@@ -13,6 +14,20 @@ internal static class ScreenCaptureTests
         try { probe(); }
         catch (InvalidOperationException) { return; }
         throw new InvalidOperationException("Accepted an invalid screen or coordinate");
+    }
+
+    static void Caret()
+    {
+        static uint Blink(int x,int y) => x==0 ? 0u : 0xffffffu;
+        if (!DesktopScreen.PlainCaret(1,18,Blink) ||
+            DesktopScreen.PlainCaret(1,18,(x,y) => x==0 && y==7 ? 0x111111u : Blink(x,y)) ||
+            DesktopScreen.PlainCaret(1,18,(x,y) => x==1 && y==4 ? 0u : Blink(x,y)) ||
+            DesktopScreen.PlainCaret(1,18,(x,y) => x==-1 && y==9 ? uint.MaxValue : Blink(x,y)) ||
+            DesktopScreen.PlainCaret(1,18,(_,_)=>0xffffffu) ||
+            DesktopScreen.PlainCaret(4,18,(x,_)=>x is >=0 and <4 ? 0u : 0xffffffu) ||
+            DesktopScreen.PlainCaret(1,65,Blink))
+            throw new InvalidOperationException("A non-caret change was hidden");
+        Console.WriteLine("PASS / native caret shape rejects text, adjacent ink, failed reads and oversized regions");
     }
 
     static void Geometry()
@@ -71,6 +86,7 @@ internal static class ScreenCaptureTests
     internal static async Task Run()
     {
         Geometry();
+        Caret();
         // Local offline tests never sample a user's screen. The hosted test
         // covers the disposable display with solid colors and stores no files.
         if (!DayRecorder.Allowed) return;
@@ -84,7 +100,8 @@ internal static class ScreenCaptureTests
             var grid = new Grid();
             grid.ColumnDefinitions.Add(new());
             grid.ColumnDefinitions.Add(new());
-            var right = new Border { Background = Brushes.Red };
+            var letter = new TextBlock { Text="7", Margin=new Thickness(24), Foreground=Brushes.White, FontSize=24 };
+            var right = new Border { Background = Brushes.Red, Child=letter };
             Grid.SetColumn(right, 1);
             grid.Children.Add(right);
             canvas.Content = grid;
@@ -95,6 +112,25 @@ internal static class ScreenCaptureTests
                 !initial.Preview.IsFrozen || initial.Preview.PixelWidth > 1280 || initial.Preview.PixelHeight > 900 ||
                 initial.Jpeg.Length > 194560 || !Pattern(initial))
                 throw new InvalidOperationException("Missing color pattern or invalid JPEG bounds");
+            // One digit in an otherwise static window still invalidates
+            // automatic execution. Use real desktop pixels for both samples.
+            var timeline = new ScreenTimeline();
+            void Observe(WindowFrame source)
+            {
+                var start = System.Diagnostics.Stopwatch.GetTimestamp();
+                timeline.Observe(0,start,source.Jpeg)!.Publish(System.Diagnostics.Stopwatch.GetTimestamp(),true);
+            }
+            Observe(initial);
+            var intent = new LiveIntent(timeline,0);
+            intent.Seal();
+            if (intent.Check(0) != FrameCheck.Current) throw new InvalidOperationException("Initial frame missing");
+            letter.Text = "8";
+            await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+            await Task.Delay(180);
+            Observe(await Task.Run(()=>DesktopScreen.Capture(initial)));
+            if (intent.Ready(new DesktopPlan([new(DesktopAction.Fill,"Draft")]),0) != FrameCheck.Review)
+                throw new InvalidOperationException("A changed digit inherited automatic approval");
+            Console.WriteLine("PASS / one changed digit on a real desktop requires a new review");
             var client = initial with { Screen = null };
             if (DesktopScreen.IsCurrent(client)) throw new InvalidOperationException("Client accepted as desktop");
             Reject(() => DesktopScreen.Capture(client));

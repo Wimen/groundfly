@@ -5,7 +5,8 @@ param(
     [Parameter(Mandatory)][string]$Folder,
     [Parameter(Mandatory)][ValidatePattern('^[a-fA-F0-9]{64}$')][string]$ExpectedSha256,
     [ValidatePattern('^[a-fA-F0-9]{7,40}$')][string]$Commit,
-    [switch]$AllowUnsignedPreview
+    [switch]$AllowUnsignedPreview,
+    [switch]$AllowUnsignedRelease
 )
 $ErrorActionPreference = "Stop"
 $binary = Get-Item -LiteralPath (Join-Path $Folder "Groundfly.exe")
@@ -37,6 +38,9 @@ if ($signature.Status -eq "Valid") {
     Write-Host "Valid Authenticode signature from $($signature.SignerCertificate.Subject)"
 } elseif ($AllowUnsignedPreview -and $signature.Status -eq "NotSigned" -and $version -match '-preview\.\d+(\+|$)') {
     Write-Host "Unsigned preview. No publisher identity is certified."
+} elseif ($AllowUnsignedRelease -and $signature.Status -eq "NotSigned" -and
+    $Commit -match '^[0-9a-f]{40}$' -and $version -match ('^\d+\.\d+\.\d+\+' + $Commit + '$')) {
+    Write-Host "Unsigned release. The executable digest and full source revision match. No publisher identity is certified."
 } else {
     throw "Authenticode validation failed ($($signature.Status))."
 }

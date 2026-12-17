@@ -79,11 +79,20 @@ static partial class Program
             Mark($"turn {i+1}, peak sender block {peakBlock} of {Length(i)}, same block capture lag {peakCaptureLag} ms");
             Mark($"turn {i+1}, peak capture block {capturePeak[i]}, largest capture gap {captureGap[i]} ms, " +
                 $"GC pauses through final send {paused.TotalMilliseconds:F1} ms, pool threads {ThreadPool.ThreadCount}");
-            var p = peak;
             static long Ms(long from,long to) => (long)Math.Round(Stopwatch.GetElapsedTime(from,to).TotalMilliseconds);
-            Mark($"turn {i+1}, at peak sender slip in ms, capture to read {Ms(p.Captured,p.Read)}, " +
-                $"read to dequeue {Ms(p.Read,p.Dequeued)}, pace {Ms(p.Dequeued,p.Paced)}, prepare {Ms(p.Paced,p.Waiting)}, " +
-                $"wait for socket {Ms(p.Waiting,p.Acquired)}, check permission {Ms(p.Acquired,p.Checked)}");
+            static string Stages(AudioHandoff p) =>
+                $"capture to read {Ms(p.Captured,p.Read)}, read to dequeue {Ms(p.Read,p.Dequeued)}, " +
+                $"pace {Ms(p.Dequeued,p.Paced)}, prepare {Ms(p.Paced,p.Waiting)}, " +
+                $"wait for socket {Ms(p.Waiting,p.Acquired)}, check permission {Ms(p.Acquired,p.Checked)}";
+            Mark($"turn {i+1}, at peak sender slip in ms, {Stages(peak)}");
+            // The single sender cannot start another packet before this call
+            // returns. Report recovery once, off the capture thread.
+            var last = device!.LastHandoff;
+            Mark($"turn {i+1}, final block in ms, {Stages(last)}");
+            int gaps = Length(i) - peakBlock;
+            if (gaps > 0)
+                Mark($"turn {i+1}, {gaps} intervals after peak, mean between permission checks " +
+                    $"{Stopwatch.GetElapsedTime(peak.Checked,last.Checked).TotalMilliseconds / gaps:F2} ms");
             if (trial == Trial.Board) return;
             if (Math.Abs(drift) > 120 || captureSlip[i] > 240)
                 throw new BoardException("synthetic speech timing outside the replay tolerance");

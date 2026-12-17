@@ -190,6 +190,12 @@ public partial class DesktopBar : Window
             (owner == target.Handle && providerTick != null && LastInputTick() == providerTick);
     }
 
+    // WPF can still regard this thread's window as active when Windows has
+    // already given another process the foreground. A passive live session
+    // must leave its retry notice on the wing, without taking focus back.
+    internal bool PassiveDesktop => target.Desktop && IsVisible &&
+        (!IsActive || GetForegroundWindow() != new WindowInteropHelper(this).Handle);
+
     internal string FocusOwner()
     {
         var foreground = GetForegroundWindow();

@@ -1,10 +1,10 @@
-Groundfly 0.4.0-preview.6    Windows x64
+Groundfly 0.1.0    Windows x64
 https://github.com/Wimen/groundfly
 
 Quick start
 
 Extract the ZIP, check SHA256SUMS.txt and run Groundfly.exe as a standard user.
-This unsigned preview includes .NET. Click the wing or press Ctrl+Alt+G.
+This unsigned release includes .NET. Click the wing or press Ctrl+Alt+G.
 Try one command per line in the bar. No API key is needed for these commands.
 
 screen note I can hear you
@@ -21,7 +21,7 @@ For the latest test status see https://github.com/Wimen/groundfly/blob/main/docs
 第一次打开
 
 把 ZIP 解压到本地，核对 SHA256SUMS.txt 后运行 Groundfly.exe。
-安装包内含 .NET。用普通用户运行即可。预览版未签名，请遵循设备策略。
+安装包内含 .NET。用普通用户运行即可。本版本未签名，请遵循设备策略。
 
 桌面上会出现一个小翼标。点「配置」选择 Qwen 或 MOSS。
 Qwen 填百炼 API Key 即可。若使用业务空间专属域名，可在设置里粘贴

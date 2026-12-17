@@ -18,7 +18,9 @@ internal static partial class DesktopFollowTests
         var tabs = new TabControl();
         foreach (var label in new[] { "A", "B" })
         {
-            var field = new TextBox { Margin = new Thickness(18) };
+            // Hold the pixels of an idle page still. A blinking caret is a
+            // real frame change and can correctly require manual confirmation.
+            var field = new TextBox { Margin = new Thickness(18), CaretBrush = System.Windows.Media.Brushes.Transparent };
             AutomationProperties.SetName(field,"会议主题");
             tabs.Items.Add(new TabItem { Header = label, Content = field });
         }
@@ -152,7 +154,7 @@ internal static partial class DesktopFollowTests
                 Console.WriteLine("PASS / skip before a server speech event survives delayed delivery");
                 // A real pause trial produced two commits, only one reply.
                 // The passive session has to leave a visible way to retry.
-                if (bar.DockNotice != null || bar.IsActive || GetForegroundWindow() != app.Handle)
+                if (!bar.Following || !bar.PassiveDesktop || bar.DockNotice != null || GetForegroundWindow() != app.Handle)
                     throw new InvalidOperationException("Skip incorrectly ended the passive share");
                 replay.Overlap();
                 await session.WaitAsync(TimeSpan.FromSeconds(5),ct);

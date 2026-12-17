@@ -153,6 +153,34 @@ internal static class DesktopScreen
         return CaptureLayout(approved.Screen!);
     }
 
+    [DllImport("gdi32.dll")] static extern uint GetPixel(nint dc, int x, int y);
+
+    // The native EDIT caret blinks even in a blank, untouched document.
+    // Accept only a solid black caret bounded by flat white on both sides.
+    // Any text, color, read failure or incomplete strip keeps the original.
+    internal static bool PlainCaret(int width, int height, Func<int,int,uint> pixel)
+    {
+        if (width is < 1 or > 3 || height is < 6 or > 64) return false;
+        for (int y = 0; y < height; y++)
+        {
+            if (pixel(-1,y) != 0xffffff || pixel(width,y) != 0xffffff) return false;
+            for (int x = 0; x < width; x++)
+                if (pixel(x,y) != 0) return false;
+        }
+        return true;
+    }
+
+    static void SuppressBlink(nint copy, Rect bounds, ClassicEdit.Blink caret)
+    {
+        int x = caret.X - (int)bounds.Left, y = caret.Y - (int)bounds.Top;
+        if (x <= 0 || y < 0 || x + caret.Width >= bounds.Width || y + caret.Height > bounds.Height ||
+            !PlainCaret(caret.Width,caret.Height,(dx,dy)=>GetPixel(copy,x+dx,y+dy))) return;
+        // WHITENESS affects only the detached capture bitmap, before JPEG
+        // scaling. Keep exact frame equality everywhere else.
+        if (!PatBlt(copy,x,y,caret.Width,caret.Height,0x00ff0062))
+            throw new InvalidOperationException("Could not prepare the desktop image");
+    }
+
     static WindowFrame CaptureLayout(Layout layout)
     {
         var screen = GetDC(0);
@@ -165,7 +193,10 @@ internal static class DesktopScreen
             bitmap = CreateCompatibleBitmap(screen, (int)bounds.Width, (int)bounds.Height);
             if (dc == 0 || bitmap == 0 || (prior = SelectObject(dc, bitmap)) == 0 || !CanInteract())
                 throw new InvalidOperationException();
+            var blink = ClassicEdit.VisibleBlink();
             layout.Copy(screen, dc);
+            if (blink is { } caret && ClassicEdit.VisibleBlink() == caret)
+                SuppressBlink(dc,bounds,caret);
             if (!layout.SameAs(Current())) throw new InvalidOperationException("Desktop changed");
             var frame = WindowFrame.Encode(bitmap, bounds, layout);
             if (!IsCurrent(frame)) throw new InvalidOperationException("Desktop changed");

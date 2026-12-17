@@ -10,7 +10,14 @@ internal readonly record struct AudioHandoff(long Captured, long Read, long Dequ
     long Paced, long Waiting = 0, long Acquired = 0, long Checked = 0);
 
 internal sealed class AudioDelayException() : IOException("Microphone audio fell behind");
-internal sealed class MicrophoneStalledException() : IOException("Microphone stopped providing audio");
+public enum MicrophoneIssue { None, Denied, Missing, Busy, Unavailable }
+
+// Keep only a local category. Driver messages can contain device identifiers.
+public sealed class MicrophoneStalledException(MicrophoneIssue issue = MicrophoneIssue.Unavailable)
+    : IOException("Microphone stopped providing audio")
+{
+    public MicrophoneIssue Issue { get; } = issue;
+}
 
 // Hardware-only capture clock. Replays and supplied PCM streams keep their
 // own pacing. The driver never waits for the dispatcher or socket.
@@ -87,10 +94,13 @@ public abstract class MicrophoneInput(CancellationToken stop = default) : IAsync
         try
         {
             try { Start(); }
-            catch (Exception)
+            catch (Exception error)
             {
                 token.ThrowIfCancellationRequested();
-                throw new MicrophoneStalledException();
+                // A failed open can also fail in Stop(). Keep the original
+                // actionable reason while still disposing the driver.
+                fault = error as MicrophoneStalledException ?? new MicrophoneStalledException();
+                throw fault;
             }
             // One timer per device. A silent PCM block still proves the
             // driver is alive, even if the UI has yet to dequeue it.

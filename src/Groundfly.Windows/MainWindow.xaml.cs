@@ -368,4 +368,14 @@ public partial class MainWindow : Window, IChartSurface
             Application.Current.Shutdown(1);
         }
     }
+
+    void Settings(object sender, RoutedEventArgs e)
+    {
+        Halt();
+        if (new ConnectionDialog { Owner = this }.ShowDialog() == true)
+        {
+            ResetVoiceConsent();
+            Log(CloudProfile.Override == null ? "已清除模型设置。" : "模型设置已更新。");
+        }
+    }
 }

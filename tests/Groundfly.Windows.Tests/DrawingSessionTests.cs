@@ -36,7 +36,8 @@ internal static partial class DesktopFollowTests
         try
         {
             await Wait(()=>bar.CurrentViewSent && bar.LiveState.Text == "正在听");
-            if (!bar.SharingNotice.IsVisible || !bar.Voice.IsVisible ||
+            if (!bar.SharingNotice.IsVisible || !bar.Voice.IsVisible || bar.ShareStatus.Text != "共享中" ||
+                bar.Capsule.ToolTip is string tip && (tip.Contains("tokens") || tip.Contains("看屏") || tip.Contains(" ms")) ||
                 !AutomationProperties.GetHelpText(bar.LiveState).Contains("只做指引") ||
                 bar.LiveState.ToolTip is not string scope || !scope.Contains("当前窗口") ||
                 !Equals(bar.SharingNotice.ToolTip,scope) || bar.LiveState.Text.Contains("窗口"))

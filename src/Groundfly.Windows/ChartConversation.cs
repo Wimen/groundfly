@@ -27,7 +27,7 @@ public partial class MainWindow
             await provider.ConnectAsync(session.Token);
             if (voiceRequest != session) return;
             session.Token.ThrowIfCancellationRequested();
-            await RunConversationAsync(provider.Wire, Record(), session, null);
+            await RunConversationAsync(provider.Wire, DeviceCapture.Record(), session, null);
         }
         catch (Exception ex)
         {

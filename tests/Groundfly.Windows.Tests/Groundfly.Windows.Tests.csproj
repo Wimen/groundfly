@@ -8,7 +8,9 @@
     <ProjectReference Include="../../src/Groundfly.Windows/Groundfly.Windows.csproj" />
     <Compile Include="../Groundfly.Tests/FakeWire.cs" Link="FakeWire.cs" />
     <Compile Include="../Groundfly.Tests/PlanTests.cs" Link="PlanTests.cs" />
+    <Compile Include="../Groundfly.Tests/WindowTaskWire.cs" Link="WindowTaskWire.cs" />
     <None Update="orange-bar.wav;blue-bar.wav;meeting.wav;initial-title.wav;revised-title.wav;final-title.wav;speech-vision.wav;board-point.wav;board-move.wav;switch-notepad.wav;board-title.wav;note-title.wav;note-newline.wav;note-revise.wav;note-append.wav" CopyToOutputDirectory="PreserveNewest" />
+    <None Update="LaunchAudio/launch-browser.wav;LaunchAudio/launch-notepad.wav" CopyToOutputDirectory="PreserveNewest" />
     <None Update="desktop-target.ps1" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>

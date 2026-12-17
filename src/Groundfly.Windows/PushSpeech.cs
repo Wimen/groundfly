@@ -5,7 +5,10 @@ using Groundfly.Core;
 
 namespace Groundfly.Windows;
 
-internal sealed class PushSpeechException(string message) : Exception(message);
+internal sealed class PushSpeechException(string message, MicrophoneIssue issue = MicrophoneIssue.None) : Exception(message)
+{
+    internal MicrophoneIssue Issue { get; } = issue;
+}
 
 // This path uses a private in-process SAPI recognizer. The input is a finite
 // mono PCM stream. No shared recognizer, system settings or cloud profile.
@@ -17,8 +20,12 @@ internal static class PushSpeech
     const string Device = "麦克风不可用。请检查权限或键入指令。";
     const string Failed = "本地识别未完成。可键入指令或使用 Voice。";
 
-    internal static Task<string?> ListenAsync(Task release,CancellationToken ct) =>
-        ListenAsync(release,ct,Open,MainWindow.Record);
+    internal static Task<string?> ListenAsync(Task release,CancellationToken ct)
+    {
+        var issue = MicrophoneAccess.Check();
+        return issue == MicrophoneIssue.None ? ListenAsync(release,ct,Open,DeviceCapture.Record)
+            : Task.FromException<string?>(new PushSpeechException(Device, issue));
+    }
 
     internal interface IDictation : IDisposable
     {
@@ -106,11 +113,11 @@ internal static class PushSpeech
             ct.ThrowIfCancellationRequested();
             return result.Final(complete);
         }
-        catch (Exception)
+        catch (Exception error)
         {
             ct.ThrowIfCancellationRequested();
             // Provider and device exceptions can contain private text or names.
-            throw new PushSpeechException(problem);
+            throw new PushSpeechException(problem, MicrophoneAccess.Failure(error));
         }
         finally { Array.Clear(samples); }
     },ct);

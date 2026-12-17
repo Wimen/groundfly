@@ -64,6 +64,12 @@ internal static class DesktopScreen
             displays = monitors.OrderBy(m => m.Id).ToArray();
         }
 
+        // Monitor handles can change across reboots. Reuse a desktop grant
+        // only for the same arrangement of physical screen rectangles.
+        internal string VoiceScope => string.Join("|", displays
+            .Select(d => d.Area.ToString(System.Globalization.CultureInfo.InvariantCulture))
+            .Order(StringComparer.Ordinal));
+
         internal bool SameAs(Layout? other) => other != null && Bounds == other.Bounds &&
             displays.SequenceEqual(other.displays);
 
@@ -114,7 +120,7 @@ internal static class DesktopScreen
             string.Equals(name.ToString(), "Default", StringComparison.OrdinalIgnoreCase);
     }
 
-    static Layout? Current()
+    internal static Layout? Current()
     {
         if (!CanInteract()) return null;
         int count = GetSystemMetrics(MonitorCount), width = GetSystemMetrics(VirtualWidth), height = GetSystemMetrics(VirtualHeight);
@@ -146,6 +152,12 @@ internal static class DesktopScreen
     }
 
     internal static WindowFrame Capture() => CaptureLayout(Current() ?? throw new InvalidOperationException());
+
+    internal static WindowFrame Capture(Layout approved)
+    {
+        if (!approved.SameAs(Current())) throw new InvalidOperationException("Desktop changed");
+        return CaptureLayout(approved);
+    }
 
     internal static WindowFrame Capture(WindowFrame approved)
     {

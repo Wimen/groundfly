@@ -9,6 +9,8 @@ internal readonly record struct WindowTaskStamp(long Revision, int? Title);
 
 public partial class DesktopBar
 {
+    bool windowTaskActive;
+
     WindowTaskStamp TaskStamp() => new(dispatch.ScreenRevision, WindowCatalog.TitleStamp(target));
 
     // Task frames always come from PrintWindow, even when the bar was opened
@@ -42,6 +44,30 @@ public partial class DesktopBar
         }
     }
 
+    // This path always requires a new client-only preview. A remembered
+    // desktop voice grant must never authorize a typed task or more images.
+    async Task ShareWindowTaskAsync(string goal, DesktopTarget selected, CloudProfile profile, CancellationTokenSource source)
+    {
+        var ct = source.Token;
+        var stamp = TaskStamp();
+        var frame = await Task.Run(() => WindowFrame.Capture(selected), ct).WaitAsync(ct);
+        bool Current() => request == source && !ct.IsCancellationRequested && IsVisible && IsActive &&
+            selected == target && stamp == TaskStamp() && frame.IsClientCurrent(selected);
+        source.CancelAfter(Timeout.InfiniteTimeSpan);
+        if (!Current() || Review(frame, profile, ShareMode.Steps, Permission.Ask, Current) == null || !Current())
+        {
+            if (request == source) Cancel("共享已取消或窗口已变化");
+            return;
+        }
+
+        source.CancelAfter(TimeSpan.FromSeconds(WindowTask.Seconds));
+        sharedUntil = Environment.TickCount64 + WindowTask.Seconds * 1000;
+        sharedMode = "分步处理 · 仅此窗口 · 麦克风关闭";
+        using var session = new ProviderSession(profile);
+        await using var planner = session.StartWindowTask(ct);
+        await RunWindowTaskAsync(goal, frame, planner.ProposeAsync, planner.Token);
+    }
+
     internal async Task<WindowTask.Report> RunWindowTaskAsync(string goal, WindowFrame approved,
         Func<WindowTask.Turn, byte[], Action, CancellationToken, Task<WindowTask.Step?>> propose,
         CancellationToken ct)
@@ -63,8 +89,8 @@ public partial class DesktopBar
         {
             Check();
             ShowPhase("查看窗口", working:true);
-            ShareScope.Text = $"窗口 {verified.Count + 1}/{WindowTask.MaxImages}";
-            screenCount = $"已核对 {verified.Count} 步 · 最多发送 {WindowTask.MaxImages} 张窗口图";
+            ShareStatus.Text = $"窗口 {verified.Count + 1}/{WindowTask.MaxImages}";
+            reviewStatus = $" · 已核对 {verified.Count} 步";
             if (observed == null)
             {
                 // A consent dialog can stay open while the application changes.
@@ -129,6 +155,7 @@ public partial class DesktopBar
             return Outcome.Done;
         }
 
+        windowTaskActive = true;
         ShowSession("准备中", ShareMode.Steps);
         Waveform.Visibility = Visibility.Collapsed;
         Pulse();
@@ -136,6 +163,7 @@ public partial class DesktopBar
         try { report = await WindowTask.RunAsync(goal, Observe, Propose, ApplyStep, ct); }
         finally
         {
+            windowTaskActive = false;
             TaskHistory.Visibility = Visibility.Collapsed;
             VerifiedSteps.Items.Clear();
             Waveform.ClearValue(VisibilityProperty);

@@ -8,7 +8,7 @@ namespace Groundfly.Core;
 public enum DesktopAction
 {
     Point, Click, Fill, Scroll, Key, Explain, Check, Uncheck, Switch,
-    Append, NewLine, ReplaceLast, Annotation, ScreenNote
+    Append, NewLine, ReplaceLast, Annotation, ScreenNote, OpenApp
 }
 public enum MarkerShape { Box, Circle, Arrow }
 public readonly record struct ImagePoint(int X, int Y);
@@ -23,6 +23,7 @@ public sealed record DesktopCommand(DesktopAction Action, string Value, string? 
          Action == DesktopAction.Annotation && MarkNumber is null or >= 1 and <= DesktopPlan.Limit &&
             (Value == "text" ? Literal(Replacement, 80) : Replacement == null && MarkStyle.Valid(Value)));
     public bool DrawsOnly => Action is DesktopAction.Annotation or DesktopAction.ScreenNote;
+    public bool ChangesForeground => Action is DesktopAction.Switch or DesktopAction.OpenApp;
     public bool ContinuesText => Action is DesktopAction.Append or DesktopAction.NewLine or DesktopAction.ReplaceLast;
     public bool WritesText => Action == DesktopAction.Fill || ContinuesText;
 
@@ -31,6 +32,11 @@ public sealed record DesktopCommand(DesktopAction Action, string Value, string? 
         DesktopAction.Point => (Shape switch { MarkerShape.Circle => "圈出 ", MarkerShape.Arrow => "指向 ", _ => "指出 " }) + Value,
         DesktopAction.Click => "点击 " + Value,
         DesktopAction.Switch => "切换到 " + Value,
+        DesktopAction.OpenApp => Value switch
+        {
+            "edge" => "打开 Edge", "chrome" => "打开 Chrome", "firefox" => "打开 Firefox",
+            "default" => "打开浏览器", _ => "打开 " + Value
+        },
         DesktopAction.Check => "勾选 " + Value,
         DesktopAction.Uncheck => "取消勾选 " + Value,
         DesktopAction.Fill => (Target == null ? "输入 " : $"在「{Target}」输入 ") + Value,
@@ -159,7 +165,7 @@ public sealed record DesktopPlan(IReadOnlyList<DesktopCommand> Steps)
             // an observation made after the new window has actually activated.
             // A continuation refers to the last verified text, never a
             // speculative step in the same plan or a different editor.
-            if (parsed.Count > 1 && parsed.Any(c => c.Action == DesktopAction.Switch || c.DrawsOnly || c.ContinuesText)) return null;
+            if (parsed.Count > 1 && parsed.Any(c => c.ChangesForeground || c.DrawsOnly || c.ContinuesText)) return null;
             return new DesktopPlan(parsed.ToArray());
         }
         catch (JsonException) { return null; }
@@ -227,6 +233,7 @@ public sealed record DesktopPlan(IReadOnlyList<DesktopCommand> Steps)
                 new(DesktopAction.Annotation, v) { MarkNumber = mark, Replacement = replacement },
             "point" when v.Length <= 80 => new(DesktopAction.Point, v, Point: point, Shape: shape ?? MarkerShape.Box, Note: note),
             "switch" when InstantCommand.WindowName(v) => new(DesktopAction.Switch, v),
+            "open_app" when InstantCommand.ApplicationName(v) is { } app => new(DesktopAction.OpenApp, app),
             "click" when v.Length <= 80 => new(DesktopAction.Click, v, Point: point),
             "check" when v.Length <= 80 => new(DesktopAction.Check, v),
             "uncheck" when v.Length <= 80 => new(DesktopAction.Uncheck, v),

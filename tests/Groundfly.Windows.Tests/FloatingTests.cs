@@ -78,15 +78,24 @@ static class FloatingTests
         throw new InvalidOperationException(visible ? "Dock did not become clickable" : "Collapsed wing intercepted a click");
     }
 
-    static async Task Hover(int owner)
+    static async Task Hover(int owner, bool configured = true)
     {
         var wing = (await Wait(owner,"OpenBar")).Current.BoundingRectangle;
         var x = (int)(wing.Left+wing.Width/2);
         var y = (int)(wing.Top+wing.Height/2);
         await WaitHit(owner,x,y,true);
         await MoveTo(owner,x,y);
-        await Wait(owner,"ConfigDock","设置");
+        await Wait(owner,"ConfigDock",configured ? "设置" : "配置");
+        var exit = (await Wait(owner,"ExitDock","退出 Groundfly")).Current.BoundingRectangle;
+        await WaitHit(owner,exit.Left+exit.Width/2,exit.Top+exit.Height/2,true);
+        if (!configured)
+        {
+            if (Find(owner,"Voice") != null) throw new InvalidOperationException("Microphone before setup");
+            return;
+        }
         var mic = (await Wait(owner,"Voice")).Current.BoundingRectangle;
+        if (mic.Right > exit.Left || wing != (await Wait(owner,"OpenBar")).Current.BoundingRectangle)
+            throw new InvalidOperationException("Dock shifted or exit overlaps the microphone");
         await WaitHit(owner,mic.Left+mic.Width/2,mic.Top+mic.Height/2,true);
     }
 
@@ -103,20 +112,20 @@ static class FloatingTests
             if (wing.IsEmpty || location != wing ||
                 new[] { "Key", "MossKey", "WindowsList", "DayDemo", "Command", "ShareOnce" }.Any(id => Find(owner,id) != null))
                 throw new InvalidOperationException("Expected only the stationary, idle dock");
+            if (!SetCursorPos((int)wing.Left,(int)(wing.Bottom+wing.Height*2)))
+                throw new InvalidOperationException("Could not leave the dock");
+            for (int i=0; i<30 && Find(owner,"ExitDock") != null; i++) await Task.Delay(40);
             if (!configured) await Wait(owner,"ConfigDock","配置");
             else
             {
                 // Leaving the wing must expose the underlying app again,
                 // including the pixels previously occupied by the buttons.
-                if (!SetCursorPos((int)wing.Left,(int)(wing.Bottom+wing.Height*2)))
-                    throw new InvalidOperationException("Could not leave the dock");
-                for (int i=0; i<30 && Find(owner,"Voice") != null; i++) await Task.Delay(40);
                 await WaitHit(owner,wing.Right+wing.Width,wing.Top+wing.Height/2,false);
                 if (Find(owner,"ConfigDock") != null)
                     throw new InvalidOperationException("Settings remained exposed after collapse");
             }
-            if (Find(owner,"Voice") != null || Find(owner,"DockGuide") != null)
-                throw new InvalidOperationException("Unexpected microphone or setup hint at rest");
+            if (Find(owner,"ExitDock") != null || Find(owner,"Voice") != null || Find(owner,"DockGuide") != null)
+                throw new InvalidOperationException("Unexpected controls or setup hint at rest");
         }
 
         async Task<AutomationElement> Setup()
@@ -125,7 +134,8 @@ static class FloatingTests
             var field = await Wait(owner,"Key");
             var memory = (TogglePattern)(await Wait(owner,"Remember")).GetCurrentPattern(TogglePattern.Pattern);
             if (!field.Current.IsPassword || memory.Current.ToggleState != ToggleState.Off ||
-                Find(owner,"OpenBar") != null || Find(owner,"Pace") != null)
+                Find(owner,"Moss") != null || Find(owner,"MossKey") != null || Find(owner,"Model") != null ||
+                Find(owner,"Qwen") == null || Find(owner,"OpenBar") != null || Find(owner,"Pace") != null)
                 throw new InvalidOperationException("Expected the short setup dialog after a click");
             return field;
         }
@@ -137,7 +147,7 @@ static class FloatingTests
             await Task.Delay(120);
             // Only local synthetic input. Recording starts after both setup
             // passes and the separate microphone prompt have been dismissed.
-            var strokes = "sk-groundfly-invalid-offline-test".SelectMany(c=>new[]{
+            var strokes = DummyKey.SelectMany(c=>new[]{
                 new KeyboardInput { Type=1, Scan=c, Flags=4 },new KeyboardInput { Type=1, Scan=c, Flags=6 }
             }).ToArray();
             GetWindowThreadProcessId(GetForegroundWindow(),out var pid);
@@ -154,7 +164,7 @@ static class FloatingTests
             {
                 introduced = true;
                 var wing = await Wait(owner,"OpenBar");
-                var guide = await Wait(owner,"DockGuide","悬停显示麦克风");
+                var guide = await Wait(owner,"DockGuide","悬停显示麦克风和退出");
                 var text = guide.Current.BoundingRectangle;
                 if (wing.Current.BoundingRectangle != location || text.Left < location.Right ||
                     text.IsEmpty || text.Bottom > location.Bottom + 1 || Find(owner,"Voice") != null ||
@@ -166,9 +176,33 @@ static class FloatingTests
             await CheckDock(true);
         }
 
+        var quick = await Wait(owner,"QuickStartTitle");
+        await Wait(owner,"QuickVoice","配置");
+        if (GetForegroundWindow() != editor || Find(owner,"Command") != null ||
+            Find(owner,"Key") != null || Find(owner,"ShareOnce") != null)
+            throw new InvalidOperationException("The quick guide opened another surface or took focus");
+        await Snapshot(owner,clean,"quick-start",quick);
+        await Click(owner,"CloseQuickStart");
+        for (int i=0;i<40 && Find(owner,"QuickStartTitle") != null;i++) await Task.Delay(40);
+        if (Find(owner,"QuickStartTitle") != null || GetForegroundWindow()!=editor)
+            throw new InvalidOperationException("Could not dismiss the quick guide without changing focus");
         await CheckDock(false);
         await Snapshot(owner,clean,"dock-new",await Wait(owner,"OpenBar"),await Wait(owner,"ConfigDock"));
+        await Hover(owner,false);
+        await Snapshot(owner,clean,"dock-new-hover",await Wait(owner,"OpenBar"),await Wait(owner,"ExitDock"));
+        // Reopen the product guide through the real WPF context menu.
+        int cx = (int)(location.Left + location.Width/2), cy = (int)(location.Top + location.Height/2);
+        await MoveTo(owner,cx,cy);
+        await WaitHit(owner,cx,cy,true);
+        if (SendInput(2,[new() { Flags=8 },new() { Flags=16 }],Marshal.SizeOf<MouseInput>()) != 2)
+            throw new InvalidOperationException("Could not open the wing menu");
+        await Click(owner,"ShowQuickStart");
+        await Wait(owner,"QuickStartTitle");
+        await Hover(owner,false);
         var empty = await Setup();
+        if (Find(owner,"QuickStartTitle") != null)
+            throw new InvalidOperationException("Guide covered setup");
+        Console.WriteLine("PASS / first-run quick guide dismissed and reopened from the dock menu without starting a share");
         await Snapshot(owner,clean,"dock-setup",empty);
         await Click(owner,"CancelSetup");
         await CheckDock(false);
@@ -182,11 +216,16 @@ static class FloatingTests
         if (GetForegroundWindow() != editor || hovered.Current.BoundingRectangle != location ||
             ((TogglePattern)mic.GetCurrentPattern(TogglePattern.Pattern)).Current.ToggleState != ToggleState.Off)
             throw new InvalidOperationException("Hover moved the wing, took focus or enabled voice");
-        await Snapshot(owner,clean,"dock-hover",hovered,mic);
+        var exit = await Wait(owner,"ExitDock");
+        await Snapshot(owner,clean,"dock-hover",hovered,exit);
+        var button = exit.Current.BoundingRectangle;
         await CheckDock(true);
+        await WaitHit(owner,button.Left+button.Width/2,button.Top+button.Height/2,false);
         await Hover(owner);
         await Click(owner,"ConfigDock");
         await Wait(owner,"Pace");
+        if (Find(owner,"Model") != null || Find(owner,"Moss") != null || Find(owner,"MossKey") != null)
+            throw new InvalidOperationException("Unexpected provider choice in the Windows package");
         await Click(owner,"CancelSetup");
         await CheckDock(true);
         await Hover(owner);
@@ -307,14 +346,16 @@ static class FloatingTests
         return parked;
     }
 
-    internal static async Task<Process> Launch(string path, params string[] args)
+    const string DummyKey = "sk-groundfly-invalid-offline-test";
+
+    static Process Start(string path, string[] args, out bool dock)
     {
         var start = new ProcessStartInfo(path) { UseShellExecute = false };
         foreach (var arg in args) start.ArgumentList.Add(arg);
         start.Environment.Remove("MOSS_API_KEY");
         start.Environment.Remove("DASHSCOPE_API_KEY");
         start.Environment.Remove("DASHSCOPE_BASE_URL");
-        var dock = args.Length == 0 && path == Environment.GetEnvironmentVariable("GROUNDFLY_PACKAGED_TEST");
+        dock = args.Length == 0 && path == Environment.GetEnvironmentVariable("GROUNDFLY_PACKAGED_TEST");
         if (dock)
         {
             start.Environment.Remove("GROUNDFLY_PROVIDER");
@@ -324,7 +365,12 @@ static class FloatingTests
             if (File.Exists(Path.Combine(local,"Groundfly","profile.dat")))
                 throw new InvalidOperationException("Dock test requires an isolated account without saved credentials");
         }
-        var p = Process.Start(start)!;
+        return Process.Start(start) ?? throw new InvalidOperationException("Fixture did not start");
+    }
+
+    internal static async Task<Process> Launch(string path, params string[] args)
+    {
+        var p = Start(path,args,out var dock);
         for (int i = 0; i < 160; i++)
         {
             p.Refresh();
@@ -372,7 +418,7 @@ static class FloatingTests
     static async Task Click(int pid, string id)
     {
         var el = await Wait(pid, id);
-        if (id is "Confirm" or "Voice" or "ConfigDock")
+        if (id is "Confirm" or "Voice" or "ConfigDock" or "ExitDock")
         {
             var bounds = el.Current.BoundingRectangle;
             var x = (int)(bounds.Left+bounds.Width/2);
@@ -499,11 +545,96 @@ static class FloatingTests
         return Clean;
     }
 
+    // Register on the calling thread and release immediately. The running
+    // dock should own both keys, and closing it should free them both.
+    static void CheckHotkeys(bool running)
+    {
+        foreach (uint modifiers in new uint[] { 0x4003, 0x4007 })
+        {
+            bool available = RegisterHotKey(0,0x4750,modifiers,0x47);
+            if (available && !UnregisterHotKey(0,0x4750))
+                throw new InvalidOperationException("Could not release the hotkey probe");
+            if (available == running)
+                throw new InvalidOperationException($"Unexpected shortcut state, dock running={running}, modifiers={modifiers}");
+        }
+    }
+
+    static async Task ExitLifecycle(string path, Process home, Process practice, nint editor)
+    {
+        static async Task CleanExit(Process process)
+        {
+            await process.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(10));
+            if (process.ExitCode != 0) throw new InvalidOperationException($"Unexpected exit code {process.ExitCode}");
+        }
+
+        async Task QuitByMouse(Process dock, bool configured)
+        {
+            CheckHotkeys(true);
+            await Hover(dock.Id,configured);
+            if (GetForegroundWindow() != editor) throw new InvalidOperationException("Exit control stole focus");
+            await Click(dock.Id,"ExitDock");
+            await CleanExit(dock);
+            CheckHotkeys(false);
+            if (GetForegroundWindow() != editor || practice.HasExited)
+                throw new InvalidOperationException("Exit affected another app or closed the independent practice window");
+        }
+
+        using (var duplicate = Start(path,[],out _))
+        {
+            try { await CleanExit(duplicate); }
+            finally { if (!duplicate.HasExited) duplicate.Kill(); }
+        }
+        if (home.HasExited || Find(home.Id,"OpenBar") == null || Find(home.Id,"Command") != null ||
+            Find(home.Id,"Key") != null || Find(home.Id,"ShareOnce") != null || GetForegroundWindow() != editor)
+            throw new InvalidOperationException("Second launch disturbed the original dock");
+
+        // A press on the cross followed by a drag to Settings does neither.
+        await Hover(home.Id);
+        var cross = (await Wait(home.Id,"ExitDock")).Current.BoundingRectangle;
+        var config = (await Wait(home.Id,"ConfigDock")).Current.BoundingRectangle;
+        int x = (int)(cross.Left+cross.Width/2), y = (int)(cross.Top+cross.Height/2);
+        await MoveTo(home.Id,x,y);
+        await Task.Delay(80);
+        await WaitHit(home.Id,x,y,true);
+        int size = Marshal.SizeOf<MouseInput>();
+        if (!WindowNavigation.GetCursorPos(out var pointer) || pointer.X != x || pointer.Y != y ||
+            SendInput(1,[new() { Flags=2 }],size) != 1)
+            throw new InvalidOperationException("Drag did not start over Exit");
+        try { await MoveTo(home.Id,(int)(config.Left+config.Width/2),(int)(config.Top+config.Height/2)); }
+        finally
+        {
+            if (SendInput(1,[new() { Flags=4 }],size) != 1) throw new InvalidOperationException("Drag did not end");
+        }
+        await Task.Delay(200);
+        if (home.HasExited || Find(home.Id,"ExitDock") == null || Find(home.Id,"Key") != null ||
+            (await Wait(home.Id,"ConfigDock")).Current.BoundingRectangle != config)
+            throw new InvalidOperationException("A drag from the cross triggered an action");
+        await QuitByMouse(home,true);
+        var idle = Stopwatch.StartNew();
+        while (idle.ElapsedMilliseconds < 2000)
+        {
+            foreach (var p in Process.GetProcessesByName(Path.GetFileNameWithoutExtension(path)))
+                using (p)
+                    if (p.Id != practice.Id && !p.HasExited)
+                        throw new InvalidOperationException("Unexpected process after dock exit");
+            await Task.Delay(100);
+        }
+        using var reopened = await Launch(path);
+        try
+        {
+            if (Find(reopened.Id,"QuickStartTitle") != null)
+                throw new InvalidOperationException("First-run guide reappeared after dismissal");
+            await QuitByMouse(reopened,false);
+        }
+        finally { if (!reopened.HasExited) reopened.Kill(); }
+        Console.WriteLine("PASS / packaged single instance, cancelled exit drag, configured and fresh exit, hotkey release, no restart for 2 s and explicit relaunch");
+    }
+
     internal static async Task<int> Run()
     {
         if (!DayRecorder.Allowed || Environment.GetEnvironmentVariable("GITHUB_ACTIONS") != "true") return 2;
         var path = Environment.GetEnvironmentVariable("GROUNDFLY_PACKAGED_TEST")!;
-        using var practice = await Launch(path, "--practice");
+        using var practice = await Launch(Path.Combine(AppContext.BaseDirectory, "Groundfly.exe"), "--practice");
         using var note = await Launch(Path.Combine(Environment.SystemDirectory, "notepad.exe"));
         using var home = await Launch(path);
         using var finish = new CancellationTokenSource();
@@ -526,15 +657,32 @@ static class FloatingTests
             await Hover(home.Id);
             var mic = (TogglePattern)(await Wait(home.Id, "Voice")).GetCurrentPattern(TogglePattern.Pattern);
             if (mic.Current.ToggleState != ToggleState.Off) throw new InvalidOperationException("Unexpected capture state");
+            var systemState = MicrophoneAccess.Check();
+            var folder = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"Groundfly");
+            var grant = Path.Combine(folder,"desktop-voice.dat");
+            if (File.Exists(grant)) throw new InvalidOperationException("Unexpected grant before the first microphone click");
             await Click(home.Id,"Voice");
-            await Wait(home.Id,"ShareOnce");
-            await Wait(home.Id,"Heading","整个桌面");
-            await Click(home.Id,"Decline");
+            if (systemState == Groundfly.Core.MicrophoneIssue.None)
+            {
+                await Wait(home.Id,"ShareOnce","允许并开始");
+                await Wait(home.Id,"Scope","查看整个桌面");
+                await Click(home.Id,"Decline");
+                Console.WriteLine("PASS / portable first microphone tap offered product permission before capture");
+            }
+            else
+            {
+                await Wait(home.Id,"MicrophoneIssue");
+                if (Find(home.Id,"ShareOnce") != null || Find(home.Id,"Snapshot") != null)
+                    throw new InvalidOperationException("Unexpected capture preview before microphone setup");
+                await Click(home.Id,"DismissMicrophoneHelp");
+                Console.WriteLine($"PASS / portable Windows microphone help first, {systemState}, no capture or application grant");
+            }
             await Wait(home.Id,"Command");
+            if (File.Exists(grant)) throw new InvalidOperationException("Permission was saved without consent");
             await Press(home.Id,0x1b);
             await Wait(home.Id,"OpenBar");
             await Front(editor);
-            Console.WriteLine("PASS / Voice previews the entire desktop once, cancel restores typing and Escape restores standby");
+            Console.WriteLine("PASS / cancel restores typing and Escape restores standby");
             parked.AddRange(ParkRunnerWindows(owners));
             await Task.Delay(400);
             if (!SetCursorPos((int)(w*.35),(int)(h*.58))) throw new InvalidOperationException();
@@ -544,6 +692,7 @@ static class FloatingTests
             record = Record(owners, finish.Token, clock);
             await Task.Delay(500);
             await OpenBar(home.Id,editor);
+            await Wait(home.Id,"Placeholder","打开浏览器");
             Mark("Notepad command bar ready");
             await Task.Delay(230);
             await Enter(home.Id,"输入 周四上午 10 点开设计评审",manual:true);
@@ -631,6 +780,19 @@ static class FloatingTests
             if (Text(editor) != revised || Text(other).Length != 0)
                 throw new InvalidOperationException("Cross-window mutation");
             Console.WriteLine("PASS / packaged floating dock, corrected preview, real Notepad readback, manual app change, guidance and automatic switch back");
+            finish.Cancel();
+            await record;
+            // Exercise the shipped command parser and foreground transfer,
+            // independently of the replay transport and development host.
+            await Front(other);
+            await OpenBar(home.Id,other);
+            await Enter(home.Id,"请帮我打开记事本");
+            await Wait(home.Id,"OpenBar");
+            if (GetForegroundWindow() != editor || Text(editor) != revised ||
+                WindowCatalog.Find("记事本",CancellationToken.None) is not [var selected] || selected.Handle != editor)
+                throw new InvalidOperationException("Open did not reuse the packaged test's original editor");
+            Console.WriteLine("PASS / portable typed open reused the original Notepad window without changing the document");
+            await ExitLifecycle(path,home,practice,editor);
             return 0;
         }
         finally

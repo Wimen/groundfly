@@ -1,0 +1,172 @@
+using System.Diagnostics;
+using System.Text.Json;
+using Groundfly.Core;
+using Groundfly.Windows;
+using static Groundfly.Windows.Native;
+
+internal static class BrowserLaunchTests
+{
+    internal static async Task Run()
+    {
+        if (BrowserLaunch.Resolve("cmd.exe",CancellationToken.None) != null ||
+            BrowserLaunch.Resolve("https://example.com",CancellationToken.None) != null)
+            throw new InvalidOperationException("A browser choice escaped the fixed aliases");
+        if (!DayRecorder.Allowed || Environment.GetEnvironmentVariable("GITHUB_ACTIONS") != "true")
+        {
+            Console.WriteLine("SKIP / app launches require the isolated Windows validation desktop");
+            return;
+        }
+        try { await DesktopFollowTests.OpenApps(); }
+        catch (Exception ex)
+        {
+            Console.Error.WriteLine($"FAIL / app launch: {ex.GetType().Name} at {DesktopFollowTests.OpenStage}");
+            throw;
+        }
+    }
+}
+
+internal static partial class DesktopFollowTests
+{
+    internal static string OpenStage { get; private set; } = "setup";
+
+    // Reuse the offline voice wire to drive the same full desktop share
+    // over real foreground changes. No local microphone or account needed.
+    internal static async Task OpenApps()
+    {
+        using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(40));
+        var ct = stop.Token;
+        if (WindowCatalog.Find("记事本",ct).Length != 0)
+            throw new InvalidOperationException("Expected a desktop without other Notepad windows");
+        await using var edge = new IsolatedEdge();
+        Process? note = null;
+        var bar = new DesktopBar(DesktopTarget.ForDesktop(0));
+        var approvals = 0;
+        int claims = 0;
+        bar.DispatchStarted += _ => Interlocked.Increment(ref claims);
+        bar.StepFailed += failure =>
+        {
+            var code = failure.GetType().Name == "StaleView" ? failure.Message : failure.GetType().Name;
+            Console.Error.WriteLine($"Launch check: {OpenStage} reason={code} site={failure.TargetSite?.Name} " +
+                $"focus={bar.FocusOwner()} active={bar.IsActive} view={bar.CurrentViewSent}");
+        };
+        void Launched(int pid) => note = Process.GetProcessById(pid);
+        InstalledApps.Started += Launched;
+        try
+        {
+            bar.Show();
+            bar.Activate();
+            await Task.Delay(200,ct);
+            await FocusTestBar(bar);
+            OpenStage = "local launch preview";
+            bar.Command.Text = "从桌面打开 Edge";
+            await bar.PreviewAsync();
+            if (!bar.CurrentTarget.Background || !bar.Ready || edge.Started ||
+                bar.CurrentMatch is not { Application.Name:"Edge", Destination:null } ||
+                bar.CurrentCommand?.Action != DesktopAction.OpenApp) throw new InvalidOperationException();
+            bar.Command.Text = "";
+            if (bar.Ready || edge.Started) throw new InvalidOperationException();
+            OpenStage = "guide and switch";
+            var open = new DesktopPlan([new(DesktopAction.OpenApp,"edge")]);
+            var existing = new DesktopPlan([new(DesktopAction.Switch,"Edge")]);
+            if (await bar.ExecutePlanAsync(open,true,ct,guidance:true) != Outcome.Rejected ||
+                await bar.ExecutePlanAsync(existing,true,ct) != Outcome.Rejected ||
+                bar.Ready || claims != 0 || edge.Started)
+                throw new InvalidOperationException("A switch or guide launched an application");
+            Console.WriteLine("PASS / typed app preview, withdrawal, guidance and switch-only requests left Edge closed");
+
+            OpenStage = "desktop stream";
+            if (!DesktopScreen.Exclude(bar)) throw new InvalidOperationException();
+            var frame = await Task.Run(DesktopScreen.Capture,ct);
+            var replay = new Replay();
+            var wire = new SessionWire(replay,_=>{});
+            var previews = new List<DesktopMatch>();
+            int starts = 0;
+            bar.IntentChanged += e => { if (e.Stage==IntentStage.Begin) starts++; };
+            var session = bar.RunDesktopSessionAsync(wire,replay.Audio(),frame,true,ct,previews.Add);
+
+            async Task Wait(Func<bool> state)
+            {
+                while (!state())
+                {
+                    if (session.IsCompleted) { await session; throw new InvalidOperationException(); }
+                    await Task.Delay(16,ct);
+                }
+            }
+            async Task Step(int index, string action, string value, bool skip = false)
+            {
+                OpenStage = $"{index} fresh frame";
+                await Wait(()=>bar.CurrentViewSent && !bar.CanSkip);
+                replay.BeginDrawing(index);
+                await Wait(()=>starts==index+1);
+                OpenStage = $"{index} preview";
+                replay.FinishDrawing(index,JsonSerializer.Serialize(new { action,value }));
+                await Wait(()=>previews.Count==index+1 || wire.Receipts>index);
+                if (previews.Count != index+1 || previews[index].Evidence == null) throw new InvalidOperationException();
+                if (skip) bar.CancelLivePlan();
+                else if (bar.Ready)
+                {
+                    approvals++;
+                    await FocusTestBar(bar);
+                    await bar.ConfirmAsync();
+                }
+                OpenStage = $"{index} receipt";
+                await Wait(()=>wire.Receipts==index+1);
+                var outcome = wire.Outcomes[index];
+                Console.WriteLine($"App request {index} {action} outcome={outcome} claims={claims} approvals={approvals}");
+                if (outcome != (skip ? "Stopped" : "Done") || claims != index)
+                {
+                    Console.Error.WriteLine($"Launch receipt: focus={bar.FocusOwner()} active={bar.IsActive} " +
+                        $"view={bar.CurrentViewSent} hint={bar.Hint.Text}");
+                    throw new InvalidOperationException();
+                }
+            }
+            try
+            {
+                await Step(0,"open_app","edge",skip:true);
+                if (edge.Started || !bar.CurrentTarget.Background) throw new InvalidOperationException();
+                await Step(1,"open_app","edge");
+                var browser = bar.CurrentTarget;
+                OpenStage = "Edge identity";
+                if (!edge.Owns(browser.Handle) || GetForegroundWindow()!=browser.Handle ||
+                    !BrowserWindow.IsBrowser(browser) || previews[1].Destination!=null) throw new InvalidOperationException();
+                await Task.Delay(600,ct);
+                await Step(2,"open_app","记事本");
+                var editor = bar.CurrentTarget;
+                OpenStage = "Notepad identity";
+                if (note is not { HasExited:false } launched || launched.Id != editor.Pid ||
+                    GetForegroundWindow()!=editor.Handle || WindowCatalog.Find("记事本",ct) is not [var only] ||
+                    only.Handle!=editor.Handle || launched.StartTime.ToFileTimeUtc()!=only.ProcessStart ||
+                    previews[2].Destination!=null) throw new InvalidOperationException();
+                if (await Task.Run(()=>Read(editor),ct)!="")
+                    throw new InvalidOperationException();
+                await Step(3,"type","开局记录");
+                OpenStage = "Notepad readback";
+                if (await Task.Run(()=>Read(editor),ct)!="开局记录") throw new InvalidOperationException();
+                await Step(4,"open_app","edge");
+                OpenStage = "reuse";
+                if (bar.CurrentTarget.Handle!=browser.Handle || GetForegroundWindow()!=browser.Handle ||
+                    previews[4].Destination?.Handle!=browser.Handle || !edge.Owns(browser.Handle) ||
+                    await Task.Run(()=>Read(editor),ct)!="开局记录") throw new InvalidOperationException();
+                Console.WriteLine("PASS / F8 blocked launch, desktop opened Edge, opened Notepad, wrote and verified text and reused Edge");
+            }
+            finally
+            {
+                stop.Cancel();
+                try { await session; } catch (OperationCanceledException) when (stop.IsCancellationRequested) { }
+            }
+        }
+        finally
+        {
+            InstalledApps.Started -= Launched;
+            if (bar.IsVisible) bar.Close();
+            using (note)
+            {
+                if (note is { HasExited:false })
+                {
+                    note.Kill();
+                    await note.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(5));
+                }
+            }
+        }
+    }
+}

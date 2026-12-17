@@ -31,38 +31,20 @@
         <Image x:Name="Wing" Source="Assets/Wing.png" Width="266" Height="160" RenderOptions.BitmapScalingMode="HighQuality"/>
        </Grid>
        <TextBlock Text="Groundfly" FontWeight="Bold" FontSize="34" HorizontalAlignment="Center"/>
-       <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" Margin="0,5,0,0">
-        <Path Width="14" Height="16" Stretch="Uniform" Stroke="{StaticResource Muted}" StrokeThickness="1.3"
-          Data="M8,1 L15,4.4 V8 Q15,13.5 8,16 Q1,13.5 1,8 V4.4 Z M4.9,8 L7,10 L11.3,5.8"/>
-        <TextBlock Text="麦克风和屏幕共享尚未开启" Foreground="{StaticResource Muted}" Margin="7,0,0,0"/>
-       </StackPanel>
       </StackPanel>
-      <TextBlock x:Name="ModelHeading" Text="实时语音模型" Style="{StaticResource Heading}" Margin="0,0,0,9"/>
-      <ListBox x:Name="Model" Style="{StaticResource Segments}" AutomationProperties.Name="实时语音模型" AutomationProperties.AutomationId="Model">
-       <ListBoxItem x:Name="Qwen" Content="Qwen 3.8 Omni" AutomationProperties.AutomationId="Qwen" ToolTip="Qwen3.8-Omni Flash Realtime"/>
-       <ListBoxItem Content="MOSS-Live 1.1" AutomationProperties.AutomationId="Moss"/>
-      </ListBox>
-      <TextBlock x:Name="ModelHelp" Style="{StaticResource Note}" Margin="0,6,0,0" AutomationProperties.LiveSetting="Polite"/>
-
-      <Border x:Name="Credentials" Margin="0,16,0,0" CornerRadius="14" BorderThickness="1" BorderBrush="#1E263C62"
+      <Border x:Name="Credentials" CornerRadius="14" BorderThickness="1" BorderBrush="#1E263C62"
         Background="#A8FFFFFF" Padding="16,14,16,10">
        <StackPanel>
-        <StackPanel x:Name="ActiveKey">
-         <Grid x:Name="KeyPanel">
-          <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
-          <TextBlock Text="百炼 API Key" FontWeight="SemiBold" Margin="0,0,0,7"/>
-          <PasswordBox Grid.Row="1" x:Name="Key" AutomationProperties.Name="百炼 API Key" AutomationProperties.AutomationId="Key"/>
-          <TextBlock Grid.Row="1" x:Name="KeyHelp" Style="{StaticResource Note}" TextWrapping="NoWrap" IsHitTestVisible="False"
-            VerticalAlignment="Center" TextTrimming="CharacterEllipsis" Margin="12,0,12,0"/>
-         </Grid>
-         <Grid x:Name="MossPanel" Visibility="Collapsed">
-          <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
-          <TextBlock Text="MOSS API Key" FontWeight="SemiBold" Margin="0,0,0,7"/>
-          <PasswordBox Grid.Row="1" x:Name="MossKey" AutomationProperties.Name="MOSS API Key" AutomationProperties.AutomationId="MossKey"/>
-          <TextBlock Grid.Row="1" x:Name="MossHelp" Style="{StaticResource Note}" TextWrapping="NoWrap" IsHitTestVisible="False"
-            VerticalAlignment="Center" TextTrimming="CharacterEllipsis" Margin="12,0,12,0"/>
-         </Grid>
-        </StackPanel>
+        <DockPanel Margin="0,0,0,8">
+         <TextBlock x:Name="Qwen" DockPanel.Dock="Right" Text="Qwen 3.8 Omni" Style="{StaticResource Note}"
+           VerticalAlignment="Center" AutomationProperties.AutomationId="Qwen" ToolTip="Qwen3.8-Omni Flash Realtime"/>
+         <TextBlock Text="百炼 API Key" Style="{StaticResource Heading}"/>
+        </DockPanel>
+        <Grid>
+         <PasswordBox x:Name="Key" AutomationProperties.Name="百炼 API Key" AutomationProperties.AutomationId="Key"/>
+         <TextBlock x:Name="KeyHelp" Style="{StaticResource Note}" TextWrapping="NoWrap" IsHitTestVisible="False"
+           VerticalAlignment="Center" TextTrimming="CharacterEllipsis" Margin="12,0,12,0"/>
+        </Grid>
         <Expander x:Name="Bailian" Margin="0,7,0,0" AutomationProperties.Name="高级设置" HorizontalContentAlignment="Stretch">
          <Expander.Template>
           <ControlTemplate TargetType="Expander">
@@ -98,10 +80,9 @@
          </Expander.Template>
          <Expander.Header>
           <CheckBox x:Name="Remember" FontSize="13" Content="在本机记住配置" AutomationProperties.AutomationId="Remember"
-            ToolTip="仅当前 Windows 账户可读取。每次共享仍需授权。" Cursor="Hand"/>
+            ToolTip="密钥由当前 Windows 账户加密保存，与语音授权分开管理。" Cursor="Hand"/>
          </Expander.Header>
          <StackPanel Margin="0,12,0,5">
-          <StackPanel x:Name="ReviewKey" Margin="0,0,0,10"/>
           <DockPanel>
            <ComboBox DockPanel.Dock="Right" x:Name="Region" Width="108" MinWidth="0" Padding="9,4" VerticalContentAlignment="Center"
              AutomationProperties.Name="百炼地域" AutomationProperties.AutomationId="Region">
@@ -120,9 +101,19 @@
       </Border>
 
       <StackPanel x:Name="Preferences" Margin="0,19,0,0">
-       <TextBlock Text="自动操作前的预览时长" Style="{StaticResource Heading}" Margin="0,0,0,9"/>
-       <ListBox x:Name="Pace" Style="{StaticResource Segments}" AutomationProperties.Name="自动操作前的预览时长" AutomationProperties.AutomationId="Pace">
-        <ListBoxItem Content="标准 0.85 秒"/><ListBoxItem Content="慢速 1.5 秒"/><ListBoxItem Content="快速 0.43 秒"/>
+       <DockPanel x:Name="VoiceAccess" Margin="0,0,0,18" Visibility="Collapsed">
+        <Button x:Name="ResetVoice" DockPanel.Dock="Right" VerticalAlignment="Center" Click="RevokeVoice"
+          Padding="12,5" Content="撤销授权" AutomationProperties.AutomationId="RevokeVoice"
+          AutomationProperties.Name="撤销桌面语音授权"/>
+        <StackPanel Margin="0,0,12,0">
+         <TextBlock Text="桌面语音协作" Style="{StaticResource Heading}"/>
+         <TextBlock x:Name="VoiceAccessNote" Style="{StaticResource Note}" Margin="0,3,0,0"
+           AutomationProperties.LiveSetting="Polite" Text="已记住授权。按住 Shift 点麦克风可调整本次选项。"/>
+        </StackPanel>
+       </DockPanel>
+       <TextBlock Text="操作速度" Style="{StaticResource Heading}" Margin="0,0,0,9"/>
+       <ListBox x:Name="Pace" Style="{StaticResource Segments}" AutomationProperties.Name="操作速度" AutomationProperties.AutomationId="Pace">
+        <ListBoxItem Content="慢"/><ListBoxItem Content="正常"/><ListBoxItem Content="快"/>
        </ListBox>
        <Border BorderBrush="{StaticResource Line}" BorderThickness="0,1,0,0" Margin="0,19,0,0" Padding="0,14,0,0">
         <DockPanel>
@@ -153,7 +144,7 @@
          BorderThickness="0" Foreground="White" Click="Save" IsDefault="True" Margin="10,0,0,0" AutomationProperties.AutomationId="SaveSetup"/>
       </Grid>
       <StackPanel x:Name="Removal" Visibility="Collapsed">
-       <TextBlock Style="{StaticResource Note}" Text="删除本机保存的模型和密钥？下次使用时需重新填写。" Margin="0,0,0,8"/>
+       <TextBlock Style="{StaticResource Note}" Text="删除本机保存的模型和密钥，并撤销桌面语音授权？" Margin="0,0,0,8"/>
        <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
         <Button Content="取消" Click="KeepSettings" Margin="0,0,10,0" AutomationProperties.AutomationId="KeepSetup"/>
         <Button x:Name="DeleteButton" Content="确认删除" Click="DeleteSettings" Foreground="#B22932" AutomationProperties.AutomationId="ConfirmClearSetup"/>

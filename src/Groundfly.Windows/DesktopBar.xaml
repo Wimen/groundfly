@@ -104,8 +104,8 @@
        <TextBox Name="Command" AutomationProperties.Name="桌面指令" TextChanged="Changed" VerticalContentAlignment="Center"
          MaxLength="800" TextWrapping="Wrap" MaxLines="3" Padding="0,2" BorderThickness="0" FontSize="16" Background="Transparent"
          CaretBrush="{StaticResource Signal}" Foreground="{StaticResource Ink}" SelectionBrush="#80ABDA" VerticalScrollBarVisibility="Hidden"
-         AutomationProperties.HelpText="Enter 提交，Shift+Enter 仅预览本机操作，按住 F9 本机听写，Ctrl+Enter 看屏发送，Ctrl+Shift+Enter 分步处理当前窗口，Ctrl+Shift+Space 说一句，Esc 收起。"/>
-       <TextBlock x:Name="Placeholder" Text="想让我做什么？" Foreground="{StaticResource Muted}" FontSize="16"
+         AutomationProperties.HelpText="试试输入「打开浏览器」。Enter 提交，Shift+Enter 仅预览本机操作，按住 F9 本机听写，Ctrl+Enter 看屏发送，Ctrl+Shift+Enter 分步处理当前窗口，Ctrl+Shift+Space 说一句，Esc 收起。"/>
+       <TextBlock x:Name="Placeholder" Text="试试「打开浏览器」" Foreground="{StaticResource Muted}" FontSize="16"
          TextTrimming="CharacterEllipsis" AutomationProperties.LiveSetting="Polite"
          Margin="3,0,0,0" IsHitTestVisible="False" VerticalAlignment="Center"/>
       </Grid>
@@ -321,8 +321,7 @@
     <WrapPanel Orientation="Horizontal">
      <Path Data="M7 1 L13 3 V6 C13 10 10 12 7 14 C4 12 1 10 1 6 V3 Z M4 7 L6 9 10 5"
        Stroke="{StaticResource Muted}" StrokeThickness="1.1" StrokeLineJoin="Round" VerticalAlignment="Center" Margin="0,0,6,0"/>
-     <TextBlock x:Name="ShareScope" Text="共享中"/>
-     <TextBlock x:Name="Seconds" Margin="6,0,0,0" MinWidth="20" Typography.NumeralAlignment="Tabular"/>
+     <TextBlock x:Name="ShareStatus" Text="共享中" AutomationProperties.LiveSetting="Polite"/>
      <TextBlock x:Name="SkipShortcut" Visibility="Collapsed" Text="  ·  F8 跳过本轮"/>
      <Button x:Name="SkipNow" Visibility="Collapsed" Content="跳过本轮" Click="SkipTurn"
        Margin="8,-3,0,-3" Padding="6,3" FontSize="12" Foreground="{StaticResource Ink}"

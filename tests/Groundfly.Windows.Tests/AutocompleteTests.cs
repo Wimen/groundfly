@@ -26,7 +26,8 @@ internal static class AutocompleteTests
         var result = new Grid { Height = 42, Margin = new Thickness(0,16,0,0) };
         var window = new Window
         {
-            Title = "Groundfly search", Left = 50, Top = 120, Width = 460, Height = 250,
+            // Leave activation with the test bar that must confirm the edit.
+            ShowActivated = false, Title = "Groundfly search", Left = 50, Top = 120, Width = 460, Height = 250,
             ResizeMode = ResizeMode.NoResize, Content = new StackPanel
             {
                 Margin = new Thickness(20), Children = { new TextBlock { Text = Search }, edit, result }

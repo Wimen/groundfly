@@ -11,8 +11,9 @@ using System.Windows.Threading;
 using Groundfly.Core;
 using Groundfly.Windows;
 
-// Cross-process Windows fixture. No keyboard or pointer injection, no desktop
-// capture and no provider credentials. Only the child HWND can be targeted.
+// Cross-process Windows fixture. Only the child HWND can be targeted.
+// The explicit Qwen probe sends synthetic client images and has no native
+// dispatch. All offline scenarios use scripted events and no credentials.
 internal static class WindowTaskScenario
 {
     internal static int Fixture()
@@ -24,7 +25,8 @@ internal static class WindowTaskScenario
         var form = new StackPanel { Visibility=Visibility.Collapsed };
         TextBox Field(string label)
         {
-            var box = new TextBox { Height=32, FontSize=16 };
+            // A blinking caret must not turn the title-only test into a pixel change.
+            var box = new TextBox { Height=32, FontSize=16, CaretBrush=Brushes.Transparent };
             AutomationProperties.SetName(box, label);
             form.Children.Add(new TextBlock { Text=label });
             form.Children.Add(box);
@@ -100,13 +102,14 @@ internal static class WindowTaskScenario
     // Exercise actual PrintWindow images and UIA lookups even on a build
     // agent without an input desktop. The child changes its own form state.
     // This is a separate probe and can never count as a dispatch test.
-    static async Task Images(Process child, DesktopTarget target, CancellationToken ct)
+    static async Task Images(Process child, DesktopTarget target, bool live, CancellationToken ct)
     {
         var earlier = new List<DesktopMatch>();
         WindowFrame? last = null;
         async Task<byte[]> Read(CancellationToken token)
         {
             await Task.Delay(250,token);
+            if (child.HasExited || target.Pid != child.Id) throw new InvalidOperationException("Lost fixture");
             var frame = await Task.Run(() => WindowFrame.Capture(target), token);
             if (!frame.IsClientCurrent(target) || last != null && !last.SameSource(frame))
                 throw new InvalidOperationException("Changed fixture");
@@ -135,30 +138,65 @@ internal static class WindowTaskScenario
             earlier.Add(mark);
             return Outcome.Done;
         }
-        var report = await WindowTask.RunAsync("Fill the matching field",Read,
-            (turn,image,token) => new QwenTurn(new PlanWire(Reply(image))).PlanStepAsync(turn,image,() =>
+        var clock = Stopwatch.StartNew();
+        void Log(string message) => Console.WriteLine($"{clock.ElapsedMilliseconds,6} ms  {message}");
+        using var client = live ? new DashScopeWire() : null;
+        var scripted = new WindowTaskWire(Reply);
+        var trace = new SessionWire(client is null ? scripted : client, Log) { WindowSteps = true };
+        int connections = 0;
+        async Task Connect(CancellationToken token)
+        {
+            if (++connections != 1) throw new InvalidOperationException("Reconnected");
+            if (client == null) await scripted.ConnectAsync(token);
+            else
             {
-                if (child.HasExited || !last!.IsClientCurrent(target)) throw new InvalidOperationException("Lost fixture");
-            },token),Simulate,ct);
-        if (report != new WindowTask.Report(WindowTask.Stop.Finished,2) || earlier.Count != 2)
+                Log("connecting to Qwen for synthetic images only");
+                await Program.ConnectForTest(client,token);
+                Log("connected");
+            }
+        }
+        await using var planner = new QwenWindowSession(trace, Connect, ct);
+        const string goal = "勾选 Show details。色块变成红色就只在 Red 输入框填写 Friday，变成蓝色就只在 Blue 输入框填写 Friday。色块变绿时结束。";
+        var report = await WindowTask.RunAsync(goal,Read,
+            (turn,image,token) => planner.ProposeAsync(turn,image,() =>
+            {
+                if (child.HasExited || target.Pid != child.Id || !last!.IsClientCurrent(target))
+                    throw new InvalidOperationException("Lost fixture");
+            },token),Simulate,planner.Token);
+        if (connections != 1 || trace is not { Images:3, Responses:3, Receipts:2 } ||
+            !trace.Outcomes.SequenceEqual(["Done","Done"]) ||
+            report != new WindowTask.Report(WindowTask.Stop.Finished,2) || earlier.Count != 2)
             throw new InvalidOperationException($"Unexpected image probe result {report}");
+        Log(live ? "PASS / one live Qwen connection, three decisions and two receipts"
+            : "PASS / one scripted Qwen connection, three decisions and two receipts");
         Console.WriteLine($"PASS / three PrintWindow JPEGs, UIA found newly revealed {earlier[1].Command.Value} field, fixture changed its own controls");
     }
 
-    internal static int Start(bool imagesOnly)
+    internal static int Start(bool imagesOnly, bool live = false)
     {
+        if (live && (!imagesOnly || !DashScopeOptions.UsableKey(Environment.GetEnvironmentVariable("DASHSCOPE_API_KEY"))))
+        {
+            Console.Error.WriteLine("Live image probe requires DASHSCOPE_API_KEY");
+            return 2;
+        }
         var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
         app.Startup += async (_,_) =>
         {
-            try { await Run(imagesOnly); app.Shutdown(0); }
-            catch (Exception ex) { Console.Error.WriteLine(ex); app.Shutdown(1); }
+            try { await Run(imagesOnly,live); app.Shutdown(0); }
+            catch (Exception ex)
+            {
+                // Keep provider messages, endpoints and arguments out of live logs.
+                if (live) Console.Error.WriteLine($"FAIL / Qwen image probe ({ex.GetType().Name})");
+                else Console.Error.WriteLine(ex);
+                app.Shutdown(1);
+            }
         };
         return app.Run();
     }
 
     internal static Task Run() => Run(false);
 
-    static async Task Run(bool imagesOnly)
+    static async Task Run(bool imagesOnly, bool live = false)
     {
         var start = new ProcessStartInfo(Environment.ProcessPath!)
         {
@@ -170,7 +208,7 @@ internal static class WindowTaskScenario
         foreach (var key in new[] { "MOSS_API_KEY", "DASHSCOPE_API_KEY", "DASHSCOPE_BASE_URL", "GROUNDFLY_PROVIDER" })
             start.Environment.Remove(key);
         using var child = Process.Start(start)!;
-        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(live ? WindowTask.Seconds : 30));
         var ct = timeout.Token;
         DesktopBar? bar = null;
         try
@@ -180,7 +218,7 @@ internal static class WindowTaskScenario
             if (target.Background || target.Pid != child.Id || child.HasExited) throw new InvalidOperationException("Fixture identity");
             if (imagesOnly)
             {
-                await Images(child,target,ct);
+                await Images(child,target,live,ct);
                 return;
             }
             if (!DesktopScreen.CanInteract())
@@ -189,6 +227,8 @@ internal static class WindowTaskScenario
             bar.Show();
             bar.Activate();
             await Task.Delay(250,ct);
+            var wire = new WindowTaskWire(Reply);
+            await using var planner = wire.Open(ct);
             int approvals = 0, claims = 0, uploads = 0;
             bar.StepFailed += ex => Console.WriteLine("Task stopped at " + ex.Message);
             bar.ConfirmationAvailable += _ => approvals++;
@@ -196,16 +236,16 @@ internal static class WindowTaskScenario
 
             async Task<WindowTask.Step?> Plan(WindowTask.Turn turn, byte[] jpeg, Action active, CancellationToken token)
             {
-                if (turn.Number != bar.VerifiedSteps.Items.Count + 1 || !bar.ShareScope.Text.StartsWith("窗口 ") ||
+                if (turn.Number != bar.VerifiedSteps.Items.Count + 1 || !bar.ShareStatus.Text.StartsWith("窗口 ") ||
                     bar.Waveform.IsVisible || bar.Following || !bar.LivePanel.IsVisible)
                     throw new InvalidOperationException("Incorrect task progress or share source");
                 Console.WriteLine($"Task view {turn.Number} — approvals {approvals}, claims {claims}");
                 uploads++;
-                return await new QwenTurn(new PlanWire(Reply(jpeg))).PlanStepAsync(turn, jpeg, active, token);
+                return await planner.ProposeAsync(turn, jpeg, active, token);
             }
 
             var approved = await Task.Run(() => WindowFrame.Capture(target),ct);
-            var task = bar.RunWindowTaskAsync("Show details and type Friday in the field matching the color",approved,Plan,ct);
+            var task = bar.RunWindowTaskAsync("Show details and type Friday in the field matching the color",approved,Plan,planner.Token);
             for (int i=0; i<2; i++)
             {
                 while (!task.IsCompleted && !bar.Ready) await Task.Delay(20,ct);
@@ -218,16 +258,17 @@ internal static class WindowTaskScenario
             await child.StandardInput.WriteLineAsync("check");
             var state = await child.StandardOutput.ReadLineAsync(ct);
             if (report != new WindowTask.Report(WindowTask.Stop.Finished,2) || state != "1 1 True" ||
+                wire is not { Connections:1, Setups:1, Images:3, Requests:3, Receipts:2 } ||
                 approvals != 2 || uploads != 3 || claims != 2 || bar.VerifiedSteps.Items.Count != 0 || bar.Ready)
                 throw new InvalidOperationException($"Unexpected task outcome {report}, {state}, approvals {approvals}, images {uploads}, claims {claims}");
-            Console.WriteLine("PASS / actual WPF window, three client JPEGs, two approvals, one toggle and one verified field");
+            Console.WriteLine("PASS / actual WPF window, one scripted Qwen connection, three client JPEGs, two approvals, two receipts, one toggle and one verified field");
 
             async Task Stale(string change, int expectedApprovals)
             {
                 var before = await Task.Run(() => WindowFrame.Capture(target),ct);
-                var stale = bar.RunWindowTaskAsync("Uncheck Show details", before,
-                    (turn,image,check,token) => new QwenTurn(new PlanWire("""{"steps":[{"action":"uncheck","value":"Show details"}]}"""))
-                        .PlanStepAsync(turn,image,check,token),ct);
+                var staleWire = new WindowTaskWire(_ => """{"steps":[{"action":"uncheck","value":"Show details"}]}""");
+                await using var staleSession = staleWire.Open(ct);
+                var stale = bar.RunWindowTaskAsync("Uncheck Show details", before, staleSession.ProposeAsync, staleSession.Token);
                 while (!stale.IsCompleted && !bar.Ready) await Task.Delay(20,ct);
                 if (stale.IsCompleted) throw new InvalidOperationException("Stale scenario never reached approval");
                 await child.StandardInput.WriteLineAsync(change);
@@ -240,13 +281,31 @@ internal static class WindowTaskScenario
                 var stopped = await stale.WaitAsync(ct);
                 await bar.ConfirmAsync();
                 if (stopped != new WindowTask.Report(WindowTask.Stop.NotVerified,0) || claims != 2 ||
-                    approvals != expectedApprovals || bar.Ready)
+                    approvals != expectedApprovals || bar.Ready || staleWire.Receipts != 0 || staleWire.Images != 1)
                     throw new InvalidOperationException("Stale task approval reached dispatch");
-                if (!bar.Hint.Text.Contains("已撤下")) throw new InvalidOperationException("Missing stale approval notice");
+                if (!bar.Hint.Text.Contains("已撤下") || change == "title" && !bar.Hint.Text.Contains("标题"))
+                    throw new InvalidOperationException("Missing stale approval notice or title guard");
                 Console.WriteLine($"PASS / changed {change} during approval, no third dispatch or replay");
             }
-            await Stale("pixels",3);
-            await Stale("title",4);
+            // Simulate a lost socket while the manual approval is on screen.
+            // A later click on the old confirmation cannot dispatch anything.
+            var pendingImage = await Task.Run(() => WindowFrame.Capture(target),ct);
+            var lost = new WindowTaskWire(_ => """{"steps":[{"action":"uncheck","value":"Show details"}]}""");
+            await using (var offline = lost.Open(ct))
+            {
+                var awaiting = bar.RunWindowTaskAsync("Uncheck Show details",pendingImage,offline.ProposeAsync,offline.Token);
+                while (!awaiting.IsCompleted && !bar.Ready) await Task.Delay(20,ct);
+                if (!bar.Ready || approvals != 3) throw new InvalidOperationException("No approval to withdraw");
+                lost.Disconnect();
+                try { await awaiting.WaitAsync(ct); throw new InvalidOperationException("Expected a revoked approval"); }
+                catch (OperationCanceledException) when (offline.Token.IsCancellationRequested && !ct.IsCancellationRequested) { }
+                await bar.ConfirmAsync();
+                if (bar.Ready || claims != 2 || lost is not { Connections:1, Images:1, Receipts:0 })
+                    throw new InvalidOperationException("Disconnected approval could be replayed");
+            }
+            Console.WriteLine("PASS / disconnected Qwen review withdrawn before dispatch");
+            await Stale("pixels",4);
+            await Stale("title",5);
         }
         finally
         {

@@ -66,11 +66,38 @@ static class SettingsTests
             Screen = new DesktopScreen.Layout(bounds, (1,new Rect(0,0,left,height)),
                 (2,new Rect(left,0,width-left,height)))
         };
+        var first = new VoicePermissionDialog(owner, frame.Screen.Count, moss:false);
+        if (first.Approve.IsEnabled || first.Approve.IsDefault) throw new InvalidOperationException("Implicit approval");
+        var capture = first.Dispatcher.InvokeAsync(async () =>
+        {
+            try
+            {
+                await DesktopTests.SaveWindow(first,"share-desktop-first");
+                if (first.Heading.Text != "允许桌面协作吗？" || first.Approve.Content is not "允许并开始" ||
+                    !first.Approve.IsEnabled || !first.RememberNote.Text.Contains("Esc") ||
+                    !first.Audio.Text.Contains("语音指令") || first.Scope.Text != "查看整个桌面，含扩展屏" ||
+                    !first.RememberNote.Text.Contains("下次点麦克风") || !first.Mode.IsVisible ||
+                    first.ModeChoice != Permission.Preview || first.Mode.Items.Count != 3 ||
+                    !first.Explanation.Text.Contains("自动执行"))
+                    throw new InvalidOperationException("First use requires product scope and an explicit grant");
+                first.Mode.IsDropDownOpen = true;
+                await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+                if (!first.Mode.IsDropDownOpen || first.Mode.Items[1] is not ComboBoxItem { IsVisible:true } guide)
+                    throw new InvalidOperationException("Desktop permissions must be reachable through the action row");
+                guide.IsSelected = true;
+                first.Mode.IsDropDownOpen = false;
+                if (first.ModeChoice != Permission.Guide || !first.Explanation.Text.Contains("不会替你操作"))
+                    throw new InvalidOperationException("Guidance cannot imply permission to edit");
+            }
+            finally { first.Close(); }
+        }, DispatcherPriority.ApplicationIdle);
+        first.ShowDialog();
+        await capture.Task.Unwrap();
+
         foreach (var mode in new[] { ShareMode.Live, ShareMode.Once, ShareMode.Text })
         {
             bool live = mode == ShareMode.Live;
-            var dialog = new ShareDialog(owner, frame, "Sample", "cn", DashScopeWire.DefaultModel,
-                mode, dedicated:true, moss:mode == ShareMode.Once);
+            var dialog = new ShareDialog(owner, frame, "Sample", mode, dedicated:true, moss:mode == ShareMode.Once);
             if (dialog.Approve.IsEnabled || dialog.Approve.IsDefault)
                 throw new InvalidOperationException("Approval available before the preview");
             var inspect = dialog.Dispatcher.InvokeAsync(async () =>
@@ -78,31 +105,46 @@ static class SettingsTests
                 try
                 {
                     await DesktopTests.SaveWindow(dialog, "share-desktop-" + mode.ToString().ToLowerInvariant());
-                    if (dialog.Snapshot.Source != preview || dialog.Scope.Text != "整个桌面 · 2 块屏幕" ||
+                    if (dialog.Snapshot.Source != preview || dialog.Scope.Text != "桌面画面（含扩展屏）" ||
                         !dialog.AppName.Text.Contains("通知") || !dialog.Approve.IsEnabled ||
                         dialog.ModeChoice != (mode == ShareMode.Once ? Permission.Ask : Permission.Preview) || (dialog.LiveOptions.Visibility == Visibility.Visible) != live ||
                         dialog.More.IsExpanded || dialog.PartialSpeech.IsChecked != false ||
-                        dialog.DecisionOptIn.IsChecked != false || !dialog.Recipients.Text.Contains("费用"))
+                        dialog.DecisionOptIn.IsChecked != false || dialog.Recipients.Text.Length != 0 ||
+                        new[] { "Qwen", "MOSS", "百炼", "计费", "费用", "云端", "秒", "帧" }.Any(term =>
+                            new[] { dialog.Summary, dialog.CaptionNote, dialog.DecisionNote, dialog.ScopeNote,
+                                dialog.Details, dialog.AppName, dialog.Explanation }.Any(x => x.Text.Contains(term))))
                         throw new InvalidOperationException("Desktop consent scope or defaults");
                     if (live)
                     {
-                        if (!dialog.Heading.Text.Contains("整个桌面") || !dialog.Summary.Text.Contains("后续画面") ||
-                            !dialog.Summary.Text.Contains("60 秒") || !dialog.Summary.Text.Contains("麦克风") ||
-                            !dialog.ScopeNote.Text.Contains("Esc") || dialog.Mode.Items.Count != 3)
-                            throw new InvalidOperationException("Incomplete continuous desktop disclosure");
+                        if (!dialog.AppName.Text.Contains("切换应用") || !dialog.Summary.Text.Contains("麦克风") ||
+                            !dialog.Summary.Text.Contains("Esc") || dialog.Mode.Items.Count != 3 ||
+                            !dialog.Explanation.Text.Contains("打开常用应用") || dialog.Approve.Content is not "开始语音")
+                            throw new InvalidOperationException("Incomplete session options");
                         dialog.Mode.SelectedIndex = 0;
                         if (dialog.ModeChoice != Permission.Ask) throw new InvalidOperationException("Manual option missing");
+                        dialog.Mode.SelectedIndex = 1;
+                        if (dialog.ModeChoice != Permission.Guide || dialog.Explanation.Text.Contains("打开常用应用"))
+                            throw new InvalidOperationException("Guide must not suggest launching apps");
                         dialog.Mode.SelectedIndex = 2;
                         dialog.More.IsExpanded = true;
+                        dialog.PartialSpeech.IsChecked = true;
+                        if (!dialog.Recipients.Text.Contains("字幕") || !dialog.Details.Text.Contains("仅用于本次"))
+                            throw new InvalidOperationException("Active captions not indicated");
+                        dialog.PartialSpeech.IsChecked = false;
                         dialog.DecisionOptIn.IsChecked = true;
-                        await DesktopTests.SaveWindow(dialog, "share-desktop-review", dialog.More);
+                        await DesktopTests.SaveWindow(dialog,"share-desktop-review",dialog.More);
                         if (dialog.ModeChoice != Permission.Preview || !dialog.LiveOptions.IsVisible ||
-                            !dialog.DecisionNote.Text.Contains("仅限当前应用窗口") || !dialog.Recipients.Text.Contains("单独计费"))
+                            !dialog.DecisionNote.Text.Contains("当前应用画面") || !dialog.Recipients.Text.Contains("复核"))
                             throw new InvalidOperationException("Separate window-only review consent");
+                        dialog.More.IsExpanded = false;
+                        if (!dialog.Recipients.IsVisible || !dialog.Recipients.Text.Contains("复核"))
+                            throw new InvalidOperationException("Collapsing details hid an active option");
+                        dialog.DecisionOptIn.IsChecked = false;
+                        if (dialog.Recipients.Text.Length != 0) throw new InvalidOperationException("Stale options notice");
                     }
                     else if (mode == ShareMode.Once)
                     {
-                        if (!dialog.Summary.Text.Contains("25 秒") || dialog.Mode.Items.Count != 2 ||
+                        if (!dialog.ScopeNote.Text.Contains("Esc") || dialog.Mode.Items.Count != 2 ||
                             !dialog.Heading.Text.Contains("一句语音") || dialog.Approve.Content is not "说一句")
                             throw new InvalidOperationException("Single utterance or MOSS permissions");
                     }
@@ -120,6 +162,6 @@ static class SettingsTests
             if (approved != (mode == ShareMode.Text))
                 throw new InvalidOperationException("Only the explicit send action can grant permission");
         }
-        Console.WriteLine("PASS / two-display consent, text and speech scope, optional review, explicit grant");
+        Console.WriteLine("PASS / two-display consent, first voice grant and one-time choices, text and speech scope, optional review, explicit grant");
     }
 }

@@ -1,106 +1,53 @@
 Groundfly 0.1.0    Windows x64
 https://github.com/Wimen/groundfly
-Feature test build / feat/desktop-task-loop
-此为分步任务分支测试包。正式发布包不含本分支新增的功能。
 
 Quick start
 
-Extract the ZIP, check SHA256SUMS.txt and run Groundfly.exe as a standard user.
-This unsigned build includes .NET. Click the wing or press Ctrl+Alt+G.
-Try one command per line in the bar. No API key is needed for these commands.
+1. Extract the ZIP and check SHA256SUMS.txt. Run Groundfly.exe as a standard user.
+   This unsigned portable app includes .NET. Quit any older copy first.
+2. Click the wing or press Ctrl+Alt+G. Try “open browser” or “open Notepad”.
+   Use one command at a time. In a blank document, try “type Project review”.
+3. For voice, open Settings and paste your DashScope API key for Qwen.
+   Click the microphone. If Windows asks for access, follow the prompt and try
+   again. Approve desktop collaboration once. On later calls, just click the mic.
 
-screen note I can hear you
-mark larger
-mark red
-mark text Ready for review
-mark top_right
-mark clear
+For a window task, type a goal and press Ctrl+Shift+Enter. Check the preview
+and confirm each step. Qwen stays connected for this task only. It receives up
+to five images of this window in 60 seconds. The microphone stays off.
 
-For voice, choose Qwen or MOSS in Settings. Review all displays before sharing.
-Hover over the status or timer to check the scope. F8 skips a turn and Esc ends sharing.
-For testing instructions see https://github.com/Wimen/groundfly/blob/feat/desktop-task-loop/docs/validation.md
+Right-click the wing to reopen Quick Start.
+F8 skips the current request. Esc stops sharing and returns to the wing.
+To quit Groundfly, hover over the wing and click × or use its right-click menu.
 
-第一次打开
+User guide     https://github.com/Wimen/groundfly#start-a-conversation
+Verification   https://github.com/Wimen/groundfly/blob/main/docs/validation.md
 
-把 ZIP 解压到本地，核对 SHA256SUMS.txt 后运行 Groundfly.exe。
-安装包内含 .NET。用普通用户运行即可。本版本未签名，请遵循设备策略。
 
-桌面上会出现一个小翼标。点「配置」选择 Qwen 或 MOSS。
-Qwen 填百炼 API Key 即可。若使用业务空间专属域名，可在设置里粘贴
-百炼 API Key 页左侧以 /compatible-mode/v1 结尾的按量付费 Base URL。
-MOSS 填 MOSS API Key。两家不会自动切换。不需要填写工作空间 ID。
-默认只在本次运行中保留密钥。勾选「在本机记住配置」会用当前 Windows
-账户加密保存。以后将鼠标移到翼标上点「设置」即可修改或删除配置。
-待机时不听音、不采集屏幕。右键翼标可退出。
+快速上手
 
-先试屏幕标注
+1. 解压 ZIP，核对 SHA256SUMS.txt，双击 Groundfly.exe。无需管理员权限。
+   程序已内置 .NET，尚未签名。更新前请先退出旧版。
+2. 点击翼标或按 Ctrl+Alt+G，输入「打开浏览器」，按 Enter。
+   等浏览器来到前台，再唤出浮条输入「打开记事本」。这两步都不需要密钥。
+   确认记事本是空白页后，试试「输入 项目复盘」。
+3. 要用语音，点「配置」，填入 Qwen 的百炼 API Key。
+   把鼠标移到翼标上，点麦克风。若 Windows 提示权限或设备问题，按提示设置后再点一次。
+   第一次点「允许并开始」。此后直接点麦克风，看到「正在听」就可以说话。
 
-点翼标，逐句输入下面的指令，每句按一次 Enter。无需密钥。
-「屏幕便签 听得见」→「放大一点」→「改成红色」→「改成“准备好了”」→「移到右上角」→「清掉」
-便签浮在应用上方，鼠标可穿过它。多个编号指引可以分别修改，例如「第二个改成红色」。
-开启连续语音后也可以逐句提出相同要求。语音结果取决于所选模型。
+单窗口分步任务
 
-先试一个真实应用
+输入目标后，点「分步」或按 Ctrl+Shift+Enter。预览目标窗口并点「开始分步」。
+每一步都由你确认，Windows 核对结果后才发送新图。用同一条 Qwen 连接，
+最多 60 秒、5 张图、4 步操作。百炼可参考本次任务中先前的画面，每轮可能计费。
+分步任务不使用麦克风，不沿用语音授权。连接中断时停止，不会自动重试。
 
-1. 打开空白记事本。点击翼标或按 Ctrl+Alt+G，在浮条输入「输入 项目复盘」。
-   按 Enter，短暂预览后写入。要先看预览再手动确认，请按 Shift+Enter。
-   默认预览 0.43 秒。可在设置里调整为 0.85 或 1.5 秒。
-   在经典记事本里保持同一浮条和光标位置，继续试「另起一行 周五下午开会」，
-   再试「上一句改成 周四上午开会」和「追加 ，请准时参加」。
-   只续写本次由 Groundfly 从空白开始、已核对的内容。换行需要兼容的多行编辑区。
-2. 打开浏览器。再次唤出浮条，输入「切到记事本」。多个窗口匹配时先选一个，
-   确认后切换。只匹配到一个已打开窗口时会直接切换。
-3. 试试「向下翻」「在本页查找」「指一下第二个保存，旁边写上先保存草稿」。
-   仅在可识别的目标上生效。箭头、圆圈和说明不会点击目标。
-4. 输入框激活时可按住 F9 说短句，松开后用本机微软简体中文 SAPI 引擎听写。
-   需要已安装兼容的听写引擎。最长按住 8 秒。听写不会自动发送给云端。
+随时接管
 
-真实网页示例
+F8                  跳过当前请求，继续协作
+Esc                 停止协作，回到待机
+翼标旁的 ×          完全退出 Groundfly，也可以右键翼标选择「退出 Groundfly」
+按住 Shift 点麦克风   调整本次协作选项
 
-在 Edge 或 Chrome 打开 https://playgomokuonline.com/zh-hans/play/
-选择「与朋友对战」和 15×15，滚动到整个棋盘可见。试试「在棋盘左上角画个箭头」，
-再输入「指一下棋盘正中央，旁边写上改到这里」。箭头只做指引。
-要在空棋盘下第一手，输入「在棋盘正中央落一颗黑子」或「落子 H8」并回车。
-操作时松开鼠标，核对落子记录。指定的颜色与轮次不符、位置已有棋子或页面变化时停止。
-该功能仅适配此网站的 15×15 棋盘，适合在本机双人模式试用。
-
-实时语音
-
-移到翼标上点麦克风，或在空白输入框点麦克风。先检查共享范围和服务商。
-浮条使用整个虚拟桌面，可能包括其他显示器和通知。先关掉敏感内容。
-Qwen 默认「预览后执行」，适用于填空、续写或改上一句、勾选、滚动、切换到唯一窗口和棋盘落子。
-选择「只做指引」仅解释和标注。「每一步都问我」可逐步确认，MOSS 默认逐步确认。
-点「开始语音」，看到「正在听」后说出请求。悬停在状态文字或「共享中」上可查看范围。
-切换应用会撤下旧预览。切回原应用也不会恢复旧操作。请等新画面就绪后再说。
-例如，先打开空白记事本，再回到浏览器。开启 Qwen 语音后，说「请帮我切换到记事本」。
-看到记事本出现在前台后，再说「请输入开局记录」。不用先点浮条。
-如果 Windows 没有允许切窗，先从任务栏选中记事本，确认当前窗口后再继续说。
-
-语音会话最长 60 秒。确认共享后，模型可收到麦克风声音、桌面画面和步骤结果。
-Qwen 每秒最多一张 JPEG，MOSS 使用最高每秒五帧的 VP8。字幕与提前定位开启时，
-Qwen 使用额外的转写服务，MOSS 使用内置转写。云服务可能收费。
-可选百炼 decision-model 复核会把请求、步骤和后续画面交给百炼，可能额外计费。
-它需要百炼密钥和专属 Base URL。两种实时模型都可开启。
-普通文字优先在本机解析。需要模型理解时先显示共享预览，确认后才会发送。
-
-分步任务（本分支构建）
-
-输入一个文字目标后，点「分步」或按 Ctrl+Shift+Enter。核对窗口和接收方，
-点「开始分步」。每次只提议一步，等你确认并由 Windows 核对后，再发一张新图。
-勾号表示该步骤已核对。标题变化、无法核对、画面不稳定或目标重复时会停止。
-仅共享这个窗口，麦克风关闭。服务会收到目标和已核对的步骤，最多 5 张图、
-4 步操作、60 秒。多次请求可能增加费用。按 Esc 结束，已发出的操作不会撤销。
-
-快捷键
-
-Ctrl+Alt+G         唤出或收起浮条
-Ctrl+Alt+Shift+G   模型设置
-Shift+Enter        仅预览本机操作
-Ctrl+Enter         预览一次文字与画面共享
-Ctrl+Shift+Enter   预览单窗口分步任务
-Ctrl+Shift+Space   预览一次语音与画面共享
-F8                 跳过当前语音请求，继续会话
-Esc                收起浮条，停止本次共享
-
-启用实时字幕的 Qwen 和 MOSS 连续会话能识别单独一句「停一下」。转写可能有延迟，
-要立即跳过本轮请按 F8。停止不能召回已经发给应用的操作。结果不确定时请先核对目标应用。
+右键翼标，选择「快速上手」可重看快捷提示。
+在设置中可撤销授权，或将操作速度调整为慢、正常、快。
+详细说明   https://github.com/Wimen/groundfly/blob/main/README.zh-CN.md

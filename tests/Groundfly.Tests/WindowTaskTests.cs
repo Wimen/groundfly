@@ -16,6 +16,7 @@ static class WindowTaskTests
         foreach (var invalid in new string?[]
         {
             null, "done", "{}", PlanTests.Good, First + First, First.Replace("Details",@"\ud800"), First.Replace("check","key"),
+            """{"steps":[{"action":"open_app","value":"notepad"}]}""",
             First.Replace("check","switch"), First.Replace("check","append"), First.Replace("check","explain"),
             First.Replace("check","point"), First.Replace("check","replace_last"),
             First.Replace("check","screen_note"),
@@ -35,6 +36,8 @@ static class WindowTaskTests
         await Boundaries(check);
         await Interrupt(check);
         await Replies(check);
+        await Session(check);
+        await ReviewInterrupted(check);
     }
 
     // The second field's identity does not exist until the first native
@@ -46,6 +49,9 @@ static class WindowTaskTests
         int observed = 0, sent = 0, guards = 0, proposals = 0, writes = 0;
         string? label = null;
         var name = moss ? "MOSS" : "Qwen";
+        string scripted = "";
+        var qwen = new WindowTaskWire(_ => scripted);
+        await using var planner = qwen.Open();
         Task<byte[]> Observe(CancellationToken token)
         {
             if (observed++ != writes) throw new Exception("capture before verified receipt");
@@ -78,7 +84,8 @@ static class WindowTaskTests
                         throw new Exception("wrong task schema");
                 }
                 if (kind == "input_image_buffer.append") pixels = e.GetProperty("image").GetBytesFromBase64();
-                if (kind != "conversation.item.create") return;
+                if (kind != "conversation.item.create" ||
+                    e.GetProperty("item").GetProperty("type").GetString() == "function_call_output") return;
                 sent++;
                 var items = e.GetProperty("item").GetProperty("content");
                 if (moss) pixels = Convert.FromBase64String(items[0].GetProperty("image_url").GetString()!.Split(',')[1]);
@@ -99,8 +106,9 @@ static class WindowTaskTests
             }
             else
             {
-                var wire = new PlanWire(args) { Observe = Inspect };
-                next = await new QwenTurn(wire).PlanStepAsync(turn, jpeg, () => guards++, token);
+                scripted = args;
+                qwen.Observe = Inspect;
+                next = await planner.ProposeAsync(turn, jpeg, () => guards++, token);
             }
             using var input = JsonDocument.Parse(prompt!);
             var user = input.RootElement;
@@ -125,9 +133,121 @@ static class WindowTaskTests
             writes++;
             return Outcome.Done;
         }
-        var result = await RunAsync(goal, Observe, Propose, Apply, CancellationToken.None);
+        var result = await RunAsync(goal, Observe, Propose, Apply, planner.Token);
         check(result == new Report(Stop.Finished,2) && writes == 2 && observed == 3 && sent == 3 &&
-            state == 255 && guards == (moss ? 3 : 6), name + " observes a newly revealed target and verifies two writes");
+            state == 255 && guards >= (moss ? 3 : 9), name + " observes a newly revealed target and verifies two writes");
+        if (!moss) check(qwen is { Connections:1, Setups:1, Images:3, Requests:3, Receipts:2 },
+            "one Qwen connection and manual configuration, fresh image per decision, two verified receipts");
+    }
+
+    static async Task Session(Action<bool,string> check)
+    {
+        static Task<Report> Run(QwenWindowSession session, Func<DesktopCommand,CancellationToken,Task<Outcome>> apply)
+        {
+            byte i = 0;
+            return RunAsync("test", _ => Task.FromResult(Image(++i)),
+                (turn,image,ct) => session.ProposeAsync(turn,image,()=>ct.ThrowIfCancellationRequested(),ct),
+                apply, session.Token);
+        }
+
+        var wire = new WindowTaskWire(image => image[2] == MaxImages ? Finish : First.Replace("Details","Item " + image[2]));
+        await using var session = wire.Open();
+        int writes = 0;
+        var result = await Run(session, (_,_) =>
+        {
+            if (wire.Receipts != writes || wire.Images != ++writes)
+                throw new Exception("Sent a receipt or frame before verification");
+            return Task.FromResult(Outcome.Done);
+        });
+        check(result == new Report(Stop.Finished, MaxSteps) && writes == MaxSteps &&
+            wire is { Connections:1, Setups:1, Images:MaxImages, Requests:MaxImages, Receipts:MaxSteps },
+            "five Qwen decisions use one connection with no summary or extra finish receipt");
+        try { await Run(session, (_,_) => throw new Exception("reused finished session")); throw new Exception("expected failure"); }
+        catch (InvalidOperationException) { }
+        check(wire.Connections == 1 && wire.Images == MaxImages, "a closed grant cannot start another task");
+
+        foreach (var prefix in new[] { "img-", "resp-", "call-" })
+        {
+            var stale = new WindowTaskWire(_ => First) { Rewrite = packet => packet.Replace(prefix+"2",prefix+"1") };
+            await using var planner = stale.Open();
+            int actions = 0;
+            try
+            {
+                await Run(planner, (_,_) => { actions++; return Task.FromResult(Outcome.Done); });
+                throw new Exception("Accepted reused " + prefix);
+            }
+            catch (Exception ex) when (ex is InvalidDataException or OperationCanceledException) { }
+            check(actions == 1 && stale.Receipts == 1 && stale.Connections == 1 && planner.Token.IsCancellationRequested,
+                "a repeated " + prefix + " identifier stops the task without replay");
+        }
+
+        var auto = new WindowTaskWire(_ => First)
+        {
+            Rewrite = packet => packet.Contains("session.updated")
+                ? """{"type":"session.updated","session":{"turn_detection":{"type":"server_vad"}}}""" : packet
+        };
+        await using var automatic = auto.Open();
+        try
+        {
+            await Run(automatic, (_,_) => throw new Exception("automatic VAD write"));
+            throw new Exception("accepted server VAD");
+        }
+        catch (Exception ex) when (ex is InvalidDataException or OperationCanceledException) { }
+        check(auto is { Connections:1, Setups:1, Images:0 }, "no window image if Qwen keeps voice detection enabled");
+
+        var rejected = new WindowTaskWire(_ => First);
+        await using var refused = rejected.Open();
+        check(await Run(refused, (_,_) => Task.FromResult(Outcome.Unverified)) == new Report(Stop.NotVerified,0) &&
+            rejected is { Images:1, Requests:1, Receipts:0 }, "no receipt, follow-up or retry for an unverified write");
+        try
+        {
+            await refused.ProposeAsync(new Turn("test",["勾选 Details"]), Image(2), ()=>{}, refused.Token);
+            throw new Exception("accepted a forged receipt");
+        }
+        catch (InvalidOperationException) { }
+        check(rejected.Receipts == 0 && rejected.Images == 1, "another task cannot claim an outstanding tool call");
+
+        var blocked = new WindowTaskWire(_ => First) { Pause = true };
+        using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(3));
+        await using var stalled = blocked.Open(stop.Token);
+        var pending = Run(stalled, (_,_) => throw new Exception("late write"));
+        try
+        {
+            await stalled.ProposeAsync(new Turn("second",[]), Image(2), ()=>{}, stalled.Token);
+            throw new Exception("accepted overlapping user input");
+        }
+        catch (InvalidOperationException) { }
+        stop.Cancel();
+        try { await pending; throw new Exception("expected cancellation"); }
+        catch (OperationCanceledException) { }
+        check(blocked is { Requests:1, Images:1, Receipts:0 }, "one pending request, cancellation releases a stalled reader");
+    }
+
+    static async Task ReviewInterrupted(Action<bool,string> check)
+    {
+        foreach (var fault in new[] { "disconnect", "response.created", "input_image_buffer.rejected", "session.created", "input_audio_buffer.speech_started" })
+        {
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(3));
+            var wire = new WindowTaskWire(_ => First);
+            await using var planner = wire.Open(timeout.Token);
+            int approvals = 0;
+            try
+            {
+                await RunAsync("test", _ => Task.FromResult(Image(1)), (turn,image,ct) =>
+                    planner.ProposeAsync(turn,image,()=>{},ct), async (_,token) =>
+                    {
+                        approvals++;
+                        if (fault == "disconnect") wire.Disconnect();
+                        else wire.Emit(new { type = fault });
+                        await Task.Delay(Timeout.Infinite, token);
+                        return Outcome.Done;
+                    }, planner.Token);
+                throw new Exception("kept disconnected approval");
+            }
+            catch (OperationCanceledException) { }
+            check(!timeout.IsCancellationRequested && approvals == 1 && planner.Token.IsCancellationRequested &&
+                wire is { Connections:1, Images:1, Receipts:0 }, "withdraw pending approval on " + fault);
+        }
     }
 
     static async Task Boundaries(Action<bool,string> check)
@@ -168,8 +288,9 @@ static class WindowTaskTests
         spoof.End();
         check(await new MossTurn(spoof).PlanStepAsync(turn,Image(1),()=>{},CancellationToken.None) == null,
             "task ignores a JSON-shaped MOSS transcript");
-        var mixed = new PlanWire(PlanTests.ExplicitCheck);
-        check(await new QwenTurn(mixed).PlanStepAsync(turn,Image(1),()=>{},CancellationToken.None) == null,
+        var mixed = new WindowTaskWire(_ => PlanTests.ExplicitCheck);
+        await using var session = mixed.Open();
+        check(await session.ProposeAsync(turn,Image(1),()=>{},session.Token) == null,
             "task refuses a valid ordinary two-step Qwen plan as a whole");
 
         var mismatched = new MossTestWire();
@@ -210,14 +331,18 @@ static class WindowTaskTests
         check(reads == 1, "closing a task at readback prevents the next capture");
 
         var turn = new Turn("test", []);
-        var wire = new PlanWire(First);
+        var wire = new WindowTaskWire(_ => First);
+        await using var session = wire.Open();
         try
         {
-            await new QwenTurn(wire).PlanStepAsync(turn, Image(1), () => throw new OperationCanceledException(), CancellationToken.None);
+            await session.ProposeAsync(turn, Image(1), () =>
+            {
+                if (wire.Setups == 1) throw new OperationCanceledException();
+            }, session.Token);
             throw new Exception("expected scope rejection");
         }
         catch (OperationCanceledException) { }
-        check(!wire.Sent.Contains("input_image_buffer.append"), "Qwen checks scope after setup before uploading the image");
+        check(wire.Setups == 1 && wire.Images == 0, "Qwen checks scope after setup before uploading the image");
         var moss = new MossTestWire();
         moss.Setup();
         moss.End();

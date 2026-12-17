@@ -6,7 +6,7 @@ using Groundfly.Windows;
 
 static partial class Program
 {
-    enum Trial { Board, Handoff, Draft }
+    enum Trial { Board, Handoff, Draft, Launch }
 
     // The same media source and guards wrap both transports. Offline VAD and
     // tool events are triggered by the actual PCM packets, never a timer.
@@ -14,7 +14,11 @@ static partial class Program
         Action<VerifiedExchange>? clipStarted = null) : IRealtimeWire
     {
         public string? QwenModel => live?.QwenModel;
-        readonly byte[][] clips = trial == Trial.Draft ?
+        readonly byte[][] clips = trial == Trial.Launch ?
+            [   LoadFixture("LaunchAudio/launch-browser.wav","90077A0F39A7365CA59E2EB56AACCEDAD7F1028E2330FB03B1ABCD80F134552A"),
+                LoadFixture("LaunchAudio/launch-notepad.wav","B84FE65A7791647CDE2C32755C21ED84C838F83CC0B35D4F88598EE5820B1B3D"),
+                LoadFixture("note-title.wav","5DDCA60FCDF0371BB6A3BAB0418A957ABBEF7D693C6C0B7DFAD246A8EC381CDC")]
+            : trial == Trial.Draft ?
             [   LoadFixture("note-title.wav","5DDCA60FCDF0371BB6A3BAB0418A957ABBEF7D693C6C0B7DFAD246A8EC381CDC"),
                 LoadFixture("note-newline.wav","DA49C62B01B59895E67410802402AAEC5943200A267B2419D182743117242534"),
                 LoadFixture("note-revise.wav","C561C7745F27762B6415BC806FF49486B87C83816F6F6DCE9776E90BCD016120"),
@@ -40,7 +44,7 @@ static partial class Program
         internal void Advance(byte[]? next = null)
         {
             if (Calls != current+1 || pending != null || current+1 >= clips.Length ||
-                (trial == Trial.Draft || trial == Trial.Handoff && current > 0) != (next != null))
+                (trial is Trial.Draft or Trial.Launch || trial == Trial.Handoff && current > 0) != (next != null))
                 throw new BoardException("unexpected turn boundary");
             if (next != null) image = next;
             current = current+1;
@@ -204,11 +208,17 @@ static partial class Program
                         throw new BoardException("unexpected proposal or incomplete media");
                     if (trial != Trial.Board)
                     {
-                        // Only the four requested proposals may reach a real
+                        // Only the requested proposals may reach a real
                         // desktop. A mismatch fails before execution.
                         var json = e.GetProperty("arguments").GetString();
                         var plan = json == null ? null : DesktopPlan.Decode(json);
-                        if (trial == Trial.Draft)
+                        if (trial == Trial.Launch)
+                        {
+                            if (plan?.Steps is not [var step] || !ExpectedLaunch(Calls,step))
+                                throw new BoardException($"turn {Calls+1} unexpected launch proposal, " +
+                                    (plan?.Steps is [var other] ? other.Action.ToString() : "missing or extra steps"));
+                        }
+                        else if (trial == Trial.Draft)
                         {
                             if (plan?.Steps is not [var edit] || !ExpectedEdit(Calls,edit))
                                 throw new BoardException($"turn {Calls+1} unexpected edit, {DraftIssue(Calls,json,plan)}");
@@ -299,7 +309,7 @@ static partial class Program
             Emit(new { type="input_audio_buffer.speech_stopped",item_id });
             Emit(new { type="input_audio_buffer.committed",item_id });
             Emit(new { type="response.created",response=new { id } });
-            var arguments = trial == Trial.Draft ? EditProposal(i) : i switch
+            var arguments = trial == Trial.Launch ? LaunchProposal(i) : trial == Trial.Draft ? EditProposal(i) : i switch
             {
                 0 => """{"steps":[{"action":"point","value":"棋盘 H8","shape":"arrow"}]}""",
                 1 => """{"steps":[{"action":"click","value":"棋盘 H8 黑子"}]}""",

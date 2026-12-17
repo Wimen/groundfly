@@ -1,0 +1,62 @@
+using System.Diagnostics;
+using System.IO;
+using Groundfly.Windows;
+
+// Only the GitHub-hosted acceptance sessions own this browser. Do not
+// attach to, record, close or change the settings of a user's existing Edge.
+internal sealed class IsolatedEdge : IAsyncDisposable
+{
+    readonly DirectoryInfo folder;
+    Process? browser;
+
+    internal IsolatedEdge()
+    {
+        if (Environment.GetEnvironmentVariable("GITHUB_ACTIONS") != "true" ||
+            Environment.GetEnvironmentVariable("RUNNER_ENVIRONMENT") != "github-hosted" ||
+            Environment.GetEnvironmentVariable("GITHUB_WORKFLOW") is not ("Windows validation" or "Groundfly model comparison") ||
+            BrowserLaunch.FixtureStart != null || WindowCatalog.Find("Edge",CancellationToken.None).Length != 0)
+            throw new InvalidOperationException("The test requires an isolated Windows desktop without an Edge window");
+        folder = Directory.CreateTempSubdirectory("Groundfly-Edge-");
+        BrowserLaunch.FixtureStart = Start;
+    }
+
+    void Start(ProcessStartInfo info)
+    {
+        if (browser != null || info.UseShellExecute || !Path.IsPathFullyQualified(info.FileName) ||
+            !Path.GetFileName(info.FileName).Equals("msedge.exe",StringComparison.OrdinalIgnoreCase) ||
+            info.WorkingDirectory != Path.GetDirectoryName(info.FileName) || !info.ArgumentList.SequenceEqual(["about:blank"]) ||
+            info.Environment.ContainsKey("DASHSCOPE_API_KEY") || info.Environment.ContainsKey("MOSS_API_KEY"))
+            throw new InvalidOperationException("Unexpected browser process request");
+        info.ArgumentList.Insert(0,"--user-data-dir=" + folder.FullName);
+        info.ArgumentList.Insert(0,"--no-first-run");
+        info.ArgumentList.Insert(0,"--no-default-browser-check");
+        info.ArgumentList.Insert(0,"--disable-background-networking");
+        info.ArgumentList.Insert(0,"--disable-sync");
+        browser = Process.Start(info) ?? throw new InvalidOperationException("Could not start isolated Edge");
+    }
+
+    internal bool Started => browser != null;
+    internal bool Owns(nint handle) => browser is { HasExited:false } running &&
+        Native.GetWindowThreadProcessId(handle,out int pid) != 0 && pid == running.Id;
+
+    public async ValueTask DisposeAsync()
+    {
+        BrowserLaunch.FixtureStart = null;
+        using (browser)
+        {
+            if (browser is { HasExited:false })
+            {
+                browser.Kill(entireProcessTree:true);
+                await browser.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(5));
+            }
+        }
+        for (int i = 0; i < 8; i++)
+        {
+            try { folder.Delete(recursive:true); break; }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                await Task.Delay(100);
+            }
+        }
+    }
+}

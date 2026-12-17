@@ -30,6 +30,14 @@ internal sealed class CloudProfile(string key, DashScopeOptions options, bool is
     internal static bool SelectedIsMoss => Override?.IsMoss ?? Defaults().IsMoss == true;
     internal static ConnectionDefaults Defaults() => new(Override, Environment.GetEnvironmentVariable);
 
+    // Keep experimental profiles usable by the comparison harness. A legacy
+    // profile, environment override or review key cannot enable a desktop call.
+    internal static CloudProfile? ForDesktop()
+    {
+        var profile = Current(out _);
+        return profile is { IsMoss: false } ? profile : null;
+    }
+
     internal static CloudProfile? Current(out string problem)
     {
         problem = "";

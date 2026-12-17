@@ -42,6 +42,8 @@ internal static class WindowTaskChecks
         Reject(() => guard.Bind(click with { Id=[1,2] }));
         Reject(() => guard.Bind(click with { Bounds=new Rect(-900,12,30,12) }));
         Reject(() => guard.Bind(click with { Method=Mechanism.Navigate }));
+        Reject(() => guard.Bind(click with { Method=Mechanism.Switch,
+            Command=new DesktopCommand(DesktopAction.OpenApp,"notepad") }));
         Reject(() => guard.Bind(click with { Method=Mechanism.BoardMove }));
         Reject(() => new DesktopBar.WindowStepGuard(image,[edit with { SearchInput=true }],stamp).Bind(click));
         Reject(() => new DesktopBar.WindowStepGuard(desktop,[],stamp).Bind(click));
@@ -54,29 +56,30 @@ internal static class WindowTaskChecks
         Console.WriteLine("PASS / task rejects stale windows, changed pixels, old rows, repeated controls and key fallbacks");
 
         ShareDialog Review(WindowFrame frame, bool moss, ShareMode mode = ShareMode.Steps) =>
-            new(owner, frame, "Test", "cn", DashScopeWire.DefaultModel, mode, true, moss);
-        bool refused = false;
-        try { Review(desktop, false); }
-        catch (InvalidOperationException) { refused = true; }
-        Require(refused, "refuse desktop in window consent");
-        foreach (bool moss in new[] { false, true })
+            new(owner, frame, "Test", mode, true, moss);
+        foreach (var invalid in new[] { (desktop,false), (image,true) })
         {
-            var dialog = Review(image,moss);
-            Require(!dialog.Approve.IsEnabled && !dialog.Approve.IsDefault && dialog.Approve.Content is "开始分步" &&
-                dialog.ModeChoice == Permission.Ask && dialog.Mode.Visibility == Visibility.Collapsed &&
-                dialog.More.Visibility == Visibility.Collapsed && !dialog.DecisionOptIn.IsEnabled &&
-                dialog.LiveOptions.Visibility == Visibility.Collapsed && dialog.Snapshot.Source == pixels &&
-                dialog.Scope.Text.Contains("麦克风关闭") && dialog.Summary.Text.Contains($"{WindowTask.MaxImages} 张") &&
-                dialog.Summary.Text.Contains($"{WindowTask.Seconds} 秒") && dialog.Recipients.Text.Contains(moss ? "MOSS" : "百炼") &&
-                dialog.Explanation.Text.Contains($"{WindowTask.MaxSteps} 步"), "bounded manual window consent");
-            dialog.Close();
-            var single = Review(desktop,moss,ShareMode.Text);
-            Require(single.Approve.Content is "发送" && single.ScopeNote.Text.Contains("仅发送这一帧") &&
-                single.Mode.Visibility == Visibility.Visible && single.More.Visibility == Visibility.Visible,
-                "one-shot consent remains independent");
-            single.Close();
+            bool refused = false;
+            try { Review(invalid.Item1, invalid.Item2); }
+            catch (InvalidOperationException) { refused = true; }
+            Require(refused, "window task requires a Qwen client-only preview");
         }
-        Console.WriteLine("PASS / both window task disclosures and unchanged single-image consent");
+        var dialog = Review(image,false);
+        Require(!dialog.Approve.IsEnabled && !dialog.Approve.IsDefault && dialog.Approve.Content is "开始分步" &&
+            dialog.ModeChoice == Permission.Ask && dialog.Mode.Visibility == Visibility.Collapsed &&
+            dialog.More.Visibility == Visibility.Collapsed && !dialog.DecisionOptIn.IsEnabled &&
+            dialog.LiveOptions.Visibility == Visibility.Collapsed && dialog.Snapshot.Source == pixels &&
+            dialog.Scope.Text.Contains("麦克风关闭") && dialog.Summary.Text.Contains($"{WindowTask.MaxImages} 张") &&
+            dialog.Summary.Text.Contains($"{WindowTask.Seconds} 秒") && dialog.Summary.Text.Contains("同一会话") &&
+            dialog.Summary.Text.Contains("等待确认") && dialog.Recipients.Text.Contains("百炼") &&
+            dialog.Explanation.Text.Contains($"{WindowTask.MaxSteps} 步"), "bounded manual window consent");
+        dialog.Close();
+        var single = Review(desktop,false,ShareMode.Text);
+        Require(single.Approve.Content is "发送" && single.ScopeNote.Text.Contains("一张截图") &&
+            single.Mode.Visibility == Visibility.Visible && single.More.Visibility == Visibility.Visible,
+            "one-shot consent remains independent");
+        single.Close();
+        Console.WriteLine("PASS / Qwen task grant is distinct from desktop voice and ordinary single-image consent");
 
         var bar = new DesktopBar(DesktopTarget.ForDesktop(0));
         try

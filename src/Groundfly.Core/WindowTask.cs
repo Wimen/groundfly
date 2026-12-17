@@ -4,8 +4,8 @@ using System.Text.Unicode;
 
 namespace Groundfly.Core;
 
-// A text task is a sequence of independent, single-image requests. Never
-// forward a speculative plan, a screenshot history or raw provider prose.
+// One image per decision. Only locally verified operations advance the task.
+// A provider conversation may retain earlier frames within this grant.
 public static class WindowTask
 {
     public const int MaxSteps = 4;
@@ -22,8 +22,16 @@ public static class WindowTask
         static readonly JsonSerializerOptions Format = new() { Encoder = JavaScriptEncoder.Create(UnicodeRanges.All) };
         public int Number { get; }
         internal string Text { get; }
+        // Only RunAsync owns and advances this list. Bind a continuation to
+        // the actual task and its previous receipt, even for identical goals.
+        readonly List<string> history;
+        internal bool Follows(Turn previous, DesktopCommand command) =>
+            ReferenceEquals(history, previous.history) && Number == previous.Number + 1 &&
+            history.Count == Number - 1 && history[^1] == command.Label;
+
         internal Turn(string goal, List<string> verified)
         {
+            history = verified;
             Number = verified.Count + 1;
             Text = JsonSerializer.Serialize(new { goal, verified, remaining = MaxSteps - verified.Count }, Format);
         }

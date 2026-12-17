@@ -3,7 +3,7 @@
 <p align="center"><strong>Control Windows apps by voice or text from one floating bar.</strong></p>
 <p align="center">
   <a href="#get-started">Download for Windows x64</a> ·
-  <a href="docs/v0.1.0/Edge-Notepad-Native.mp4">25-second demo (Mandarin)</a> ·
+  <a href="docs/v0.1.0/Edge-Notepad-Native.mp4">24-second demo (Mandarin)</a> ·
   <a href="docs/architecture.md">Architecture</a> ·
   <a href="README.zh-CN.md">Simplified Chinese</a>
 </p>
@@ -19,12 +19,12 @@ The Windows interface is in Simplified Chinese. You can try the **English text c
 
 | Task | Original recording | With Mandarin captions |
 | --- | --- | --- |
-| Point, play, switch apps and type a heading | [Edge to Notepad · 25s](docs/v0.1.0/Edge-Notepad-Native.mp4) | [1080p](docs/v0.1.0/Edge-Notepad.mp4) |
-| Write a note, change the time and add a reminder | [Four edits · 22s](docs/v0.1.0/Notepad-Native.mp4) | [1080p](docs/v0.1.0/Notepad.mp4) |
+| Point, play, switch apps and type a heading | [Edge to Notepad · 23.6s](docs/v0.1.0/Edge-Notepad-Native.mp4) | [1080p](docs/v0.1.0/Edge-Notepad.mp4) |
+| Write a note, change the time and add a reminder | [Four edits · 22.5s](docs/v0.1.0/Notepad-Native.mp4) | [1080p](docs/v0.1.0/Notepad.mp4) |
 
-These two recordings use Groundfly 0.1.0 and live Qwen 3.8 on hosted Windows. Each keeps one connection open for four synthetic Mandarin requests. The test shared only the test apps and preserved the time between instructions. Neither session needed a click to confirm a step.
+These two recordings use the [0.1.0 release code](https://github.com/Wimen/groundfly/commit/b4b3b70de6f0ff50727bc5cdfba5d2bcdd368026) and live Qwen 3.8 on hosted Windows. Each keeps one connection open for four synthetic Mandarin requests. The recorder captured the test windows and the Groundfly overlays at their measured positions. Both sessions preserve the pauses between requests and run without manual step approvals. The [Windows integration harness](docs/validation.md#voice-on-windows) sent only the test app surfaces.
 
-The median delay from the end of speech was **1.69 s** to a visible arrow or preview across eight turns and **2.17 s** to readback across seven actions. [Timings and limits](docs/validation.md#voice-on-windows) · [Try the four edits](docs/desktop-editing.md#try-one-document)
+The median delay from the end of speech was **1.71 s** to a visible arrow or preview across eight turns and **2.18 s** to readback across seven actions. [Timings and limits](docs/validation.md#voice-on-windows) · [Try the four edits](docs/desktop-editing.md#try-one-document)
 
 **Earlier recordings**
 
@@ -38,13 +38,21 @@ The median delay from the end of speech was **1.69 s** to a visible arrow or pre
 
 [**Download Groundfly 0.1.0 for Windows x64**](https://github.com/Wimen/groundfly/releases/download/v0.1.0/Groundfly-0.1.0-win-x64.zip) · [Release notes](https://github.com/Wimen/groundfly/releases/tag/v0.1.0)
 
-Sign in with repository access. The ZIP includes .NET. The executable is unsigned.
+Sign in with repository access. The ZIP includes .NET. The executable is unsigned. **Already have 0.1.0?** Quit the old copy and extract the rebuilt ZIP into a fresh folder. The filename and version stayed the same.
 
 1. Extract the ZIP, check the [file hashes](docs/validation.md) and run **Groundfly.exe** as a standard user.
-2. Open a blank document in classic Notepad. Click the floating wing or press **Ctrl+Alt+G**.
-3. Enter `type Project review` in the bar and press **Enter**. Groundfly outlines the editor, types the heading and checks the result.
+2. Click the wing or press **Ctrl+Alt+G**. Enter `open Notepad` and press **Enter**. If Windows restores an old document, make a blank one first.
+3. Bring the bar back, enter `type Project review` and press **Enter**. Groundfly outlines the editor, types the heading and checks the result.
+
+[Quick Start](docs/quick-start.png) appears next to the wing at first launch. Right-click the wing to reopen it.
+
+**Quit Groundfly** by hovering over the wing and clicking [**×**](docs/dock-new-hover.png). Right-clicking the wing also opens the exit menu. **Esc** ends sharing and returns to standby. Opening the app twice leaves one wing.
 
 ## Try it in an app
+
+**Open a browser.** Type `open browser`, `open Edge`, `open Chrome` or `open Firefox`. Groundfly reuses a matching window or starts the app, then checks which window came forward. If several match, choose one. `switch to Edge` only looks for an existing window.
+
+Try `open Calculator`, `open Paint`, `open File Explorer` or a locally installed Word, Excel or PowerPoint. Some other apps work by exact Start menu name and require confirmation. [Supported installations and limits](docs/windows-automation.md#opening-an-application)
 
 **Try a screen note.** Enter each command separately in the bar. No key is needed. The note stays above the app and leaves the document untouched.
 
@@ -95,30 +103,29 @@ Groundfly checks the stone’s color and position against the visible grid. The 
 
 ### Let the next step depend on what appears
 
-**Feature branch builds only.** Open a form, type a goal such as `Show the details and enter Friday in the field matching the new color`, then press **Ctrl+Shift+Enter** or select **分步** beside Send. Review the single window and the provider. Choose **开始分步** to begin.
+The v0.1.0 download above predates the **分步** button. In a build with this button, open a form, type a goal such as `Show the details and enter Friday in the date field that appears`, then press **Ctrl+Shift+Enter** or select **分步** beside Send. Review the single window and the provider. Choose **开始分步** to begin.
 
 Groundfly shows one proposed action at a time. Confirm it and wait for a check mark. Windows reads the result before the assistant sends an updated window image to decide what to do next. Press **Esc** to stop. Changes already sent to the app may remain.
 
-The microphone stays off. The selected provider receives the goal, verified step labels and up to five images of that window in 60 seconds. Each request can incur charges. The limit is four actions. A changed window title, an image change during approval, an uncertain result or a repeated target stops the task. Even an app adding a mark for unsaved changes to its title can end the session. [Scope and limits](docs/architecture.md#window-tasks)
+Each task uses one Qwen connection for up to 60 seconds, including review time. The microphone stays off. Qwen receives the goal, verified steps and up to five images of the selected window. Earlier images remain in the same conversation. Each request can incur charges. A new task needs a new preview even if you have granted voice access.
+
+The limit is four actions. A changed title, a changed image during approval, a lost connection, an uncertain result or a repeated target stops the task. Even an unsaved indicator in the window title can end the session. Groundfly never retries a submitted action automatically. [Scope and limits](docs/architecture.md#window-tasks)
 
 ## Start a conversation
 
-**Live sharing includes every display, the microphone and visible notifications for up to 60 seconds.** Close sensitive content first. The wing captures nothing while idle. Providers may charge for usage.
+**Live sharing includes every display, the microphone and visible notifications for up to 60 seconds.** Close sensitive content first. The wing captures nothing while idle. DashScope may charge for usage.
 
-1. Click the gear or press **Ctrl+Alt+Shift+G** from standby. [Choose a provider](docs/dock-setup.png), paste its key and click the blue button at the bottom.
-2. Hover over the wing and click the microphone. Check the [desktop preview](docs/share-desktop.png), provider and permissions. The second permission option limits the model to guidance. Click the blue microphone button to start.
-3. With Notepad open behind Edge, ask Groundfly to switch to Notepad. Wait for the editor to come forward before dictating a heading. If Windows blocks the switch, select the app on the taskbar.
+1. Click the gear or press **Ctrl+Alt+Shift+G** from standby. Paste a DashScope API key for Qwen in [Settings](docs/dock-setup.png) and click the blue button.
+2. Hover over the wing and click the microphone. If Windows needs microphone access, follow the prompt and click the microphone again. On first use, check [microphone, screen and desktop controls](docs/share-desktop.png) and approve. The blue action label also lets you choose guidance only or ask before each step.
+3. Say “Open the browser.” Wait for it to come forward, then say “Open Notepad.” Once a blank editor is in front, dictate a heading. Use the taskbar if Windows blocks a switch. [See the three-turn test](docs/validation.md#opening-apps-by-voice)
 
-While listening, the bar shows a single status line. Hover over the status or sharing timer to check the capture scope and permissions. The countdown and stop control stay visible. A switch retires the old request, even if you return to the original window. Wait for a fresh view before issuing a new request.
+**Next time, click the microphone once.** Groundfly remembers the mode for the same Windows account, provider endpoint, key and display layout. Key storage is optional. **Shift-click** the microphone for one session with different options. Captions and secondary review stay off on a quick start. [Revoke access in Settings](docs/settings-voice-grant.png) to see the first-use prompt again. Text with a screenshot and single-utterance sharing still ask each time.
+
+While listening, the bar shows a single status line. Hover over the status to check the capture scope and permissions. The bar warns you near the end of the session. The stop control stays visible. A switch retires the old request, even if you return to the original window. Wait for a fresh view before issuing a new request.
 
 Groundfly shows text and marks on screen. Check the target app to confirm an edit. This preview has no spoken playback.
 
-| Provider | Setup | Behavior |
-| --- | --- | --- |
-| **Qwen 3.8 Omni** · default | DashScope API key. No workspace ID required. | Up to one JPEG per second. [Quick previews](docs/voice-trials.md) for supported actions. Optional speech recognition adds early captions and may cost extra. |
-| **MOSS-Live 1.1** · experimental | [MOSS API key](docs/dock-setup-moss.png) | Up to five VP8 frames per second, with built-in transcripts. Each app edit needs approval. |
-
-Either model can propose actions. The optional Bailian **decision-model** reviews proposals from either provider. It is off by default. Enabling it requires a DashScope key and a dedicated Base URL, and sends requests, steps and selected app images to Bailian. Groundfly never switches providers automatically.
+**Qwen 3.8 Omni** uses one DashScope key. No workspace ID is required. The client sends up to one JPEG per second. Captions and the Bailian **decision-model** are optional. Review requires a dedicated Base URL and sends requests, steps and selected app images to Bailian.
 
 <details>
 <summary>Windows controls and troubleshooting (Simplified Chinese interface)</summary>
@@ -126,14 +133,15 @@ Either model can propose actions. The optional Bailian **decision-model** review
 <p align="center">
   <img src="docs/dock-new.png" height="70" alt="First launch with a configuration button">
   &nbsp;&nbsp;<img src="docs/dock-mini.png" height="70" alt="Configured wing at rest">
-  &nbsp;&nbsp;<img src="docs/dock-hover.png" height="70" alt="Settings and Voice on hover">
+  &nbsp;&nbsp;<img src="docs/dock-hover.png" height="70" alt="Settings, microphone and exit on hover">
 </p>
 
 From left to right, the wing shows first launch, standby and hover. Click the wing to type or the gear to configure voice.
 
 - If [voice disconnects](docs/dock-retry.png), click the microphone to reconnect. Hover over the wing to see the last error.
+- If Windows blocks the microphone, use [Open system settings](docs/microphone-denied.png). Enable microphone access for desktop apps. If [no microphone is found](docs/microphone-missing.png), check **System → Sound → Input**. Return and click the microphone again when ready.
 - If [microphone data stops](docs/dock-microphone.png), check the Windows input device and microphone permissions. Sharing ends after about three seconds without audio packets.
-- For [spoken corrections](docs/microphone-interruptions.md#is-the-preview-long-enough), try **0.85 s** in [settings](docs/settings-qwen.png). The default preview is 0.43 s. The maximum is 1.5 s. This setting lasts until you exit.
+- For [spoken corrections](docs/microphone-interruptions.md#is-the-preview-long-enough), choose **Normal** in [settings](docs/settings-qwen.png). The three options are Slow, Normal and Fast. Fast is the default. Slower modes give you more time to interrupt a preview. This choice lasts until you exit.
 - Learn how the client detects [speech over background noise](docs/microphone-interruptions.md). [Qwen correction tests](docs/qwen-corrections.md) describe the original issue.
 
 </details>
@@ -145,14 +153,12 @@ Paste an unmasked key in Settings. Remembering a profile is optional and uses Wi
 
 | Environment variable | Purpose |
 | --- | --- |
-| `GROUNDFLY_PROVIDER` | `qwen` or `moss`. Qwen is the default unless only a MOSS key is present. |
 | `DASHSCOPE_API_KEY` | Qwen or optional Bailian review |
 | `DASHSCOPE_BASE_URL` | Optional dedicated URL. The public endpoint may have different model access. |
 | `GROUNDFLY_REGION` | `cn` for Beijing or `sg` for Singapore |
 | `GROUNDFLY_MODEL` | `qwen3.8-omni-flash-realtime` by default. The adapter also accepts `qwen3.5-omni-flash-realtime`. |
-| `MOSS_API_KEY` | MOSS-Live 1.1 |
 
-[Qwen WebSocket guide](https://www.alibabacloud.com/help/en/model-studio/omni-realtime-websocket-access) · [MOSS Live API (Chinese)](https://platform.moss.cn/docs/reference/moss-live/)
+[Qwen WebSocket guide](https://www.alibabacloud.com/help/en/model-studio/omni-realtime-websocket-access)
 
 </details>
 
@@ -161,13 +167,14 @@ Paste an unmasked key in Settings. Remembering a profile is optional and uses Wi
 | Gesture | Effect |
 | --- | --- |
 | **Ctrl+Alt+G** / **Ctrl+Alt+Shift+G** | Toggle the bar / open settings from standby |
+| **Shift + microphone** / **×** on the wing | Adjust voice options once / quit the app |
 | **Enter** / **Shift+Enter** | Submit / preview a local action for manual confirmation |
 | Hold **F9** in the bar | Dictate a short local command for up to 8 seconds. Requires a compatible Microsoft Mandarin SAPI engine. Unrecognized speech stays editable. |
 | **Ctrl+Enter** / **Ctrl+Shift+Space** | Review one image with text / one image with up to 25 seconds of speech |
 | **Ctrl+Shift+Enter** | Preview a [window task](#let-the-next-step-depend-on-what-appears) with manual confirmation at each step |
 | **F8** / **Esc** | Skip the current live request / end sharing and return to standby |
 
-Speak again or press **F8** to interrupt a pending action. If a shortcut is busy, use the button on the bar. With Qwen captions or MOSS transcription, “please stop” can cancel a pending turn. A correction can cancel the first request without issuing a replacement. Repeat the new instruction if needed. **Stopping cannot undo an action already sent to Windows.**
+Speak again or press **F8** to interrupt a pending action. If a shortcut is busy, use the button on the bar. With Qwen captions, “please stop” can cancel a pending turn. A correction can cancel the first request without issuing a replacement. Repeat the new instruction if needed. **Stopping cannot undo an action already sent to Windows.**
 
 Local commands and Qwen preview mode can fill an empty field, continue a verified edit, toggle a checkbox, scroll, switch to a unique window or play a verified move after a short preview. Move the pointer to interrupt. Generic buttons, shortcuts and uncertain targets require review.
 
@@ -180,6 +187,8 @@ Groundfly relies on Windows accessibility information and native input. Elevated
 [Implementation](docs/architecture.md) · [Mermaid source](docs/flow.mmd) · [Windows diagram in Chinese](docs/windows-flow.zh-CN.png) · [Automation references](docs/windows-automation.md)
 
 ## Build and inspect
+
+Desktop voice uses Qwen only. The MOSS adapter remains available for [developer comparisons](docs/voice-trials.md). Users upgrading from an active MOSS profile must enter a DashScope key in Settings.
 
 Use .NET 10 and PowerShell 7 on Windows x64. Run `./scripts/test-windows.ps1` to build, test and publish to `artifacts/app`. Run `dotnet run --project tests/Groundfly.Tests -c Release` for cross-platform checks. Push builds need no model credentials.
 

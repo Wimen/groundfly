@@ -38,7 +38,7 @@ public partial class DesktopBar
             catch (Exception) { app = "前台应用"; }
         }
         Orb.ToolTip = $"当前应用 {app}，按住拖动";
-        Voice.ToolTip = target.Desktop ? "打开 Voice · 先预览整个桌面" : $"打开 Voice · 先预览 {app} 的共享范围";
+        Voice.ToolTip = target.Desktop ? MicHint : $"打开 Voice · 先预览 {app} 的共享范围";
     }
 
     bool FrameCurrent(WindowFrame frame) => target.Desktop

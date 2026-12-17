@@ -93,6 +93,7 @@ static partial class Program
         if (args is ["--browser-match"]) return Browser(false,match:true);
         if (args is ["--collaboration-board"] or ["--collaboration-board-qwen"] or ["--collaboration-board-cancel"])
             return CollaborationBoard(args[0]=="--collaboration-board-qwen",args[0]=="--collaboration-board-cancel");
+        if (args is ["--collaboration-board-vision-qwen"]) return CollaborationBoard(true,false,vision:true);
         if (args is ["--collaboration-board-voice"] or ["--collaboration-board-voice-qwen"])
             return CollaborationBoard(args[0]=="--collaboration-board-voice-qwen",false,true);
         if (args is ["--short-checks"] or ["--short-checks-qwen"])

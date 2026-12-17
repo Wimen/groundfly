@@ -79,7 +79,7 @@ static partial class Program
             limit.CancelAfter(TimeSpan.FromSeconds(interrupt ? 80 : Collaboration.Seconds+12));
             using var client=online ? new DashScopeWire() : null;
             using var cancel=limit.Token.Register(()=>client?.Dispose());
-            var wire=new SessionWire((IRealtimeWire?)client ?? offline!,s=>Mark("voice "+s));
+            var wire=new SessionWire((IRealtimeWire?)client ?? offline!,s=>Mark("voice "+s)) { Continuous=true };
             if (client!=null) await ConnectForTest(client,limit.Token);
             int initialImages=0;
             Mark(online ? "live voice and isolated visual planner" : "offline voice and visual rehearsal");

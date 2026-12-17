@@ -525,12 +525,16 @@ static partial class ConversationTests
                 {
                     var config = doc.RootElement.GetProperty("session");
                     Instructions = RealtimeResponse.Str(config,"instructions");
-                    var vad = config.GetProperty("turn_detection");
-                    Detector = RealtimeResponse.Str(vad,"type");
-                    SilenceMs = vad.ValueKind == JsonValueKind.Object && vad.TryGetProperty("silence_duration_ms",out var duration)
-                        ? duration.GetInt32() : null;
-                    AskedForCaptions = config.TryGetProperty("input_audio_transcription", out var a) &&
-                        a.ValueKind == JsonValueKind.Object && a.GetProperty("model").GetString() == "qwen3-asr-flash-realtime";
+                    if (config.TryGetProperty("turn_detection",out var vad))
+                    {
+                        Detector = RealtimeResponse.Str(vad,"type");
+                        SilenceMs = vad.ValueKind == JsonValueKind.Object && vad.TryGetProperty("silence_duration_ms",out var duration)
+                            ? duration.GetInt32() : null;
+                        AskedForCaptions = config.TryGetProperty("input_audio_transcription", out var a) &&
+                            a.ValueKind == JsonValueKind.Object && a.GetProperty("model").GetString() == "qwen3-asr-flash-realtime";
+                    }
+                    else if (config.EnumerateObject().Any(p=>p.Name is not ("instructions" or "tools")) || Detector==null)
+                        throw new Exception("Unexpected change to a running microphone");
                 }
                 if (type == "input_audio_buffer.append") AudioWrite?.Invoke(tick);
                 if (type == "input_audio_buffer.append" && BlockAudio != null)

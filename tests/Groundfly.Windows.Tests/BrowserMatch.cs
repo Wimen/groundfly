@@ -7,7 +7,7 @@ using System.Windows.Media.Imaging;
 
 static partial class Program
 {
-    static int CollaborationBoard(bool online,bool cancel,bool interrupt=false)
+    static int CollaborationBoard(bool online,bool cancel,bool interrupt=false,bool vision=false)
     {
         if (!NotepadJob(online) || cancel && !DayRecorder.Allowed) return 2;
         var app=new Application { ShutdownMode=ShutdownMode.OnExplicitShutdown };
@@ -15,7 +15,7 @@ static partial class Program
         {
             try
             {
-                await PlayBoardGoal(online,cancel,interrupt);
+                await PlayBoardGoal(online,cancel,interrupt,vision);
                 app.Shutdown(0);
             }
             catch (Exception ex)
@@ -29,7 +29,7 @@ static partial class Program
         return app.Run();
     }
 
-    static async Task PlayBoardGoal(bool online,bool cancel,bool interrupt)
+    static async Task PlayBoardGoal(bool online,bool cancel,bool interrupt,bool vision)
     {
         using var deadline=new CancellationTokenSource(TimeSpan.FromSeconds(Collaboration.Seconds+35));
         var ct=deadline.Token;
@@ -49,10 +49,20 @@ static partial class Program
             Mark(online ? "one voice goal, browser not started, Qwen chooses every following step" :
                 "offline replay with fixed decisions, no browser started");
             List<SessionWire> wires=[];
+            int hidden=0;
+            string? expected=null;
             await using var planner=!online ? null : new QwenCollaboration.Continuous(()=>
             {
                 var client=new DashScopeWire();
-                var wire=new SessionWire(client,Mark) { Continuous=true };
+                IRealtimeWire transport=vision ? new ImageTrial(client,text=>
+                {
+                    if (expected==null) return false;
+                    if (expected!=text) throw new PracticeFailure("mismatched visual observation");
+                    expected=null;
+                    Interlocked.Increment(ref hidden);
+                    return true;
+                }) : client;
+                var wire=new SessionWire(transport,Mark) { Continuous=true };
                 wires.Add(wire);
                 Mark($"opening visual connection {wires.Count}");
                 return new(wire,t=>ConnectForTest(client,t),client);
@@ -96,7 +106,18 @@ static partial class Program
                     Answer($"EDGE {port}");
                     connected=true;
                 }
-                if (planner!=null) return await planner.ProposeAsync(turn,jpeg,check,token);
+                if (planner!=null)
+                {
+                    bool trial=vision && connected;
+                    if (trial) expected=turn.Text;
+                    var decision=await planner.ProposeAsync(turn,jpeg,check,token);
+                    if (trial)
+                    {
+                        if (expected!=null) throw new PracticeFailure("board facts were not withheld");
+                        Mark($"image trial {hidden}, no board facts, proposed {decision?.Action ?? "invalid"}");
+                    }
+                    return decision;
+                }
 
                 // Deliberately fixed, offline transport rehearsal. The real run
                 // has no access to this script or to the observer's black moves.

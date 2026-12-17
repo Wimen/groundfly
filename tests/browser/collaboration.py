@@ -40,7 +40,10 @@ def options():
     mode.add_argument("--qwen", action="store_true", help="live Qwen with random black moves")
     mode.add_argument("--cancel", action="store_true", help="replay Escape at the first white preview")
     parser.add_argument("--voice", action="store_true", help="interrupt and resume a white preview, then end by voice")
+    parser.add_argument("--vision", action="store_true", help="withhold textual board state from the live model")
     args = parser.parse_args()
+    if args.vision and (not args.qwen or args.voice or args.cancel):
+        parser.error("vision requires a full live game")
     if args.voice and args.cancel:
         parser.error("voice and pointer exercises are separate")
     workflow = os.getenv("GITHUB_WORKFLOW")
@@ -281,7 +284,7 @@ def play(board, events, record, cancel=False, voice=False):
 
 
 def exercise(pw, args, env, folder, record):
-    flag = "--collaboration-board" + ("-voice" if args.voice else "") + ("-qwen" if args.qwen else "-cancel" if args.cancel else "")
+    flag = "--collaboration-board" + ("-voice" if args.voice else "-vision" if args.vision else "") + ("-qwen" if args.qwen else "-cancel" if args.cancel else "")
     events = queue.Queue()
     with subprocess.Popen(["dotnet", str(args.driver.resolve()), flag], stdin=subprocess.PIPE,
                           stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=env,
@@ -333,6 +336,8 @@ def main():
     args.mode = "model" if args.qwen else "cancel" if args.cancel else "replay"
     if args.voice:
         args.mode += "-voice"
+    if args.vision:
+        args.mode += "-vision"
     args.seed = secrets.randbits(64) if args.qwen else None
     seed_hex = f"{args.seed:#018x}" if args.qwen else ""
     folder = Path("artifacts") / (args.mode + "-board")

@@ -44,6 +44,9 @@ static partial class ConversationTests
             Send(new {type="response.function_call_arguments.done",response_id=id,name,entry.call_id,arguments=args});
             Send(new {type="response.done",response=new {id,status="completed",output=new[]{entry}}});
         }
+        var update=JsonSerializer.SerializeToElement(TaskVoice.Configuration);
+        check(update.EnumerateObject().Select(p=>p.Name).Order().SequenceEqual(["instructions","tools"]),
+            "task handoff leaves the active audio pipeline and speech detector unchanged");
         wire.Open();
         wire.Pcm.Writer.TryWrite(Quiet);
         await wire.WaitFor("input_image_buffer.append",1,ct);

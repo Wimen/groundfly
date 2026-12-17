@@ -530,8 +530,12 @@ public partial class DesktopBar
             active.Delta();
             return true;
         }
+        // The voice connection is audio-only during a task. A transient focus
+        // change inside browser navigation is not a microphone revocation.
+        // The task observer and every input still require the bound window.
         bool CanShare() => !ct.IsCancellationRequested && IsVisible && FrameCurrent(frame) &&
-            (voiceInTask ? TaskForeground() : Following || OwnsFocus() || (submitting && GetForegroundWindow() == target.Handle));
+            (voiceInTask ? ReferenceEquals(desktopFrame,frame) && taskVoice?.Active==true :
+                Following || OwnsFocus() || (submitting && GetForegroundWindow() == target.Handle));
         // The desktop is the one scope where a foreground change is
         // explicitly allowed. Check the same consent instance, native bar
         // visibility, interactive session and exact monitor layout without

@@ -1,4 +1,4 @@
-param([switch]$Build, [switch]$Short, [switch]$Qwen, [switch]$Conversation, [switch]$Handoff, [switch]$Match, [switch]$Packaged, [switch]$TaskVoice)
+param([switch]$Build, [switch]$Short, [switch]$Qwen, [switch]$Conversation, [switch]$Handoff, [switch]$Match, [switch]$Packaged, [switch]$TaskVoice, [switch]$Vision)
 $ErrorActionPreference = "Stop"
 if ($env:RUNNER_ENVIRONMENT -ne "github-hosted" -or $env:GITHUB_ACTIONS -ne "true") {
     throw "Use the disposable hosted Windows desktop for input tests."
@@ -17,6 +17,7 @@ if ($Match -and !$Packaged) {
     $arguments = @("--driver", "tests/Groundfly.Windows.Tests/bin/Release/net10.0-windows/Groundfly.Windows.Tests.dll")
     if ($Qwen) { $arguments += "--qwen" }
     if ($TaskVoice) { $arguments += "--voice" }
+    if ($Vision) { $arguments += "--vision" }
     python tests/browser/collaboration.py @arguments
     if ($LASTEXITCODE) { throw "Board collaboration failed." }
     if (!$TaskVoice -and !$Qwen -and $env:GITHUB_WORKFLOW -eq "Windows validation") {

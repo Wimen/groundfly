@@ -95,11 +95,11 @@ public sealed class TaskVoice(Func<string,TaskIntervention,CancellationToken,Tas
         else matched();
     }
 
+    // The microphone is already streaming. Only update the tool and its
+    // instructions. Reconfiguring the active audio format or VAD can abort
+    // the original connection and lose the beginning of an interruption.
     internal static object Configuration => new
     {
-        modalities=new[]{"text"}, temperature=0.1,
-        audio=new { input=new { format=new { type="pcm",sample_rate=16000 } } },
-        turn_detection=new { type="semantic_vad",silence_duration_ms=520 },
         instructions="""
             用户已经开始一项持续协作。现在你只负责听取用户对当前任务的实时控制。仅根据用户最新的这一句话调用一次 control_task。
             “先等等、暂停、别动、先别下”用 pause。“继续、接着下、好了可以继续了”用 resume。明确结束或取消整项任务，例如“不下了、停止协作、结束这局”用 stop。

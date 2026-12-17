@@ -84,6 +84,10 @@ await MossLiveTests.Run(Check);
 await DecisionTests.Run(Check);
 await ConversationTests.Run(Check);
 await FrameTimingTests.Run(Check);
+await MediaFailureTests.Run(Check);
+await ScreenTimelineTests.Run(Check);
+await LiveIntentTests.Run(Check);
+MarkChangeTests.Run(Check);
 Console.WriteLine($"{count} checks passed");
 
 sealed class Board : IChartSurface

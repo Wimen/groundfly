@@ -4,8 +4,28 @@ namespace Groundfly.Core;
 
 public enum FailureKind { BillingOrLimit, Permission, Image, Audio, Tool, Parameters, Service, Unknown }
 
+internal enum MediaStage { Capture, AudioUpload, ScreenUpload }
+
 public static class ProviderErrors
 {
+    // An interrupted media write and a server rejection have different remedies.
+    // Keep the original exception and always prefer a more specific diagnosis.
+    internal static void AtStage(Exception error, MediaStage stage, CancellationToken ct)
+    {
+        if (ct.IsCancellationRequested || error is OperationCanceledException or TimeoutException
+            or MicrophoneStalledException or AudioDelayException || error.Data.IsReadOnly ||
+            error.Data[nameof(FailureKind)] is FailureKind) return;
+        error.Data[typeof(MediaStage)] = stage;
+    }
+
+    static (string Brief, string Detail)? MediaMessage(Exception error) => error.Data[typeof(MediaStage)] switch
+    {
+        MediaStage.Capture => ("画面获取失败\n请检查显示设置", "无法获取或处理当前画面，已停止共享。请检查共享区域和显示设置后重试。"),
+        MediaStage.AudioUpload => ("语音发送中断\n请检查网络", "麦克风声音未能发送，已停止共享。请检查网络后重新开启语音。"),
+        MediaStage.ScreenUpload => ("画面发送中断\n请检查网络", "屏幕画面未能发送，已停止共享。请检查网络后重新开启语音。"),
+        _ => null
+    };
+
     // Classify locally. Messages and identifiers from an untrusted server are
     // never put into exceptions or shown verbatim in the application or CI.
     public static FailureKind Classify(JsonElement packet)
@@ -53,7 +73,7 @@ public static class ProviderErrors
             FailureKind.Tool => "操作请求被拒\n请检查模型设置",
             FailureKind.Parameters => "请求格式有误\n请检查模型设置",
             FailureKind.Service => "模型服务异常\n请稍后重试",
-            _ => "会话已停止\n请检查连接"
+            _ => MediaMessage(error)?.Brief ?? "会话已停止\n请检查连接"
         }
     };
 
@@ -63,7 +83,7 @@ public static class ProviderErrors
             return "未收到麦克风音频，已停止会话。请检查输入设备和麦克风权限后重试。";
         if (exception is AudioDelayException)
             return "语音传输延迟过大，已停止共享。请检查电脑负载和网络后重新开启语音。";
-        if (exception.Data[nameof(FailureKind)] is not FailureKind cause) return null;
+        if (exception.Data[nameof(FailureKind)] is not FailureKind cause) return MediaMessage(exception)?.Detail;
         if (exception.Data["Provider"] is "MOSS")
             return cause switch
             {

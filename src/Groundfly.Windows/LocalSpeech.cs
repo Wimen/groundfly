@@ -59,11 +59,12 @@ public partial class DesktopBar
         }
         Command.Text = words;
         Command.CaretIndex = words.Length;
-        if (InstantCommand.Parse(words) != null || BoardPoint.Local(words) != null)
+        if (MarkStyle.Parse(words) != null || MarkStyle.Note(words) != null || InstantCommand.Parse(words) != null || BoardPoint.Local(words) != null)
             await PreviewAsync(direct:target.Desktop);
         else
         {
             ForgetReference();
+            drawing = null;
             Hint.Text = "请核对听写内容，按 Enter 提交。";
         }
     }

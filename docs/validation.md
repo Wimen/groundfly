@@ -2,6 +2,24 @@
 
 [Windows builds](https://github.com/Wimen/groundfly/actions/workflows/windows.yml?query=branch%3Amain+event%3Apush+is%3Asuccess) · [Realtime trials](voice-trials.md) · [Architecture](architecture.md) · [0.3 archive](https://github.com/Wimen/groundfly/blob/d01ff8bdc51373a76289b347be54851873321d37/docs/validation.md)
 
+## 0.4.0-preview.6
+
+[Download the Windows x64 test build](https://github.com/Wimen/groundfly/raw/refs/heads/groundfly/preview-6-win-x64/Groundfly-0.4.0-preview.6-win-x64.zip) · [ZIP and executable digests](https://github.com/Wimen/groundfly/tree/groundfly/preview-6-win-x64#checksums) · [Previous Windows demo](#040-preview4)
+
+This unsigned, self-contained package targets Windows x64. It was built on Linux. The recording at the top of the README uses preview 4. **Windows startup, WPF rendering, microphone behavior and real provider latency are unverified for this exact package.**
+
+| Check | Result |
+| --- | --- |
+| Release build | The solution compiled without warnings or errors. |
+| Core and protocol tests | 923 checks passed. [Eight consecutive turns](../tests/Groundfly.Tests/LiveDrawingTests.cs) through each adapter covered a note, its edits, clearing, a two-control guide and a numbered caption change. Both transports used scripted events. |
+| Interruption | The [production dispatch gate](../src/Groundfly.Windows/DesktopDispatch.cs) ran with a simulated native call. During a delayed lookup, two foreground revisions retired the original action. The [test](../tests/Groundfly.Tests/LiveIntentTests.cs) counted zero old calls, one valid call after a fresh observation and zero duplicate calls. [MOSS first-turn tests](../tests/Groundfly.Tests/MossFocusTests.cs) covered late speech events, ambiguous sounds and pressing F8 before the server responded. |
+| Model comparison tools | All 14 comparison tests and the MOSS usage examples passed. No provider credits were consumed for these checks. |
+| Windows cases awaiting execution | [Live note editing](../tests/Groundfly.Windows.Tests/DrawingSessionTests.cs), [rendering at 150%](../tests/Groundfly.Windows.Tests/MarkStyleTests.cs), [switching applications](../tests/Groundfly.Windows.Tests/DesktopFollowTests.cs) and [replacing a tab](../tests/Groundfly.Windows.Tests/ForegroundGuardTests.cs) compiled. |
+
+To check the download, compare both SHA-256 values with the [separate build record](https://github.com/Wimen/groundfly/tree/groundfly/preview-6-win-x64#checksums). The record includes the full source revision embedded in the executable. Run [verify-windows.ps1](../scripts/verify-windows.ps1) with the folder, executable digest, revision and `-AllowUnsignedPreview` if using PowerShell 7.
+
+For a quick manual check, open a blank document. Type `screen note Ready`, `mark larger`, `mark red`, `mark bottom_left` and `mark clear` in the bar. The note should change on screen while the document stays blank. Then start a voice share in guidance mode. Ask to display a note and revise its text. Press F8 and ask for another color. The cleared note should stay gone.
+
 ## 0.4.0-preview.5
 
 [Download test ZIP](https://github.com/Wimen/groundfly/raw/4107d89bb08bd13e7a0f04e4ecb6b35d5f9cc2ba/Groundfly-0.4.0-preview.5-win-x64.zip) · [GitHub file page](https://github.com/Wimen/groundfly/blob/4107d89bb08bd13e7a0f04e4ecb6b35d5f9cc2ba/Groundfly-0.4.0-preview.5-win-x64.zip) · [Verify the package](#verify-the-test-build) · [Local speech measurements](microphone-interruptions.md)

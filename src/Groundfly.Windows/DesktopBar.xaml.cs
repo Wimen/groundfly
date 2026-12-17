@@ -75,7 +75,7 @@ public partial class DesktopBar : Window
         LocationChanged += (_, _) => UpdateGuideExclusion();
         watch.Tick += (_, _) =>
         {
-            if ((sharing || pending != null || request != null || approval != null) && !DesktopScreen.CanInteract())
+            if ((sharing || pending != null || drawing != null || request != null || approval != null) && !DesktopScreen.CanInteract())
             {
                 Close();
                 return;
@@ -92,6 +92,11 @@ public partial class DesktopBar : Window
                 else if (!OwnsFocus()) { Close(); return; }
             }
             if (pending != null && pending.Frame != target.Frame) Withdraw("位置已变化，请重新指示");
+            if (drawing is { } old && !DrawingBelongsHere(old))
+            {
+                if (old.HiddenAt != null) drawing = null;
+                else Withdraw("位置已变化，请重新指示");
+            }
             if (guard != null && MouseTakenOver()) Withdraw("你已接管，后续操作已停止");
             if (sharedUntil > 0)
             {
@@ -106,7 +111,7 @@ public partial class DesktopBar : Window
         };
         TextCompositionManager.AddPreviewTextInputStartHandler(Command, (_,_) =>
         {
-            if (pending != null && !sharing && !submitting) Cancel("",keepReference:true);
+            if (pending != null && !CanKeepDrawing && !sharing && !submitting) Cancel("",keepReference:true);
         });
         PreviewKeyDown += async (_, e) =>
         {
@@ -337,7 +342,7 @@ public partial class DesktopBar : Window
     Rect[]? guideBounds;
     void UpdateGuideExclusion()
     {
-        if (VisibleGuide is { } guide && GetWindowRect(new WindowInteropHelper(this).Handle, out var b))
+        if (ring?.Tag is MarkLayer guide && GetWindowRect(new WindowInteropHelper(this).Handle, out var b))
             guide.Avoid(CardBounds(b.Rect));
     }
 
@@ -419,7 +424,8 @@ public partial class DesktopBar : Window
         if (Confirm.IsEnabled && !demoRunning) ConfirmationAvailable?.Invoke(match);
     }
 
-    void ShowGuide(IReadOnlyList<DesktopMatch> marks, string? explanation, Rect[] occupied)
+    void ShowGuide(IReadOnlyList<DesktopMatch> marks, string? explanation, Rect[] occupied,
+        AnnotationScene? scene = null, bool replay = true)
     {
         Clear();
         pending = marks[0];
@@ -428,8 +434,12 @@ public partial class DesktopBar : Window
         Hint.Text = explanation ?? "";
         Position();
         var projected = marks.Select(ProjectMark).ToArray();
-        DrawOverlay(projected[0].Frame, new GuideLayer(projected, occupied), projected);
+        var layer = new GuideLayer(projected, occupied);
+        scene ??= AnnotationScene.Guide(marks.Select(m=>m.Command.Note).ToArray());
+        layer.Update(scene.Items);
+        DrawOverlay(projected[0].Frame, layer, replay ? projected : null);
         WatchMarks(marks);
+        RememberDrawing(marks, occupied, true, scene);
     }
 
     // If the exact action already fits in the editor, reuse that line for
@@ -467,6 +477,7 @@ public partial class DesktopBar : Window
 
     void Clear()
     {
+        drawing = null;
         HideWindowChoices();
         StopWatchingMarks();
         guideBounds = null;
@@ -481,8 +492,9 @@ public partial class DesktopBar : Window
 
     internal event Action? PreviewRevoked;
 
-    void InterruptPlan(bool keepReference = false)
+    void InterruptPlan(bool keepReference = false, bool keepDrawing = false)
     {
+        var remembered = keepDrawing || keepReference ? drawing : null;
         if (!keepReference) ForgetReference();
         dispatch.Revoke(dispatchSession);
         if (pending is { ReadOnly: false }) PreviewRevoked?.Invoke();
@@ -492,13 +504,15 @@ public partial class DesktopBar : Window
         approval?.TrySetCanceled();
         approval = null;
         Clear();
+        if (remembered != null)
+            drawing = remembered with { HiddenAt = remembered.HiddenAt ?? Environment.TickCount64 };
     }
 
-    void Cancel(string message, bool keepReference = false)
+    void Cancel(string message, bool keepReference = false, bool keepDrawing = false)
     {
         var previous = request;
         request = null;
-        InterruptPlan(keepReference);
+        InterruptPlan(keepReference, keepDrawing);
         previous?.Cancel();
         Hint.Text = message;
     }
@@ -511,7 +525,7 @@ public partial class DesktopBar : Window
         if (IsLoaded && !resetting)
         {
             Placeholder.Text = dayExample ? "输入指令，或按 Ctrl+G 看指引" : "想让我做什么？";
-            Cancel("", keepReference:true);
+            if (!CanKeepDrawing) Cancel("", keepReference:true);
         }
     }
 
@@ -521,7 +535,7 @@ public partial class DesktopBar : Window
     {
         if (submitting || sharing || demoRunning || string.IsNullOrWhiteSpace(Command.Text)) return;
         var text = Command.Text;
-        if (!sendScreen && (DayCommand(text) || DesktopPlan.GuideRequest(text) || InstantCommand.Parse(text) != null ||
+        if (!sendScreen && (MarkStyle.Parse(text) != null || MarkStyle.NoteRequest(text) || DayCommand(text) || DesktopPlan.GuideRequest(text) || InstantCommand.Parse(text) != null ||
             BoardPoint.Local(text) != null || DesktopCommand.Parse(text) != null))
             await PreviewAsync(direct:target.Desktop && !manual);
         else if (manual) Hint.Text = "无法在本机预览。按 Enter 选择是否发送给模型。";
@@ -532,6 +546,16 @@ public partial class DesktopBar : Window
     {
         if (submitting || !IsVisible || demoRunning || sharing) return;
         Pulse();
+        if ((MarkStyle.Parse(Command.Text) ?? MarkStyle.Note(Command.Text)) is { } display)
+        {
+            await LocalDrawingAsync(display);
+            return;
+        }
+        if (MarkStyle.NoteRequest(Command.Text))
+        {
+            Hint.Text = "请输入 1 到 80 个字，例如「屏幕便签 下午三点开会」。";
+            return;
+        }
         var intent = InstantCommand.Parse(Command.Text);
         Cancel("", keepReference:intent is { RepeatScroll:true } or { Adjacent:not null });
         var literal = Command.Text.Trim();
@@ -699,6 +723,8 @@ public partial class DesktopBar : Window
         var retained = foregroundInput;
         if (submitting || (!IsActive && retained == null) || !ReferenceEquals(pending,match) ||
             MouseTakenOver()) throw new InvalidOperationException();
+        bool automatic = guard != null;
+        CheckEvidence(match,automatic);
         DisarmPreview();
         if (match.Edit?.Prior is { } draft && !ReferenceEquals(draft,lastWrite))
             throw EditorIssue.Changed();
@@ -731,13 +757,15 @@ public partial class DesktopBar : Window
                 CloseOverlay();
                 inherited = before;
             }
+            CheckEvidence(match,automatic);
             var selected = target;
             var source = retained != null && match.Board != null ? selected.Handle : hwnd;
             // A cancelled worker may finish after the bar has moved on. Only
             // publish a new text context from an accepted, verified receipt.
             lastWrite = null;
             var result = await dispatch.RunAsync(step => selected.Commit(match, source, inherited, step),
-                token, dispatchSession, DispatchStarted is { } started ? () => started(match) : null);
+                token, dispatchSession, DispatchStarted is { } started ? () => started(match) : null,
+                match.Evidence?.LocalRevision);
             RequireFreshReview = result.Outcome != Outcome.Done;
             // Cancellation may stop foreground recovery but cannot change a
             // completed readback into a report that nothing was dispatched.

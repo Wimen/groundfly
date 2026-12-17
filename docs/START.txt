@@ -1,5 +1,22 @@
-Groundfly 0.4.0-preview.5    Windows x64
+Groundfly 0.4.0-preview.6    Windows x64
 https://github.com/Wimen/groundfly
+
+Quick start
+
+Extract the ZIP, check SHA256SUMS.txt and run Groundfly.exe as a standard user.
+This unsigned preview includes .NET. Click the wing or press Ctrl+Alt+G.
+Try one command per line in the bar. No API key is needed for these commands.
+
+screen note I can hear you
+mark larger
+mark red
+mark text Ready for review
+mark top_right
+mark clear
+
+For voice, choose Qwen or MOSS in Settings. Review all displays before sharing.
+Hover over the status or timer to check the scope. F8 skips a turn and Esc ends sharing.
+For the latest test status see https://github.com/Wimen/groundfly/blob/main/docs/validation.md
 
 第一次打开
 
@@ -13,6 +30,13 @@ MOSS 填 MOSS API Key。两家不会自动切换。不需要填写工作空间 I
 默认只在本次运行中保留密钥。勾选「在本机记住配置」会用当前 Windows
 账户加密保存。以后将鼠标移到翼标上点「设置」即可修改或删除配置。
 待机时不听音、不采集屏幕。右键翼标可退出。
+
+先试屏幕标注
+
+点翼标，逐句输入下面的指令，每句按一次 Enter。无需密钥。
+「屏幕便签 听得见」→「放大一点」→「改成红色」→「改成“准备好了”」→「移到右上角」→「清掉」
+便签浮在应用上方，鼠标可穿过它。多个编号指引可以分别修改，例如「第二个改成红色」。
+开启连续语音后也可以逐句提出相同要求。语音结果取决于所选模型。
 
 先试一个真实应用
 
@@ -44,7 +68,8 @@ MOSS 填 MOSS API Key。两家不会自动切换。不需要填写工作空间 I
 浮条使用整个虚拟桌面，可能包括其他显示器和通知。先关掉敏感内容。
 Qwen 默认「预览后执行」，适用于填空、续写或改上一句、勾选、滚动、切换到唯一窗口和棋盘落子。
 选择「只做指引」仅解释和标注。「每一步都问我」可逐步确认，MOSS 默认逐步确认。
-点「开始语音」，等到开始听后说出请求。切到其他应用，旧预览会失效。
+点「开始语音」，看到「正在听」后说出请求。悬停在状态文字或「共享中」上可查看范围。
+切换应用会撤下旧预览。切回原应用也不会恢复旧操作。请等新画面就绪后再说。
 例如，先打开空白记事本，再回到浏览器。开启 Qwen 语音后，说「请帮我切换到记事本」。
 看到记事本出现在前台后，再说「请输入开局记录」。不用先点浮条。
 如果 Windows 没有允许切窗，先从任务栏选中记事本，确认当前窗口后再继续说。

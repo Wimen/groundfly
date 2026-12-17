@@ -208,33 +208,28 @@
             </Style>
            </Ellipse.Style>
           </Ellipse>
-          <TextBlock x:Name="LiveState" Text="连接中" ToolTipService.InitialShowDelay="1400" ToolTipService.ShowDuration="2500"
-            AutomationProperties.LiveSetting="Polite"/>
-          <TextBlock Margin="6,0" Text="·"/>
-          <TextBlock x:Name="ShareScope" Text="窗口" TextTrimming="CharacterEllipsis"/>
+          <!-- Use a single line at rest. The state becomes a small header
+               only while there is a caption, proposal or receipt to read. -->
+          <TextBlock x:Name="LiveState" Text="连接中" ToolTipService.InitialShowDelay="500"
+            AutomationProperties.LiveSetting="Polite" TextTrimming="CharacterEllipsis" VerticalAlignment="Center">
+           <TextBlock.Style>
+            <Style TargetType="TextBlock">
+             <Style.Triggers>
+              <MultiDataTrigger>
+               <MultiDataTrigger.Conditions>
+                <Condition Binding="{Binding Text,ElementName=Heard}" Value=""/>
+                <Condition Binding="{Binding Text,ElementName=ActionLabel}" Value=""/>
+                <Condition Binding="{Binding Text,ElementName=Hint}" Value=""/>
+               </MultiDataTrigger.Conditions>
+               <Setter Property="FontSize" Value="16"/>
+               <Setter Property="FontWeight" Value="SemiBold"/>
+               <Setter Property="Foreground" Value="{StaticResource Ink}"/>
+              </MultiDataTrigger>
+             </Style.Triggers>
+            </Style>
+           </TextBlock.Style>
+          </TextBlock>
          </DockPanel>
-         <!-- When captions are off or have not arrived, this invitation is
-              clearly separate from the real, opt-in speech transcript. -->
-         <TextBlock x:Name="Invitation" Text="请说出指令">
-          <TextBlock.Style>
-           <Style TargetType="TextBlock" BasedOn="{StaticResource Lead}">
-            <Setter Property="Visibility" Value="Collapsed"/>
-            <Style.Triggers>
-             <MultiDataTrigger>
-              <MultiDataTrigger.Conditions>
-               <Condition Binding="{Binding Visibility,ElementName=LivePanel}" Value="Visible"/>
-               <Condition Binding="{Binding Text,ElementName=LiveState}" Value="正在听"/>
-               <Condition Binding="{Binding Text,ElementName=Heard}" Value=""/>
-               <Condition Binding="{Binding Text,ElementName=ActionLabel}" Value=""/>
-               <Condition Binding="{Binding Text,ElementName=Hint}" Value=""/>
-              </MultiDataTrigger.Conditions>
-              <Setter Property="Visibility" Value="Visible"/>
-             </MultiDataTrigger>
-             <Trigger Property="Text" Value=""><Setter Property="Visibility" Value="Collapsed"/></Trigger>
-            </Style.Triggers>
-           </Style>
-          </TextBlock.Style>
-         </TextBlock>
          <TextBlock x:Name="Heard" Style="{StaticResource Lead}" MaxWidth="286" HorizontalAlignment="Left"
            MaxHeight="42" TextTrimming="CharacterEllipsis" AutomationProperties.Name="临时字幕" AutomationProperties.LiveSetting="Polite"/>
          <local:BalancedProposal>
@@ -270,7 +265,7 @@
      </DataTemplate></ListBox.ItemTemplate>
     </ListBox>
    </Border>
-   <Border Visibility="{Binding Visibility,ElementName=LivePanel}" HorizontalAlignment="Center" Margin="0,8,0,0"
+   <Border x:Name="SharingNotice" Visibility="{Binding Visibility,ElementName=LivePanel}" HorizontalAlignment="Center" Margin="0,8,0,0"
      Style="{StaticResource Shell}" Padding="11,4" TextElement.FontSize="12" TextElement.Foreground="{StaticResource Muted}">
     <WrapPanel Orientation="Horizontal">
      <Path Data="M7 1 L13 3 V6 C13 10 10 12 7 14 C4 12 1 10 1 6 V3 Z M4 7 L6 9 10 5"

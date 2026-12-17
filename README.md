@@ -41,7 +41,7 @@ Sign in to GitHub. Both Windows x64 builds are unsigned and include .NET.
 | Download | Use it for | Verification |
 | --- | --- | --- |
 | [Preview 4 · Demo](https://github.com/Wimen/groundfly/releases/download/untagged-8724dacc52ed160da087/Groundfly-0.4.0-preview.4-win-x64.zip) | **Recommended for demos.** This draft requires write access. | [Windows startup and live Qwen checks passed](docs/validation.md#040-preview4) |
-| [Preview 5 · Test](https://github.com/Wimen/groundfly/raw/4107d89bb08bd13e7a0f04e4ecb6b35d5f9cc2ba/Groundfly-0.4.0-preview.5-win-x64.zip) | Test speech over noise and the F8 fix. Requires read access. | [Core checks passed. Windows verification pending](docs/validation.md#040-preview5) |
+| [Preview 6 · Test](https://github.com/Wimen/groundfly/raw/refs/heads/groundfly/preview-6-win-x64/Groundfly-0.4.0-preview.6-win-x64.zip) | Try the quieter bar, editable notes and updated interruption handling. Requires read access. | [Core checks passed. Windows verification pending](docs/validation.md#040-preview6) |
 
 1. Extract the ZIP, check the [file hashes](docs/validation.md) and run **Groundfly.exe** as a standard user.
 2. Open a blank document in classic Notepad. Click the floating wing or press **Ctrl+Alt+G**.
@@ -49,7 +49,18 @@ Sign in to GitHub. Both Windows x64 builds are unsigned and include .NET.
 
 ## Try it in an app
 
-**Continue the same note.** Keep the bar open and wait for each edit to appear before entering the next command.
+**Try a screen note in preview 6.** Enter each command separately in the bar. No key is needed. The note stays above the app and leaves the document untouched.
+
+```text
+screen note I can hear you
+mark larger
+mark red
+mark text Ready for review
+mark top_right
+mark clear
+```
+
+**Continue in Notepad.** Keep the bar open and wait for each edit to appear before entering the next command.
 
 | Command | Result |
 | --- | --- |
@@ -79,6 +90,8 @@ On a form with controls named Name, Email and Save, this command displays three 
 
 `guide Name:Start here; Email:Use work email; arrow Save:Finish here`
 
+In preview 6, use `mark 2 red`, `mark 2 text Enter your work email` and `mark 2 left` to revise the second label. After `mark 1 clear`, the second label still responds to 2. Labels avoid the bar and nearby controls. Changing a label never moves its target.
+
 **Try the board from the recording.** Open [Play Gomoku Online](https://playgomokuonline.com/zh-hans/play/) in Edge or Chrome. Choose local two-player mode and keep the entire 15 × 15 board visible. On an empty board, enter `arrow H8` to mark the center. Check the arrow, then enter `click H8` to play the first black stone.
 
 Groundfly checks the stone’s color and position against the visible grid. The board adapter supports local play on this specific page. [Watch the move](docs/gomoku.mp4) · [View the screenshot](docs/gomoku.png) · [Results for 40 moves](docs/validation.md#reproducible-windows-evidence)
@@ -91,12 +104,14 @@ Groundfly checks the stone’s color and position against the visible grid. The 
 2. Hover over the wing and click the microphone. Check the [desktop preview](docs/share-desktop.png), provider and permissions. The second permission option limits the model to guidance. Click the blue microphone button to start.
 3. With Notepad open behind Edge, ask Groundfly to switch to Notepad. Wait for the editor to come forward before dictating a heading. If Windows blocks the switch, select the app on the taskbar.
 
+While listening, the bar shows a single status line. Hover over the status or sharing timer to check the capture scope and permissions. The countdown and stop control stay visible. A switch retires the old request, even if you return to the original window. Wait for a fresh view before issuing a new request.
+
 Groundfly shows text and marks on screen. Check the target app to confirm an edit. This preview has no spoken playback.
 
 | Provider | Setup | Behavior |
 | --- | --- | --- |
 | **Qwen 3.8 Omni** · default | DashScope API key. No workspace ID required. | Up to one JPEG per second. [Quick previews](docs/voice-trials.md) for supported actions. Optional speech recognition adds early captions and may cost extra. |
-| **MOSS-Live 1.1** · experimental | [MOSS API key](docs/dock-setup-moss.png) | Up to five VP8 frames per second, with built-in transcripts. Each change needs approval. |
+| **MOSS-Live 1.1** · experimental | [MOSS API key](docs/dock-setup-moss.png) | Up to five VP8 frames per second, with built-in transcripts. Each app edit needs approval. |
 
 Either model can propose actions. The optional Bailian **decision-model** reviews proposals from either provider. It is off by default. Enabling it requires a DashScope key and a dedicated Base URL, and sends requests, steps and selected app images to Bailian. Groundfly never switches providers automatically.
 

@@ -93,9 +93,9 @@ static partial class Program
         {
             var turn=++previews;
             inputAtPreview=LastInputTick();
-            if (bar.Invitation.Text!="" || bar.ShareScope.Text!="整个桌面" ||
+            if (bar.LiveState.ToolTip is not string scope || !scope.Contains("整个桌面") || !bar.SharingNotice.IsVisible ||
                 turn==3 && bar.ActionLabel.Text!="切换到 记事本")
-                throw new BoardException("stale invitation, sharing scope or application name");
+                throw new BoardException("missing scope hint, sharing indicator or application name");
             if (exchange.Calls!=turn || prompts!=0 || bar.Ready || !InFront(turn==4 ? note : browser) ||
                 dispatches!=Math.Max(0,turn-2) || match!=bar.CurrentMatch)
                 throw new BoardException("preview state mismatch");

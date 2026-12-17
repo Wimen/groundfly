@@ -21,7 +21,7 @@ Read the published speedups with their denominators. OpenAI’s 17× and 26× co
 
 | Visible in the broadcast | Groundfly today | Test to run |
 | --- | --- | --- |
-| [02:17](https://www.youtube.com/watch?v=suIHOhNhgao&t=137s) to [02:23](https://www.youtube.com/watch?v=suIHOhNhgao&t=143s) · The same reply becomes larger and red. | [Local commands](../src/Groundfly.Windows/LocalCommands.cs) can refer back to a valid mark and move it to a neighboring control. | Point to Save, ask to enlarge the label, then clear it. Only that mark should change. The document should stay untouched. |
+| [02:17](https://www.youtube.com/watch?v=suIHOhNhgao&t=137s) to [02:23](https://www.youtube.com/watch?v=suIHOhNhgao&t=143s) · The same reply becomes larger and red. | [ScreenNote](../src/Groundfly.Windows/ScreenNote.cs) keeps its ID while the user changes its style, text or position. | Run the [continuous note scenario](../tests/Groundfly.Windows.Tests/DrawingSessionTests.cs). The note should grow, change color and move without creating a document edit. |
 | [06:50](https://www.youtube.com/watch?v=suIHOhNhgao&t=410s) to [07:03](https://www.youtube.com/watch?v=suIHOhNhgao&t=423s) · A video search ends on the person wearing sunglasses. | A new utterance can withdraw a pending preview. The earlier proposal may still arrive late. | On the [Gomoku board](qwen-handoff.md#try-it-on-windows), change H8 to J8 before dispatch. Deliver the H8 proposal late. Verify a single stone at J8 and an empty H8. |
 | [09:24](https://www.youtube.com/watch?v=suIHOhNhgao&t=564s) to [10:27](https://www.youtube.com/watch?v=suIHOhNhgao&t=627s) · A design proposal remains beside the artboard. The revised clock appears beside three checked items. | [GuideLayer](../src/Groundfly.Windows/GuideLayer.cs) draws multiple numbered marks. It has no persistent checklist. | Keep a three-step guide visible while editing a form. Mark each step complete only after reading back the result. Leave an unverified step open. |
 
@@ -41,7 +41,18 @@ The public macOS code at [`f78268a`](https://github.com/wenfengwang/opendive/tre
 
 OpenDive's [correction experiment](https://github.com/wenfengwang/opendive/blob/f78268a3ad07d1299f60fea0d160c58f53ea95d0/docs/research/realtime-experiments.md) rejected eight superseded answers on a simulated desktop. Six trials opened the intended app and two stopped. For a Windows comparison, count stale actions, correct replacements and deliberate stops separately. Verify the actual application state after each trial.
 
-## What changed in this build
+## Preview 6 implementation
+
+| Design | Groundfly implementation | Boundary |
+| --- | --- | --- |
+| Staged intent | [Begin, delta, ready and terminal states](../src/Groundfly.Core/LiveIntent.cs) share a local ID. A provisional target can appear before a complete proposal. | The adapters synthesize these stages from public provider events. Incomplete arguments cannot authorize input. |
+| View associated with an action | [Capture evidence](../src/Groundfly.Core/ScreenTimeline.cs) freezes at the utterance boundary. Each resolved match adds its own local lookup time. | The timestamp comes from the client. A later upload cannot supply a missing earlier frame. |
+| Editable drawings | [Individual label identities](../src/Groundfly.Core/AnnotationScene.cs) survive editing and removing neighbors. [The host](../src/Groundfly.Windows/DesktopAnnotations.cs) rechecks referenced controls. | The active group belongs to one foreground target and one session. |
+| User intervention | [Foreground tracking](../src/Groundfly.Windows/DesktopFocus.cs) and the [dispatch gate](../src/Groundfly.Windows/DesktopDispatch.cs) retire a request even during lookup. | The user must issue a new instruction. The client never resumes an interrupted write on its own. |
+
+See [validation](validation.md#040-preview6) for the distinction between protocol replay and native Windows execution.
+
+## Earlier work
 
 1. **Separate a field readback from a list refresh.** [ResultGate](../src/Groundfly.Windows/ResultGate.cs) records the identities of matching suggestions before an eligible search field is filled. A subsequent click needs a new identity, a stable target on two observations, and a final lookup in the same application. [AutocompleteTests](../tests/Groundfly.Windows.Tests/AutocompleteTests.cs) keeps an old, identically named button at the same position, replaces it late, leaves it unchanged or cancels before a late replacement. A provider that reuses an identity can cause a conservative stop. A new identity alone cannot prove the semantic relevance of a result.
 2. **Measure how old a view can be.** [FrameTiming](../src/Groundfly.Core/LiveCapture.cs) uses one monotonic clock for capture, transport encoding, waiting for the shared sender and socket completion. [PracticeTests](../tests/Groundfly.Windows.Tests/PracticeTests.cs) records the age of the most recently reported, fully sent frame at preview and dispatch. A sample can be missing if reporting is late. The number is local and cannot identify a frame consumed by the model.

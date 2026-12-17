@@ -117,7 +117,8 @@ static class PushSpeechTests
             t.Add(text,confidence);
             return t.Final(true);
         }
-        foreach (var value in new[]{"再往下一点","换成上面那个","给预览画个箭头，标注先核对。"})
+        foreach (var value in new[]{"再往下一点","换成上面那个","给预览画个箭头，标注先核对。",
+            "把第二个标注改成红色","把便签移到右上角","取消标注","第二个改成「先核对」"})
             Check(Final(value,.80f)==value,"valid single request");
         foreach (var confidence in new[]{float.NaN,float.PositiveInfinity,-.1f,.79f,1.1f})
             Check(Final("向下翻",confidence)==null,"confidence threshold");

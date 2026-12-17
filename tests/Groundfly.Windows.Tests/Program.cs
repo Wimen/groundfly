@@ -127,6 +127,7 @@ static partial class Program
                     }
                     await CheckOffline(nameof(ProfileStoreTests), () => { ProfileStoreTests.Run(); return Task.CompletedTask; });
                     await CheckOffline(nameof(AnnotationTests), () => { AnnotationTests.Run(); return Task.CompletedTask; });
+                    await CheckOffline(nameof(MarkStyleTests), () => { MarkStyleTests.Run(); return Task.CompletedTask; });
                     await CheckOffline(nameof(ReviewShadowTests), () => { ReviewShadowTests.Run(); return Task.CompletedTask; });
                     await CheckOffline(nameof(PushSpeechTests), () => PushSpeechTests.Run());
                     await CheckOffline(nameof(WindowCatalogTests), () => WindowCatalogTests.Run());

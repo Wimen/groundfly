@@ -194,7 +194,11 @@ public partial class DesktopBar
         cueLookup = null;
         if (earlyPoint != null && pending?.Command == earlyPoint)
         {
+            // A speculative label during a follow-up is separate from
+            // the last completed scene. It cannot consume that reference.
+            var remembered = drawing is { HiddenAt:not null } ? drawing : null;
             Clear();
+            drawing = remembered;
             CueChanged?.Invoke(CuePhase.Removed);
         }
         earlyPoint = null;
@@ -224,6 +228,8 @@ public partial class DesktopBar
     {
         // A partial caption may ask for the second of two identical controls.
         // Only geometry is speculative. Do not echo unfinished notes or act.
+        if (text != null && (MarkStyle.Parse(text) != null || MarkStyle.NoteRequest(text)))
+            return (null,null,false);
         var intent = InstantCommand.Parse(text);
         var explicitMark = intent is { Requested.Action:DesktopAction.Point, Adjacent:null };
         var point = explicitMark ? intent!.Requested with { Note = null } :
@@ -250,7 +256,8 @@ public partial class DesktopBar
     {
         if (point == earlyPoint && rank == earlyRank && popup == earlyPopup) return;
         RetireCue();
-        if (point == null || ct.IsCancellationRequested || pending != null || submitting || !OwnsFocus()) return;
+        if (point == null || ct.IsCancellationRequested || pending != null || VisibleDrawing is ScreenNote ||
+            submitting || !OwnsFocus()) return;
         CueChanged?.Invoke(CuePhase.Candidate);
         toolCue = fromTool;
         earlyPoint = point;

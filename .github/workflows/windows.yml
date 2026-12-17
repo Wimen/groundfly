@@ -2,6 +2,15 @@ name: Windows validation
 on:
   push:
     branches: [main]
+    # Documentation and recordings use no runner time. Packaging inputs
+    # such as START.txt and the third-party notices still trigger validation.
+    paths-ignore:
+      - '**/*.md'
+      - 'docs/**/*.png'
+      - 'docs/**/*.gif'
+      - 'docs/**/*.mp4'
+      - 'docs/**/*.svg'
+      - 'docs/**/*.mmd'
   workflow_dispatch:
     inputs:
       browser:

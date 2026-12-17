@@ -412,6 +412,11 @@ static class DesktopTests
                 bar.LiveState.Text = "正在听";
                 bar.Hint.Text = bar.ActionLabel.Text = "";
                 await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+                if (bar.LivePanel.Children.OfType<TextBlock>().Single() != bar.LiveState ||
+                    bar.LiveState.FontSize != 16 || !bar.LiveState.IsVisible ||
+                    !bar.SharingNotice.IsVisible || !bar.StopShortcut.IsVisible ||
+                    !Bounds(bar.Capsule).Contains(Bounds(bar.LiveState)))
+                    throw new InvalidOperationException("Listening should expose one status line and a visible stop hint");
                 var stop = Center(bar.Voice);
                 var wing = Center(bar.Orb);
                 if (available == 488) await SaveWindow(bar, "layout-listening");
@@ -421,7 +426,7 @@ static class DesktopTests
                 await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
                 var capsule = Bounds(bar.Capsule);
                 var label = Bounds(bar.ActionLabel);
-                if ((Center(bar.Voice) - stop).Length > 1 || (Center(bar.Orb) - wing).Length > 1 ||
+                if (bar.LiveState.FontSize >= 16 || (Center(bar.Voice) - stop).Length > 1 || (Center(bar.Orb) - wing).Length > 1 ||
                     !capsule.Contains(Bounds(bar.Voice)) || !capsule.Contains(Bounds(bar.Hint)) ||
                     !capsule.Contains(label) || label.Right > Bounds(bar.Voice).Left ||
                     available == 328 && label.Height <= 21)
@@ -584,6 +589,66 @@ static class DesktopTests
         Check(bar.Highlighted && !bar.Ready && bar.CurrentCommand?.Shape == MarkerShape.Circle, "circle annotation");
         await Preview("arrow Preview");
         Check(bar.Highlighted && !bar.Ready && bar.CurrentCommand?.Shape == MarkerShape.Arrow, "arrow annotation");
+        var arrow = bar.VisibleDrawing;
+        await Preview("mark red");
+        await Preview("放大一点");
+        Check(arrow is GuideLayer && bar.VisibleDrawing == arrow && arrow.CurrentStyle == new MarkStyle(MarkColor.Red, 1) &&
+            !bar.Ready && bar.Command.Text.Length == 0, "typed edits restyle the same guide without another pointer flight");
+        await Preview("恢复默认标注");
+        Check(bar.VisibleDrawing == arrow && arrow?.CurrentStyle == default(MarkStyle), "reset preserves the guide");
+        await bar.LocalSpeechAsync((_,_) => Task.FromResult<string?>("再放大一点"));
+        Check(bar.VisibleDrawing is GuideLayer { CurrentStyle.SizeStep:1 } && !bar.HasVirtualPointer &&
+            !bar.Ready && bar.IsActive, "local dictation brings back a revalidated arrow without moving focus");
+        await Preview("清掉");
+        Check(!bar.Highlighted && !bar.Ready && bar.VisibleDrawing == null && bar.Command.Text.Length == 0,
+            "clear dismisses the drawing");
+        await Preview("mark larger");
+        Check(!bar.Highlighted && !bar.Ready && bar.Hint.Text.Contains("没有标注"),
+            "a later size change cannot resurrect a cleared guide");
+        await Preview("screen note Click Save");
+        var note = bar.VisibleDrawing;
+        await Preview("请把标注改成红色");
+        Check(note is ScreenNote { Text:"Click Save", IsHitTestVisible:false, CurrentStyle.Color:MarkColor.Red } &&
+            bar.VisibleDrawing == note && bar.CurrentCommand == null && !bar.Ready && bar.IsActive,
+            "screen notes remain literal, click-through and separate from app edits");
+        var noteId = bar.VisibleScene!.Items.Single().Id;
+        await Preview("改成「听得见」");
+        await Preview("移到右上角");
+        Check(bar.VisibleDrawing == note && note is ScreenNote { Placement:MarkPlacement.TopRight,Text:"听得见" } &&
+            bar.VisibleScene!.Items.Single().Id == noteId, "move and rewrite a single existing note");
+        foreach (var mode in new[] { ShareMode.Once, ShareMode.Live })
+        {
+            bar.PrepareShare(mode);
+            Check(!bar.Highlighted && !bar.Ready && bar.VisibleDrawing == null,
+                "a local note is absent from the consent image");
+            Check(await Guide(DesktopAction.Annotation,"green") == Outcome.Pointed &&
+                bar.VisibleDrawing is ScreenNote { CurrentStyle.Color:MarkColor.Green, Text:"听得见" } &&
+                bar.VisibleScene!.Items.Single().Id == noteId && !bar.Ready,
+                "a spoken follow-up keeps the same local note and cannot arm an app edit");
+        }
+        bar.PrepareShare(ShareMode.Text);
+        Check(await Guide(DesktopAction.Annotation,"red") == Outcome.Rejected && !bar.Highlighted,
+            "a new image-only request drops the hidden annotation reference");
+        await Preview("guide Preview:First; Gridlines:Second");
+        Check(bar.VisibleScene?.Items.Count == 2,"two independently numbered local labels");
+        var survivor = bar.VisibleScene!.Items[1].Id;
+        await Preview("把第二个标注改成绿色");
+        await Preview("第二个改成「请勾选」");
+        await Preview("mark 1 clear");
+        Check(bar.VisibleScene?.Items is [{ Number:2, Text:"请勾选", Style.Color:MarkColor.Green }] &&
+            bar.VisibleScene.Items[0].Id == survivor && bar.CurrentCommand?.Value == "Gridlines" && !bar.Ready,
+            "removing the first label leaves the second anchored to its original checkbox");
+        await Preview("mark 2 clear");
+        async Task<Outcome> Guide(DesktopAction action, string value) =>
+            await bar.ExecutePlanAsync(new([new(action, value)]), false, CancellationToken.None, guidance:true);
+        Check(await Guide(DesktopAction.ScreenNote,"听得见") == Outcome.Pointed &&
+            await Guide(DesktopAction.Annotation,"larger") == Outcome.Pointed &&
+            await Guide(DesktopAction.Annotation,"red") == Outcome.Pointed &&
+            bar.VisibleDrawing is ScreenNote { Text:"听得见", CurrentStyle:{ SizeStep:1, Color:MarkColor.Red } } &&
+            !bar.Ready && bar.IsActive, "a guide-only plan can change the note without input rights");
+        Check(await Guide(DesktopAction.Annotation,"clear") == Outcome.Pointed && !bar.Highlighted &&
+            await Guide(DesktopAction.Annotation,"larger") == Outcome.Rejected && !bar.Ready,
+            "guide-only clear revokes all follow-up state");
         var testControl = new Rect(28,310,75,38);
         var neighbour = new Rect(113,310,72,38);
         var label = GuideLayer.Place(testControl, new Size(128,34), new Rect(0,0,720,490),
@@ -605,6 +670,7 @@ static class DesktopTests
         var capture = await Task.Run(() => WindowFrame.Capture(target));
         Check(capture.Jpeg.Length is > 2000 and <= 194560 &&
             capture.Preview.PixelWidth >= 500, "selected window JPEG with rendered content");
+        await DesktopFollowTests.DrawingSession(bar,capture);
         // Check both modal outcomes with a local fixture only. No network or microphone.
         foreach (var choice in new[] { false, true })
         {

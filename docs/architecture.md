@@ -67,6 +67,25 @@ The negotiated rate is a ceiling. A client send log cannot establish which pixel
 
 Typed cloud requests and the single-utterance shortcut use one approved image. The microphone stays closed for text. A single utterance has a 25-second limit. A further decision review only runs if separately authorized. MOSS text and one-shot behavior is experimental. Spoken prose cannot be parsed into an edit. Local commands require no provider.
 
+## From speech to a Windows action
+
+[LiveIntent](../src/Groundfly.Core/LiveIntent.cs) assigns one local ID to each recognized utterance. A partial caption or streamed target can update the display. Only the full, validated proposal can enter `Ready`. The client ends the turn with `Completed` or `Cancelled`. Some providers deliver a complete proposal without any deltas.
+
+At the input boundary, [ScreenTimeline](../src/Groundfly.Core/ScreenTimeline.cs) records the local sequence, capture and send times and desktop revision for the last available upload. It uses a hash of the source JPEG to compare observations, including before VP8 encoding. An identical local sample can refresh the observation time without changing the transmission timestamp. Neither API identifies the frame the model consumed.
+
+- A missing upload, changed desktop revision or observation older than 2.5 seconds at the boundary stops the proposal. A reply that takes more than 12 seconds after that boundary also expires. These are client limits.
+- A different image on the same desktop can require a fresh local lookup and explicit review. This deliberately treats a small animation as a possible change. An approximate point without a verifiable target is withdrawn.
+- Each live match records the original frame and a separate local lookup time and revision. After a verified edit, the next step resolves against the updated controls. [DesktopDispatch](../src/Groundfly.Windows/DesktopDispatch.cs) checks and advances the expected revision atomically at the final input claim.
+- F8 and foreground changes retire old work. A new request needs an upload for the new revision. A short trip to another application can invalidate a request even if the original app is back on top when the event arrives.
+
+## Editable annotations
+
+[AnnotationScene](../src/Groundfly.Core/AnnotationScene.cs) owns the last standalone note or a group of up to five marks. IDs stay local. The spoken number addresses a member of that group and does not change when a neighbor is removed. A new group replaces the previous group.
+
+[DesktopAnnotations](../src/Groundfly.Windows/DesktopAnnotations.cs) keeps an independent note visible while the user speaks. It hides anchored guides during a new utterance, retains their reference for up to 12 seconds and rechecks UI Automation identity or board state before drawing again. Approximate coordinates cannot be restored. When switching from typing to voice in the same bar, the app hides completed marks before capturing the consent image. Their local references can survive that handoff for up to 12 seconds. A free note can return on a live desktop after capture exclusion is active. Changing applications, closing the bar or ending live voice clears the reference.
+
+Use `screen_note` for literal text up to 80 UTF-16 units. Use `annotation` for a single display update. Optional `mark` selects a visible number. A text update takes `value: "text"` and a separate `text` string, limited to 36 units on a control. A caption can move to a preferred side while its arrow stays attached to the original target. A crowded layout may choose a safer position. These two operations cannot share a plan with an app action. Qwen returns the display result locally without requesting another summary. Ordinary pointing still allows an explanation.
+
 ## Optional decision review
 
 [One decision client](../src/Groundfly.Core/BailianDecider.cs) serves both realtime adapters. The default is off. Enabling it also authorizes DashScope to receive images from the current application and request context even if MOSS handles speech. The client uses the configured DashScope credential and the dedicated HTTPS endpoint ending in `/compatible-mode/v1/systemone`. At most eight requests are allowed per share with a three-second timeout each.

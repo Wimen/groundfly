@@ -64,6 +64,8 @@ internal enum Mechanism { Highlight, Fill, StandardEdit, Toggle, Invoke, Select,
 internal sealed record DesktopMatch(DesktopCommand Command, Rect Frame, Rect Bounds, int[] Id,
     Mechanism Method, ToggleState? Checked = null, double? ScrollPercent = null, bool IsCheckbox = false)
 {
+    internal ActionEvidence? Evidence { get; init; }
+    internal int? WindowTitleAtLookup { get; init; }
     internal ControlReference? Origin { get; init; }
     internal ControlScope? Scope { get; init; }
     internal BoardPage? Board { get; init; }

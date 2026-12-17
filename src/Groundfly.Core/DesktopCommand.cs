@@ -1,4 +1,6 @@
+using System.Buffers;
 using System.Globalization;
+using System.Text;
 using System.Text.Json;
 
 namespace Groundfly.Core;
@@ -6,7 +8,7 @@ namespace Groundfly.Core;
 public enum DesktopAction
 {
     Point, Click, Fill, Scroll, Key, Explain, Check, Uncheck, Switch,
-    Append, NewLine, ReplaceLast
+    Append, NewLine, ReplaceLast, Annotation, ScreenNote
 }
 public enum MarkerShape { Box, Circle, Arrow }
 public readonly record struct ImagePoint(int X, int Y);
@@ -14,6 +16,13 @@ public readonly record struct ImagePoint(int X, int Y);
 public sealed record DesktopCommand(DesktopAction Action, string Value, string? Target = null, ImagePoint? Point = null,
     MarkerShape Shape = MarkerShape.Box, string? Note = null)
 {
+    public int? MarkNumber { get; init; }
+    public string? Replacement { get; init; }
+    public bool ValidDrawing => Target == null && Point == null && Shape == MarkerShape.Box && Note == null &&
+        (Action == DesktopAction.ScreenNote && MarkNumber == null && Replacement == null && Literal(Value, 80) ||
+         Action == DesktopAction.Annotation && MarkNumber is null or >= 1 and <= DesktopPlan.Limit &&
+            (Value == "text" ? Literal(Replacement, 80) : Replacement == null && MarkStyle.Valid(Value)));
+    public bool DrawsOnly => Action is DesktopAction.Annotation or DesktopAction.ScreenNote;
     public bool ContinuesText => Action is DesktopAction.Append or DesktopAction.NewLine or DesktopAction.ReplaceLast;
     public bool WritesText => Action == DesktopAction.Fill || ContinuesText;
 
@@ -38,9 +47,21 @@ public sealed record DesktopCommand(DesktopAction Action, string Value, string? 
         value is "tab" or "shift+tab" or "pageup" or "pagedown" or "home" or "end"
             or "left" or "right" or "up" or "down" or "ctrl+f" or "ctrl+z" or "ctrl+b" or "ctrl+i";
 
-    internal static bool Literal(string? text, int limit) => !string.IsNullOrWhiteSpace(text) &&
-        text.Length <= limit && !text.Any(c => char.IsControl(c) ||
-            char.GetUnicodeCategory(c) is UnicodeCategory.Format or UnicodeCategory.LineSeparator or UnicodeCategory.ParagraphSeparator);
+    public static bool Literal(string? text, int limit)
+    {
+        if (string.IsNullOrWhiteSpace(text) || text.Length > limit) return false;
+        // A supplementary format character occupies two UTF-16 code units.
+        // Reject malformed pairs and inspect the actual Unicode scalar.
+        var rest = text.AsSpan();
+        while (!rest.IsEmpty)
+        {
+            if (Rune.DecodeFromUtf16(rest,out var scalar,out int consumed) != OperationStatus.Done ||
+                Rune.GetUnicodeCategory(scalar) is UnicodeCategory.Control or UnicodeCategory.Format or
+                    UnicodeCategory.LineSeparator or UnicodeCategory.ParagraphSeparator) return false;
+            rest = rest[consumed..];
+        }
+        return true;
+    }
 
     public static DesktopCommand? Parse(string line)
     {
@@ -84,7 +105,7 @@ public sealed record DesktopPlan(IReadOnlyList<DesktopCommand> Steps)
 {
     public const int Limit = 5;
 
-    public bool ReadOnly => Steps.All(s => s.Action is DesktopAction.Point or DesktopAction.Explain);
+    public bool ReadOnly => Steps.All(s => s.DrawsOnly || s.Action is DesktopAction.Point or DesktopAction.Explain);
     public bool IsGuide => ReadOnly && Steps.Any(s => s.Action == DesktopAction.Point);
 
     public static DesktopPlan? DecodeForSession(string json, bool guideOnly)
@@ -138,7 +159,7 @@ public sealed record DesktopPlan(IReadOnlyList<DesktopCommand> Steps)
             // an observation made after the new window has actually activated.
             // A continuation refers to the last verified text, never a
             // speculative step in the same plan or a different editor.
-            if (parsed.Count > 1 && parsed.Any(c => c.Action == DesktopAction.Switch || c.ContinuesText)) return null;
+            if (parsed.Count > 1 && parsed.Any(c => c.Action == DesktopAction.Switch || c.DrawsOnly || c.ContinuesText)) return null;
             return new DesktopPlan(parsed.ToArray());
         }
         catch (JsonException) { return null; }
@@ -148,13 +169,21 @@ public sealed record DesktopPlan(IReadOnlyList<DesktopCommand> Steps)
     {
         if (obj.ValueKind != JsonValueKind.Object) return null;
         string? action = null, value = null, target = null, note = null;
-        int? x = null, y = null;
+        int? x = null, y = null, mark = null;
+        string? replacement = null;
         MarkerShape? shape = null;
         var seen = new HashSet<string>();
         foreach (var pair in obj.EnumerateObject())
         {
             if (!seen.Add(pair.Name)) return null;
             var element = pair.Value;
+            if (pair.Name == "mark")
+            {
+                if (element.ValueKind != JsonValueKind.Number || !element.TryGetInt32(out int number) ||
+                    number is < 1 or > Limit) return null;
+                mark = number;
+                continue;
+            }
             if (pair.Name is "x" or "y")
             {
                 if (element.ValueKind != JsonValueKind.Number || !element.TryGetInt32(out int coordinate) ||
@@ -164,7 +193,9 @@ public sealed record DesktopPlan(IReadOnlyList<DesktopCommand> Steps)
                 continue;
             }
             if (element.ValueKind != JsonValueKind.String) return null;
-            var literal = element.GetString();
+            string? literal;
+            try { literal = element.GetString(); }
+            catch (InvalidOperationException) { return null; } // An unpaired JSON Unicode escape.
             switch (pair.Name)
             {
                 case "action": action = literal; break;
@@ -174,6 +205,7 @@ public sealed record DesktopPlan(IReadOnlyList<DesktopCommand> Steps)
                     break;
                 case "note" when DesktopCommand.Literal(literal, 36): note = literal!.Trim(); break;
                 case "target" when DesktopCommand.Literal(literal, 80): target = literal!.Trim(); break;
+                case "text" when DesktopCommand.Literal(literal, 80): replacement = literal!.Trim(); break;
                 default: return null;
             }
         }
@@ -182,6 +214,7 @@ public sealed record DesktopPlan(IReadOnlyList<DesktopCommand> Steps)
         var v = value!.Trim();
         if ((shape != null || note != null) && action != "point") return null;
         if (target != null && action != "type") return null;
+        if ((replacement != null || mark != null) && action != "annotation") return null;
         // Some Omni replies attach a valid coordinate pair to every step.
         // Discard that metadata on named editors and checkboxes. It must never
         // select a write target, or substitute for a missing UI Automation label.
@@ -189,6 +222,9 @@ public sealed record DesktopPlan(IReadOnlyList<DesktopCommand> Steps)
             !(action == "type" && target != null)) return null;
         return action switch
         {
+            "screen_note" when v.Length <= 80 => new(DesktopAction.ScreenNote, v),
+            "annotation" when (v == "text" ? replacement != null : replacement == null && MarkStyle.Valid(v)) =>
+                new(DesktopAction.Annotation, v) { MarkNumber = mark, Replacement = replacement },
             "point" when v.Length <= 80 => new(DesktopAction.Point, v, Point: point, Shape: shape ?? MarkerShape.Box, Note: note),
             "switch" when InstantCommand.WindowName(v) => new(DesktopAction.Switch, v),
             "click" when v.Length <= 80 => new(DesktopAction.Click, v, Point: point),

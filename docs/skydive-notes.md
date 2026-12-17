@@ -50,7 +50,7 @@ OpenDive's [correction experiment](https://github.com/wenfengwang/opendive/blob/
 | Editable drawings | [Individual label identities](../src/Groundfly.Core/AnnotationScene.cs) survive editing and removing neighbors. [The host](../src/Groundfly.Windows/DesktopAnnotations.cs) rechecks referenced controls. | The active group belongs to one foreground target and one session. |
 | User intervention | [Foreground tracking](../src/Groundfly.Windows/DesktopFocus.cs) and the [dispatch gate](../src/Groundfly.Windows/DesktopDispatch.cs) retire a request even during lookup. | The user must issue a new instruction. The client never resumes an interrupted write on its own. |
 
-See [validation](validation.md#040-preview6) for the distinction between protocol replay and native Windows execution.
+See [release validation](validation.md#groundfly-010) for the distinction between protocol replay and native Windows execution.
 
 ## Earlier work
 

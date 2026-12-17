@@ -1,10 +1,14 @@
 # Groundfly Windows 体验复查
 
-[开始使用](../README.zh-CN.md#第一次使用) · [跨应用录像](Groundfly-Edge-Notepad-Native.mp4) · [连续改稿录像](Groundfly-Notepad-Native.mp4) · [原始计时与失败记录](qwen-continuation.md)
+[开始使用](../README.zh-CN.md#第一次使用) · [跨应用实录](v0.1.0/Edge-Notepad-Native.mp4) · [连续改稿实录](v0.1.0/Notepad-Native.mp4) · [逐句计时](validation.md#voice-on-windows)
 
-**要复现录像，建议用[第 4 个预览版](validation.md#040-preview4)。** [第 5 个预览版测试包](https://github.com/Wimen/groundfly/raw/4107d89bb08bd13e7a0f04e4ecb6b35d5f9cc2ba/Groundfly-0.4.0-preview.5-win-x64.zip)改善了改口和 F8 取消。可在[验证记录](validation.md#040-preview5)核对文件哈希，也可以查看[本地检测数据](onset-measurements.csv)。
+**正式体验版为 v0.1.0。** 两段实录都使用真实 Qwen 3.8 和合成语音，八轮指令没有逐步点击确认。窗口切换后，系统重新观察前台应用。桌面测试还验证了撤销旧指令、修改屏幕便签和确认目标变化。
 
-第 5 版分两次验证。较早的 `bbf2421` 在 Windows 上通过了启动、改口、Edge 和记事本测试。之后的 `4e2c0b6` 修复了迟到的语音消息可能恢复旧操作的问题。最终包由 Linux 交叉编译，直接从程序中取出的核心组件通过了 743 项检查。[新一次 Windows 任务](https://github.com/Wimen/groundfly/actions/runs/49887464368)未能启动，因此最终包的窗口、快捷键和真实模型配合仍待复测。
+在[带底噪的改口测试](https://github.com/Wimen/groundfly/actions/runs/49970500890)里，第一条指令出现预览后开始播放第二句。客户端在首个可听语音块到达后 49 毫秒撤销了旧操作，独立检查确认输入框仍为空。第二句结束 2.21 秒后，测试读到了改正后的标题。这个数字只代表一次合成语音试验。
+
+[Windows 桌面验收](https://github.com/Wimen/groundfly/actions/runs/49970265331/job/154026503530)中，切换应用后 70 毫秒撤下旧预览。经典记事本的光标闪烁不再触发重复确认，改动一个数字仍会要求复核。这个测试使用云端 Windows，尚未覆盖实体麦克风和不同缩放比例的双屏切换。
+
+下面保留早期开发版的测试记录，便于对照。
 
 ## 有底噪时能否改口
 

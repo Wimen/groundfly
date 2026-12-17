@@ -9,9 +9,12 @@
   <a href="README.zh-CN.md">Simplified Chinese</a>
 </p>
 
-Mark the center of a Gomoku board in Edge, place a stone, then switch to Notepad to record the move. Groundfly follows the active app. Press **F8** to skip a voice request or **Esc** to stop sharing.
+Tell Groundfly to open a browser and play Gomoku with you. It opens Edge, sets up a local game, then waits for you to play black. Before it clicks, its next move appears beside the board. **Esc** stops the task.
 
-The Windows interface is in Simplified Chinese. You can try the **English text commands** below without an API key.
+<p align="center"><a href="docs/Gomoku-Match.mp4"><img src="docs/gomoku-move.png" width="740" alt="Edge shows four white stones in a row. Before clicking, Groundfly marks I15 and names it beside the board."></a></p>
+<p align="center"><a href="docs/Gomoku-Match.mp4">Watch the 44-second recording</a> · <a href="docs/gomoku-invitation.png">Opening prompt</a> · <a href="docs/validation.md#one-invitation-on-the-public-board">How we tested it</a></p>
+
+The [game](#let-groundfly-wait-for-you) uses Qwen 3.8 Omni and one supported site. For a first try without a key, open Notepad, write a heading or change the Windows text size. The interface is in Simplified Chinese and accepts the English text commands below.
 
 <details>
 <summary>Watch two Windows sessions with Qwen 3.8 (Mandarin audio)</summary>
@@ -31,15 +34,11 @@ The median delay from the end of speech was **1.71 s** to a visible arrow or pre
 
 ## Get started
 
-**For the new installer, system text controls and ongoing tasks**, sign in to GitHub and open the latest [successful Windows build](https://github.com/Wimen/groundfly/actions/workflows/windows.yml?query=branch%3Amain+event%3Apush+is%3Asuccess). Under **Artifacts**, choose **Groundfly-Setup-win-x64**. Extract the ZIP and run **Groundfly-Setup.exe**. The [installer](docs/windows-setup.png) adds a Start menu shortcut for your account. The [last page](docs/windows-ready.png) opens the wing. A desktop shortcut is optional. To run without installing, choose **Groundfly-win-x64** instead.
+[**Download the Windows x64 installer**](https://github.com/Wimen/groundfly/actions/runs/50038184302/artifacts/17108882103) · [Portable ZIP](https://github.com/Wimen/groundfly/actions/runs/50038184302/artifacts/17108162395) · [File hashes and tests](docs/validation.md#current-windows-build)
 
-**Earlier release**
+Sign in to GitHub with repository access. Both downloads contain the same unsigned app with .NET included. Quit any earlier copy first. These build links expire on January 16, 2027. [Find the latest successful build](https://github.com/Wimen/groundfly/actions/workflows/windows.yml?query=branch%3Amain+event%3Apush+is%3Asuccess) if you need a newer copy.
 
-[**Download Groundfly 0.1.0 for Windows x64**](https://github.com/Wimen/groundfly/releases/download/v0.1.0/Groundfly-0.1.0-win-x64.zip) · [Release notes](https://github.com/Wimen/groundfly/releases/tag/v0.1.0)
-
-Sign in with repository access. The ZIP includes .NET. The executable is unsigned. **Already have 0.1.0?** Quit the old copy and extract the rebuilt ZIP into a fresh folder. The filename and version stayed the same.
-
-1. Extract the ZIP, check the [file hashes](docs/validation.md) and run **Groundfly.exe** as a standard user.
+1. Extract the installer ZIP, run **Groundfly-Setup.exe** and choose [Install](docs/windows-setup.png), then [Finish](docs/windows-ready.png). The wing appears on your desktop. Setup adds a Start menu entry for your account. It does not start Groundfly at sign-in. For the portable ZIP, extract it to a new folder and run **Groundfly.exe**.
 2. Click the wing or press **Ctrl+Alt+G**. Enter `open Notepad` and press **Enter**. If Windows restores an old document, make a blank one first.
 3. Bring the bar back, enter `type Project review` and press **Enter**. Groundfly outlines the editor, types the heading and checks the result.
 
@@ -53,7 +52,7 @@ Sign in with repository access. The ZIP includes .NET. The executable is unsigne
 
 Try `open Calculator`, `open Paint`, `open File Explorer` or a locally installed Word, Excel or PowerPoint. Some other apps work by exact Start menu name and require confirmation. [Supported installations and limits](docs/windows-automation.md#opening-an-application)
 
-**Change the Windows text size.** In the new build, enter `increase Windows text size`. Review the current value and the proposed increase in Settings. Choose **Apply** or press **Esc** to leave it unchanged. Choose [Restore](docs/text-size-restore.png) on the result to return to the previous value. This works without a key. [Preview](docs/text-size.png) · [Supported settings](docs/windows-automation.md#windows-text-size)
+**Change the Windows text size.** Enter `increase Windows text size`. Review the current value and the proposed increase in Settings. Choose **Apply** or press **Esc** to leave it unchanged. Choose [Restore](docs/text-size-restore.png) on the result to return to the previous value. This works without a key. [Preview](docs/text-size.png) · [Before and after](docs/validation.md#windows-setup-and-system-text) · [Supported settings](docs/windows-automation.md#windows-text-size)
 
 **Try a screen note.** Enter each command separately in the bar. No key is needed. The note stays above the app and leaves the document untouched.
 
@@ -100,13 +99,15 @@ Use `mark 2 red`, `mark 2 text Enter your work email` and `mark 2 left` to revis
 
 **Try the board from the recording.** Open [Play Gomoku Online](https://playgomokuonline.com/zh-hans/play/) in Edge or Chrome. Choose local two-player mode and keep the entire 15 × 15 board visible. On an empty board, enter `arrow H8` to mark the center. Check the arrow, then enter `click H8` to play the first black stone.
 
-Groundfly checks the stone’s color and position against the visible grid. The board adapter supports local play on this specific page. The [0.1.0 recording](docs/v0.1.0/Edge-Notepad-Native.mp4) shows a requested move. That release waits for another instruction after each move.
+Groundfly checks the stone’s color and position against the visible grid. The board adapter supports local play on this specific page. The [earlier voice demo](docs/v0.1.0/Edge-Notepad-Native.mp4) shows how to request one move at a time.
 
 ### Let Groundfly wait for you
 
-**Experimental in the new build.** With Qwen configured, enter `play gomoku` from the desktop and review the preview. Groundfly can open Edge and navigate to the [supported two-player board](https://playgomokuonline.com/zh-hans/play/). Leave the full board and the turn indicator visible. When the message appears beside the board, place a black stone. Groundfly previews its white move, checks the new board and waits for you. Let the white stone appear before you play again.
+**Experimental.** With Qwen configured, enter `play gomoku` from the desktop and review the preview. Groundfly can open Edge and navigate to the [supported two-player board](https://playgomokuonline.com/zh-hans/play/). Leave the full board and the turn indicator visible. When the message appears beside the board, place a black stone. Groundfly previews its white move, checks the new board and waits for you. Let the white stone appear before you play again.
 
-[Watch the 42-second board recording](docs/Gomoku-Match.mp4) from a [live Qwen run](https://github.com/Wimen/groundfly/actions/runs/50030045426/job/154225170482). A test player chose random black moves. Qwen chose all five white moves, then read the result and stopped. The recording starts at the empty board and has no audio. If you take over during a move preview in the current build, **Continue** requests a new observation.
+In the [recorded game](https://github.com/Wimen/groundfly/actions/runs/50038183513/job/154253171779), an independent test player chose random black moves and Qwen chose all five white moves. The silent [recording](docs/Gomoku-Match.mp4) starts at the empty board and preserves the pauses. Across [two games](docs/validation.md#one-invitation-on-the-public-board), the median time from a black click to a verified white stone was 3.95 seconds.
+
+Move the pointer during a white preview to pause. **Continue** requests a new observation. A move already sent to the site cannot be undone this way.
 
 The same [task loop](docs/architecture.md#ongoing-tasks) can also watch an editor. In a blank Notepad window try `collaborate Wait for me to enter four digits. Remember them. When I clear them, type them in reverse order and check the result.`
 
@@ -114,7 +115,7 @@ The microphone closes after a spoken invitation. Qwen chooses each next action f
 
 ### Let the next step depend on what appears
 
-**In the new build.** Open a form and type a goal such as `Show the details and enter Friday in the date field that appears`. Press **Ctrl+Shift+Enter** or use the step-by-step button beside Send. Review the window preview and confirm to start.
+Open a form and type a goal such as `Show the details and enter Friday in the date field that appears`. Press **Ctrl+Shift+Enter** or use the step-by-step button beside Send. Review the window preview and confirm to start.
 
 Groundfly shows one proposed action at a time. Confirm it and wait for a check mark. Windows reads the result before the assistant sends an updated window image to decide what to do next. Press **Esc** to stop. Changes already sent to the app may remain.
 
@@ -134,7 +135,7 @@ The limit is four actions. A changed title, a changed image during approval, a l
 
 While listening, the bar shows a single status line. Hover over the status to check the capture scope and permissions. The bar warns you near the end of the session. The stop control stays visible. A switch retires the old request, even if you return to the original window. Wait for a fresh view before issuing a new request.
 
-Groundfly shows text and marks on screen. Check the target app to confirm an edit. Version 0.1.0 has no spoken playback.
+Groundfly shows text and marks on screen. Check the target app to confirm an edit. It does not speak replies aloud.
 
 **Qwen 3.8 Omni** uses one DashScope key. No workspace ID is required. The client sends up to one JPEG per second. Captions and the Bailian **decision-model** are optional. Review requires a dedicated Base URL and sends requests, steps and selected app images to Bailian.
 

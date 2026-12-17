@@ -5,35 +5,37 @@
   <a href="README.md">English</a> ·
   <a href="#第一次使用">下载 Windows x64 版</a> ·
   <a href="docs/v0.1.0/Edge-Notepad-Native.mp4">跨应用实录</a> ·
-  <a href="docs/v0.1.0/Edge-Notepad.mp4">1080p 中文指令版</a> ·
+  <a href="docs/Gomoku-Match.mp4">五子棋实录</a> ·
   <a href="docs/windows-flow.zh-CN.png">技术架构图</a>
 </p>
 
-“先别下，指一下棋盘正中心。”看清位置，再让它落子。接着说“切到记事本”，等窗口切过来，再说“请输入开局记录”。同一条悬浮条跟着你切换应用，启动时不用选窗口。
+“打开浏览器，陪我下一盘五子棋，我先手。”
 
-<p align="center"><a href="docs/v0.1.0/Edge-Notepad-Native.mp4"><img src="docs/v0.1.0/Edge-Notepad.gif" width="780" alt="Edge 上的蓝色箭头指出 H8，接着落一颗黑子。浮条留在桌面上，切到记事本后输入开局记录。"></a></p>
+Groundfly 打开 Edge，进入双人棋盘，在旁边写下“你先下黑，我执白”。你落子后，它会先标出想下的位置，再点下白棋，等你走下一手。按 **Esc** 可以随时结束。
 
-[**看带声音的原速实录**](docs/v0.1.0/Edge-Notepad-Native.mp4) · [1080p 中文指令版](docs/v0.1.0/Edge-Notepad.mp4) · [本版实测耗时](docs/validation.md#voice-on-windows)
+<p align="center"><a href="docs/Gomoku-Match.mp4"><img src="docs/gomoku-move.png" width="740" alt="白棋已有四子相连，Groundfly 先在棋盘上圈出 I15，在旁边写下“我下 I15”，此时尚未落子。"></a></p>
+<p align="center"><a href="docs/Gomoku-Match.mp4">原速实录 · 44 秒</a> · <a href="docs/gomoku-invitation.png">开局提示</a> · <a href="docs/review.zh-CN.md">实测与限制</a></p>
 
-还可以在同一份记事本里连续改稿。先写“项目复盘”，另起一行写“周五下午开会”，把时间改成“周四上午”，最后追加“请准时参加”。[看四轮改稿实录](docs/v0.1.0/Notepad-Native.mp4) · [中文指令版](docs/v0.1.0/Notepad.mp4) · [自己试一遍](docs/desktop-editing.md#try-one-document) · [体验复查与当前限制](docs/review.zh-CN.md)
+[对弈](#让-groundfly-等你操作)需要配置 Qwen，目前只支持一个网站。想先试试悬浮条，直接输入「打开记事本」或「把系统字体放大」就行，不需要密钥。
 
-这两段使用[新版 v0.1.0 的代码](https://github.com/Wimen/groundfly/commit/b4b3b70de6f0ff50727bc5cdfba5d2bcdd368026)，录制于云端 Windows。每段用一条真实 Qwen 3.8 连接，连续听四句合成中文语音，保留了操作间的等待时间。录屏按实际位置叠放测试窗口和 Groundfly 的浮条与标注。测试只发送指定应用画面，日常开启桌面协作会发送所有显示器的画面。
+<details>
+<summary>更多实录 · 从 Edge 切到记事本，连续四轮改稿</summary>
 
-八次指令说完后，到看到箭头或预览的中位数是 **1.71 秒**。其中七次实际操作，到核对完成的中位数是 **2.18 秒**。两段都无需逐步点击确认。[查看逐句计时和测试条件](docs/validation.md#voice-on-windows)
+先说“指一下棋盘正中心”，看清位置后再让它落子。接着说“切到记事本”，等窗口切过来，再说“请输入开局记录”。[看带声音的原速实录](docs/v0.1.0/Edge-Notepad-Native.mp4) · [1080p 中文指令版](docs/v0.1.0/Edge-Notepad.mp4)
 
-浮条会显示 Windows 核对过的结果。“仅回答，未操作”表示模型只回了文字。等应用完成变化，再说下一句。说话期间按 **F8** 可跳过本轮，按 **Esc** 结束共享。
+也可以在同一份记事本里连续改稿。先写“项目复盘”，另起一行写“周五下午开会”，把时间改成“周四上午”，最后追加“请准时参加”。[看四轮改稿实录](docs/v0.1.0/Notepad-Native.mp4) · [中文指令版](docs/v0.1.0/Notepad.mp4) · [自己试一遍](docs/desktop-editing.md#try-one-document)
+
+这两段用[较早的构建](https://github.com/Wimen/groundfly/commit/b4b3b70de6f0ff50727bc5cdfba5d2bcdd368026)在云端 Windows 录制。每段用一条真实 Qwen 连接，连续听四句合成普通话。只记录指定窗口和浮条，保留了实际等待时间。[逐句计时与测试条件](docs/validation.md#voice-on-windows)
+
+</details>
 
 ## 第一次使用
 
-**新版包含安装向导、调整系统字号和持续协作。** 登录 GitHub，打开最近一次通过的 [Windows 构建](https://github.com/Wimen/groundfly/actions/workflows/windows.yml?query=branch%3Amain+event%3Apush+is%3Asuccess)，在 **Artifacts** 里下载 **Groundfly-Setup-win-x64**。解压并双击 **Groundfly-Setup.exe**。[点安装](docs/windows-setup.png)，再点[完成](docs/windows-ready.png)，桌面上就会出现翼标。程序只安装到当前账户，默认不创建桌面快捷方式，也不会开机自启。以后可以从「开始」菜单打开。如果想免安装，下载同一次构建里的 **Groundfly-win-x64**。
+[**下载 Windows x64 安装包**](https://github.com/Wimen/groundfly/actions/runs/50038184302/artifacts/17108882103) · [免安装包](https://github.com/Wimen/groundfly/actions/runs/50038184302/artifacts/17108162395) · [文件校验与验收](docs/validation.md#current-windows-build)
 
-**较早的发布版**
+请登录有仓库访问权限的 GitHub 账号。两个包里的程序相同，已内置 .NET，尚未签名。更新前先退出旧版。链接于 2027 年 1 月 16 日到期，之后可查看[最新通过的 Windows 构建](https://github.com/Wimen/groundfly/actions/workflows/windows.yml?query=branch%3Amain+event%3Apush+is%3Asuccess)。
 
-[**下载 Groundfly 0.1.0 · Windows x64**](https://github.com/Wimen/groundfly/releases/download/v0.1.0/Groundfly-0.1.0-win-x64.zip) · [发布说明](https://github.com/Wimen/groundfly/releases/tag/v0.1.0)
-
-请先登录有仓库访问权限的 GitHub 账号。**如果下载过旧版 0.1.0，请先完全退出，重新下载并解压到新目录。** 这次沿用原版本号和文件名。
-
-1. 解压 ZIP，按[发布页的校验值](docs/validation.md)核对文件。用普通账户运行 **Groundfly.exe**。压缩包已包含 .NET，程序尚未签名，请遵循设备管理要求。
+1. 解压安装包，双击 **Groundfly-Setup.exe**，点[安装](docs/windows-setup.png)，再点[完成](docs/windows-ready.png)。桌面上会出现翼标。程序只安装到当前账户，默认不创建桌面快捷方式，也不会开机自启。以后从「开始」菜单打开。使用免安装包时，解压到新目录，双击 **Groundfly.exe**。
 2. 点桌面上的翼标或按 **Ctrl+Alt+G**，输入 `打开浏览器` 并按 **Enter**。等浏览器出现在前台，再唤出浮条输入 `打开记事本`。这两步都无需密钥。
 3. 如果记事本恢复了上次的文档，先新建空白页。再次唤出浮条，输入 `输入 项目复盘` 并按 **Enter**，查看文字是否写进了编辑区。
 
@@ -49,7 +51,7 @@
 
 ## 在真实应用里试试
 
-**调整系统文字大小**　在新版浮条输入 `把系统字体放大`，无需密钥。Windows 会打开「辅助功能 → 文字大小」。如果原来是 100%，浮条会显示 **100% → 110%**。点 **应用** 后才会调整，按 **Esc** 则保留原值。改好后，点浮条上的 [**还原**](docs/text-size-restore.png) 就能回到原先的比例。收起浮条后，也可以输入 `把系统字体恢复到100%`，将数字换成你的原值。支持 100% 至 150%，只调整当前账户的系统文字。[查看实际提示](docs/text-size.png)
+**调整系统文字大小**　在浮条输入 `把系统字体放大`，无需密钥。Windows 会打开「辅助功能 → 文字大小」。如果原来是 100%，浮条会显示 **100% → 110%**。点 **应用** 后才会调整，按 **Esc** 则保留原值。改好后，点浮条上的 [**还原**](docs/text-size-restore.png) 就能回到原先的比例。收起浮条后，也可以输入 `把系统字体恢复到100%`，将数字换成你的原值。支持 100% 至 150%，只调整当前账户的系统文字。[查看实际提示](docs/text-size.png) · [查看 Windows 调整前后对比](docs/review.zh-CN.md#调大以后能还原到多少)
 
 **打开或切换应用。** `打开浏览器` 会优先使用受支持的默认浏览器，也可以说 `打开 Edge`、`打开 Chrome` 或 `打开火狐浏览器`。有匹配的窗口就切过去，有多个先让你选，没有才启动。`切到浏览器` 只找已打开的窗口。
 
@@ -79,13 +81,15 @@
 
 试着对一组指引说“把第二个标注改成红色”“第二个改成「按需开启」”“第二个移到左边”。用 `把第一个清掉` 移除第一条后，第二条依然是 ②。说明文字会避让悬浮条和控件，箭头仍指向原来的目标。
 
-**浏览器五子棋**　用 Edge 或 Chrome 打开[在线五子棋](https://playgomokuonline.com/zh-hans/play/)，选择 **与朋友对战**，让 15×15 棋盘完整出现在屏幕上。先试 `在棋盘左上角画个箭头`，再试 `指一下棋盘正中央，旁边写上改到这里`。在空棋盘输入 `在棋盘正中央落一颗黑子` 或 `落子 H8`，就会下第一手。Groundfly 根据屏幕画面定位交点，点击后核对新增棋子的颜色和位置。目前只适配这个网页的本机双人场景。[0.1.0 实录](docs/v0.1.0/Edge-Notepad-Native.mp4)展示了指定位置落一子。这个版本每下一手都需要新指令，无法自行应手。
+**浏览器五子棋**　用 Edge 或 Chrome 打开[在线五子棋](https://playgomokuonline.com/zh-hans/play/)，选择 **与朋友对战**，让 15×15 棋盘完整出现在屏幕上。先试 `在棋盘左上角画个箭头`，再试 `指一下棋盘正中央，旁边写上改到这里`。在空棋盘输入 `在棋盘正中央落一颗黑子` 或 `落子 H8`，就会下第一手。Groundfly 根据屏幕画面定位交点，点击后核对新增棋子的颜色和位置。目前只适配这个网页的本机双人场景。[看指定位置落一子的实录](docs/v0.1.0/Edge-Notepad-Native.mp4)。
 
 ### 让 Groundfly 等你操作
 
-**新版体验功能。** 配好 Qwen 后，在浮条输入 `打开浏览器，陪我下一盘五子棋，我先手`，按 Enter 预览。也可以在自动预览模式下直接说出这句话，额外复核需关闭。先从没有打开浏览器的桌面开始，等它打开 Edge、进入[在线五子棋](https://playgomokuonline.com/zh-hans/play/)并选择双人模式。棋盘旁出现先手提示后，用鼠标下黑棋。Groundfly 会先在旁边写出要下的位置，落下白棋后再等你。保持完整的 15×15 棋盘和回合信息可见。
+**实验功能。** 配好 Qwen 后，在浮条输入 `打开浏览器，陪我下一盘五子棋，我先手`，按 Enter 预览。也可以在自动预览模式下直接说出这句话，额外复核需关闭。先从没有打开浏览器的桌面开始，等它打开 Edge、进入[在线五子棋](https://playgomokuonline.com/zh-hans/play/)并选择双人模式。棋盘旁出现先手提示后，用鼠标下黑棋。Groundfly 会先在旁边写出要下的位置，落下白棋后再等你。保持完整的 15×15 棋盘和回合信息可见。
 
-[看一局原速实录，42 秒](docs/Gomoku-Match.mp4)　这段从空棋盘开始，无声。独立测试程序模拟用户随机下黑棋，Qwen 看图选白棋落点，最后读到胜负并结束。新版中，如果你在落子预览时接管鼠标，可以点 **继续**，让它重新看棋盘、重新选点。
+[44 秒原速实录](docs/Gomoku-Match.mp4)从空棋盘开始，无声。独立测试程序模拟用户随机下黑棋，Qwen 选择每手白棋的位置，最后读到胜负并结束。[两局共 11 手](docs/validation.md#one-invitation-on-the-public-board)，从黑棋落下到白棋核对完成，中位数是 3.95 秒。
+
+在白棋预览时移动鼠标可以暂停。点 **继续** 后会重新观察棋盘、重新选点。已落下的棋子不会撤回。
 
 还可以打开空白记事本，输入 `持续协作 等我输入四位数字，记住它，等我清空后倒序填回来，核对后结束`。看到提示后，先在记事本里输入数字，等它看完提示你清空，再清空文档。
 
@@ -93,7 +97,7 @@
 
 ### 根据窗口变化分步操作
 
-上方的 v0.1.0 下载包尚未包含「分步」按钮。在有这个按钮的版本里，打开一个表单，在浮条里写下目标，例如“展开详情，在新出现的日期框里填入周五”。点发送按钮旁的 **分步**，或按 **Ctrl+Shift+Enter**。核对窗口预览，点 **开始分步**。
+打开一个表单，在浮条里写下目标，例如“展开详情，在新出现的日期框里填入周五”。点发送按钮旁的 **分步**，或按 **Ctrl+Shift+Enter**。核对窗口预览，点 **开始分步**。
 
 每次只显示下一步。你点确认后，Windows 核对结果并在清单上打勾，再把更新后的窗口画面交给模型判断下一步。按 **Esc** 可随时结束，已经发出的操作可能仍会生效。
 

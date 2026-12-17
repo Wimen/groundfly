@@ -2,59 +2,44 @@
 
 [Windows builds](https://github.com/Wimen/groundfly/actions/workflows/windows.yml?query=branch%3Amain+event%3Apush+is%3Asuccess) · [Realtime trials](voice-trials.md) · [Architecture](architecture.md) · [Manual checks](#manual-acceptance-on-a-windows-pc)
 
-## Groundfly 0.1.0
+## Current Windows build
 
-[Download Windows x64](https://github.com/Wimen/groundfly/releases/download/v0.1.0/Groundfly-0.1.0-win-x64.zip) · [Release](https://github.com/Wimen/groundfly/releases/tag/v0.1.0) · [Source](https://github.com/Wimen/groundfly/commit/b4b3b70de6f0ff50727bc5cdfba5d2bcdd368026) · [Windows run](https://github.com/Wimen/groundfly/actions/runs/49999591558)
+[Installer ZIP](https://github.com/Wimen/groundfly/actions/runs/50038184302/artifacts/17108882103) · [Portable ZIP](https://github.com/Wimen/groundfly/actions/runs/50038184302/artifacts/17108162395) · [Source c3d20b2](https://github.com/Wimen/groundfly/commit/c3d20b2b5bcfcb6b32bbce17b88b0f9cae26e6c7) · [Build and install log](https://github.com/Wimen/groundfly/actions/runs/50038184302/job/154253163419)
 
-The rebuilt ZIP replaces the first 0.1.0 package under the same name. Exit the earlier copy before extracting this ZIP to a new folder. Check the file hashes below to distinguish them. The download from the updated release matched the [Windows build artifact](https://github.com/Wimen/groundfly/actions/runs/49999591558/artifacts/17091616854) byte for byte.
-
-The release contains a self-contained Windows x64 executable, `START.txt`, `SHA256SUMS.txt` and `NOTICES.txt`. No separate runtime is needed. The executable is unsigned. A matching SHA-256 identifies this build. It does not certify a publisher.
+Both packages contain the same self-contained x64 application. This build still reports 0.1.0. Use the hashes below to distinguish it from the [earlier published ZIP](#groundfly-010). Sign in with repository access. The build downloads expire on January 16, 2027.
 
 | File | SHA-256 |
 | --- | --- |
-| Groundfly-0.1.0-win-x64.zip | `2fae478a678a9cae8d1820fa32fd7700c6a57ce072704f4c4b868f9af6cee7fd` |
-| Groundfly.exe | `916c9f67fcd01e3781058c0e0e1c941364e55e6c75da585b602fb0b6f7e036ce` |
+| Groundfly-Setup-win-x64.zip | `50a9c69ad36fd2596288fd99345b63f1580d59fdf18ab17b69125878b2ca572f` |
+| Groundfly-Setup.exe | `1edad91e4649690bcbd891e4d1bd740e106e16db038fcf7d5bc5489e3801410a` |
+| Groundfly-win-x64.zip | `d61e6026385c8d9d608d3cf5259d352279078963888e0e1d442d9c3f78c77813` |
+| Groundfly.exe | `fd712abaa1c72107a3858fc520b93c49bec686ba8cd1d6fc8f706d6a071e4dcd` |
 
-To verify both files in PowerShell 7, put the ZIP and its extracted folder in the current directory. Use the folder name below or adjust the path.
+Run `Get-FileHash .\Groundfly-Setup.exe -Algorithm SHA256` in the extracted folder. Both executables are unsigned. A hash verifies the file contents against a trusted reference.
 
-~~~powershell
-$zip = 'Groundfly-0.1.0-win-x64.zip'
-if ((Get-FileHash $zip -Algorithm SHA256).Hash -ne '2fae478a678a9cae8d1820fa32fd7700c6a57ce072704f4c4b868f9af6cee7fd') { throw 'Wrong ZIP' }
-$folder = 'Groundfly-0.1.0-win-x64'
-if ((Get-FileHash (Join-Path $folder 'Groundfly.exe') -Algorithm SHA256).Hash -ne '916c9f67fcd01e3781058c0e0e1c941364e55e6c75da585b602fb0b6f7e036ce') { throw 'Wrong EXE' }
-~~~
-
-The [verification script](../scripts/verify-windows.ps1) also checks the PE header, product name, version, full revision, package manifest and Authenticode result. From a trusted checkout, pass `-Folder`, `-ExpectedSha256` with the **executable** digest, `-Commit b4b3b70de6f0ff50727bc5cdfba5d2bcdd368026` and `-AllowUnsignedRelease`. The default requires a valid signature.
-
-### Windows acceptance
-
-- The hosted runner passed 950 Core checks, 14 comparison tests and the offline MOSS usage examples. The Core tests also ran against the assembly extracted from this ZIP.
-- Windows detected the resident dock **1380 ms** after launching the packaged executable without test flags. The test polls every 100 ms. The application closed normally. The [portable UI test](../tests/Groundfly.Windows.Tests/FloatingTests.cs) dismissed and reopened Quick Start, checked the single-key settings, verified a missing-device prompt, exercised typed Notepad commands, quit using the hover control and relaunched explicitly. It checked that a duplicate launch did not add another dock, both hotkeys were released and the app stayed closed for the two-second observation window.
-- [Desktop grants](../tests/Groundfly.Windows.Tests/VoiceGrantTests.cs) were checked in separate Windows processes with isolated current-user storage. A new account key, endpoint or display layout required fresh approval. Revocation left the saved key intact. The runner had no input device. The [microphone checks](../tests/Groundfly.Windows.Tests/MicrophoneAccessTests.cs) also exercised simulated denials and device errors.
-- The portable binary rejected all four test entry points. Inspection found no example windows, practice workbook, test hooks or test assemblies in the 391 bundled items. Only the development build contains those example windows.
-- Full-desktop replay withdrew the old preview **62 ms** after an application switch. Changing tabs in the same window required a fresh request. A delayed response after F8 produced no edit. A simulated provider overlap left a retry notice without stealing the keyboard.
-- [Native rendering](../tests/Groundfly.Windows.Tests/DrawingSessionTests.cs) edited the same screen note and kept it cleared after F8. [Guidance](../tests/Groundfly.Windows.Tests/SpokenVision.cs) accepted only four display operations. Target movement and replacement were tested with scripted provider events.
-- The runner had one display. The test for moving between physical monitors with different scaling was skipped. The rendering tests covered 100% and 150% scaling.
+- The Windows build passed 1,130 Core checks and 14 comparison tests. A standard account completed the [installation, first launch and removal](#windows-setup-and-system-text). The portable build rejected all four development entry points. The first visible portable wing was observed after 947 ms on this host with 100 ms polling.
+- A [second Windows host](https://github.com/Wimen/groundfly/actions/runs/50040993099/job/154262808970) downloaded the portable ZIP, checked its GitHub digest and executable hash, then opened the unmodified app. With no key, a game invitation led to configuration and left the board empty. An explicit H8 request placed one stone after approval. Escape and exit left only that stone. The same executable then [changed and restored the system text size](#windows-setup-and-system-text).
+- [Live voice](#opening-apps-by-voice), [ongoing games](#one-invitation-on-the-public-board) and [editor memory](#remembering-a-previous-screen) used the integration harness at the same source revision. Speech was synthetic. The model tests and the clean package tests ran separately.
 
 ### Opening apps by voice
 
-A [single Qwen connection](https://github.com/Wimen/groundfly/actions/runs/50000164707/job/154124257607) on a fresh hosted Windows desktop received three synthetic Mandarin requests. Edge and Notepad were real processes. The first two images supplied to the model were synthetic so that the test did not send the runner desktop or browser profile. The final request used the checked blank editor. Windows verified both foreground transitions, the exact text and the caret. No action required a manual approval.
+A [single Qwen connection](https://github.com/Wimen/groundfly/actions/runs/50038199137/job/154253230070) received three synthetic Mandarin requests on hosted Windows. Edge and Notepad were real processes. The first two turns used synthetic pictures to keep the runner desktop and browser profile private. The last used the verified blank editor. Windows checked both foreground transitions, the exact text and the caret. No step needed manual approval.
 
-All times below are milliseconds from the end of each spoken request. Connection setup is excluded.
+Times are milliseconds from the end of each spoken request. Connection setup is excluded.
 
 | Task | Proposal | Preview | Verified result |
 | --- | ---: | ---: | ---: |
-| Open the default browser (Edge) | 1,479 | 1,514 | 2,707 |
-| Open Notepad | 1,628 | 1,642 | 2,251 |
-| Type the project title | 1,790 | 1,865 | 2,330 |
+| Open the default browser (Edge) | 1,526 | 1,557 | 2,934 |
+| Open Notepad | 1,742 | 1,754 | 2,356 |
+| Type the project title | 1,537 | 1,615 | 2,088 |
 
-The [first attempt](https://github.com/Wimen/groundfly/actions/runs/49999609063/job/154122445302) opened Edge. The test stopped during the next request after a 255 ms delay on the first speech block. The read-to-dequeue interval was 222 ms and the final block was 4 ms late. The test kept the 240 ms peak and 120 ms end-of-clip limits. A [second attempt](https://github.com/Wimen/groundfly/actions/runs/50000164707/job/154124257607) on the same revision completed all three turns with a 143 ms peak. A [third independent run](https://github.com/Wimen/groundfly/actions/runs/50000584313/job/154125625031) also finished all three steps. Peak delay was 207 ms. It verified Edge, Notepad and the text after 3,036, 2,406 and 2,380 ms respectively. This small sample leaves startup contention as a risk.
+An [earlier run](https://github.com/Wimen/groundfly/actions/runs/49999609063/job/154122445302) stopped during the second request after a 255 ms delay on its first speech block. Two [subsequent](https://github.com/Wimen/groundfly/actions/runs/50000164707/job/154124257607) [runs](https://github.com/Wimen/groundfly/actions/runs/50000584313/job/154125625031) at that earlier revision passed the same 240 ms peak and 120 ms end-of-clip limits. The sample remains small.
 
 ### Voice on Windows
 
 [Edge to Notepad, 23.6 seconds](v0.1.0/Edge-Notepad-Native.mp4) · [Four edits, 22.5 seconds](v0.1.0/Notepad-Native.mp4) · [Edge job](https://github.com/Wimen/groundfly/actions/runs/49999614235/job/154122460588) · [Editing job](https://github.com/Wimen/groundfly/actions/runs/49999655366/job/154122597171)
 
-Each recording used one live Qwen 3.8 connection and four synthetic Mandarin requests with the default speech detector. The Windows integration harness ran at the release revision. No step required manual approval. The tests sent only the verified app surfaces. The portable executable and user interface were tested separately. Normal desktop sharing includes all displays.
+Each recording used one live Qwen 3.8 connection and four synthetic Mandarin requests with the default speech detector. These older recordings use the [published ZIP revision](#groundfly-010). No step required manual approval. The tests sent only the verified app surfaces. The portable executable and user interface were tested separately. Normal desktop sharing includes all displays.
 
 These measurements use the same time origin as the launch test. Across the eight recorded turns the median time to an arrow or preview was 1,706 ms. Across the seven actions the median time to a verified result was 2,179 ms. The recordings exclude the launch and correction tests. The board test checks one requested move. It does not exercise autonomous play.
 
@@ -109,7 +94,7 @@ The [Windows workflow](../.github/workflows/windows.yml) has three optional chec
 
 ### Reproduce the window task tests
 
-Build the tests from source. The v0.1.0 release measurements above apply to the published build. These tests use scripted replies and synthetic data. The last command needs an unlocked interactive Windows desktop. Keep the test bar in the foreground.
+Build the tests from source. These tests use scripted replies and synthetic data. The last command needs an unlocked interactive Windows desktop. Keep the test bar in the foreground.
 
 ```powershell
 dotnet run --project tests/Groundfly.Tests -c Release
@@ -133,29 +118,50 @@ The probe timestamps connection start, connection open, session readiness, each 
 
 ## Windows setup and system text
 
-The [standard-user installer test](https://github.com/Wimen/groundfly/actions/runs/50031479962/job/154230095163) exercised a silent per-user install, in-place reinstall, both shortcut choices, a first launch, the exit control, a three-second check for relaunch and an uninstall that retained a user-data marker. The hosted desktop restricted pointer movement from the medium-integrity process. UI Automation used keyboard focus to reveal the same exit control. A separate packaged input test used physical mouse events.
+The [installer test](https://github.com/Wimen/groundfly/actions/runs/50038184302/job/154253163419) used a non-administrator account. It chose [Install](windows-setup.png) and [Finish](windows-ready.png) and checked for exactly one installed process. The installed files matched the portable payload. Setup added a Start menu entry without adding a desktop shortcut or login task. The test reinstalled in place with a desktop shortcut, then uninstalled and verified that the shortcuts disappeared and a user-data marker survived. The hosted desktop restricted cursor access for the standard account, so UI Automation focused the wing and invoked Exit. Windows reported exit code 0 both times and no restart within three seconds. The portable test exercised pointer input separately.
 
-| Entry point | What Windows verified |
+| Input path | What Windows verified |
 | --- | --- |
-| [Typed prompt and cancellation](https://github.com/Wimen/groundfly/actions/runs/50028495780/job/154219851160) | Escape dismissed the preview with the slider and saved value still at 100%. A second attempt applied 110% and restored 100%. |
-| [Synthetic Mandarin and real Qwen](https://github.com/Wimen/groundfly/actions/runs/50030040861/job/154225154326) | The model received one utterance and a neutral image. It proposed one `text_size` increase. The WPF test invoked Apply once, read 110% in Settings and the stored scale, then restored 100%. No Settings pixels went to the model. |
-| [Standalone executable](https://github.com/Wimen/groundfly/actions/runs/50036226445/job/154246443012) | A separate step in this run used the real wing and physical input to apply 100% → 110% → 120%, [restore the previous 110%](text-size-restore.png) and set 100% again. Each step checked both the slider and the saved value. The installer probe in this run could not read the exit code. |
+| [Unmodified executable](https://github.com/Wimen/groundfly/actions/runs/50040993099/job/154262808970) | A test driver clicked the wing, entered a Chinese request and pressed Enter. Escape dismissed [the preview](text-size.png) without changing either reading. Repeating the request and clicking Apply changed 100% → 110% → 120%. A click on [Restore](text-size-restore.png) returned to 110%. A final explicit request returned to 100%. The test checked the slider and saved value after each change. |
+| [Synthetic Mandarin and live Qwen](https://github.com/Wimen/groundfly/actions/runs/50038188206/job/154253188944) | The model heard one utterance over a neutral image, then proposed a single `text_size` increase. The harness saw the proposal 1,421 ms after sending the audio and verified the visible preview at 2,267 ms, including a deliberate 380 ms settling period. It invoked Apply once. Both Windows readings reached 110% in another 936 ms. Cleanup restored 100%. No Settings pixels went to the model. |
 | [Manual takeover](https://github.com/Wimen/groundfly/actions/runs/50036568703/job/154247620724) | After applying 110%, the test moved the system slider to 125% without saving. The old Restore button left both the pending 125% and the saved 110% intact. |
 
-All of these ran on disposable Windows hosts. A missing Windows value represents the default 100%. Restoring through Settings can leave an explicit 100% entry. The tests do not change the user's PC.
+These are the Windows Settings samples from the package test. The driver captured only the text panel and its slider.
+
+| Before · 100% | Two increases · 120% | One Restore click · 110% |
+| --- | --- | --- |
+| [![Original Windows text](windows-text-100.png)](windows-text-100.png) | [![Text at 120 percent](windows-text-120.png)](windows-text-120.png) | [![Back to 110 percent](windows-text-110-restored.png)](windows-text-110-restored.png) |
+
+All of these ran on disposable Windows hosts. An absent value represents the default 100%. Restoring through Settings can leave an explicit 100% entry. No personal machine was involved.
 
 ## One invitation on the public board
 
-Two [initial](https://github.com/Wimen/groundfly/actions/runs/50027421621) [runs](https://github.com/Wimen/groundfly/actions/runs/50028566021) ended on a provider error at the ninth image. The next two runs used [verified checkpoints](architecture.md#ongoing-tasks) and completed the game. Each began with one spoken request and no open browser.
+The [current build](#current-windows-build) started from a desktop with no open browser. Qwen heard one synthetic invitation. It requested Edge, navigation to the [public game](https://playgomokuonline.com/zh-hans/play/) and local two-player mode. The Windows client reported the current turn and occupied intersections along with the verified board image. Qwen chose all white moves. An independent test player chose black moves at random.
 
-| Live session | Black, random test inputs | White, chosen by Qwen | Median black click to verified white stone |
-| --- | --- | --- | ---: |
-| [First game](https://github.com/Wimen/groundfly/actions/runs/50030045426/job/154225170482) | K4 G13 H8 B5 A6 | K5 K6 K7 K8 K9 | 3.63 s |
-| [Second game](https://github.com/Wimen/groundfly/actions/runs/50030957385/job/154228275695) | J4 E15 A8 N2 O15 | H8 I8 G8 F8 J8 | 3.25 s |
+| Live session | Black | White | Decisions / waits | Median black click to verified white |
+| --- | --- | --- | ---: | ---: |
+| [Recorded game](https://github.com/Wimen/groundfly/actions/runs/50038183513/job/154253171779) | D15 E2 K8 E3 N5 | E15 F15 G15 H15 I15 | 14 / 5 | 3.98 s |
+| [Repeat](https://github.com/Wimen/groundfly/actions/runs/50039621277/job/154258091349) | D3 K14 A10 O9 M3 J3 | D4 H8 I8 J8 K8 L8 | 16 / 6 | 3.45 s |
 
-Each game took 14 model decisions after the voice handoff, including five waits and one final decision. The public site reported a white win in both games. The ten measured delays ranged from 3.06 to 5.75 seconds, including the cancellable preview. These runs test interaction with a random opponent. They do not establish competitive playing strength.
+In both games, the site declared a white win and Qwen selected Finish. The eleven delays ranged from 3.20 to 6.34 seconds with a median of 3.95 seconds. These results measure interaction against random moves. They say little about competitive strength or longer games.
 
-[First game, unaccelerated](Gomoku-Match.mp4) shows the public Edge window and WPF overlays from the empty board through the result. The recorder captured 994 timestamped frames over 42 seconds. The clip has no audio. It excludes the earlier voice invitation, startup and navigation. It predates the follow-up changes to caption placement and interruption handling.
+[The silent recording](Gomoku-Match.mp4) preserves the original timing of 901 timestamped frames over 43.6 seconds. It starts with the empty board and ends after the result. It excludes the invitation audio, startup and navigation. [Opening cue](gomoku-invitation.png) · [Last preview before the white click](gomoku-move.png)
+
+### Where the wait went
+
+Two [early](https://github.com/Wimen/groundfly/actions/runs/50027421621) [runs](https://github.com/Wimen/groundfly/actions/runs/50028566021) failed at the ninth manual image. The client now starts a [new visual connection](../src/Groundfly.Core/QwenWindowSession.cs) at a complete board observation after six images. On both current runs, the second and fifth white replies followed a handoff. These were the four slowest replies.
+
+| Median time in milliseconds | Same connection, 7 moves | New connection, 4 moves |
+| --- | ---: | ---: |
+| Black click to verified white stone | 3,515 | 5,602 |
+| Open to session ready | — | 1,110 |
+| Client commit to server acknowledgement | 276 | 1,019 |
+| Server acknowledgement to accepted proposal | 1,001 | 979 |
+| Proposal to painted marker | 22 | 23 |
+
+The first row uses the independent observer's clock. Other rows come from timestamps in the Windows driver. They omit several steps, including capture, the reading interval before each click and readback. Do not add the medians together. No connection prewarming was enabled. See [the comparison with Skydive-Research](skydive-notes.md#which-delay-to-reduce).
+
+### Recovery and intervention
 
 A [longer game](https://github.com/Wimen/groundfly/actions/runs/50033644500/job/154237558078) exposed a premature finish. Qwen declared the game over on turn 13 while the site still showed White to play. The subsequent [rehearsal](https://github.com/Wimen/groundfly/actions/runs/50035072282/job/154242464823) injected a false win during play. Groundfly suppressed it, requested a fresh proposal and continued until a verified result. The separate takeover run retired H8, observed the board again after Continue, previewed G7 and stopped on Escape with no white stone. Both checks used scripted proposals.
 
@@ -163,19 +169,21 @@ The [offline rehearsal](https://github.com/Wimen/groundfly/actions/runs/50024086
 
 Choose `gomoku-match` in the Qwen workflow to test live decisions. The first call hears one synthetic invitation over a neutral image. A new conversation receives the goal, neutral desktop and blank browser placeholders, then fresh crops of the verified public page. Each model proposal must agree with the next native receipt. An [independent observer](../tests/browser/collaboration.py) attaches only once local play is ready. It plays random black moves and verifies the public history, a five-in-a-row, the result modal and a final model decision. It cannot choose white stones or pass positions to the app.
 
-The [live Notepad test](https://github.com/Wimen/groundfly/actions/runs/50025640548/job/154210005356) completed in 8.16 seconds. Qwen waited for the first edit, waited for the user to clear it, typed the four digits in reverse and reported completion after a fresh image. The separate offline rehearsal used scripted decisions. Choose `collaboration-notepad` for the live memory test. Only the temporary editor client images carry the four random digits. After the user clears the editor, the model must propose the exact reversal, then verify the result and finish.
+### Remembering a previous screen
+
+In [one run](https://github.com/Wimen/groundfly/actions/runs/50038193278/job/154253205371) and [a repeat](https://github.com/Wimen/groundfly/actions/runs/50040676909/job/154261732578), Qwen saw one goal and four images of a real temporary Notepad. It waited while the driver entered four distinct random digits, waited for the editor to clear, typed the digits in reverse and finished after a new image. The [driver](../tests/Groundfly.Windows.Tests/NotepadGoal.cs) rejected any prompt that included the digits or the answer. Windows verified one write and the final caret in each run. The two runs took 15.10 and 12.80 seconds. Clearing the document to verified readback took 3,206 and 2,869 ms respectively.
 
 ### Short decisions
 
-The [eight-case comparison](https://github.com/Wimen/groundfly/actions/runs/50026380616/job/154212611230) used synthetic transcripts and images. It compared direct requests with quotations, black with white turns, finished exports with pending ones and matching numbers with transposed digits. No input was sent to the desktop.
+The [latest eight-case comparison](https://github.com/Wimen/groundfly/actions/runs/50040681455/job/154261748446) used synthetic transcripts and images. Three pairs kept the question and context fixed and changed the image. They varied the active player, export state or two digits. A fourth kept the image fixed and changed a direct request to reported speech. These calls had no desktop access.
 
 | Policy | Correct | Finding |
 | --- | ---: | --- |
-| Qwen Omni | 8/8 | Baseline for these cases |
-| Decision model alone | 7/8 | Accepted one quoted instruction |
-| Omni with a decision-model veto at confidence 0.75 | 8/8 | No improvement on this small set |
+| Qwen Omni | 8/8 | Correctly changed its answer in every pair |
+| Decision model alone | 7/8 | Accepted a quoted instruction |
+| Omni with a decision-model veto at confidence 0.75 | 8/8 | No improvement on this set |
 
-The median second-model request took 404 ms. The eight times ranged from 376 to 1,013 ms. These samples measure short judgments, not speaker identification or general accuracy. The optional reviewer remains off by default. Select `short-checks` to repeat the comparison.
+The second-model request took a median of 445 ms, ranging from 396 to 1,109 ms. An [earlier run](https://github.com/Wimen/groundfly/actions/runs/50026380616/job/154212611230) had the same scores and a median of 404 ms. This small comparison does not measure speaker identification or general accuracy. The optional reviewer remains off by default. Choose `short-checks` to repeat it.
 
 ## Four-turn voice checks
 
@@ -232,3 +240,39 @@ The first opens the test form, the second opens a schedule and grocery exercise 
 ## Packaging a release
 
 Leave the two optional numeric IDs blank to build and test. To retain a verified package beyond artifact expiry, supply an existing private draft ID and a successful Windows source run ID. The attachment job checks the repository, workflow, commit, tag, version in START.txt, ZIP digest, file names and executable checksum. It cannot publish a release or replace an asset. It is the only Windows job with release write permission.
+
+## Groundfly 0.1.0
+
+This section covers the earlier published ZIP. For the installer, see [Current Windows build](#current-windows-build).
+
+[Earlier ZIP](https://github.com/Wimen/groundfly/releases/download/v0.1.0/Groundfly-0.1.0-win-x64.zip) · [Release](https://github.com/Wimen/groundfly/releases/tag/v0.1.0) · [Source](https://github.com/Wimen/groundfly/commit/b4b3b70de6f0ff50727bc5cdfba5d2bcdd368026) · [Windows run](https://github.com/Wimen/groundfly/actions/runs/49999591558)
+
+The rebuilt ZIP replaces the first 0.1.0 package under the same name. Exit the earlier copy before extracting this ZIP to a new folder. Check the file hashes below to distinguish them. The download from the updated release matched the [Windows build artifact](https://github.com/Wimen/groundfly/actions/runs/49999591558/artifacts/17091616854) byte for byte.
+
+The release contains a self-contained Windows x64 executable, `START.txt`, `SHA256SUMS.txt` and `NOTICES.txt`. No separate runtime is needed. The executable is unsigned. A matching SHA-256 identifies this build. It does not certify a publisher.
+
+| File | SHA-256 |
+| --- | --- |
+| Groundfly-0.1.0-win-x64.zip | `2fae478a678a9cae8d1820fa32fd7700c6a57ce072704f4c4b868f9af6cee7fd` |
+| Groundfly.exe | `916c9f67fcd01e3781058c0e0e1c941364e55e6c75da585b602fb0b6f7e036ce` |
+
+To verify both files in PowerShell 7, put the ZIP and its extracted folder in the current directory. Use the folder name below or adjust the path.
+
+~~~powershell
+$zip = 'Groundfly-0.1.0-win-x64.zip'
+if ((Get-FileHash $zip -Algorithm SHA256).Hash -ne '2fae478a678a9cae8d1820fa32fd7700c6a57ce072704f4c4b868f9af6cee7fd') { throw 'Wrong ZIP' }
+$folder = 'Groundfly-0.1.0-win-x64'
+if ((Get-FileHash (Join-Path $folder 'Groundfly.exe') -Algorithm SHA256).Hash -ne '916c9f67fcd01e3781058c0e0e1c941364e55e6c75da585b602fb0b6f7e036ce') { throw 'Wrong EXE' }
+~~~
+
+The [verification script](../scripts/verify-windows.ps1) also checks the PE header, product name, version, full revision, package manifest and Authenticode result. From a trusted checkout, pass `-Folder`, `-ExpectedSha256` with the **executable** digest, `-Commit b4b3b70de6f0ff50727bc5cdfba5d2bcdd368026` and `-AllowUnsignedRelease`. The default requires a valid signature.
+
+### Windows acceptance
+
+- The hosted runner passed 950 Core checks, 14 comparison tests and the offline MOSS usage examples. The Core tests also ran against the assembly extracted from this ZIP.
+- Windows detected the resident dock **1380 ms** after launching the packaged executable without test flags. The test polls every 100 ms. The application closed normally. The [portable UI test](../tests/Groundfly.Windows.Tests/FloatingTests.cs) dismissed and reopened Quick Start, checked the single-key settings, verified a missing-device prompt, exercised typed Notepad commands, quit using the hover control and relaunched explicitly. It checked that a duplicate launch did not add another dock, both hotkeys were released and the app stayed closed for the two-second observation window.
+- [Desktop grants](../tests/Groundfly.Windows.Tests/VoiceGrantTests.cs) were checked in separate Windows processes with isolated current-user storage. A new account key, endpoint or display layout required fresh approval. Revocation left the saved key intact. The runner had no input device. The [microphone checks](../tests/Groundfly.Windows.Tests/MicrophoneAccessTests.cs) also exercised simulated denials and device errors.
+- The portable binary rejected all four test entry points. Inspection found no example windows, practice workbook, test hooks or test assemblies in the 391 bundled items. Only the development build contains those example windows.
+- Full-desktop replay withdrew the old preview **62 ms** after an application switch. Changing tabs in the same window required a fresh request. A delayed response after F8 produced no edit. A simulated provider overlap left a retry notice without stealing the keyboard.
+- [Native rendering](../tests/Groundfly.Windows.Tests/DrawingSessionTests.cs) edited the same screen note and kept it cleared after F8. [Guidance](../tests/Groundfly.Windows.Tests/SpokenVision.cs) accepted only four display operations. Target movement and replacement were tested with scripted provider events.
+- The runner had one display. The test for moving between physical monitors with different scaling was skipped. The rendering tests covered 100% and 150% scaling.

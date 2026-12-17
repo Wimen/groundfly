@@ -80,15 +80,15 @@ Ordinary typed cloud requests and the single-utterance shortcut use one approved
 5. [The executor](../src/Groundfly.Windows/DesktopExecution.cs) shows the exact resolved control and waits for manual confirmation. The image must still match the observation after planning and after confirmation. The usual target identity and state checks run again. The dispatch gate checks the observed revision at the last claim, as it does for live voice. A missing field label cannot fall back to a different blank field. The task rejects repeated controls and suggestions whose connection to a previous edit cannot be verified.
 6. A check mark requires a dispatched action with a verified receipt. After readback, two matching local images must show a change before the next upload. Animation and caret changes can cause a conservative stop. An ordinary button invocation without a verifiable outcome stops the task. There is no automatic retry or rollback. Closing the bar clears the in-memory list.
 
-The [offline tests](validation.md#offline-checks) separate provider protocol checks, window image tests and actual dispatch. The published 0.1.0 archive predates this feature. Run these checks from source.
+The [offline tests](validation.md#offline-checks) separate provider protocol checks, window image tests and actual dispatch. The [current build](validation.md#current-windows-build) includes this feature. Run the checks from source.
 
 ## Commands available to the model
 
-In 0.1.0, a live Qwen desktop session exposes [one tool](../src/Groundfly.Core/DesktopPlanner.cs) called `propose_steps`. Its JSON arguments can contain one to five steps. The [decoder](../src/Groundfly.Core/DesktopCommand.cs) checks each step and which combinations can appear together.
+A live Qwen desktop session exposes [one tool](../src/Groundfly.Core/DesktopPlanner.cs) called `propose_steps`. Its JSON arguments can contain one to five steps. The [decoder](../src/Groundfly.Core/DesktopCommand.cs) checks each step and which combinations can appear together.
 
 The published ZIP has 15 live actions. Current builds also offer `collaborate` and `text_size` in live control mode, for 17 in all. Live guidance allows only `point`, `explain`, `screen_note` and `annotation`. A one-shot request excludes `screen_note`, `annotation`, `collaborate` and `text_size`, leaving 13 actions in regular mode and two in guidance mode.
 
-The [window task](#window-tasks) in source builds has a separate list. Qwen chooses one of `type`, `check`, `uncheck`, `click`, `scroll` or `finish` per image. A `blocked` result ends the task. A new event cannot resume it.
+The [window task](#window-tasks) has a separate list. Qwen chooses one of `type`, `check`, `uncheck`, `click`, `scroll` or `finish` per image. A `blocked` result ends the task. A new event cannot resume it.
 
 | Purpose | Actions in live desktop mode | Execution boundary |
 | --- | --- | --- |
@@ -98,7 +98,7 @@ The [window task](#window-tasks) in source builds has a separate list. Qwen choo
 | Apps | `open_app`, `switch` | Either action occupies a whole plan. [Windows](windows-automation.md) verifies the foreground before the next request. |
 | Visual guidance and replies | `point`, `screen_note`, `annotation`, `explain` | Outlines, circles, arrows, labels and notes are drawn on a separate WPF layer. Standalone line segments and freehand strokes are unavailable. |
 | Windows text size | `text_size` | A standalone request opens the system slider. Only a separate click on **Apply** can change the setting. [Details](windows-automation.md#windows-text-size) |
-| Ongoing tasks in source builds | `collaborate` | One goal starts a new model conversation. Each action depends on a fresh observation. |
+| Ongoing tasks | `collaborate` | One goal starts a new model conversation. Each action depends on a fresh observation. |
 | Waiting and inspection | Separate task mode | The client can [wait for refreshed results](../src/Groundfly.Windows/ResultGate.cs) and verify changes. An external event alone cannot start a new intent. |
 
 ## From speech to a Windows action

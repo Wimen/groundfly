@@ -27,6 +27,7 @@ public partial class ConnectionDialog : Window
             Width = 520;
             TitleBar.Visibility = Preferences.Visibility = Visibility.Collapsed;
             Welcome.Visibility = Visibility.Visible;
+            VoiceAccessNote.Text = "本机还保留着上次的语音授权。";
             ClearButton.Visibility = CancelButton.Visibility = Visibility.Collapsed;
             CancelButton.IsCancel = false;
             CloseButton.IsCancel = true;
@@ -38,7 +39,7 @@ public partial class ConnectionDialog : Window
             Grid.SetColumn(SaveButton, 0);
             Grid.SetColumnSpan(SaveButton, 3);
             SaveButton.HorizontalAlignment = HorizontalAlignment.Stretch;
-            SaveButton.Content = "开始使用";
+            SaveButton.Content = "完成配置";
             SaveButton.FontSize = 16;
             SaveButton.Height = 48;
             SaveButton.Margin = new Thickness(0);
@@ -128,7 +129,7 @@ public partial class ConnectionDialog : Window
         using var dashScope = Key.SecurePassword;
         var remember = Remember.IsChecked == true;
         const string reuse = "已配置，留空沿用或粘贴新密钥";
-        KeyHelp.Text = currentKey != null && (!remember || remembered) ? reuse : "粘贴以 sk- 开头的百炼密钥";
+        KeyHelp.Text = currentKey != null && (!remember || remembered) ? reuse : "粘贴从百炼控制台复制的 sk- 密钥";
         KeyHelp.Visibility = dashScope.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
         StorageNote.Text = remember ? "密钥只保存在本机，由当前 Windows 账户加密。"
             : remembered ? "保存后将删除本机副本，当前会话仍可使用。"

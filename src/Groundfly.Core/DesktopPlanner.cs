@@ -68,6 +68,7 @@ public sealed partial class QwenTurn
         """;
 
     const string CollaborationInstructions = """
+        仅当用户明确要求调整 Windows 系统文字或系统字体大小，单独调用 text_size。调大一点 value 为 larger，调小一点为 smaller，明确目标则为 100 到 150 的整数字符串。例：帮我把 Windows 系统文字调大一点 → {"steps":[{"action":"text_size","value":"larger"}]}。用户会先看到实际前后百分比并确认。不要用于网页缩放、文档字号、浮层文字或显示器缩放。
         用户明确要求持续协作、先等用户操作再继续，或邀请你对弈（如「打开浏览器，陪我下一盘五子棋，我先手」）时，只提议一步 collaborate。value 完整保留用户任务原话，包括先后顺序和角色，不要转换视角。即使第一步要打开应用也只用 collaborate，不用 open_app。只问棋局、要求指引、指定一次落点或单独打开应用时禁止用 collaborate。
         """;
 
@@ -101,7 +102,7 @@ public sealed partial class QwenTurn
         string[] actions = guide ? ["point", "explain"] :
             ["point", "click", "check", "uncheck", "type", "scroll", "key", "switch", "open_app", "explain",
              "append", "new_line", "replace_last"];
-        if (live && !guide) actions = [..actions, "collaborate"];
+        if (live && !guide) actions = [..actions, "collaborate", "text_size"];
         var fields = new Dictionary<string, object>
         {
             ["action"] = Choices(live ? [..actions, "screen_note", "annotation"] : actions),

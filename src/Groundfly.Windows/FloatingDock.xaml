@@ -54,7 +54,7 @@
       VerticalAlignment="Center" IsHitTestVisible="False" Foreground="{StaticResource Ink}" FontSize="12"
       LineHeight="16" LineStackingStrategy="BlockLineHeight"
       AutomationProperties.AutomationId="DockGuide" AutomationProperties.LiveSetting="Polite"
-      AutomationProperties.Name="点击翼标输入指令，悬停显示麦克风和退出">点击翼标输入指令<LineBreak/>悬停显示麦克风和退出</TextBlock>
+      AutomationProperties.Name="悬停翼标，点麦克风，试试「打开记事本」">悬停翼标，点麦克风<LineBreak/>试试「打开记事本」</TextBlock>
     <TextBlock Width="54" x:Name="State" Text="待机" AutomationProperties.LiveSetting="Polite"
       Foreground="{StaticResource Ink}" FontSize="14" VerticalAlignment="Center" TextAlignment="Center"
       Cursor="Hand" Background="Transparent" Padding="0,9"

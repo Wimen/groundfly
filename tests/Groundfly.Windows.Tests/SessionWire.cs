@@ -15,6 +15,24 @@ sealed class SessionWire(IRealtimeWire inner, Action<string> log) : IRealtimeWir
     string? speech;
     bool argumentStarted;
     readonly Dictionary<string,int> responseNumbers = new();
+    // Only the bounded manual task keeps a map. The diagnostic reports
+    // local event kinds, never raw event IDs or server-provided messages.
+    readonly System.Collections.Concurrent.ConcurrentDictionary<string,string> sent = new();
+
+    string InputStage(JsonElement packet)
+    {
+        if (!Continuous || !packet.TryGetProperty("error",out var error) || error.ValueKind!=JsonValueKind.Object) return "";
+        string stage=RealtimeResponse.Str(error,"event_id") is { } id && sent.TryGetValue(id,out var match) ? match : "unbound";
+        string msg=(RealtimeResponse.Str(error,"message") ?? "").ToLowerInvariant();
+        bool Has(params string[] terms) => terms.Any(t=>msg.Contains(t,StringComparison.Ordinal));
+        string detail=Has("token","context","history","length","too long","exceed","maximum","too many","limit","超过","长度","上限") ? "length" :
+            Has("empty","too short","at least","minimum","为空","过短") ? "short" :
+            Has("commit","buffer","append","提交","缓冲") ? "buffer" :
+            Has("item","call_id","previous","turn","conversation","message","对话") ? "item" :
+            Has("format","field","schema","missing","required","字段","格式") ? "format" :
+            Has("time","interval","duration","间隔") ? "timing" : "other";
+        return $", stage {stage}, hint {detail}";
+    }
 
     int Number(JsonElement response)
     {
@@ -46,6 +64,16 @@ sealed class SessionWire(IRealtimeWire inner, Action<string> log) : IRealtimeWir
     {
         using var parsed = JsonDocument.Parse(json);
         var e = parsed.RootElement;
+        if (Continuous && RealtimeResponse.Str(e,"event_id") is { } id && sent.Count < 320)
+            sent[id]=RealtimeResponse.Str(e,"type") switch
+            {
+                "input_audio_buffer.append" => "padding",
+                "input_image_buffer.append" => "image",
+                "input_audio_buffer.commit" => "commit",
+                "conversation.item.create" => RealtimeResponse.Str(e.GetProperty("item"),"type")=="message" ? "goal" : "receipt",
+                "response.create" => "proposal",
+                _ => "configure"
+            };
         // Preserve context for UI observers. A measured image with no UI
         // callback can release the shared sender as soon as the wire writes.
         bool useContext = ImageSent != null || RealtimeResponse.Str(e,"type") != "input_image_buffer.append";
@@ -67,7 +95,11 @@ sealed class SessionWire(IRealtimeWire inner, Action<string> log) : IRealtimeWir
                 break;
             case "input_image_buffer.append":
                 ImageSent?.Invoke(e.GetProperty("image").GetBytesFromBase64());
-                log($"frame {Interlocked.Increment(ref images)}");
+                var bytes=Continuous ? $", JPEG bytes {e.GetProperty("image").GetBytesFromBase64().Length}" : "";
+                log($"frame {Interlocked.Increment(ref images)}{bytes}");
+                break;
+            case "input_audio_buffer.commit" when Continuous:
+                log("client input commit sent");
                 break;
             case "conversation.item.create" when e.GetProperty("item").GetProperty("type").GetString() == "function_call_output":
                 using (var value = JsonDocument.Parse(e.GetProperty("item").GetProperty("output").GetString()!))
@@ -150,7 +182,7 @@ sealed class SessionWire(IRealtimeWire inner, Action<string> log) : IRealtimeWir
                 break;
             case "input_image_buffer.rejected":
             case "error":
-                log($"provider error category {ProviderErrors.Classify(packet)}");
+                log($"provider error category {ProviderErrors.Classify(packet)}{InputStage(packet)}");
                 break;
         }
         return json;
@@ -180,7 +212,7 @@ sealed class SessionWire(IRealtimeWire inner, Action<string> log) : IRealtimeWir
                     if (p.Value.ValueKind == JsonValueKind.String)
                     {
                         var s = p.Value.GetString()!;
-                        if (name == "action" && s is "type" or "click" or "check" or "uncheck" or "point" or "key" or "scroll" or "explain" or "wait" or "finish" or "blocked" or "collaborate" or "visit" or "open_app" or "select")
+                        if (name == "action" && s is "type" or "click" or "check" or "uncheck" or "point" or "key" or "scroll" or "explain" or "wait" or "finish" or "blocked" or "collaborate" or "visit" or "open_app" or "select" or "text_size")
                             return $"action={s}";
                         return $"{name}=string({s.Length})";
                     }

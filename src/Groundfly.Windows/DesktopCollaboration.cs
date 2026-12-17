@@ -44,6 +44,19 @@ public partial class DesktopBar
         taskHandle=0;
     }
 
+    void BeginTaskStrip(nint host)
+    {
+        taskHandle=host;
+        HwndSource.FromHwnd(host).AddHook(TaskKey);
+        taskEscape=RegisterHotKey(host,LeaveTaskKey,0x4000,0x1b);
+        if (!taskEscape) throw new LocalMiss("Esc 被其他程序占用，未开始协作。");
+        ComposerCard.Visibility=Visibility.Collapsed;
+        TaskStrip.Visibility=Visibility.Visible;
+        providerTick=null;
+        lastWrite=null;
+        FitDisplay(VisualTreeHelper.GetDpi(this).DpiScaleX);
+    }
+
     void TaskStatus(string title,string detail)
     {
         TaskTitle.Text=title;
@@ -87,8 +100,11 @@ public partial class DesktopBar
                 }
             }
             request=null;
-            using var session=new ProviderSession(profile);
-            await using var planner=new QwenCollaboration(session.Wire,session.ConnectAsync,ct);
+            await using var planner=new QwenCollaboration.Continuous(()=>
+            {
+                var session=new ProviderSession(profile);
+                return new(session.Wire,session.ConnectAsync,session);
+            },ct);
             await RunCollaborationAsync(goal,planner.ProposeAsync,planner.Token);
         }
         catch (Exception ex)
@@ -195,7 +211,10 @@ public partial class DesktopBar
                 SchedulePosition();
             }
             var image=restrict!=null ? restrict(target,seen.Frame) : seen.Frame!.Jpeg;
-            return new(image,seen.Facts);
+            // The board adapter can reconstruct all occupied points and
+            // the current turn without retaining previous screenshots.
+            var role=playing switch { 'W'=>"助手执白，用户执黑。", 'B'=>"助手执黑，用户执白。", _=>"" };
+            return new(image,seen.Facts+role,playing!=null && (seen.Board!=null || seen.Page?.Result!=null));
         }
 
         void Comment(string text,DesktopMatch? move=null)
@@ -326,14 +345,7 @@ public partial class DesktopBar
         try
         {
             Check();
-            HwndSource.FromHwnd(host).AddHook(TaskKey);
-            taskEscape=RegisterHotKey(host,LeaveTaskKey,0x4000,0x1b);
-            if (!taskEscape) throw new LocalMiss("Esc 被其他程序占用，未开始协作。");
-            ComposerCard.Visibility=Visibility.Collapsed;
-            TaskStrip.Visibility=Visibility.Visible;
-            providerTick=null;
-            lastWrite=null;
-            FitDisplay(VisualTreeHelper.GetDpi(this).DpiScaleX);
+            BeginTaskStrip(host);
             TaskStatus("正在查看","按 Esc 随时结束");
             if (!target.Background && GetForegroundWindow()!=target.Handle && !SetForegroundWindow(target.Handle))
                 throw new LocalMiss("无法切回原窗口。");

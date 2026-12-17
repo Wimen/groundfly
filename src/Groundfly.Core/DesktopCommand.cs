@@ -8,7 +8,7 @@ namespace Groundfly.Core;
 public enum DesktopAction
 {
     Point, Click, Fill, Scroll, Key, Explain, Check, Uncheck, Switch,
-    Append, NewLine, ReplaceLast, Annotation, ScreenNote, OpenApp, Collaborate
+    Append, NewLine, ReplaceLast, Annotation, ScreenNote, OpenApp, Collaborate, TextSize
 }
 public enum MarkerShape { Box, Circle, Arrow }
 public readonly record struct ImagePoint(int X, int Y);
@@ -29,6 +29,7 @@ public sealed record DesktopCommand(DesktopAction Action, string Value, string? 
 
     public string Label => Action switch
     {
+        DesktopAction.TextSize => "调整 Windows 文字大小",
         DesktopAction.Collaborate => "持续协作 · " + Value,
         DesktopAction.Point => (Shape switch { MarkerShape.Circle => "圈出 ", MarkerShape.Arrow => "指向 ", _ => "指出 " }) + Value,
         DesktopAction.Click => "点击 " + Value,
@@ -167,7 +168,7 @@ public sealed record DesktopPlan(IReadOnlyList<DesktopCommand> Steps)
             // A continuation refers to the last verified text, never a
             // speculative step in the same plan or a different editor.
             if (parsed.Count > 1 && parsed.Any(c => c.ChangesForeground || c.DrawsOnly || c.ContinuesText ||
-                c.Action == DesktopAction.Collaborate)) return null;
+                c.Action is DesktopAction.Collaborate or DesktopAction.TextSize)) return null;
             return new DesktopPlan(parsed.ToArray());
         }
         catch (JsonException) { return null; }
@@ -230,6 +231,7 @@ public sealed record DesktopPlan(IReadOnlyList<DesktopCommand> Steps)
             !(action == "type" && target != null)) return null;
         return action switch
         {
+            "text_size" when TextSizeRequest.Normalize(v) is { } size => new(DesktopAction.TextSize,size),
             "collaborate" when v is not ("black" or "white") => new(DesktopAction.Collaborate, v),
             "screen_note" when v.Length <= 80 => new(DesktopAction.ScreenNote, v),
             "annotation" when (v == "text" ? replacement != null : replacement == null && MarkStyle.Valid(v)) =>

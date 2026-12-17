@@ -12,7 +12,9 @@ public static partial class Collaboration
     public const int MaxFrames=36, MaxActions=16, Seconds=180;
     public enum Stop { Finished, Blocked, Invalid, Unverified, Limit, Unchanged }
     public readonly record struct Report(Stop Reason, int Frames, int Actions, int Waits);
-    public sealed record View(byte[] Image,string Facts);
+    // A checkpoint is only valid where a fresh read contains the complete
+    // task state. In particular, a cleared text editor is not a checkpoint.
+    public sealed record View(byte[] Image,string Facts,bool CompleteState=false);
     static readonly JsonSerializerOptions Json=new() { Encoder=JavaScriptEncoder.Create(UnicodeRanges.All) };
 
     // Local routing only. The original wording, including role and opening
@@ -58,19 +60,22 @@ public static partial class Collaboration
     public sealed class Turn
     {
         public int Number { get; }
+        internal bool CompleteState { get; }
         internal string Text { get; }
         internal string Receipt { get; }
         readonly object session;
         readonly string goal;
         readonly Decision? last;
-        internal Turn(object session,int number,string goal,string facts,Decision? last,string receipt)
+        internal Turn(object session,int number,string goal,string facts,Decision? last,string receipt,bool completeState=false)
         {
             this.session=session;
             this.goal=goal;
             this.last=last;
             Receipt=receipt;
             Number=number;
-            Text=JsonSerializer.Serialize(new { goal,frame=number,facts,previous=receipt },Json);
+            CompleteState=completeState && last!=null && receipt is "Changed" or "Done";
+            Text=JsonSerializer.Serialize(new { goal,frame=number,facts,previous=receipt,
+                lastAction=last==null ? null : new { action=last.Action,value=last.Value } },Json);
         }
 
         internal bool Follows(Turn previous, Decision step) =>
@@ -162,7 +167,7 @@ public static partial class Collaboration
                 await Task.Delay(180,token);
                 continue;
             }
-            var turn=new Turn(session,++frames,goal,current.Facts,last,receipt);
+            var turn=new Turn(session,++frames,goal,current.Facts,last,receipt,current.CompleteState);
             var step=await propose(turn,current.Image,token).WaitAsync(token);
             token.ThrowIfCancellationRequested();
             if (step==null) return End(Stop.Invalid);

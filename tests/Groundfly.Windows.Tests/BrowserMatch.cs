@@ -50,10 +50,15 @@ static partial class Program
                 throw new PracticeFailure("no complete task with the requested opening order");
             Mark(online ? "one voice goal, browser not started, Qwen chooses every following step" :
                 "offline replay with fixed decisions, no browser started");
-            using var client=online ? new DashScopeWire() : null;
-            using var hardStop=ct.Register(()=>client?.Dispose());
-            var wire=client==null ? null : new SessionWire(client,Mark) { Continuous=true };
-            await using var planner=wire==null ? null : new QwenCollaboration(wire,t=>ConnectForTest(client!,t),ct);
+            List<SessionWire> wires=[];
+            await using var planner=!online ? null : new QwenCollaboration.Continuous(()=>
+            {
+                var client=new DashScopeWire();
+                var wire=new SessionWire(client,Mark) { Continuous=true };
+                wires.Add(wire);
+                Mark($"opening visual connection {wires.Count}");
+                return new(wire,t=>ConnectForTest(client,t),client);
+            },ct);
             bool site=false,connected=false,finished=false;
             int waits=0,stones=0,proposals=0,claims=0,clicks=0;
             int paintedMoves=0,paintedWaits=0;
@@ -194,7 +199,8 @@ static partial class Program
                 if (!finished || report.Reason!=Collaboration.Stop.Finished || report.Frames!=proposals ||
                     report.Waits!=waits || report.Actions!=stones+3 || claims!=stones+1 || clicks!=stones ||
                     !bar.IsVisible || !bar.CollaborationOpen || !edge.Owns(bar.CurrentTarget.Handle) ||
-                    wire!=null && (wire.Images!=proposals || wire.Responses!=proposals || wire.Receipts!=proposals-1))
+                    online && (wires.Sum(w=>w.Images)!=proposals || wires.Sum(w=>w.Responses)!=proposals ||
+                        wires.Sum(w=>w.Receipts)!=proposals-1 || wires.SkipLast(1).Any(w=>w.Images!=w.Receipts)))
                     throw new PracticeFailure("no verified finish or incomplete model turnover");
                 Answer("FINISH");
             }
@@ -250,7 +256,7 @@ static partial class Program
         try
         {
             await bar.RunDesktopSessionAsync(wire,Replay(pcm,null),layout,true,stop.Token,
-                scopedSource:_=>Task.FromResult(image),invite:goal=> { requested=goal; stop.Cancel(); });
+                scopedSource:_=>Task.FromResult(image),handoff:step=> { if (step.Action==DesktopAction.Collaborate) requested=step.Value; stop.Cancel(); });
         }
         catch (OperationCanceledException) when (requested!=null && !limit.IsCancellationRequested) { }
         limit.Token.ThrowIfCancellationRequested();

@@ -164,9 +164,10 @@ static partial class FloatingTests
             {
                 introduced = true;
                 var wing = await Wait(owner,"OpenBar");
-                var guide = await Wait(owner,"DockGuide","悬停显示麦克风和退出");
+                var guide = await Wait(owner,"DockGuide","悬停翼标，点麦克风");
                 var text = guide.Current.BoundingRectangle;
-                if (wing.Current.BoundingRectangle != location || text.Left < location.Right ||
+                if (!guide.Current.Name.Contains("打开记事本") ||
+                    wing.Current.BoundingRectangle != location || text.Left < location.Right ||
                     text.IsEmpty || text.Bottom > location.Bottom + 1 || Find(owner,"Voice") != null ||
                     Find(owner,"Command") != null || Find(owner,"Key") != null)
                     throw new InvalidOperationException("Setup hint moved the dock or opened a command");
@@ -177,7 +178,11 @@ static partial class FloatingTests
         }
 
         var quick = await Wait(owner,"QuickStartTitle");
+        var typing = (await Wait(owner,"QuickText","打开浏览器")).Current.Name;
+        var speaking = (await Wait(owner,"QuickSpeech","打开记事本")).Current.Name;
         await Wait(owner,"QuickVoice","配置");
+        if (!typing.Contains("Enter") || !typing.Contains("无需密钥") || !speaking.Contains("正在听"))
+            throw new InvalidOperationException("Quick Start did not distinguish a local example from voice setup");
         if (GetForegroundWindow() != editor || Find(owner,"Command") != null ||
             Find(owner,"Key") != null || Find(owner,"ShareOnce") != null)
             throw new InvalidOperationException("The quick guide opened another surface or took focus");
@@ -269,11 +274,25 @@ static partial class FloatingTests
             !Environment.Is64BitProcess || !BrowserWindow.IsBrowser(browser,true) ||
             !InputSurface.Available(browser.Handle) || GetForegroundWindow()!=browser.Handle)
             throw new InvalidOperationException("Unexpected browser focus");
+        SendEscape();
+    }
+
+    internal static void SettingsEscape(DesktopTarget settings)
+    {
+        if (!DayRecorder.Allowed || Environment.GetEnvironmentVariable("GITHUB_ACTIONS")!="true" ||
+            !Environment.Is64BitProcess || SystemTextSize.SettingsProcess(settings)==0 ||
+            !InputSurface.Available(settings.Handle) || GetForegroundWindow()!=settings.Handle)
+            throw new InvalidOperationException("Unexpected Settings focus");
+        SendEscape();
+    }
+
+    static void SendEscape()
+    {
         var up = new KeyboardInput { Type=1, Code=0x1b, Flags=2 };
         var size = Marshal.SizeOf<KeyboardInput>();
         var sent = SendKeys(2,[new() { Type=1, Code=0x1b },up],size);
         if (sent == 1) SendKeys(1,[up],size);
-        if (sent != 2) throw new InvalidOperationException("Failed to press Escape in the browser");
+        if (sent != 2) throw new InvalidOperationException("Failed to press Escape");
     }
 
     internal static async Task MoveTo(int owner, int x, int y)

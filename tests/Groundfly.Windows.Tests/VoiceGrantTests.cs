@@ -173,6 +173,26 @@ static class VoiceGrantTests
             Console.WriteLine("PASS / explicit grant, separate Windows process, repeat microphone tap, guide-only preservation, Shift override and separate paid options");
 
             bar.Close();
+            // A key entered just for one session is gone on restart. The
+            // stored voice grant must still be removable without a new key.
+            CloudProfile.Override = null;
+            var setup = new ConnectionDialog(new ConnectionDefaults(null, _ => null)) { Owner = owner, FirstRun = true };
+            var revoke = setup.Dispatcher.InvokeAsync(async () =>
+            {
+                try
+                {
+                    Check(setup.ResetVoice.IsVisible && !setup.Preferences.IsVisible && !ProfileStore.IsSaved &&
+                        setup.Key.Password.Length == 0, "revoke without re-entering a session-only key");
+                    await DesktopTests.SaveWindow(setup,"settings-voice-grant-no-key");
+                    setup.ResetVoice.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                    Check(!setup.ResetVoice.IsVisible && !VoiceGrant.Exists && !ProfileStore.IsSaved &&
+                        CloudProfile.Override == null, "revocation in setup never saves or enables a profile");
+                }
+                finally { setup.Close(); }
+            }, DispatcherPriority.ApplicationIdle);
+            setup.ShowDialog();
+            await revoke.Task.Unwrap();
+            Check(VoiceGrant.Remember(Qwen,one,Permission.Guide), "restore grant for saved-key settings");
             CloudProfile.Override = Qwen;
             Check(ProfileStore.Save(Qwen), "save isolated profile");
             var settings = new ConnectionDialog { Owner = owner };

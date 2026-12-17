@@ -281,7 +281,7 @@ public partial class DesktopBar
         PrepareShare(mode);
         var options = profile.Options;
         using var source = new CancellationTokenSource(TimeSpan.FromSeconds(5));
-        (DesktopTarget Target, string Goal)? match = null;
+        (DesktopTarget Target, DesktopCommand Step)? handoff = null;
         request = source;
         var ct = source.Token;
         // Follow actual microphone lifetime for either provider. Status text
@@ -397,9 +397,9 @@ public partial class DesktopBar
                 if (mode == ShareMode.Live)
                 {
                     await RunDesktopSessionAsync(session.Wire, DeviceCapture.Record(), frame, automatic, ct,
-                        subtitles: captions, decider: decider, guidance: readOnly, invite: goal =>
+                        subtitles: captions, decider: decider, guidance: readOnly, handoff: step =>
                         {
-                            match = (target,goal);
+                            handoff = (target,step);
                             source.Cancel();
                         });
                     return;
@@ -435,10 +435,10 @@ public partial class DesktopBar
             await ExecutePlanAsync(plan, automatic, ct, review: decider == null ? null :
                 ReviewFor(decider, mode == ShareMode.Text ? text : null), guidance:readOnly);
         }
-        catch (OperationCanceledException) when (match != null && ct.IsCancellationRequested) { }
+        catch (OperationCanceledException) when (handoff != null && ct.IsCancellationRequested) { }
         catch (Exception ex)
         {
-            match = null;
+            handoff = null;
             if (request == source)
             {
                 if (!ct.IsCancellationRequested && mode is (ShareMode.Live or ShareMode.Once))
@@ -459,13 +459,17 @@ public partial class DesktopBar
         }
         finally
         {
-            bool accepted = request == source && match != null && match.Value.Target == target && IsVisible;
+            bool accepted = request == source && handoff != null && handoff.Value.Target == target && IsVisible;
             if (request == source) request = null;
             if (drawing?.HiddenAt != null) drawing = null;
             sharing = false;
             Command.IsReadOnly = false;
             EndSharing();
-            if (accepted && match is { } game) await StartContinuousAsync(game.Goal,profile);
+            if (accepted && handoff is { } task)
+            {
+                if (task.Step.Action==DesktopAction.TextSize) await ChangeTextSizeAsync(task.Step);
+                else await StartContinuousAsync(task.Step.Value,profile);
+            }
             else if (PassiveDesktop) Close();
             else HelpMicrophone(issue);
         }
@@ -476,7 +480,7 @@ public partial class DesktopBar
         bool subtitles = false, IDecider? decider = null, bool guidance = false, Action<string>? trace = null,
         Func<IMossWire,Action<string>?,MossTurn>? mossFactory = null, Action<FrameTiming>? frameSent = null,
         Action<QwenReply>? replyCompleted = null, QwenVad? detection = null,
-        Func<CancellationToken, Task<byte[]>>? scopedSource = null, Action<string>? invite = null)
+        Func<CancellationToken, Task<byte[]>>? scopedSource = null, Action<DesktopCommand>? handoff = null)
     {
         // Consent can stay open for seconds. Capture the first live frame
         // again after the connection is ready, even for a single-window share.
@@ -563,17 +567,20 @@ public partial class DesktopBar
                 // OfferSwitch requires a local identity and a unique choice.
                 bool namedLaunch = plan.Steps is [{ Action: DesktopAction.OpenApp }];
                 bool canPreview = automatic && wire is not IMossWire && (view == FrameCheck.Current || namedLaunch);
-                if (plan.Steps is [{ Action:DesktopAction.Collaborate } game])
+                if (plan.Steps is [{ Action:DesktopAction.Collaborate or DesktopAction.TextSize } task])
                 {
                     current.Token.ThrowIfCancellationRequested();
-                    if (!canPreview || guidance || review != null || invite == null || !Following || !OwnsFocus() ||
+                    bool permitted=task.Action==DesktopAction.TextSize
+                        ? wire is not IMossWire && view==FrameCheck.Current : canPreview;
+                    if (!permitted || guidance || review != null || handoff == null || !Following || !OwnsFocus() ||
                         RequireFreshReview || dispatch.Busy)
                     {
-                        Hint.Text = "请在浮条输入「持续协作」和你的任务，预览后再开始。";
+                        Hint.Text = task.Action==DesktopAction.TextSize ? "请在浮条输入「把系统文字调大一点」预览。" :
+                            "请在浮条输入「持续协作」和你的任务，预览后再开始。";
                         return Outcome.Rejected;
                     }
                     intent.Complete();
-                    invite(game.Value);
+                    handoff(task);
                     return Outcome.Stopped;
                 }
                 var outcome = await ExecutePlanAsync(plan, canPreview,

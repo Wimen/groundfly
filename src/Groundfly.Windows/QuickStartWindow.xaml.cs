@@ -22,7 +22,11 @@ internal partial class QuickStartWindow : Window
         InitializeComponent();
         this.dock = dock;
         Owner = dock;
-        if (dock.VoiceReady) QuickVoice.Text = "点麦克风说话，试试「打开记事本」";
+        if (dock.VoiceReady)
+        {
+            QuickVoice.Text = "鼠标移到翼标上，点麦克风";
+            QuickExit.Text = "点翼标右侧的 × 退出 Groundfly";
+        }
         if (!shortcutAvailable) Shortcut.Visibility = Visibility.Collapsed;
         Left = dock.Left + dock.Capsule.Margin.Left + (dock.Wing.Width - Width) / 2;
         Top = dock.Top + dock.Capsule.Margin.Top + dock.Wing.Height;

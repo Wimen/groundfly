@@ -84,7 +84,7 @@ public partial class DesktopBar : Window
         {
             if (CollaborationOpen)
             {
-                if (!TaskForeground() || !DesktopScreen.CanInteract()) Close();
+                if (!changingSettings && (!TaskForeground() || !DesktopScreen.CanInteract())) Close();
                 return;
             }
             if ((sharing || pending != null || drawing != null || request != null || approval != null) && !DesktopScreen.CanInteract())
@@ -310,7 +310,7 @@ public partial class DesktopBar : Window
 
     internal void FitWidth(double available)
     {
-        Backing.Width = Math.Clamp(Math.Floor(available) - 8, 256, CollaborationOpen ? 326 : 480);
+        Backing.Width = Math.Clamp(Math.Floor(available) - 8, 256, CollaborationOpen ? (TaskApply.IsEnabled ? 398 : 326) : 480);
     }
 
     // Exclude the visible cards and their shadows, not the transparent
@@ -577,7 +577,7 @@ public partial class DesktopBar : Window
         if (submitting || sharing || demoRunning || CollaborationOpen || string.IsNullOrWhiteSpace(Command.Text)) return;
         var text = Command.Text;
         if (!sendScreen && (MarkStyle.Parse(text) != null || MarkStyle.NoteRequest(text) || DayCommand(text) || DesktopPlan.GuideRequest(text) || InstantCommand.Parse(text) != null ||
-            Collaboration.Goal(text) != null || BoardPoint.Local(text) != null || DesktopCommand.Parse(text) != null))
+            TextSizeRequest.Parse(text) != null || Collaboration.Goal(text) != null || BoardPoint.Local(text) != null || DesktopCommand.Parse(text) != null))
             await PreviewAsync(direct:target.Desktop && !manual);
         else if (!sendScreen && InstantCommand.AppRequest(text))
             Cancel("只支持按名称打开应用，不能附带网址、文件路径或参数。试试「打开浏览器」。");
@@ -588,6 +588,12 @@ public partial class DesktopBar : Window
     internal async Task PreviewAsync(bool direct = false)
     {
         if (submitting || !IsVisible || demoRunning || sharing || CollaborationOpen) return;
+        if (TextSizeRequest.Parse(Command.Text) is { } size)
+        {
+            if (direct) await ChangeTextSizeAsync(size);
+            else Cancel("按 Enter 查看 Windows 文字大小，确认后再应用。");
+            return;
+        }
         if (Collaboration.Goal(Command.Text) is { } goal)
         {
             if (direct) await StartContinuousAsync(goal);

@@ -35,12 +35,14 @@ public sealed class QwenCollaboration(IRealtimeWire wire,Func<CancellationToken,
         session.ProposeAsync(turn,image,check,ct);
     public ValueTask DisposeAsync() => session.DisposeAsync();
 
-    sealed class Session(IRealtimeWire wire, Func<CancellationToken,Task> connect,CancellationToken ct)
+    sealed class Session(IRealtimeWire wire, Func<CancellationToken,Task> connect,CancellationToken ct,
+        Collaboration.Turn? restart=null)
         : ImageConversation<Collaboration.Turn,Collaboration.Decision>(wire,connect,ct)
     {
         protected override object Configuration => Collaboration.Config;
         protected override string Text(Collaboration.Turn turn) => turn.Text;
-        protected override bool First(Collaboration.Turn turn) => turn.Number==1;
+        protected override bool First(Collaboration.Turn turn) =>
+            restart==null ? turn.Number==1 : ReferenceEquals(restart,turn);
         protected override bool Continues(Collaboration.Turn turn,Collaboration.Turn previous,Collaboration.Decision step) =>
             turn.Follows(previous,step);
         protected override string Receipt(string callId,Collaboration.Turn turn) =>
@@ -48,6 +50,75 @@ public sealed class QwenCollaboration(IRealtimeWire wire,Func<CancellationToken,
                 type="function_call_output",call_id=callId,output=JsonSerializer.Serialize(new { outcome=turn.Receipt }) });
         protected override Collaboration.Decision? Decode(string? arguments) => Collaboration.Decision.Decode(arguments);
         protected override bool More(Collaboration.Decision step) => !step.Terminal;
+    }
+
+    // Two live runs refused the ninth manual input. At a self-contained
+    // observation, settle the old call on its own connection before handing
+    // the next frame to a clean one. Never retry a failing transport or
+    // replay a desktop input. Normal tasks keep their visual history.
+    public sealed record Connection(IRealtimeWire Wire,Func<CancellationToken,Task> Connect,IDisposable Owner);
+    public sealed class Continuous(Func<Connection> open,CancellationToken token) : IAsyncDisposable
+    {
+        internal const int SegmentFrames=6;
+        readonly CancellationTokenSource lifetime=CancellationTokenSource.CreateLinkedTokenSource(token);
+        public CancellationToken Token => lifetime.Token;
+        Session? active;
+        Connection? connection;
+        CancellationTokenRegistration ended;
+        int frames,busy;
+
+        async ValueTask RetireAsync()
+        {
+            ended.Dispose();
+            try { if (active!=null) await active.DisposeAsync(); }
+            finally
+            {
+                active=null;
+                connection?.Owner.Dispose();
+                connection=null;
+                frames=0;
+            }
+        }
+
+        public async Task<Collaboration.Decision?> ProposeAsync(Collaboration.Turn turn,byte[] image,
+            Action check,CancellationToken ct)
+        {
+            if (Interlocked.Exchange(ref busy,1)!=0) throw new InvalidOperationException("Already proposing");
+            try
+            {
+                using var round=CancellationTokenSource.CreateLinkedTokenSource(Token,ct);
+                ct=round.Token;
+                ct.ThrowIfCancellationRequested();
+                Collaboration.Turn? resume=null;
+                if (active!=null && frames>=SegmentFrames && turn.CompleteState)
+                {
+                    await active.SettleAsync(turn,check,ct);
+                    ct.ThrowIfCancellationRequested();
+                    await RetireAsync();
+                    resume=turn;
+                }
+                if (active==null)
+                {
+                    ct.ThrowIfCancellationRequested();
+                    check();
+                    connection=open();
+                    active=new Session(connection.Wire,connection.Connect,Token,resume);
+                    ended=active.Token.Register(lifetime.Cancel);
+                }
+                var step=await active.ProposeAsync(turn,image,check,ct);
+                frames++;
+                return step;
+            }
+            catch { lifetime.Cancel(); throw; }
+            finally { Volatile.Write(ref busy,0); }
+        }
+
+        public async ValueTask DisposeAsync()
+        {
+            lifetime.Cancel();
+            await RetireAsync();
+            lifetime.Dispose();
+        }
     }
 }
 
@@ -66,7 +137,8 @@ internal abstract class ImageConversation<TTurn,TStep> : IAsyncDisposable
     protected abstract bool More(TStep step);
 
     // Each wire phase names the next expected server event.
-    enum Phase { New, Hello, Configured, Committed, Created, Arguments, Done, Review, End }
+    enum Phase { New, Hello, Configured, Committed, Created, Arguments, Done, Review, Settling, End }
+    readonly TaskCompletionSource settled=new(TaskCreationOptions.RunContinuationsAsynchronously);
     sealed record Request(TTurn Turn, byte[] Image, Action Check, CancellationToken Token)
     {
         internal readonly TaskCompletionSource<TStep?> Reply =
@@ -139,6 +211,20 @@ internal abstract class ImageConversation<TTurn,TStep> : IAsyncDisposable
         finally { Volatile.Write(ref busy, 0); }
     }
 
+    internal async Task SettleAsync(TTurn turn,Action check,CancellationToken ct)
+    {
+        if (phase!=Phase.Review || previous==null || proposed==null || !Continues(turn,previous,proposed))
+            throw new InvalidOperationException("No matching decision to settle");
+        using var linked=CancellationTokenSource.CreateLinkedTokenSource(Token,ct);
+        linked.CancelAfter(TimeSpan.FromSeconds(6));
+        linked.Token.ThrowIfCancellationRequested();
+        check();
+        phase=Phase.Settling;
+        await wire.SendAsync(Receipt(response!.CallId!,turn),linked.Token);
+        await settled.Task.WaitAsync(linked.Token);
+        check();
+    }
+
     async Task SendImageAsync(Request request)
     {
         // The manual image API needs a leading audio block. No microphone.
@@ -169,6 +255,15 @@ internal abstract class ImageConversation<TTurn,TStep> : IAsyncDisposable
                 Token.ThrowIfCancellationRequested();
                 var type = Str(e, "type");
                 if (type is "error" or "input_image_buffer.rejected") throw ProviderErrors.Reject(e);
+                if (phase==Phase.Settling && type=="conversation.item.created" &&
+                    e.TryGetProperty("item",out var echo) && Str(echo,"type")=="function_call_output")
+                {
+                    if (Str(echo,"call_id")!=response!.CallId)
+                        throw new InvalidDataException("Receipt was for another call");
+                    phase=Phase.End;
+                    settled.TrySetResult();
+                    return;
+                }
                 if (type is "input_audio_buffer.speech_started" or "input_audio_buffer.speech_stopped" or
                     "input_audio_buffer.cleared" or "session.finished")
                     throw new InvalidDataException("Manual input session interrupted");
@@ -231,6 +326,7 @@ internal abstract class ImageConversation<TTurn,TStep> : IAsyncDisposable
         }
         catch (Exception ex)
         {
+            if (phase==Phase.Settling) settled.TrySetException(ex);
             pending?.Reply.TrySetException(ex);
             lifetime.Cancel();
         }

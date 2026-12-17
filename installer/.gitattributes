@@ -1,0 +1,2 @@
+# Keep the original bytes of the upstream translation and its license notices.
+third-party/* -text whitespace=cr-at-eol

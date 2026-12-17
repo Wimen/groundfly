@@ -58,6 +58,7 @@ static partial class Program
             KeyDeliveryTests.Run().GetAwaiter().GetResult();
             return 0;
         }
+        if (args is ["--text-size"] or ["--text-size-live"]) return TextSizeTrial(args[0]=="--text-size-live");
         if (args is ["--text-size-apply"])
         {
             SystemTextSizeTests.RunAsync().GetAwaiter().GetResult();
@@ -109,6 +110,7 @@ static partial class Program
         if (args is ["--guide"] or ["--guide-live"]) return DayTests.Run(args[0] == "--guide-live",true);
         if (args is ["--day"] or ["--day-live"]) return DayTests.Run(args[0] == "--day-live");
         if (args is ["--floating"]) return FloatingTests.Run().GetAwaiter().GetResult();
+        if (args is ["--packaged-text-size"]) return FloatingTests.PackagedTextSize().GetAwaiter().GetResult();
         if (args is ["--spoken-tour"]) return SpokenTour();
         if (args is ["--tour"]) return DayTests.Tour().GetAwaiter().GetResult();
         if (args is ["--practice-moss"] or ["--redirect-moss"] or ["--dual-moss"])

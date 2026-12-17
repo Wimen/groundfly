@@ -1,0 +1,247 @@
+#Requires -Version 5.1
+[CmdletBinding()]
+param([ValidatePattern('^[a-f0-9]{32}$')][string]$ProbeId)
+
+Set-StrictMode -Version Latest
+$ErrorActionPreference = 'Stop'
+if ($env:GITHUB_ACTIONS -ne 'true' -or $env:CI -ne 'true' -or $env:RUNNER_OS -ne 'Windows' -or
+    $env:RUNNER_ENVIRONMENT -ne 'github-hosted' -or $env:GITHUB_REPOSITORY -ne 'Wimen/groundfly' -or
+    $env:GITHUB_WORKFLOW -ne 'Windows validation' -or ![Environment]::Is64BitProcess -or
+    $env:DASHSCOPE_API_KEY -or $env:MOSS_API_KEY) {
+    throw 'Only the isolated, credential-free Groundfly Windows validation job may run this test.'
+}
+
+if (!$ProbeId) {
+    Add-Type -Path (Join-Path $PSScriptRoot 'StandardUser.cs')
+    $id = [guid]::NewGuid()
+    $report = Join-Path ([IO.Path]::GetTempPath()) "groundfly-$($id.ToString('N')).log"
+    try {
+        $code = [GroundflyInstallerProbe]::Run($PSCommandPath, $id)
+        if ($code -ne 0 -or !(Test-Path -LiteralPath $report)) { throw "Installer probe failed ($code)." }
+    } finally {
+        if (Test-Path -LiteralPath $report) {
+            Get-Content -LiteralPath $report
+            [IO.File]::Delete($report)
+        }
+    }
+    return
+}
+
+$report = Join-Path ([IO.Path]::GetTempPath()) "groundfly-$ProbeId.log"
+function Write-ProbeResult([string]$Message) {
+    [IO.File]::AppendAllText($report, $Message + [Environment]::NewLine)
+}
+
+function Start-ProbeProcess([string]$File, [string]$Arguments = '') {
+    $info = [Diagnostics.ProcessStartInfo]::new($File, $Arguments)
+    $info.UseShellExecute = $false
+    $info.WorkingDirectory = Split-Path $File -Parent
+    return [Diagnostics.Process]::Start($info)
+}
+
+function Invoke-ProbeSetup([string]$File, [string]$Options = '') {
+    $process = Start-ProbeProcess $File "/VERYSILENT /NORESTART /SUPPRESSMSGBOXES $Options"
+    try {
+        if (!$process.WaitForExit(45000)) {
+            $process.Kill()
+            throw 'Installer or uninstaller timed out.'
+        }
+        if ($process.ExitCode) { throw "Unexpected setup exit code $($process.ExitCode)." }
+    } finally { $process.Dispose() }
+}
+
+function Find-ProbeControl([Diagnostics.Process]$Owner, [string]$Id) {
+    $ownerFilter = [System.Windows.Automation.PropertyCondition]::new(
+        [System.Windows.Automation.AutomationElement]::ProcessIdProperty, $Owner.Id)
+    $filter = [System.Windows.Automation.PropertyCondition]::new(
+        [System.Windows.Automation.AutomationElement]::AutomationIdProperty, $Id)
+    $windows = [System.Windows.Automation.AutomationElement]::RootElement.FindAll(
+        [System.Windows.Automation.TreeScope]::Children, $ownerFilter)
+    foreach ($window in $windows) {
+        try {
+            if ($window.Current.IsOffscreen) { continue }
+            $item = $window.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $filter)
+            if ($item -and $item.Current.ProcessId -eq $Owner.Id -and $item.Current.IsEnabled -and
+                !$item.Current.IsOffscreen -and !$item.Current.BoundingRectangle.IsEmpty) { return $item }
+        } catch [System.Windows.Automation.ElementNotAvailableException] {}
+    }
+}
+
+function Wait-ProbeControl([Diagnostics.Process]$Owner, [string]$Id, [switch]$Absent) {
+    $timer = [Diagnostics.Stopwatch]::StartNew()
+    while (!$Owner.HasExited -and $timer.ElapsedMilliseconds -lt 20000) {
+        $item = Find-ProbeControl $Owner $Id
+        if ($Absent) {
+            if (!$item) { return }
+        } elseif ($item) { return $item }
+        [Threading.Thread]::Sleep(80)
+    }
+    throw "Installed app did not reach the expected state for $Id."
+}
+
+function Test-ProbeDock([string]$File) {
+    $app = Start-ProbeProcess $File
+    try {
+        $null = Wait-ProbeControl $app 'OpenBar'
+        $null = Wait-ProbeControl $app 'ConfigDock'
+        # A previous portable acceptance run can already have acknowledged
+        # this guide. On a clean account wait for it and dismiss it via UIA.
+        $close = Find-ProbeControl $app 'CloseQuickStart'
+        if (!$close -and ![IO.File]::Exists((Join-Path $data 'quick-start.dat'))) {
+            $close = Wait-ProbeControl $app 'CloseQuickStart'
+        }
+        if ($close) {
+            $close.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
+            Wait-ProbeControl $app 'QuickStartTitle' -Absent
+            Wait-ProbeControl $app 'CloseQuickStart' -Absent
+            Write-ProbeResult 'PASS / first-run guide dismissed before dock hover'
+        }
+        $wing = Wait-ProbeControl $app 'OpenBar'
+        $box = $wing.Current.BoundingRectangle
+        $x = [int]($box.Left + $box.Width / 2)
+        $y = [int]($box.Top + $box.Height / 2)
+        $timer = [Diagnostics.Stopwatch]::StartNew()
+        while (![GroundflyInstallerProbe]::HoverWing($app.Id, $x, $y)) {
+            if ($app.HasExited -or $timer.ElapsedMilliseconds -gt 2500) { throw 'Wing is obscured.' }
+            [Threading.Thread]::Sleep(60)
+        }
+        $exit = Wait-ProbeControl $app 'ExitDock'
+        $exit.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
+        if (!$app.WaitForExit(8000) -or $app.ExitCode -ne 0) { throw 'The installed app did not exit normally.' }
+    } finally {
+        if (!$app.HasExited) { $app.Kill(); $null = $app.WaitForExit(3000) }
+        $app.Dispose()
+    }
+    Write-ProbeResult 'PASS / installed app opened the wing, exposed configuration and exited via the hover control'
+}
+
+function Assert-ProbeIdle {
+    foreach ($name in @('Groundfly','Groundfly-Setup')) {
+        $active = [Diagnostics.Process]::GetProcessesByName($name)
+        foreach ($process in $active) { $process.Dispose() }
+        if ($active.Length -ne 0) { throw "Unexpected running $name process." }
+    }
+}
+
+function Assert-ProbeScope {
+    foreach ($path in $machinePaths) {
+        if (Test-Path -LiteralPath $path) { throw 'Unexpected machine-wide installation or startup shortcut.' }
+    }
+    foreach ($key in @('HKCU:\Software\Microsoft\Windows\CurrentVersion\Run',
+                       'HKLM:\Software\Microsoft\Windows\CurrentVersion\Run')) {
+        if (!(Test-Path -LiteralPath $key)) { continue }
+        $run = Get-Item -LiteralPath $key
+        foreach ($name in $run.GetValueNames()) {
+            if ($name -like '*Groundfly*' -or $run.GetValue($name) -like '*Groundfly.exe*') {
+                throw 'Unexpected Groundfly login entry.'
+            }
+        }
+    }
+}
+
+function Assert-ProbeShortcut([string]$Path) {
+    if (!(Test-Path -LiteralPath $Path -PathType Leaf)) { throw 'Missing shortcut.' }
+    $shortcut = $shell.CreateShortcut($Path)
+    if ($shortcut.TargetPath -ne $exe -or $shortcut.Arguments -or
+        $shortcut.WorkingDirectory.TrimEnd('\') -ne $destination) { throw 'Incorrect shortcut target or arguments.' }
+}
+
+function Assert-ProbeInstallation {
+    Assert-ProbeIdle
+    Assert-ProbeScope
+    Assert-ProbeShortcut $menu
+    $record = Get-ItemProperty -LiteralPath $registration
+    if ($record.DisplayName -notlike 'Groundfly*' -or $record.DisplayVersion -ne $version -or
+        $record.InstallLocation.TrimEnd('\') -ne $destination -or
+        $record.UninstallString.Trim('"') -ne $uninstaller -or !(Test-Path -LiteralPath $uninstaller)) {
+        throw 'The current-user Installed apps entry is incorrect.'
+    }
+    foreach ($name in @('Groundfly.exe', 'NOTICES.txt', 'SHA256SUMS.txt')) {
+        if ([GroundflyInstallerProbe]::FileSha256((Join-Path $source $name)) -ne
+            [GroundflyInstallerProbe]::FileSha256((Join-Path $destination $name))) {
+            throw "Installed $name differs from the portable distribution."
+        }
+    }
+    foreach ($name in @('inno-setup-license.txt','chinese-translation-license.txt')) {
+        if ([GroundflyInstallerProbe]::FileSha256((Join-Path $PSScriptRoot "third-party\$name")) -ne
+            [GroundflyInstallerProbe]::FileSha256((Join-Path $destination "licenses\$name"))) {
+            throw "Missing or altered installer notice $name."
+        }
+    }
+}
+
+try {
+    Add-Type -Path (Join-Path $PSScriptRoot 'StandardUser.cs')
+    if ($PSVersionTable.PSEdition -ne 'Desktop' -or ![GroundflyInstallerProbe]::IsStandardUser()) {
+        throw 'Refusing to install without a non-administrator, medium-integrity test process.'
+    }
+    Write-ProbeResult 'PASS / non-administrator token at medium integrity'
+    Add-Type -AssemblyName WindowsBase,UIAutomationTypes,UIAutomationClient
+    $shell = New-Object -ComObject WScript.Shell
+    $repo = Split-Path $PSScriptRoot -Parent
+    $source = Join-Path $repo 'artifacts\app'
+    $setup = Join-Path $repo 'artifacts\installer\Groundfly-Setup.exe'
+    $manifest = Get-Content -LiteralPath (Join-Path $repo 'artifacts\installer\SHA256SUMS.txt') -Raw
+    if ($manifest.Trim() -ne "$([GroundflyInstallerProbe]::FileSha256($setup))  Groundfly-Setup.exe") {
+        throw 'Installer SHA-256 mismatch.'
+    }
+    $appInfo = [Diagnostics.FileVersionInfo]::GetVersionInfo((Join-Path $source 'Groundfly.exe'))
+    $version = ($appInfo.ProductVersion -split '\+')[0]
+    $local = [Environment]::GetFolderPath('LocalApplicationData')
+    $destination = Join-Path $local 'Programs\Groundfly'
+    $data = Join-Path $local 'Groundfly'
+    $sentinel = Join-Path $data "installer-test-$ProbeId.dat"
+    $exe = Join-Path $destination 'Groundfly.exe'
+    $uninstaller = Join-Path $destination 'unins000.exe'
+    $menu = Join-Path ([Environment]::GetFolderPath('Programs','DoNotVerify')) 'Groundfly.lnk'
+    $desktop = Join-Path ([Environment]::GetFolderPath('DesktopDirectory','DoNotVerify')) 'Groundfly.lnk'
+    $key = 'Microsoft\Windows\CurrentVersion\Uninstall\Wimen.Groundfly_is1'
+    $registration = "HKCU:\Software\$key"
+    $machinePaths = @("HKLM:\Software\$key", "HKLM:\Software\WOW6432Node\$key")
+    foreach ($folder in @('CommonDesktopDirectory','CommonPrograms','Startup','CommonStartup')) {
+        $machinePaths += Join-Path ([Environment]::GetFolderPath($folder,'DoNotVerify')) 'Groundfly.lnk'
+    }
+    $owned = @($destination, $menu, $desktop, $registration)
+    Assert-ProbeIdle
+    Assert-ProbeScope
+    foreach ($path in $owned + @($sentinel,(Join-Path $data 'profile.dat'))) {
+        if (Test-Path -LiteralPath $path) { throw 'Refusing to modify an existing installation or profile.' }
+    }
+
+    [IO.Directory]::CreateDirectory($data) | Out-Null
+    [IO.File]::WriteAllText($sentinel, $ProbeId)
+    $verifiedInstall = $false
+    try {
+        Invoke-ProbeSetup $setup
+        Assert-ProbeInstallation
+        $verifiedInstall = $true
+        if (Test-Path -LiteralPath $desktop) { throw 'The desktop shortcut must be opt-in.' }
+        Write-ProbeResult 'PASS / default per-user install, payload hashes, Start menu, no login or desktop shortcut'
+        Invoke-ProbeSetup $setup '/TASKS="desktopicon"'
+        Assert-ProbeInstallation
+        Assert-ProbeShortcut $desktop
+        Write-ProbeResult 'PASS / in-place reinstall with the optional desktop shortcut'
+        Test-ProbeDock $exe
+        Assert-ProbeIdle
+        $verifiedInstall = $false
+        Invoke-ProbeSetup $uninstaller
+        $timer = [Diagnostics.Stopwatch]::StartNew()
+        while ($owned | Where-Object { Test-Path -LiteralPath $_ }) {
+            if ($timer.ElapsedMilliseconds -gt 8000) { throw 'Uninstall left program files, shortcuts or registry entries.' }
+            [Threading.Thread]::Sleep(120)
+        }
+        Assert-ProbeIdle
+        Assert-ProbeScope
+        if ([IO.File]::ReadAllText($sentinel) -cne $ProbeId) { throw 'Uninstall changed user data.' }
+        Write-ProbeResult 'PASS / silent uninstall retained user data and removed the app and its shortcuts'
+    } finally {
+        if ($verifiedInstall) {
+            try { Invoke-ProbeSetup $uninstaller }
+            catch { Write-ProbeResult 'Cleanup of the verified test installation failed.' }
+        }
+        [IO.File]::Delete($sentinel)
+    }
+} catch {
+    Write-ProbeResult "FAIL / installer probe line $($_.InvocationInfo.ScriptLineNumber), $($_.Exception.Message)"
+    throw
+}

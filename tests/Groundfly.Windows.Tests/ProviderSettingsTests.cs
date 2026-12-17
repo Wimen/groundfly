@@ -189,7 +189,8 @@ static class ProviderSettingsTests
         {
             SingleKey(first);
             Check(first.Welcome.IsVisible && first.Wing.Source != null && !first.Preferences.IsVisible &&
-                first.SaveButton.Content.Equals("开始使用") && !first.ClearButton.IsVisible &&
+                first.SaveButton.Content.Equals("完成配置") && !first.ClearButton.IsVisible &&
+                first.KeyHelp.Text.Contains("百炼控制台") && !first.ResetVoice.IsVisible &&
                 !first.Bailian.IsExpanded && first.Remember.IsChecked == false,
                 "first run starts with one field, no storage, no hidden preference changes");
             await DesktopTests.SaveWindow(first, "first-run");

@@ -227,7 +227,12 @@ public partial class FloatingDock : Window
     {
         if (sender != ExitDock || ExitDock.IsVisible) (quit ?? restore)();
     }
-    internal void ShortcutUnavailable() => InputButton.ToolTip = "快捷键已被占用。点击输入，拖动移位，右键设置或退出。";
+    internal void ShortcutUnavailable()
+    {
+        const string hint = "快捷键已被占用。点击输入，拖动移位，右键设置或退出。";
+        InputButton.ToolTip = hint;
+        AutomationProperties.SetHelpText(InputButton,hint);
+    }
 
     void Grab(object sender, MouseButtonEventArgs e)
     {

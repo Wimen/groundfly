@@ -99,7 +99,7 @@ public partial class DesktopBar
     {
         if (plan.Steps.Count is < 1 or > DesktopPlan.Limit) return Outcome.Rejected;
         // Match invitations have their own foreground and session checks.
-        if (plan.Steps.Any(s => s.Action == DesktopAction.Collaborate)) return Outcome.Rejected;
+        if (plan.Steps.Any(s => s.Action is DesktopAction.Collaborate or DesktopAction.TextSize)) return Outcome.Rejected;
         if (windowTask != null && (allowSimple || review != null || intent != null || guidance || plan.Steps is not
             [{ Action: DesktopAction.Fill or DesktopAction.Check or DesktopAction.Uncheck or DesktopAction.Click or DesktopAction.Scroll }]))
             return Outcome.Rejected;

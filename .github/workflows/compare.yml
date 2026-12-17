@@ -5,7 +5,7 @@ on:
       scenario:
         description: Use Qwen for window-task, launch, direct, pause, Notepad and board tasks. Window-task uses a synthetic form without audio recording.
         type: choice
-        options: [guide, meeting, direct, pause, launch, window-task, collaboration-notepad, short-checks, notepad, draft, redirect, redirect-quiet, redirect-ambient, dual, vision, move, repeat, switch, gomoku, gomoku-match, board-conversation, handoff]
+        options: [guide, meeting, direct, pause, launch, text-size, window-task, collaboration-notepad, short-checks, notepad, draft, redirect, redirect-quiet, redirect-ambient, dual, vision, move, repeat, switch, gomoku, gomoku-match, board-conversation, handoff]
       provider:
         description: Qwen only for collaboration. Short checks use eight independent Qwen turns and eight decision questions.
         type: choice
@@ -57,7 +57,7 @@ jobs:
         if: ((inputs.scenario == 'direct' || inputs.scenario == 'pause' || inputs.scenario == 'notepad' || inputs.scenario == 'draft') && inputs.provider != 'qwen') || (inputs.scenario == 'pause' && inputs.record_fixture)
         run: throw "Select Qwen. Keep recording off for pause. No sessions started."
       - name: Require Qwen without recording for app launch and window tasks
-        if: (inputs.scenario == 'launch' || inputs.scenario == 'window-task' || inputs.scenario == 'collaboration-notepad' || inputs.scenario == 'short-checks') && (inputs.provider != 'qwen' || inputs.record_fixture)
+        if: (inputs.scenario == 'launch' || inputs.scenario == 'text-size' || inputs.scenario == 'window-task' || inputs.scenario == 'collaboration-notepad' || inputs.scenario == 'short-checks') && (inputs.provider != 'qwen' || inputs.record_fixture)
         run: throw "Select Qwen and keep recording off for this test. No sessions started."
       - name: Keep hands-free corrections on the default Qwen profile without recording
         if: (inputs.scenario == 'redirect-quiet' || inputs.scenario == 'redirect-ambient') && (inputs.provider != 'qwen' || inputs.record_fixture)
@@ -76,6 +76,7 @@ jobs:
             "guide"    { "--guide" }
             "meeting"  { "--practice" }
             "launch"   { "--launch" }
+            "text-size" { "--text-size" }
             "window-task" { "--window-task-images" }
             "collaboration-notepad" { "--collaboration-notepad" }
             "short-checks" { "--short-checks" }

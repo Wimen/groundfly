@@ -10,6 +10,7 @@ TestResults/
 *.pfx
 *.wav
 !tests/Groundfly.Windows.Tests/board-match.wav
+!tests/Groundfly.Windows.Tests/text-size.wav
 !tests/Groundfly.Windows.Tests/LaunchAudio/launch-browser.wav
 !tests/Groundfly.Windows.Tests/LaunchAudio/launch-notepad.wav
 *.pcm

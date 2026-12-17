@@ -100,17 +100,19 @@
        </StackPanel>
       </Border>
 
+      <!-- A voice grant may outlive a session-only key. Keep revocation
+           available even while the rest of the preferences are hidden. -->
+      <DockPanel x:Name="VoiceAccess" Margin="0,19,0,0" Visibility="Collapsed">
+       <Button x:Name="ResetVoice" DockPanel.Dock="Right" VerticalAlignment="Center" Click="RevokeVoice"
+         Padding="12,5" Content="撤销授权" AutomationProperties.AutomationId="RevokeVoice"
+         AutomationProperties.Name="撤销桌面语音授权"/>
+       <StackPanel Margin="0,0,12,0">
+        <TextBlock Text="桌面语音协作" Style="{StaticResource Heading}"/>
+        <TextBlock x:Name="VoiceAccessNote" Style="{StaticResource Note}" Margin="0,3,0,0"
+          AutomationProperties.LiveSetting="Polite" Text="已记住授权。按住 Shift 点麦克风可调整本次选项。"/>
+       </StackPanel>
+      </DockPanel>
       <StackPanel x:Name="Preferences" Margin="0,19,0,0">
-       <DockPanel x:Name="VoiceAccess" Margin="0,0,0,18" Visibility="Collapsed">
-        <Button x:Name="ResetVoice" DockPanel.Dock="Right" VerticalAlignment="Center" Click="RevokeVoice"
-          Padding="12,5" Content="撤销授权" AutomationProperties.AutomationId="RevokeVoice"
-          AutomationProperties.Name="撤销桌面语音授权"/>
-        <StackPanel Margin="0,0,12,0">
-         <TextBlock Text="桌面语音协作" Style="{StaticResource Heading}"/>
-         <TextBlock x:Name="VoiceAccessNote" Style="{StaticResource Note}" Margin="0,3,0,0"
-           AutomationProperties.LiveSetting="Polite" Text="已记住授权。按住 Shift 点麦克风可调整本次选项。"/>
-        </StackPanel>
-       </DockPanel>
        <TextBlock Text="操作速度" Style="{StaticResource Heading}" Margin="0,0,0,9"/>
        <ListBox x:Name="Pace" Style="{StaticResource Segments}" AutomationProperties.Name="操作速度" AutomationProperties.AutomationId="Pace">
         <ListBoxItem Content="慢"/><ListBoxItem Content="正常"/><ListBoxItem Content="快"/>

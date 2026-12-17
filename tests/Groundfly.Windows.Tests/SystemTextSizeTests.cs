@@ -94,7 +94,10 @@ internal static class SystemTextSizeTests
         Console.WriteLine($"TEXT / goal={plan.Percent}% claims={claims} outcome={result.Outcome} " +
             $"persisted={SystemTextSize.SavedPercent()?.ToString() ?? "absent"}");
         if (result.Outcome!=Outcome.Done || claims!=1)
+        {
+            Console.WriteLine($"TEXT / receipt={result.Message}");
             throw new InvalidOperationException("Windows did not confirm the text-size change");
+        }
     }
 
     // An interrupted preview has no persisted effect. Reset its one verified
@@ -165,9 +168,20 @@ internal static class SystemTextSizeTests
                 throw new InvalidOperationException("Cancelled change was accepted");
             }
             catch (OperationCanceledException) when (cancel.IsCancellationRequested) { }
+
+            // Interrupt after resolving and claiming the actual Settings
+            // controls, immediately before the first permitted UIA write.
+            var dispatch=new DesktopDispatch();
+            using var interrupt=CancellationTokenSource.CreateLinkedTokenSource(ct);
+            var stopped=await dispatch.RunAsync(t=>SystemTextSize.Apply(plan,t),interrupt.Token,
+                onClaim:interrupt.Cancel);
+            while (dispatch.Busy) await Task.Delay(20,ct);
+            if (!interrupt.IsCancellationRequested || stopped.Outcome!=Outcome.Unverified)
+                throw new InvalidOperationException("Failed to stop at the dispatch boundary");
             var still=await Read(ct);
             if (still.Percent!=original.Percent || still.RegistryPercent!=original.RegistryPercent)
                 throw new InvalidOperationException("Preview changed a Windows setting");
+            Console.WriteLine("TEXT / cancelled before dispatch and before native write, "+Status(still));
             await Change(plan,ct);
             var applied=await Read(ct);
             if (applied.Percent!=plan.Percent || applied.RegistryPercent!=plan.Percent)

@@ -61,22 +61,25 @@
         <Border Style="{StaticResource Key}" Margin="4,0"><TextBlock Text="Alt"/></Border>
         <Border Style="{StaticResource Key}"><TextBlock Text="G"/></Border>
        </StackPanel>
-       <TextBlock Text="点击翼标输入指令" VerticalAlignment="Center" TextWrapping="Wrap"/>
+       <TextBlock Text="点击翼标打开输入框" VerticalAlignment="Center" TextWrapping="Wrap"/>
       </DockPanel>
-      <TextBlock Text="试试「打开浏览器」" Style="{StaticResource Note}" Margin="33,3,0,0"/>
+      <TextBlock Text="输入「打开浏览器」，按 Enter，无需密钥" Style="{StaticResource Note}" Margin="33,3,0,0"
+        AutomationProperties.AutomationId="QuickText"/>
       <DockPanel Margin="0,13,0,0">
        <Path Style="{StaticResource Symbol}" Data="M7,5 A4,4 0 0 1 15,5 V10 A4,4 0 0 1 7,10 Z M3,9 A8,8 0 0 0 19,9 M11,17 V21 M7,21 H15"/>
-       <TextBlock x:Name="QuickVoice" AutomationProperties.AutomationId="QuickVoice" Text="点「配置」填好密钥，再点麦克风说话" VerticalAlignment="Center" TextWrapping="Wrap"/>
+       <TextBlock x:Name="QuickVoice" AutomationProperties.AutomationId="QuickVoice" Text="点「配置」填好密钥，再点麦克风" VerticalAlignment="Center" TextWrapping="Wrap"/>
       </DockPanel>
+      <TextBlock Text="看到「正在听」，说「打开记事本」" Style="{StaticResource Note}" Margin="33,3,0,0"
+        AutomationProperties.AutomationId="QuickSpeech"/>
       <DockPanel Margin="0,13,0,0">
        <Path Style="{StaticResource Symbol}" Data="M11,1 V10 M6,4 A9,9 0 1 0 16,4"/>
-       <TextBlock Text="鼠标移到翼标上，点右侧 × 退出" VerticalAlignment="Center" TextWrapping="Wrap"/>
+       <TextBlock x:Name="QuickExit" Text="鼠标移到翼标上，点右侧 × 退出" VerticalAlignment="Center" TextWrapping="Wrap"/>
       </DockPanel>
       <Border Margin="0,16,0,0" BorderBrush="{StaticResource Line}" BorderThickness="0,1,0,0" Padding="0,13,0,0">
        <UniformGrid Rows="1">
         <DockPanel>
          <Border Style="{StaticResource Key}" VerticalAlignment="Center"><TextBlock Text="F8"/></Border>
-         <TextBlock Text="跳过本轮" Style="{StaticResource Note}" VerticalAlignment="Center" Margin="8,0,0,0"/>
+         <TextBlock Text="跳过本句语音" Style="{StaticResource Note}" VerticalAlignment="Center" Margin="8,0,0,0"/>
         </DockPanel>
         <DockPanel HorizontalAlignment="Right">
          <Border Style="{StaticResource Key}" VerticalAlignment="Center"><TextBlock Text="Esc"/></Border>

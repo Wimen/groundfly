@@ -13,11 +13,46 @@ static class CollaborationTests
     internal static async Task Run(Action<bool,string> check)
     {
         Routing(check);
+        TextSize(check);
         History(check);
         await Conversation(check);
+        await Checkpoints(check);
         await Binding(check);
         await Boundaries(check);
         await Interrupt(check);
+    }
+
+    static void TextSize(Action<bool,string> check)
+    {
+        static bool Resolves(string text,string value) =>
+            TextSizeRequest.Parse(text)==new DesktopCommand(DesktopAction.TextSize,value);
+        check(new[]{"帮我把 Windows 系统文字调大一点。","把系统字体放大","请将系统字号调大一点儿",
+            "Windows 字体增大","increase Windows text size"}
+            .All(text=>Resolves(text,"larger")) && Resolves("帮我把系统的文字缩小一点","smaller") &&
+            Resolves("decrease Windows text size","smaller"),"system text requests distinguish direction and the OS setting");
+        check(Resolves("Windows 字体大小调整到 125％","125") && Resolves("系统文字设为150%","150") &&
+            Resolves("系统字号恢复到 100","100"),"allow explicit system text percentages in the supported range");
+        check(new string?[]{null,"","放大一点","不要把系统字体放大","把网页字体放大","Word 字体调大一点","把它调大",
+            "系统显示缩放调大","帮我把系统字体调到 151%","系统文字设为99%","请问怎么调大系统文字？",
+            "把系统文字调大，再写一行字","输入 把系统字体放大","系统字体调到115.5%","Windows text size"}
+            .All(t=>TextSizeRequest.Parse(t)==null),"questions, negations, page zoom and unrelated edits cannot open system settings");
+        var json=Step("text_size","larger");
+        check(DesktopPlan.Decode(json)?.Steps is [{ Action:DesktopAction.TextSize,Value:"larger" }] &&
+            DesktopPlan.Decode(Step("text_size","125%"))?.Steps is [{Action:DesktopAction.TextSize,Value:"125"}] &&
+            DesktopPlan.DecodeForSession(json,true)==null && WindowTask.Step.Decode(json)==null && Decision.Decode(json)==null &&
+            DesktopPlan.Decode(json.Replace("}]","},{\"action\":\"click\",\"value\":\"Apply\"}]"))==null &&
+            DesktopPlan.Decode(json.Replace("}]",",\"target\":\"Word\"}]"))==null &&
+            DesktopPlan.Decode(json.Replace("}]",",\"x\":120,\"y\":180}]"))==null &&
+            new[]{"increase","99","151","-1","110%%","150.0","110% later"}.All(v=>DesktopPlan.Decode(Step("text_size",v))==null),
+            "text_size cannot be bundled with another operation, smuggle a target or escape the desktop context");
+        bool Offers(bool live,bool guide,bool task=false)
+        {
+            var config=JsonSerializer.SerializeToElement(QwenTurn.PlanConfig(live,guideOnly:guide,windowTask:task));
+            return StepSchema(config).GetProperty("items").GetProperty("properties").GetProperty("action")
+                .GetProperty("enum").EnumerateArray().Any(x=>x.GetString()=="text_size");
+        }
+        check(Offers(true,false) && !Offers(true,true) && !Offers(false,false) && !Offers(false,false,true),
+            "only the live desktop action model can propose a Windows text-size change");
     }
 
     static void Routing(Action<bool,string> check)
@@ -105,6 +140,7 @@ static class CollaborationTests
     sealed class Peer(WindowTaskWire wire) : IRealtimeWire
     {
         internal readonly List<string> Outcomes=[];
+        internal Action<string>? Echo { get; init; }
         public Task<string> ReceiveAsync(CancellationToken ct) => wire.ReceiveAsync(ct);
         public Task SendAsync(string json,CancellationToken ct)
         {
@@ -119,6 +155,7 @@ static class CollaborationTests
                 throw new Exception("receipt does not belong to the last decision");
             using var output=JsonDocument.Parse(item.GetProperty("output").GetString()!);
             Outcomes.Add(output.RootElement.GetProperty("outcome").GetString()!);
+            Echo?.Invoke(item.GetProperty("call_id").GetString()!);
             return Task.CompletedTask;
         }
     }
@@ -171,6 +208,73 @@ static class CollaborationTests
             return m.GetProperty("goal").GetString()==goal && m.GetProperty("frame").GetInt32()==i+1 &&
                 m.GetProperty("facts").GetString()=="Notepad" && m.GetProperty("previous").GetString()==prior[i];
         }).All(x=>x),"one original goal, ordered observations and call-bound Changed, Changed, Done receipts");
+    }
+
+    sealed class Owner(Action closed) : IDisposable
+    {
+        public void Dispose() => closed();
+    }
+
+    static async Task Checkpoints(Action<bool,string> check)
+    {
+        foreach (var mode in new[]{"complete","history","wrong","cancel"})
+        {
+            int views=0,closes=0,echoes=0,writes=0;
+            List<WindowTaskWire> connections=[];
+            using var timeout=new CancellationTokenSource(TimeSpan.FromSeconds(5));
+            using var stop=CancellationTokenSource.CreateLinkedTokenSource(timeout.Token);
+            QwenCollaboration.Connection Connect()
+            {
+                if (closes!=connections.Count) throw new Exception("Overlapping task transports");
+                var wire=new WindowTaskWire(frame=>frame[2] switch
+                {
+                    6 => Fill, 14 => Finish, _=>Wait
+                });
+                connections.Add(wire);
+                wire.Observe=e=>
+                {
+                    if (e.GetProperty("type").GetString()!="conversation.item.create") return;
+                    using var text=JsonDocument.Parse(e.GetProperty("item").GetProperty("content")[0]
+                        .GetProperty("text").GetString()!);
+                    var root=text.RootElement;
+                    if (root.GetProperty("frame").GetInt32()!=views || root.GetProperty("goal").GetString()!="test" ||
+                        root.GetProperty("facts").GetString()!="view "+views ||
+                        views==7 && (root.GetProperty("previous").GetString()!="Done" ||
+                            root.GetProperty("lastAction").GetProperty("value").GetString()!="42"))
+                        throw new Exception("Lost task boundary or repeated old observation");
+                };
+                var peer=new Peer(wire)
+                {
+                    Echo=id=>
+                    {
+                        echoes++;
+                        if (echoes==6 && mode=="cancel") { stop.Cancel(); return; }
+                        wire.Emit(new { type="conversation.item.created",item=new { type="function_call_output",
+                            call_id=echoes==6 && mode=="wrong" ? "unrelated" : id } });
+                    }
+                };
+                return new(peer,wire.ConnectAsync,new Owner(()=>closes++));
+            }
+            Report? report=null;
+            bool rejected=false;
+            await using (var session=new QwenCollaboration.Continuous(Connect,stop.Token))
+            {
+                try
+                {
+                    report=await RunAsync("test",_=>Task.FromResult(new View(Image(++views),"view "+views,mode!="history")),
+                        (turn,image,ct)=>session.ProposeAsync(turn,image,()=>{},ct),
+                        (_,_)=>{ writes++; return Task.FromResult(Outcome.Done); },_=>{},session.Token);
+                }
+                catch (Exception ex) when (ex is OperationCanceledException or InvalidDataException) { rejected=true; }
+            }
+            check(!timeout.IsCancellationRequested && closes==connections.Count && writes==1 &&
+                (mode is "cancel" or "wrong"
+                    ? rejected && report==null && closes==1 && echoes==6 && connections[0].Images==6
+                    : report==new Report(Stop.Finished,14,1,12) && echoes==13 && !rejected &&
+                      connections.Select(w=>w.Images).SequenceEqual(mode=="history" ? [14] : new[]{6,6,2}) &&
+                      connections.Sum(w=>w.Requests)==14 && connections.Sum(w=>w.Receipts)==13),
+                $"checkpoint {mode} preserves the original goal and routes each observed effect to its own connection");
+        }
     }
 
     static async Task Binding(Action<bool,string> check)

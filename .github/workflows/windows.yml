@@ -25,6 +25,10 @@ on:
         description: Run only the offline Edge to Notepad voice scenario and record the two test windows.
         type: boolean
         default: false
+      installer_only:
+        description: Rehearse setup, update and uninstall as a standard user.
+        type: boolean
+        default: false
       desktop_checks:
         description: Verify Windows Settings, native browser tabs and offline visual checks on an isolated desktop.
         type: boolean
@@ -44,11 +48,11 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: windows-${{ github.ref }}-${{ inputs.draft_id || inputs.desktop_checks && 'desktop' || inputs.match_only && 'match' || inputs.handoff_only && 'handoff' || 'build' }}
+  group: windows-${{ github.ref }}-${{ inputs.draft_id || inputs.installer_only && 'installer' || inputs.desktop_checks && 'desktop' || inputs.match_only && 'match' || inputs.handoff_only && 'handoff' || 'build' }}
   cancel-in-progress: true
 jobs:
   windows:
-    if: github.event_name == 'push' || (!inputs.desktop_checks && !inputs.match_only && !inputs.handoff_only && inputs.source_run == '' && inputs.draft_id == '')
+    if: github.event_name == 'push' || (!inputs.installer_only && !inputs.desktop_checks && !inputs.match_only && !inputs.handoff_only && inputs.source_run == '' && inputs.draft_id == '')
     runs-on: windows-latest
     timeout-minutes: 20
     steps:
@@ -78,7 +82,47 @@ jobs:
             artifacts/app/START.txt
             artifacts/app/NOTICES.txt
           if-no-files-found: error
-          retention-days: ${{ github.event_name == 'workflow_dispatch' && 30 || 2 }}
+          retention-days: 30
+      - name: Build setup from the verified portable application
+        run: ./installer/build.ps1
+      - name: Exercise setup, update, the real app and uninstall as a standard user
+        run: ./installer/test.ps1
+      - name: Package the verified installer
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: Groundfly-Setup-win-x64
+          path: artifacts/installer/
+          if-no-files-found: error
+          retention-days: 30
+  installer-smoke:
+    if: github.event_name == 'workflow_dispatch' && inputs.installer_only && inputs.source_run == '' && inputs.draft_id == ''
+    runs-on: windows-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          dotnet-version: '10.0.x'
+      - name: Publish the Windows app
+        run: ./scripts/publish-windows.ps1
+      - name: Build the setup program
+        run: ./installer/build.ps1
+      - name: Test as a standard user
+        run: ./installer/test.ps1
+      - name: Exercise the published program on Windows Settings
+        if: "!cancelled() && hashFiles('artifacts/app/Groundfly.exe') != ''"
+        run: |
+          $env:GROUNDFLY_PACKAGED_TEST = (Resolve-Path artifacts/app/Groundfly.exe).Path
+          dotnet run --project tests/Groundfly.Windows.Tests -c Release -- --packaged-text-size
+      - name: Keep only the application's text size prompt
+        if: "!cancelled() && hashFiles('artifacts/smoke/packaged-text-size.png') != ''"
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: text-size
+          path: artifacts/smoke/packaged-text-size.png
+          retention-days: 3
   browser:
     if: github.event_name == 'workflow_dispatch' && (inputs.browser || inputs.handoff_only || inputs.match_only) && (inputs.source_run == '' || inputs.match_only) && inputs.draft_id == ''
     runs-on: windows-latest
@@ -126,6 +170,11 @@ jobs:
       - name: Exercise the portable wing and keyboard without an API key
         if: inputs.match_only && inputs.source_run != ''
         run: ./scripts/browser-test.ps1 -Match -Packaged
+      - name: Enlarge and then restore Windows text through the same packaged control
+        if: inputs.match_only && inputs.source_run != ''
+        run: |
+          $env:GROUNDFLY_PACKAGED_TEST = (Resolve-Path artifacts/app/Groundfly.exe).Path
+          dotnet tests/Groundfly.Windows.Tests/bin/Release/net10.0-windows/Groundfly.Windows.Tests.dll --packaged-text-size
       - name: Play ten local moves with the real Windows client and verify the website history
         if: inputs.handoff_only == false && inputs.match_only == false
         run: ./scripts/browser-test.ps1
@@ -166,6 +215,7 @@ jobs:
             artifacts/replay-board/
             artifacts/cancel-board/
             artifacts/browser-handoff/history-01.png
+            artifacts/smoke/packaged-text-size.png
           retention-days: 5
   desktop-checks:
     if: github.event_name == 'workflow_dispatch' && inputs.desktop_checks && inputs.source_run == '' && inputs.draft_id == ''
@@ -185,6 +235,8 @@ jobs:
         run: dotnet tests/Groundfly.Windows.Tests/bin/Release/net10.0-windows/Groundfly.Windows.Tests.dll --text-size-probe
       - name: Change the text size through Settings, verify the value and restore it
         run: dotnet tests/Groundfly.Windows.Tests/bin/Release/net10.0-windows/Groundfly.Windows.Tests.dll --text-size-apply
+      - name: Exercise the request, cancellation, approval, readback and restoration
+        run: dotnet tests/Groundfly.Windows.Tests/bin/Release/net10.0-windows/Groundfly.Windows.Tests.dll --text-size
       - name: Run offline short questions
         if: "!cancelled() && steps.build.outcome == 'success'"
         run: dotnet tests/Groundfly.Windows.Tests/bin/Release/net10.0-windows/Groundfly.Windows.Tests.dll --short-checks

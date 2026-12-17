@@ -304,10 +304,9 @@ static class DesktopTests
             }
         }
         var content = (FrameworkElement)window.Content;
-        // The dock root has a leading inset and room for hover controls.
-        // RenderTargetBitmap preserves that offset, so capturing only the
-        // measured capsule loses the right and bottom edges of the text.
-        var size = window is FloatingDock ? window.RenderSize : content.RenderSize;
+        // RenderTargetBitmap preserves root margins. Include the insets of
+        // the floating surfaces to avoid clipping the right and bottom edges.
+        var size = window is FloatingDock or QuickStartWindow ? window.RenderSize : content.RenderSize;
         var bitmap = new RenderTargetBitmap((int)Math.Ceiling(size.Width), (int)Math.Ceiling(size.Height),
             96, 96, PixelFormats.Pbgra32);
         bitmap.Render(content);
@@ -362,6 +361,17 @@ static class DesktopTests
                 dock.Top = SystemParameters.WorkArea.Bottom - dock.Height - 10;
             dock.Show();
             await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+            var guide = new QuickStartWindow(dock,shortcutAvailable:false);
+            try
+            {
+                guide.Show();
+                await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+                if (guide.IsActive || guide.Shortcut.IsVisible || help.Contains("Ctrl+Alt+G") ||
+                    !guide.QuickVoice.Text.Contains("麦克风") || guide.QuickVoice.Text.Contains("配置"))
+                    throw new InvalidOperationException("Configured guide suggested setup or an unavailable shortcut");
+                await SaveWindow(guide,"quick-start-ready");
+            }
+            finally { guide.Close(); }
             var wing = dock.Wing.PointToScreen(new Point());
             var notice = ProviderErrors.Brief(new MicrophoneStalledException());
             dock.ShowNotice(notice);

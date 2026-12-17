@@ -17,7 +17,7 @@ static partial class Program
         if (!DayRecorder.Allowed || Environment.GetEnvironmentVariable("GITHUB_ACTIONS") != "true" ||
             !string.IsNullOrEmpty(Environment.GetEnvironmentVariable("GROUNDFLY_PROVIDER")) ||
             !string.IsNullOrEmpty(Environment.GetEnvironmentVariable("MOSS_API_KEY")) ||
-            Environment.GetEnvironmentVariable("GROUNDFLY_PACKAGED_TEST") is not { Length: > 0 } path) return 2;
+            Environment.GetEnvironmentVariable("GROUNDFLY_PACKAGED_TEST") is not { Length: > 0 }) return 2;
 
         var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
         app.Startup += async (_, _) =>
@@ -25,7 +25,7 @@ static partial class Program
             try
             {
                 var pcm = LoadFixture("meeting.wav", MeetingHash);
-                using var child = await FloatingTests.Launch(path, "--practice");
+                using var child = await FloatingTests.Launch(Path.Combine(AppContext.BaseDirectory, "Groundfly.exe"), "--practice");
                 try { await RecordMeeting(child, pcm); }
                 finally { if (!child.HasExited) child.Kill(); }
                 app.Shutdown(0);

@@ -86,7 +86,7 @@
   <Setter Property="Cursor" Value="Hand"/>
   <Setter Property="AutomationProperties.AutomationId" Value="Voice"/>
   <Setter Property="AutomationProperties.Name" Value="开启语音"/>
-  <Setter Property="ToolTip" Value="开启语音前先确认共享范围"/>
+  <Setter Property="ToolTip" Value="语音协作 · 按住 Shift 点击可调整本次选项"/>
   <Setter Property="ToolTipService.InitialShowDelay" Value="1200"/>
   <Setter Property="ToolTipService.ShowDuration" Value="3000"/>
   <Setter Property="Template"><Setter.Value>

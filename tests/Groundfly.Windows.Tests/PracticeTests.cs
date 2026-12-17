@@ -21,8 +21,7 @@ static partial class Program
         {
             try
             {
-                var packaged = live ? null : Environment.GetEnvironmentVariable("GROUNDFLY_PACKAGED_TEST");
-                var start = new ProcessStartInfo(packaged ?? Path.Combine(AppContext.BaseDirectory, "Groundfly.exe"))
+                var start = new ProcessStartInfo(Path.Combine(AppContext.BaseDirectory, "Groundfly.exe"))
                 {
                     UseShellExecute = false, ArgumentList = { "--practice" }
                 };

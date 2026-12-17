@@ -69,6 +69,7 @@ Check(await guide.RunAsync(guide.Interrupt(), new Goal(Mode.Apply, [Target.Line,
     await guide.RunAsync(guide.Interrupt(), new Goal(Mode.Point, [Target.Bar, Target.Bar])) == Outcome.Rejected &&
     demo.Clicks == 2, "never apply conflicting edits or point at duplicate targets");
 InstantCommandTests.Run(Check);
+BrowserCommandTests.Run(Check);
 IntersectionGridTests.Run(Check);
 BoardPointTests.Run(Check);
 await MonthlyTests.Run(Check);

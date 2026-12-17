@@ -24,6 +24,10 @@ public static partial class InstantCommand
         if (phrase is "在本页查找" or "在本页查找一下" or "在当前页查找" or "在此页查找")
             return new(new(DesktopAction.Key,"ctrl+f"),RequiresBrowser:true);
 
+        var open = OpenApp().Match(phrase);
+        if (open.Success && ApplicationName(open.Groups["app"].Value.Trim()) is { } name)
+            return new(new(DesktopAction.OpenApp, name));
+
         var activate = Activate().Match(phrase);
         if (activate.Success)
         {
@@ -88,6 +92,45 @@ public static partial class InstantCommand
             point.Groups["circle"].Success ? MarkerShape.Circle : MarkerShape.Box;
         return new(new(DesktopAction.Point,label,Shape:shape,Note:note),Ordinal:ordinal,PopupOnly:popup);
     }
+
+    // Keep rejected launch arguments in the local command bar. A failed
+    // lookup must not turn a path or an address into a cloud prompt.
+    public static bool AppRequest(string text) => DesktopCommand.Literal(text,800) &&
+        OpenApp().IsMatch(Polite().Replace(text.Trim(),"",1));
+
+    // Only an app label can reach the Windows catalog. Browser names also
+    // have fixed aliases independent of the language of the Start menu.
+    internal static string? ApplicationName(string app)
+    {
+        if (app.Length > 64 || app.Contains(" -") || AppConflict().IsMatch(app)) return null;
+        // ASR may insert spaces around a Latin browser name or append
+        // “浏览器”. Keep the exact Start-menu label for all other apps.
+        var browser = app.ToLowerInvariant();
+        if (browser.Length > 3 && browser.EndsWith("浏览器",StringComparison.Ordinal))
+            browser = browser[..^3].TrimEnd();
+        else if (browser.EndsWith(" browser",StringComparison.Ordinal))
+            browser = browser[..^8].TrimEnd();
+        return browser switch
+        {
+            "浏览器" or "默认" when app.EndsWith("浏览器",StringComparison.Ordinal) => "default",
+            "browser" or "default" => "default",
+            "web" or "default web" when app.EndsWith(" browser",StringComparison.OrdinalIgnoreCase) => "default",
+            "微软" when app.EndsWith("浏览器",StringComparison.Ordinal) => "edge",
+            "edge" or "msedge" or "microsoft edge" or "微软edge" or "微软 edge" => "edge",
+            "谷歌" when app.EndsWith("浏览器",StringComparison.Ordinal) => "chrome",
+            "chrome" or "google chrome" or "谷歌chrome" or "谷歌 chrome" => "chrome",
+            "firefox" or "mozilla firefox" or "火狐" => "firefox",
+            _ => SafeLabel(app,64) ? app : null
+        };
+    }
+
+    [GeneratedRegex(@"打开|启动|切换|切到|网页|网址|访问|命令|脚本|终端|控制台|注册表|(?:可以)?[吗呢吧嘛]$|\b(?:and|then|cmd|terminal|powershell|pwsh|regedit|wscript|cscript|bash|wsl)\b",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex AppConflict();
+
+    [GeneratedRegex(@"\A(?:(?:(?:从|在)桌面(?:上)?[，,]? *(?:帮我|给我)? *)?(?:(?:(?:打开|启动)(?:一下|一?个)?|开(?:一下|一?个)) *(?:桌面上?的)?(?<app>.+?)|(?:把|将) *(?:桌面上?的)?(?<app>.+?) *(?:打开|启动))吧?|(?:please +)?(?:open|start|launch) +(?:(?:the|my|a) +)?(?<app>.+?)(?: +from +(?:the +)?desktop)?)\z",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex OpenApp();
 
     internal static bool WindowName(string app)
     {

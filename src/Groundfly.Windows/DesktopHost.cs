@@ -13,24 +13,31 @@ internal sealed class DesktopHost
     readonly FloatingDock dock;
     DesktopBar? bar;
     ConnectionDialog? settings;
+    QuickStartWindow? quickStart;
+    bool shortcutAvailable, seenQuickStart;
     bool quitting;
     nint Handle => new WindowInteropHelper(dock).Handle;
 
     internal DesktopHost()
     {
-        dock = new FloatingDock(Open, Preferences, Quit);
+        dock = new FloatingDock((window,voice) => Open(window,voice,true), () => Preferences(true), Quit);
+        dock.QuickStartItem.Visibility = Visibility.Visible;
+        dock.QuickStartItem.Click += (_,_) => ShowQuickStart();
         dock.SourceInitialized += (_,_) =>
         {
             var hwnd = Handle;
-            var registered = RegisterHotKey(hwnd,Summon,0x4003,0x47);
+            shortcutAvailable = RegisterHotKey(hwnd,Summon,0x4003,0x47);
             // The dock itself never takes focus away from the target app.
             var setup = RegisterHotKey(hwnd,Setup,0x4007,0x47);
             dock.SettingsShortcut(setup);
             HwndSource.FromHwnd(hwnd).AddHook(Shortcut);
-            if (!registered) dock.ShortcutUnavailable();
-            dock.Closed += (_,_) =>
+            if (!shortcutAvailable) dock.ShortcutUnavailable();
+            // Mark the host as closing before owned windows can restore it.
+            // This also covers WM_CLOSE and an OS-initiated shutdown.
+            dock.Closing += (_,_) =>
             {
-                if (registered) UnregisterHotKey(hwnd,Summon);
+                quitting = true;
+                if (shortcutAvailable) UnregisterHotKey(hwnd,Summon);
                 if (setup) UnregisterHotKey(hwnd,Setup);
             };
         };
@@ -45,22 +52,42 @@ internal sealed class DesktopHost
             CloudProfile.Override = ProfileStore.Load();
         Application.Current.MainWindow = dock;
         ShowDock();
+        seenQuickStart = QuickStartWindow.Seen;
+        if (!seenQuickStart) ShowQuickStart();
         return true;
+    }
+
+    void ShowQuickStart()
+    {
+        if (quitting || !dock.IsVisible || bar != null || settings != null || quickStart != null) return;
+        quickStart = new QuickStartWindow(dock,shortcutAvailable);
+        quickStart.CloseButton.Click += (_,_) => ClearQuickStart(true);
+        quickStart.Closed += (_,_) => quickStart = null;
+        quickStart.Show();
+    }
+
+    void ClearQuickStart(bool clicked)
+    {
+        // A shortcut can hide the guide. Only a deliberate dock action
+        // or closing the card acknowledges it for future launches.
+        quickStart?.Close();
+        if (clicked && !seenQuickStart) seenQuickStart = QuickStartWindow.MarkSeen();
     }
 
     void ShowDock()
     {
         if (quitting) return;
-        dock.SetConfigured(CloudProfile.Current(out _) != null);
+        dock.SetConfigured(CloudProfile.ForDesktop() != null);
         dock.Show();
     }
 
-    void Preferences()
+    void Preferences(bool clicked = false)
     {
         if (bar != null || settings != null || quitting) return;
+        ClearQuickStart(clicked);
         settings = new ConnectionDialog
         {
-            FirstRun = CloudProfile.Current(out _) == null,
+            FirstRun = CloudProfile.ForDesktop() == null,
             WindowStartupLocation = WindowStartupLocation.CenterScreen,
             ShowInTaskbar = true, Topmost = true
         };
@@ -79,6 +106,7 @@ internal sealed class DesktopHost
     {
         if (message != 0x0312 || w != Summon && w != Setup) return 0;
         handled = true;
+        if (quitting) return 0;
         if (settings != null) settings.Activate();
         else if (w == Setup) Preferences();
         else if (bar != null) bar.Close();
@@ -86,9 +114,10 @@ internal sealed class DesktopHost
         return 0;
     }
 
-    bool Open(nint foreground,bool voice)
+    bool Open(nint foreground,bool voice,bool clicked = false)
     {
         if (bar != null || settings != null || quitting) return false;
+        ClearQuickStart(clicked);
         try
         {
             var current = new DesktopBar(DesktopTarget.ForDesktop(foreground),dock.Anchor,dispatch);
@@ -116,9 +145,10 @@ internal sealed class DesktopHost
 
     void Quit()
     {
+        if (quitting) return;
         quitting = true;
         bar?.Close();
         settings?.Close();
-        Application.Current.Shutdown();
+        dock.Close();
     }
 }

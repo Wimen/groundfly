@@ -87,66 +87,42 @@ static class ProviderSettingsTests
             var first = new ConnectionDialog(Settings()) { Owner = owner };
             await Inspect(first, async () =>
             {
-                Check(first.Model.Items.Count == 2 && first.Model.SelectedIndex == 0 && first.Key.IsVisible,
-                    "two realtime models");
-                Check(!first.Bailian.IsExpanded && !first.Remember.IsChecked.GetValueOrDefault() &&
-                    !first.MossKey.IsVisible && !first.Base.IsVisible && !first.Region.IsVisible &&
-                    first.SaveButton.Content.Equals("保存"), "only the active credential is visible by default");
+                SingleKey(first);
+                Check(!first.Bailian.IsExpanded && first.Remember.IsChecked == false &&
+                    !first.Base.IsVisible && !first.Region.IsVisible && first.SaveButton.Content.Equals("保存"),
+                    "only the Qwen credential is visible by default");
                 await DesktopTests.SaveWindow(first, "settings-qwen");
                 first.Bailian.IsExpanded = true;
                 await DesktopTests.SaveWindow(first, "settings-qwen-advanced", first.Bailian);
-                first.Key.Password = DashScope;
                 first.Base.Text = Dedicated;
-                first.Model.SelectedIndex = 1;
-                Check(first.Region.SelectedIndex == 1 && first.MossKey.Password.Length == 0, "automatic region and separate fields");
-                first.MossKey.Password = "***masked";
+                Check(first.Region.SelectedIndex == 1, "automatic region");
+                first.Key.Password = "sk-***masked";
                 first.Save(first, new RoutedEventArgs());
-                Check(first.IsVisible && CloudProfile.Override == null, "masked MOSS credential rejected");
-                first.MossKey.Password = DashScope;
-                first.Save(first, new RoutedEventArgs());
-                Check(first.IsVisible && CloudProfile.Override == null && first.Error.Text == CloudProfile.KeyConflict,
-                    "cannot paste the same key for both providers");
-                first.MossKey.Password = Moss;
+                Check(first.IsVisible && CloudProfile.Override == null, "masked credential rejected");
+                first.Key.Password = DashScope;
                 first.Save(first, new RoutedEventArgs());
             });
-            Check(CloudProfile.SelectedIsMoss && CloudProfile.Current(out _) is { Key: Moss, DecisionKey: DashScope } &&
-                !ProfileStore.IsSaved && first.Key.Password.Length == 0 && first.MossKey.Password.Length == 0,
-                "credentials cleared on close and never persisted by default");
+            Check(CloudProfile.Override is { IsMoss: false, Key: DashScope, DecisionKey: DashScope, MossKey: null } &&
+                !ProfileStore.IsSaved && first.Key.Password.Length == 0, "secret cleared on close and not saved by default");
 
-            var second = new ConnectionDialog { Owner = owner };
+            var second = new ConnectionDialog { Owner = owner, MaxHeight = 340, MaxWidth = 360 };
             await Inspect(second, async () =>
             {
-                Check(second.Model.SelectedIndex == 1 && second.MossKey.Password.Length == 0 && second.Key.Password.Length == 0,
-                    "saved secrets never echoed");
-                await DesktopTests.SaveWindow(second, "settings-moss");
+                SingleKey(second);
+                Check(second.Key.Password.Length == 0 && second.KeyHelp.Text.Contains("留空沿用"),
+                    "configured secrets never echoed");
                 second.Bailian.IsExpanded = true;
-                await DesktopTests.SaveWindow(second, "settings-moss-review", second.Bailian);
-                second.MaxHeight = 340;
-                second.MaxWidth = 360;
-                await CheckCompact(second, second.SaveButton, second.MossKey, second.Key, second.Region, second.Base,
+                await CheckCompact(second, second.SaveButton, second.Qwen, second.Key, second.Region, second.Base,
                     second.Pace, second.PointerMotion);
                 await DesktopTests.SaveWindow(second, "settings-compact");
-                second.Model.SelectedIndex = 0;
-                var before = CloudProfile.Override;
-                second.Key.Password = Moss;
-                second.Save(second, new RoutedEventArgs());
-                Check(second.IsVisible && CloudProfile.Override == before && second.Error.Text == CloudProfile.KeyConflict,
-                    "a retained MOSS credential cannot replace the DashScope credential");
-                second.Key.Clear();
+                second.Pace.SelectedIndex = 2;
                 second.Save(second, new RoutedEventArgs());
             });
-            Check(!CloudProfile.SelectedIsMoss && CloudProfile.Current(out _) is { Key: DashScope, MossKey: Moss, DecisionKey: DashScope },
-                "switching back needs no retyping");
-            var third = new ConnectionDialog { Owner = owner };
-            await Inspect(third, () =>
-            {
-                third.Model.SelectedIndex = 1;
-                third.Save(third, new RoutedEventArgs());
-                return Task.CompletedTask;
-            });
-            Check(CloudProfile.Current(out _) is { IsMoss: true, Key: Moss, DecisionKey: DashScope }, "MOSS retained independently");
+            Check(DesktopBar.PreviewMs == 430 && CloudProfile.Override is { Key: DashScope, DecisionKey: DashScope },
+                "fast pace and blank-key reuse");
+            await LegacyProfiles(owner);
             await Consent(owner);
-            Console.WriteLine("PASS / isolated provider keys, offline switching, optional review and compact consent");
+            Console.WriteLine("PASS / Qwen-only settings, legacy credentials, optional review and compact consent");
         }
         finally
         {
@@ -156,28 +132,76 @@ static class ProviderSettingsTests
         }
     }
 
+    static void SingleKey(ConnectionDialog dialog)
+    {
+        Check(dialog.Qwen.IsVisible && dialog.Qwen.Text == "Qwen 3.8 Omni" && dialog.Key.IsVisible &&
+            dialog.FindName("Model") == null && dialog.FindName("MossKey") == null &&
+            dialog.FindName("MossPanel") == null && dialog.FindName("ReviewKey") == null,
+            "one Qwen key, no provider picker or secondary credential");
+    }
+
+    static async Task LegacyProfiles(MainWindow owner)
+    {
+        var old = new CloudProfile(Moss, new DashScopeOptions(baseUrl: Dedicated), true, DashScope);
+        Check(ProfileStore.Save(old), "create legacy profile");
+        CloudProfile.Override = old;
+        Check(CloudProfile.ForDesktop() == null, "a saved MOSS profile cannot silently enable the desktop microphone");
+        var migrate = new ConnectionDialog { Owner = owner, FirstRun = true };
+        await Inspect(migrate, () =>
+        {
+            SingleKey(migrate);
+            Check(migrate.Remember.IsChecked == false && !migrate.KeyHelp.Text.Contains("留空沿用"),
+                "an old review credential is not offered for realtime use");
+            migrate.Save(migrate, new RoutedEventArgs());
+            Check(migrate.IsVisible && migrate.Error.IsVisible && CloudProfile.Override == old,
+                "a legacy profile requires explicit key entry");
+            migrate.Key.Password = Moss;
+            migrate.Save(migrate, new RoutedEventArgs());
+            Check(migrate.IsVisible && migrate.Error.IsVisible && !migrate.Error.Text.Contains("MOSS") &&
+                ProfileStore.Load() is { IsMoss: true, Key: Moss }, "rejected cross-provider key leaves storage intact");
+            migrate.Key.Password = DashScope;
+            migrate.Remember.IsChecked = true;
+            migrate.Save(migrate, new RoutedEventArgs());
+            return Task.CompletedTask;
+        });
+        Check(CloudProfile.Override is { IsMoss: false, Key: DashScope, MossKey: null } &&
+            ProfileStore.Load() is { IsMoss: false, Key: DashScope, MossKey: Moss },
+            "only the new Qwen key is active, the previous key remains encrypted");
+        CloudProfile.Override = ProfileStore.Load();
+        Check(CloudProfile.ForDesktop() is { IsMoss: false, Key: DashScope }, "desktop resolves only Qwen");
+        var edit = new ConnectionDialog { Owner = owner };
+        await Inspect(edit, () =>
+        {
+            SingleKey(edit);
+            Check(edit.Remember.IsChecked == true && edit.Key.Password.Length == 0, "recognizes saved Qwen key");
+            edit.Save(edit, new RoutedEventArgs());
+            return Task.CompletedTask;
+        });
+        Check(ProfileStore.Load() is { IsMoss: false, Key: DashScope, MossKey: Moss } &&
+            CloudProfile.Override is { IsMoss: false, Key: DashScope, MossKey: null },
+            "resaving a Qwen profile preserves an inactive credential without loading it into the session");
+    }
+
     static async Task Onboarding(MainWindow owner)
     {
         var first = new ConnectionDialog(Settings()) { Owner = owner, FirstRun = true };
         await Inspect(first, async () =>
         {
+            SingleKey(first);
             Check(first.Welcome.IsVisible && first.Wing.Source != null && !first.Preferences.IsVisible &&
-                first.SaveButton.Content.Equals("开始使用") && first.Key.IsVisible && !first.MossKey.IsVisible &&
-                !first.ClearButton.IsVisible && !first.Bailian.IsExpanded && first.Remember.IsChecked == false,
+                first.SaveButton.Content.Equals("开始使用") && !first.ClearButton.IsVisible &&
+                !first.Bailian.IsExpanded && first.Remember.IsChecked == false,
                 "first run starts with one field, no storage, no hidden preference changes");
             await DesktopTests.SaveWindow(first, "first-run");
-            first.Model.SelectedIndex = 1;
-            Check(first.MossKey.IsVisible && !first.Key.IsVisible, "switching models only shows the new service key");
-            await DesktopTests.SaveWindow(first, "first-run-moss");
             first.MaxHeight = 360;
             first.MaxWidth = 360;
-            await CheckCompact(first, first.SaveButton, first.Model, first.MossKey, first.Remember);
+            await CheckCompact(first, first.SaveButton, first.Qwen, first.Key, first.Remember);
             await DesktopTests.SaveWindow(first, "first-run-compact");
-            first.MossKey.Password = Moss;
+            first.Key.Password = DashScope;
             first.Save(first, new RoutedEventArgs());
         });
-        Check(!ProfileStore.IsSaved && CloudProfile.Override is { IsMoss: true, Key: Moss, DecisionKey: null },
-            "one MOSS key works without an address or disk access");
+        Check(!ProfileStore.IsSaved && CloudProfile.Override is { IsMoss: false, Key: DashScope, DecisionKey: null },
+            "one Qwen key works without an address or disk access");
 
         CloudProfile.Override = null;
         var environment = new ConnectionDialog(Settings("qwen", DashScope, Moss)) { Owner = owner };
@@ -189,7 +213,7 @@ static class ProviderSettingsTests
             Check(environment.IsVisible && environment.Error.IsVisible && !ProfileStore.IsSaved,
                 "saving an environment credential requires explicit re-entry");
             environment.Key.Password = DashScope;
-            environment.Pace.SelectedIndex = 1;
+            environment.Pace.SelectedIndex = 0;
             environment.Save(environment, new RoutedEventArgs());
             return Task.CompletedTask;
         });
@@ -200,10 +224,10 @@ static class ProviderSettingsTests
         await Inspect(edit, async () =>
         {
             Check(edit.Remember.IsChecked == true && edit.Key.Password.Length == 0 && edit.ClearButton.IsVisible &&
-                edit.Pace.SelectedIndex == 1, "stored settings are recognized without echoing credentials");
+                edit.Pace.SelectedIndex == 0, "stored settings are recognized without echoing credentials");
             await DesktopTests.SaveWindow(edit, "settings-remembered");
             edit.Remember.IsChecked = false;
-            edit.Pace.SelectedIndex = 0;
+            edit.Pace.SelectedIndex = 1;
             edit.Save(edit, new RoutedEventArgs());
         });
         Check(!ProfileStore.IsSaved && CloudProfile.Override?.Key == DashScope && DesktopBar.PreviewMs == 850,
@@ -240,29 +264,44 @@ static class ProviderSettingsTests
         using var image = new MemoryStream(jpeg);
         var frame = new WindowFrame(jpeg, BitmapFrame.Create(image, BitmapCreateOptions.None, BitmapCacheOption.OnLoad), Rect.Empty);
         ShareDialog Review(ShareMode mode, bool dedicated = true) =>
-            new(owner, frame, "Groundfly", "sg", DashScopeWire.DefaultModel, mode, dedicated, moss: true);
+            new(owner, frame, "Groundfly", mode, dedicated, moss:true);
         var live = Review(ShareMode.Live);
         await Inspect(live, async () =>
         {
             Check(live.ModeChoice == Permission.Ask && live.Mode.Items.Count == 2 && !live.More.IsExpanded && live.DecisionOptIn.IsEnabled &&
                 live.PartialSpeech.IsChecked == false && live.DecisionOptIn.IsChecked == false &&
-                live.Recipients.Text.Contains("MOSS") && !live.Recipients.Text.Contains("百炼") &&
-                live.Summary.Text.Contains("5 张") && live.Summary.Text.Contains("60 秒"), "MOSS consent defaults");
+                live.Recipients.Text.Length == 0 && live.Summary.Text.Contains("麦克风") &&
+                !live.Summary.Text.Contains("MOSS") && !live.Summary.Text.Contains("百炼") &&
+                live.Summary.Text.Contains("Esc"), "MOSS consent defaults");
             live.More.IsExpanded = true;
+            live.PartialSpeech.IsChecked = true;
+            Check(live.Recipients.Text == "实时字幕已开启", "MOSS built-in captions");
             live.DecisionOptIn.IsChecked = true;
-            Check(live.Recipients.Text.Contains("MOSS 和百炼") && live.CaptionNote.Text.Contains("内置") &&
-                live.DecisionNote.Text.Contains("新加坡") && live.DecisionNote.Text.Contains("8 次"), "separate review disclosure");
+            Check(live.Recipients.Text == "字幕和操作复核已开启" &&
+                live.DecisionNote.Text.Contains("当前应用画面"), "review identifies the additional app capture");
             await DesktopTests.SaveWindow(live, "share-moss-review", live.More);
             live.MaxHeight = 320;
             await CheckCompact(live, live.Approve, live.PartialSpeech, live.DecisionOptIn);
         });
         var once = Review(ShareMode.Once);
         Check(once.DecisionOptIn.IsChecked == false && once.LiveOptions.Visibility == Visibility.Collapsed &&
-            once.Summary.Text.Contains("25 秒"), "consent is not retained");
+            once.ScopeNote.Text.Contains("Esc") && once.Recipients.Text.Length == 0, "consent is not retained");
         once.Close();
         var text = Review(ShareMode.Text, dedicated: false);
         Check(!text.DecisionOptIn.IsEnabled && text.Summary.Text.Contains("麦克风保持关闭"), "text share without review");
         text.Close();
+
+        var first = new VoicePermissionDialog(owner,1,moss:true) { MaxWidth = 380, MaxHeight = 340 };
+        await Inspect(first, async () =>
+        {
+            await DesktopTests.SaveWindow(first, "share-desktop-first-compact");
+            Check(first.ModeChoice == Permission.Ask && first.Mode.Items.Count == 2 &&
+                first.RememberNote.IsVisible && first.Approve.Content is "允许并开始" &&
+                first.Scope.Text == "查看整个桌面" && !first.Scope.Text.Contains("MOSS") &&
+                !first.Scope.Text.Contains("百炼"), "MOSS grant never offers automatic edits");
+            await CheckCompact(first, first.Approve, first.Scope, first.Mode);
+            await CheckCompact(first, first.RememberNote, first.Scope, first.Mode);
+        });
     }
 
     static async Task Inspect(Window dialog, Func<Task> inspect)

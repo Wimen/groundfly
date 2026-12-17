@@ -29,7 +29,7 @@ public static class SpeechCue
         var first = command.Split(['，',',','。','！','!','、'],2)[0].Trim();
         var action = InstantCommand.Parse(first)?.Requested ?? DesktopCommand.Parse(first);
         return action?.Action is DesktopAction.Click or DesktopAction.Check or DesktopAction.Uncheck or
-            DesktopAction.Switch or DesktopAction.Scroll or DesktopAction.Key;
+            DesktopAction.Switch or DesktopAction.OpenApp or DesktopAction.Scroll or DesktopAction.Key;
     }
 
     static string Compact(string text) => string.Concat(text.Where(c =>

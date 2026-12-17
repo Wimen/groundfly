@@ -328,12 +328,12 @@ static class DesktopTests
         // Use an invalid positive ID whose low 16 bits cannot name the mapper.
         const int unavailable = 0x7ffe;
         int deviceCount = NAudio.Wave.WaveIn.DeviceCount;
-        if (deviceCount < 0 || deviceCount >= unavailable || MainWindow.WaveMapper != -1)
+        if (deviceCount < 0 || deviceCount >= unavailable || DeviceCapture.WaveMapper != -1)
             throw new InvalidOperationException("Cannot isolate the unavailable input");
         for (int attempt = 0; attempt < 2; attempt++)
         {
             using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(5));
-            var source = new MainWindow.DeviceInput(limit.Token,unavailable);
+            var source = new DeviceCapture.DeviceInput(limit.Token,unavailable);
             await using var reader = source.GetAsyncEnumerator(limit.Token);
             try
             {
@@ -672,6 +672,8 @@ static class DesktopTests
             capture.Preview.PixelWidth >= 500, "selected window JPEG with rendered content");
         await DesktopFollowTests.DrawingSession(bar,capture);
         // Check both modal outcomes with a local fixture only. No network or microphone.
+        var localProfile = new CloudProfile("sk-offline-share", new DashScopeOptions(baseUrl:
+            "https://llm-example.cn-beijing.maas.aliyuncs.com/compatible-mode/v1"));
         foreach (var choice in new[] { false, true })
         {
             var dialogClosed = false;
@@ -681,7 +683,7 @@ static class DesktopTests
                 review.DialogResult = choice;
                 dialogClosed = true;
             }, DispatcherPriority.ApplicationIdle);
-            var result = bar.Review(capture, "cn", "offline");
+            var result = bar.Review(capture, localProfile, ShareMode.Once, null, () => true) != null;
             await dismiss.Task;
             Check(dialogClosed && result == choice && bar.IsVisible && bar.IsActive,
                 choice ? "preview accepted locally, no model connection" : "preview rejected locally, no model connection");
@@ -703,7 +705,7 @@ static class DesktopTests
             }
             finally { dialog.DialogResult = false; }
         },DispatcherPriority.ApplicationIdle);
-        var denied = bar.Review(capture, "cn", DashScopeWire.DefaultModel, ShareMode.Live, true);
+        var denied = bar.Review(capture, localProfile, ShareMode.Live, null, () => true) != null;
         await verifyConsent.Task.Unwrap();
         Check(!denied && bar.IsActive, "canceling advanced options returns without capture");
         using var modelTimeout = new CancellationTokenSource(TimeSpan.FromSeconds(8));

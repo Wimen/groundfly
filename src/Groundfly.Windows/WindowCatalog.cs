@@ -81,13 +81,15 @@ internal static class WindowCatalog
             ? buffer.ToString().GetHashCode(StringComparison.Ordinal) : null;
     }
 
-    static WindowChoice? Read(nint hwnd, string? request = null)
+    static WindowChoice? Read(nint hwnd, string? request = null, IAppLaunch? application = null)
     {
         if (hwnd == 0 || hwnd == GetShellWindow() || GetAncestor(hwnd, Root) != hwnd ||
             GetWindowThreadProcessId(hwnd, out int pid) == 0 || pid == Environment.ProcessId ||
             !IsWindowVisible(hwnd) || !IsWindowEnabled(hwnd) || (GetStyle(hwnd, -20) & (ToolWindow | NoActivate)) != 0 ||
             DwmGetWindowAttribute(hwnd, Cloaked, out uint cloaked, sizeof(uint)) != 0 || cloaked != 0) return null;
 
+        // An app launch is matched by identity. Skip unrelated captions.
+        if (application != null && !application.Matches(hwnd)) return null;
         // Cross-process GetWindowText reads the top-level caption from Windows.
         // Reserve an extra character so a truncated caption can never match.
         var buffer = new StringBuilder(MaxTitle + 2);
@@ -125,7 +127,7 @@ internal static class WindowCatalog
         return handles;
     }
 
-    internal static WindowChoice[] Find(string request, CancellationToken ct)
+    internal static WindowChoice[] Find(string request, CancellationToken ct, IAppLaunch? application = null)
     {
         ct.ThrowIfCancellationRequested();
         request = request.Trim();
@@ -134,7 +136,7 @@ internal static class WindowCatalog
         foreach (var hwnd in CurrentDesktop(ct))
         {
             ct.ThrowIfCancellationRequested();
-            if (Read(hwnd, request) is { } match) choices.Add(match);
+            if (Read(hwnd, application == null ? request : null, application) is { } match) choices.Add(match);
         }
         ct.ThrowIfCancellationRequested();
         return DesktopScreen.CanInteract() ? choices.ToArray() : [];
@@ -142,32 +144,80 @@ internal static class WindowCatalog
 
     // Only a live, automatic switch can start in an external foreground app.
     // A manually chosen destination still requires the foreground bar.
-    internal sealed record VoiceSource(DesktopTarget Owner, ControlScope Scope, uint Tick)
+    internal sealed record VoiceSource(DesktopTarget Owner, ControlScope? Scope, uint Tick)
     {
         public override string ToString() => nameof(VoiceSource);
     }
 
+    static bool Focused(nint foreground, VoiceSource? source)
+    {
+        if (foreground == 0 || GetForegroundWindow() != foreground || !DesktopScreen.CanInteract()) return false;
+        if (source is { Owner.Background: true })
+            return source.Owner.Desktop && source.Scope == null && (foreground == GetShellWindow() ||
+                foreground == source.Owner.Handle) && LastInputTick() == source.Tick;
+        if (!InputSurface.Available(foreground)) return false;
+        if (source == null)
+            return GetWindowThreadProcessId(foreground, out int pid) != 0 && pid == Environment.ProcessId &&
+                GetForegroundWindow() == foreground;
+        var app = source.Owner;
+        return app.Desktop && app.Handle == foreground && app.Visible &&
+            ControlScope.Read(app) == source.Scope && GetForegroundWindow() == foreground &&
+            LastInputTick() == source.Tick;
+    }
+
+    // A browser can hand a new tab to a different process. Verify the
+    // foreground identity instead of trusting a process creation result.
+    internal sealed class Opening(IAppLaunch app)
+    {
+        volatile bool issued;
+        internal WindowChoice? Verified { get; private set; }
+        internal bool Activating(nint hwnd) => issued && hwnd != 0 && app.Matches(hwnd);
+
+        internal Applied Run(nint foreground, DesktopDispatch.Ticket ticket, VoiceSource? source)
+        {
+            var ct = ticket.Token;
+            if (!Focused(foreground,source) || !app.IsCurrent(ct) || Find(app.Name,ct,app).Length != 0 ||
+                !Focused(foreground,source)) throw new OperationCanceledException();
+
+            ticket.Claim();
+            var unknown = new Applied(Outcome.Unverified, $"请检查 {app.Name} 是否已打开，不会重复启动。");
+            if (ct.IsCancellationRequested || !Focused(foreground,source)) return unknown;
+            issued = true;
+            app.Open();
+            var clock = Stopwatch.StartNew();
+            while (!ct.IsCancellationRequested && clock.ElapsedMilliseconds < 6500 && DesktopScreen.CanInteract())
+            {
+                var current = GetForegroundWindow();
+                if (current != 0 && current != foreground)
+                {
+                    if (!app.Matches(current)) break;
+                    if (Read(current) is { Minimized:false } first && InputSurface.Available(current) &&
+                        !ct.WaitHandle.WaitOne(70) && GetForegroundWindow() == current &&
+                        Read(current) is { Minimized:false } second && first.Pid == second.Pid &&
+                        first.ProcessStart == second.ProcessStart && app.Matches(current) &&
+                        InputSurface.Available(current) && GetForegroundWindow() == current && !ct.IsCancellationRequested)
+                    {
+                        Verified = second;
+                        return new(Outcome.Done,$"已打开 {app.Name}。");
+                    }
+                }
+                if (ct.WaitHandle.WaitOne(40)) break;
+            }
+            return unknown;
+        }
+    }
+
     internal static Applied Activate(WindowChoice choice, nint foreground, DesktopDispatch.Ticket ticket,
-        string? uniqueRequest = null, VoiceSource? source = null)
+        string? uniqueRequest = null, VoiceSource? source = null, IAppLaunch? application = null)
     {
         var ct = ticket.Token;
         ct.ThrowIfCancellationRequested();
-        bool OwnsFocus()
-        {
-            if (foreground == 0 || GetForegroundWindow() != foreground || !InputSurface.Available(foreground))
-                return false;
-            if (source == null)
-                return GetWindowThreadProcessId(foreground, out int pid) != 0 && pid == Environment.ProcessId &&
-                    GetForegroundWindow() == foreground;
-            var app = source.Owner;
-            return app.Desktop && !app.Background && app.Handle == foreground && app.Visible &&
-                ControlScope.Read(app) == source.Scope && GetForegroundWindow() == foreground &&
-                LastInputTick() == source.Tick;
-        }
+        bool OwnsFocus() => Focused(foreground,source);
         // A second matching window may have appeared during the preview.
         bool StillSelected() => uniqueRequest == null ? source == null && CurrentDesktop(ct).Contains(choice.Handle) :
-            Find(uniqueRequest,ct) is [var only] && only == choice;
-        if (!OwnsFocus() || !StillSelected() || Read(choice.Handle) != choice || !OwnsFocus())
+            Find(uniqueRequest,ct,application) is [var only] && only == choice;
+        if (!OwnsFocus() || application != null && (!application.IsCurrent(ct) || !application.Matches(choice.Handle)) ||
+            !StillSelected() || Read(choice.Handle) != choice || !OwnsFocus())
             throw new InvalidOperationException("窗口或前台已变化，请重新选择。");
 
         ticket.Claim();

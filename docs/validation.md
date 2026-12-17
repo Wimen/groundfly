@@ -163,6 +163,7 @@ The [Qwen workflow](../.github/workflows/voice.yml) and the [comparison workflow
 
 | Comparison scenario | Live input and required result |
 | --- | --- |
+| `launch` | A single Qwen conversation opens a disposable Edge instance from the desktop, opens a fresh system Notepad, then types and verifies a title. The first two images are synthetic. Only the blank Notepad client is eligible for the third turn. No recording. |
 | `notepad` | One Qwen utterance and an isolated blank Notepad client. One verified insertion and receipt, without a manual confirmation or additional caption service. |
 | `draft` | Dictate a title and a new line, replace the last segment, then append a suffix. Require one verified dispatch per turn, four receipts, no approvals and a stable stop position in this fixture. |
 | `pause` | Add 280 ms of quiet at a clause boundary in the meeting request. Require one server start and commit, two edits, one receipt and no premature preview. |
@@ -175,17 +176,17 @@ The [Qwen workflow](../.github/workflows/voice.yml) and the [comparison workflow
 | `vision`, `move`, `switch` | Read a randomized visual label, follow a moving target or find a new blue control while speech is in progress. Check the visible marker and zero edits. |
 | `guide` | A typed request and an image. Require three labels and zero writes. |
 
-The first seven scenarios require Qwen. For `meeting`, `direct`, `pause`, `redirect` and `repeat`, an optional `qwen_vad` experiment compares [speech detection](https://help.aliyun.com/zh/model-studio/client-events) on the same synthetic fixture. Each dispatch uses just one detector. The shipping detector in continuous Qwen 3.8 desktop sessions requests `semantic_vad_ec` with 680 ms of end silence. Choose `semantic` for the [earlier default](qwen-corrections.md), `semantic_ec` for the same detector without an explicit silence duration or `server` to try `server_vad`. This setting only affects the requested comparison.
+The first eight scenarios require Qwen. For `meeting`, `direct`, `pause`, `redirect` and `repeat`, an optional `qwen_vad` experiment compares [speech detection](https://help.aliyun.com/zh/model-studio/client-events) on the same synthetic fixture. Each dispatch uses just one detector. The shipping detector in continuous Qwen 3.8 desktop sessions requests `semantic_vad_ec` with 680 ms of end silence. Choose `semantic` for the [earlier default](qwen-corrections.md), `semantic_ec` for the same detector without an explicit silence duration or `server` to try `server_vad`. This setting only affects the requested comparison.
 
 A paired run uses the providers in sequence. It can still attempt the second service after a first-service failure. Check [provider availability and earlier failures](voice-trials.md) before choosing it. The browser job saves a screenshot of the verified public board. With `record_fixture`, supported tasks can additionally save frames of the designated meeting or Notepad client, or the two test windows for `handoff`. The recorder adds the test bar and markers at their measured positions. The recording contains no full-desktop capture. The `verified-handoff` artifact contains timestamped PNGs and audio offsets for the four fixed WAVs. It is retained for three days. Text logs report fixed event names, counters, per-response token usage where available, timing and error categories. Negative token counts indicate that the service omitted the field. A socket write time cannot establish which image a model saw.
 
-Fifteen [WAV fixtures](../tests/Groundfly.Windows.Tests) use offline [MeloTTS](https://huggingface.co/csukuangfj/vits-melo-tts-zh_en) synthesis through sherpa-onnx and 16 kHz mono PCM. The fixture loader checks hashes before playback. The files stay outside the distributed app.
+The fifteen [baseline WAV fixtures](../tests/Groundfly.Windows.Tests) and two [app launch requests](../tests/Groundfly.Windows.Tests/LaunchAudio) use offline [MeloTTS](https://huggingface.co/csukuangfj/vits-melo-tts-zh_en) synthesis through sherpa-onnx and 16 kHz mono PCM. The fixture loader checks hashes before playback. The files stay outside the distributed app.
 
 ## Manual acceptance on a Windows PC
 
 1. Launch the app as a standard user. Open a blank unsaved note. Press **Ctrl+Alt+G**, type `输入 项目复盘` and press **Enter**. Check the four characters. Use **Shift+Enter** for a manual preview. Change a pending command and confirm the old text never appears.
 2. Open a second app. Try `切回记事本`. During a desktop voice share, change apps again before an edit begins. The old mark should disappear. **F8** skips an utterance. **Esc** stops the share. Check any action already sent to Windows.
-3. For the [three-label request in Chinese](../README.zh-CN.md#在真实应用里试试), launch `.\Groundfly.exe --practice` in addition to the normal floating control. Verify that the labels avoid the controls and the app stays unchanged.
+3. For the [three-label request in Chinese](../README.zh-CN.md#在真实应用里试试), use `dotnet run --project src/Groundfly.Windows -c Release -- --practice` from a source checkout alongside the portable app. Verify that the labels avoid the controls and the app stays unchanged.
 4. On a PC with Microsoft Simplified Chinese Speech Recognition, hold **F9** in the focused command field. Check the transcribed text, release behavior and handling of background noise. This local feature requires an installed recognizer.
 5. Repeat across DPI settings and monitor layouts. Check caption legibility, keyboard focus, hotkeys and recovery after a microphone change.
 
@@ -193,9 +194,11 @@ Hosted runs cover Windows Server with synthetic audio. A physical microphone, ac
 
 ### Additional examples
 
-Run `.\Groundfly.exe --day` for the [calendar and grocery example](day.mp4). The [Skydive film](https://player.vimeo.com/video/1255049710?h=7dc4f241f3) inspired the tasks. A typeset recipe stands in for the camera. Nothing is purchased.
+These windows are available only in development builds. Run these commands from a source checkout with the .NET 10 SDK.
 
-Run `.\Groundfly.exe --examples` for the developer examples, including the [chart](chart.gif) and [editable Excel export](editable-chart.xlsx). On a PC with Excel, choose **图表与 Excel**, then **联动 Excel**. Create the unsaved sample and try `C7=280`, `C7=260`, `改成柱状图，图例放到底部` and `保留柱状图，图例移到右边`. Check C7, C12, the chart and the legend. Use **结束联动** before saving. The example cannot attach to an existing workbook.
+Run `dotnet run --project src/Groundfly.Windows -c Release -- --day` for the [calendar and grocery example](day.mp4). The [Skydive film](https://player.vimeo.com/video/1255049710?h=7dc4f241f3) inspired the tasks. A typeset recipe stands in for the camera. Nothing is purchased.
+
+Run `dotnet run --project src/Groundfly.Windows -c Release -- --examples` for the developer examples, including the [chart](chart.gif) and [editable Excel export](editable-chart.xlsx). On a PC with Excel, choose **图表与 Excel**, then **联动 Excel**. Create the unsaved sample and try `C7=280`, `C7=260`, `改成柱状图，图例放到底部` and `保留柱状图，图例移到右边`. Check C7, C12, the chart and the legend. Use **结束联动** before saving. The example cannot attach to an existing workbook.
 
 ## Packaging a release
 

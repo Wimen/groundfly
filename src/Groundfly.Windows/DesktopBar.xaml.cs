@@ -37,7 +37,13 @@ public partial class DesktopBar : Window
     int version;
     internal static int PreviewMs { get; set; } = 430;
     Point? anchor;
-    bool dragging, demoRunning;
+    bool dragging;
+#if GROUNDFLY_FIXTURES
+    bool demoRunning;
+#else
+    static bool demoRunning => false;
+    static bool DayCommand(string _) => false;
+#endif
     internal bool Highlighted => ring?.IsVisible == true;
     internal GuideLayer? VisibleGuide => ring?.Tag as GuideLayer;
     internal bool HasVirtualPointer => ring?.Content is Grid panel && panel.Children.OfType<PointerTrail>().Any();
@@ -86,7 +92,7 @@ public partial class DesktopBar : Window
                 ShowSkipControl();
             }
             else if (!target.Visible) { Close(); return; }
-            if (providerTick != null && !submitting && consent == null)
+            if (providerTick != null && !submitting && !prompting)
             {
                 if (GetForegroundWindow() == new WindowInteropHelper(this).Handle) providerTick = null;
                 else if (!OwnsFocus()) { Close(); return; }
@@ -101,8 +107,8 @@ public partial class DesktopBar : Window
             if (sharedUntil > 0)
             {
                 var seconds = Math.Max(0, (sharedUntil - Environment.TickCount64 + 999) / 1000);
-                Seconds.Text = $"{seconds}s";
-                Capsule.ToolTip = $"{app} · {sharedMode} · 剩余 {seconds} 秒{reviewStatus}\n{screenCount}";
+                ShareStatus.Text = seconds <= 10 ? "即将结束" : "共享中";
+                Capsule.ToolTip = $"{sharedMode} · 剩余 {seconds} 秒{reviewStatus}";
             }
         };
         PreviewKeyUp += (_,e) =>
@@ -131,12 +137,14 @@ public partial class DesktopBar : Window
                 if (!e.IsRepeat && !sharing) await ShareAsync(ShareMode.Once);
                 return;
             }
+#if GROUNDFLY_FIXTURES
             if (e.Key == Key.G && Keyboard.Modifiers == ModifierKeys.Control && dayExample)
             {
                 e.Handled = true;
                 if (!e.IsRepeat && !sharing) await ShowDayGuideAsync();
                 return;
             }
+#endif
             if (e.Key == Key.F8 && CanSkip)
             {
                 e.Handled = true;
@@ -153,7 +161,7 @@ public partial class DesktopBar : Window
         };
         Deactivated += (_, _) =>
         {
-            if (!IsVisible || consent != null) return;
+            if (!IsVisible || prompting) return;
             if (Following)
             {
                 Dispatcher.BeginInvoke(FollowForeground);
@@ -209,7 +217,7 @@ public partial class DesktopBar : Window
 
     // A live session can follow the user's app after the bar yields focus.
     // Keep it there. A new key or pointer gesture withdraws that preview.
-    bool ArmPreview(bool switchingWindow = false)
+    bool ArmPreview(bool switchingWindow = false, bool fromDesktop = false)
     {
         DisarmPreview();
         var owner = GetForegroundWindow();
@@ -222,7 +230,7 @@ public partial class DesktopBar : Window
         }
         if (owner != new WindowInteropHelper(this).Handle)
         {
-            if (target.Background || owner != target.Handle || input is not { } stamp) return false;
+            if (target.Background && !fromDesktop || !TargetIsFront(owner) || input is not { } stamp) return false;
             // A UI Automation provider can keep the native foreground after
             // a write. WPF may still own keyboard focus. Use that exact input
             // epoch through CommitAsync, including in a window-only session.
@@ -242,7 +250,7 @@ public partial class DesktopBar : Window
     }
 
     bool MouseTakenOver() => guard is { } origin && (foregroundInput is { } stamp &&
-        (!Following || GetForegroundWindow() != target.Handle || LastInputTick() != stamp) ||
+        (!Following || !TargetIsFront(GetForegroundWindow()) || LastInputTick() != stamp) ||
         !WindowNavigation.GetCursorPos(out var now) ||
         Math.Abs(now.X - origin.X) > 10 || Math.Abs(now.Y - origin.Y) > 10 ||
         Mouse.LeftButton == MouseButtonState.Pressed || Mouse.RightButton == MouseButtonState.Pressed);
@@ -530,7 +538,11 @@ public partial class DesktopBar : Window
         Placeholder.Visibility = Command.Text.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
         if (IsLoaded && !resetting)
         {
-            Placeholder.Text = dayExample ? "输入指令，或按 Ctrl+G 看指引" : "想让我做什么？";
+            Placeholder.Text =
+#if GROUNDFLY_FIXTURES
+                dayExample ? "输入指令，或按 Ctrl+G 看指引" :
+#endif
+                "试试「打开浏览器」";
             if (!CanKeepDrawing) Cancel("", keepReference:true);
         }
     }
@@ -544,6 +556,8 @@ public partial class DesktopBar : Window
         if (!sendScreen && (MarkStyle.Parse(text) != null || MarkStyle.NoteRequest(text) || DayCommand(text) || DesktopPlan.GuideRequest(text) || InstantCommand.Parse(text) != null ||
             BoardPoint.Local(text) != null || DesktopCommand.Parse(text) != null))
             await PreviewAsync(direct:target.Desktop && !manual);
+        else if (!sendScreen && InstantCommand.AppRequest(text))
+            Cancel("只支持按名称打开应用，不能附带网址、文件路径或参数。试试「打开浏览器」。");
         else if (manual) Hint.Text = "无法在本机预览。按 Enter 选择是否发送给模型。";
         else await ShareAsync(ShareMode.Text);
     }
@@ -590,12 +604,14 @@ public partial class DesktopBar : Window
                     ReadyForText($"已标出 {guide.Steps.Count} 个位置，继续输入…");
                 return;
             }
+#if GROUNDFLY_FIXTURES
             if (day)
             {
                 await ReviewDaySteps(literal, source);
                 return;
             }
-            if (command?.Action == DesktopAction.Switch)
+#endif
+            if (command?.ChangesForeground == true)
             {
                 if (await OfferSwitch(command,source.Token,direct:direct) && guard != null &&
                     pending is { Method: Mechanism.Switch } unique)
@@ -648,7 +664,7 @@ public partial class DesktopBar : Window
     async Task ApplyLocalAsync(DesktopMatch match, CancellationTokenSource source)
     {
         Hint.Text = match.Destination?.Title ?? "即将执行 · Esc 停止";
-        source.CancelAfter(PreviewMs + 6000);
+        source.CancelAfter(PreviewMs + (match.Application != null ? 9500 : 6000));
         try
         {
             await Task.Delay(PreviewMs,source.Token);
@@ -701,7 +717,7 @@ public partial class DesktopBar : Window
             return;
         }
         var match = pending;
-        using var source = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        using var source = new CancellationTokenSource(TimeSpan.FromSeconds(match.Application != null ? 10 : 5));
         request = source;
         try
         {
@@ -734,7 +750,7 @@ public partial class DesktopBar : Window
         DisarmPreview();
         if (match.Edit?.Prior is { } draft && !ReferenceEquals(draft,lastWrite))
             throw EditorIssue.Changed();
-        if (match.Destination is { } next) return await ActivateWindow(match,next,retained,ct);
+        if (match.Method == Mechanism.Switch) return await ActivateWindow(match,retained,ct);
         int generation = version;
         var hwnd = new WindowInteropHelper(this).Handle;
         Confirm.IsEnabled = false;

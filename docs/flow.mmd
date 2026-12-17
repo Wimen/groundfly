@@ -1,17 +1,15 @@
 flowchart TB
     W["Floating control on Windows<br/>Open over any app"]
     W -->|"Type or hold F9"| L["Recognize a short command locally"]
-    W -->|"Review the desktop and recipients"| S["Share microphone and screen"]
+    W -->|"Approve once, then click the mic"| S["Share microphone and screen"]
     S --> Q["Qwen Omni<br/>PCM and JPEG"]
-    S --> M["MOSS Live<br/>PCM and VP8"]
     Q --> T["Match the turn and tool call"]
-    M --> T
     T -.->|"Caption or first Qwen step"| H["Read-only hint"]
     T -->|"Complete proposal"| P["Check the plan and active app"]
     L --> P
     P -->|"Guidance"| G["Draw arrows, notes and outlines"]
     H --> G
-    P -->|"App change"| F["Resolve one open window<br/>Check the Windows foreground"]
+    P -->|"App change"| F["Resolve an app or window<br/>Check the Windows foreground"]
     P -->|"Edit"| A["Locate the control<br/>Show a cancellable preview"]
     A --> E["Check again, act once and read back"]
     A -.->|"Optional"| D["Bailian decision-model<br/>Review or stop a step"]
@@ -21,6 +19,6 @@ flowchart TB
     classDef cloud fill:#e7f0ff,stroke:#3970bb,color:#123b70
     classDef local fill:#f7f8fa,stroke:#8694a6,color:#122b43
     classDef interrupt fill:#fff4e0,stroke:#a76721,color:#693808
-    class Q,M,D cloud
+    class Q,D cloud
     class W,L,S,T,H,P,G,A,F,E local
     class I interrupt

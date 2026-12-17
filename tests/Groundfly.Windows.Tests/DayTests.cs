@@ -59,7 +59,7 @@ static class DayTests
     public static async Task<int> Tour()
     {
         if (Environment.GetEnvironmentVariable("GITHUB_ACTIONS") != "true") return 2;
-        var path = Environment.GetEnvironmentVariable("GROUNDFLY_PACKAGED_TEST")!;
+        var path = Path.Combine(AppContext.BaseDirectory, "Groundfly.exe");
         using var home = Launch(path, false);
         Process? day = null;
         try
@@ -174,8 +174,7 @@ static class DayTests
         var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
         app.Startup += async (_, _) =>
         {
-            using var child = Launch(Environment.GetEnvironmentVariable("GROUNDFLY_PACKAGED_TEST") ??
-                Path.Combine(AppContext.BaseDirectory, "Groundfly.exe"), true);
+            using var child = Launch(Path.Combine(AppContext.BaseDirectory, "Groundfly.exe"), true);
             try
             {
                 await WaitWindow(child);

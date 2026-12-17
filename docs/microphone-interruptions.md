@@ -46,7 +46,7 @@ The [372 paired measurements](onset-measurements.csv) include the 15 clips in th
 
 ## Is the preview long enough?
 
-**Use 0.85 seconds to demonstrate spoken corrections.** It adds 420 ms to the configured wait for each automatic step. The default 0.43 seconds suits faster tasks. If you need to approve a change yourself, select **每一步都问我**. The [pace control](settings-qwen.png) is in Settings after setup. It applies to the current process.
+**Choose Normal to demonstrate spoken corrections.** The three settings use 1.5 seconds for Slow, 0.85 for Normal and 0.43 for Fast. Normal adds 420 ms to the configured wait for each automatic step. The default 0.43 seconds suits faster tasks. If you need to approve a change yourself, select **每一步都问我**. The [pace control](settings-qwen.png) is in Settings after setup. It applies to the current process.
 
 The first recording asks for a meeting title. A simulated preview starts 1,600 ms after the clip ends, rounded up to a 10 ms boundary. A second recording starts at a chosen delay relative to the preview. The table counts how often a 40 ms block reports a new onset **strictly before** each deadline. The second voice starts at the first 10 ms slice above 0.006 RMS in the unattenuated clip. The background is uniform random noise at −36 dBFS. The same background continues through the first request, the wait and the correction.
 

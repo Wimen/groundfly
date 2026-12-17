@@ -59,7 +59,7 @@ public partial class DesktopBar
         vocabulary = [];
         SetCaption(null);
         firstSamples = false;
-        Seconds.Text = screenCount = "";
+        ShareStatus.Text = "共享中";
         LivePanel.Visibility = Visibility.Collapsed;
         Voice.IsChecked = false;
         ComposerMode();

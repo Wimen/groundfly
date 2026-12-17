@@ -53,7 +53,7 @@ public partial class DesktopBar
         }
     }
 
-    sealed class StaleView : InvalidOperationException;
+    sealed class StaleView(string reason = "position") : InvalidOperationException(reason);
 
     DesktopMatch WithEvidence(DesktopMatch match, LiveIntent? intent, int step)
     {
@@ -72,13 +72,21 @@ public partial class DesktopBar
     void CheckEvidence(DesktopMatch match, bool automatic)
     {
         if (match.Evidence is not { } proof) return;
-        if (utterance is not { Stage:IntentStage.Ready } intent || intent.Progress.Id != proof.IntentId ||
-            dispatch.ScreenRevision != proof.LocalRevision || match.WindowTitleAtLookup != WindowCatalog.TitleStamp(target))
-            throw new StaleView();
+        if (utterance is not { Stage:IntentStage.Ready } intent || intent.Progress.Id != proof.IntentId)
+            throw new StaleView("turn");
+        if (dispatch.ScreenRevision != proof.LocalRevision) throw new StaleView("revision");
+        if (match.WindowTitleAtLookup != WindowCatalog.TitleStamp(target)) throw new StaleView("title");
         // After a verified first edit the new target is resolved from the
         // updated UI, while the original utterance stamp remains attached.
-        if (proof.LocalRevision == proof.Frame.Revision && automatic &&
-            intent.Check(proof.LocalRevision) != FrameCheck.Current) throw new StaleView();
+        if (proof.LocalRevision != proof.Frame.Revision || !automatic) return;
+        var state = intent.Check(proof.LocalRevision);
+        if (state == FrameCheck.Stale) throw new StaleView("expired");
+        // Opening a named app does not use screen coordinates or controls.
+        // Keep the turn, input epoch, source and expiry checks. Browser
+        // animations while counting down cannot redirect the launch. The
+        // dispatch worker revalidates the installation and window list.
+        if (state == FrameCheck.Review && match is not { Method:Mechanism.Switch, Command.Action:DesktopAction.OpenApp,
+            Application.CanPreview:true, RequireUniqueDestination:true }) throw new StaleView("pixels");
     }
 
     // Every step resolves a new target. A subsequent user command, microphone
@@ -107,7 +115,7 @@ public partial class DesktopBar
             Hint.Text = ProviderBusy;
             return Outcome.Unverified;
         }
-        if (plan.Steps.Any(s => s.Action == DesktopAction.Switch))
+        if (plan.Steps.Any(s => s.ChangesForeground))
         {
             if (plan.Steps.Count != 1) return Outcome.Rejected;
             return await RunSwitch(plan.Steps[0],ct,preview,applied,allowSimple && review == null);

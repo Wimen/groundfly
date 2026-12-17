@@ -37,7 +37,11 @@ public partial class DesktopBar
         }
         catch (Exception ex)
         {
-            if (request == source) Cancel(ex is PushSpeechException ? ex.Message : "听写已结束，请重新说一次。");
+            if (request == source)
+            {
+                Cancel(ex is PushSpeechException ? ex.Message : "听写已结束，请重新说一次。");
+                if (ex is PushSpeechException failed && IsActive) HelpMicrophone(failed.Issue);
+            }
             return;
         }
         finally

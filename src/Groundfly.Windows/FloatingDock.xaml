@@ -23,17 +23,19 @@
   <Grid.ContextMenu>
    <ContextMenu>
     <MenuItem x:Name="PreferencesItem" Header="模型与偏好" Click="Restore"/>
+    <MenuItem x:Name="QuickStartItem" Header="快速上手" Visibility="Collapsed"
+      AutomationProperties.AutomationId="ShowQuickStart"/>
     <Separator/>
-    <MenuItem Header="退出 Groundfly" Click="ExitApp"/>
+    <MenuItem Header="退出 Groundfly" Click="ExitApp" AutomationProperties.AutomationId="ExitMenu"/>
    </ContextMenu>
   </Grid.ContextMenu>
   <Border Style="{StaticResource Shadow}"/>
   <Border x:Name="Shell" Style="{StaticResource Shell}"/>
   <StackPanel x:Name="Actions" Margin="8" Orientation="Horizontal">
     <Button x:Name="InputButton" AutomationProperties.AutomationId="OpenBar" AutomationProperties.Name="输入指令"
-      AutomationProperties.HelpText="点击输入指令，或在应用中按 Ctrl+Alt+G" Focusable="False" Cursor="Hand"
+      AutomationProperties.HelpText="点击输入指令，或在应用中按 Ctrl+Alt+G。悬停或右键可退出。" Focusable="False" Cursor="Hand"
       FocusVisualStyle="{StaticResource RoundFocus}" ToolTipService.InitialShowDelay="1400"
-      ToolTip="点击打字，拖动移位，右键打开偏好"
+      ToolTip="点击打字，拖动移位，右键打开菜单"
       PreviewMouseLeftButtonDown="Grab" PreviewMouseMove="Move" PreviewMouseLeftButtonUp="Release"
       LostMouseCapture="CancelDrag" Click="OpenText">
      <Button.Template><ControlTemplate TargetType="Button">
@@ -48,11 +50,11 @@
     </Button>
     <!-- Reuse the space reserved for hover actions for one short hint.
          Moving onto the wing immediately exposes the real controls. -->
-    <TextBlock x:Name="FirstHint" Visibility="Collapsed" Width="100" Margin="0,0,2,0"
+    <TextBlock x:Name="FirstHint" Visibility="Collapsed" Width="124" Margin="0,0,2,0"
       VerticalAlignment="Center" IsHitTestVisible="False" Foreground="{StaticResource Ink}" FontSize="12"
       LineHeight="16" LineStackingStrategy="BlockLineHeight"
       AutomationProperties.AutomationId="DockGuide" AutomationProperties.LiveSetting="Polite"
-      AutomationProperties.Name="点击翼标打字，悬停显示麦克风">点击翼标打字<LineBreak/>悬停显示麦克风</TextBlock>
+      AutomationProperties.Name="点击翼标输入指令，悬停显示麦克风和退出">点击翼标输入指令<LineBreak/>悬停显示麦克风和退出</TextBlock>
     <TextBlock Width="54" x:Name="State" Text="待机" AutomationProperties.LiveSetting="Polite"
       Foreground="{StaticResource Ink}" FontSize="14" VerticalAlignment="Center" TextAlignment="Center"
       Cursor="Hand" Background="Transparent" Padding="0,9"
@@ -80,6 +82,30 @@
      </StackPanel>
     </Button>
     <local:VoiceSwitch x:Name="Voice" Requested="OpenVoice" Focusable="False"/>
+    <Button x:Name="ExitDock" Visibility="Collapsed" Width="30" Height="30" Margin="0,0,6,0"
+      Cursor="Hand" FocusVisualStyle="{StaticResource RoundFocus}" ToolTip="退出 Groundfly"
+      AutomationProperties.AutomationId="ExitDock" AutomationProperties.Name="退出 Groundfly"
+      PreviewMouseLeftButtonDown="Grab" PreviewMouseMove="Move" PreviewMouseLeftButtonUp="Release"
+      LostMouseCapture="CancelDrag" Click="ExitApp">
+     <Button.Template>
+      <ControlTemplate TargetType="Button">
+       <Border x:Name="Surface" Background="Transparent" CornerRadius="15">
+        <Path x:Name="Cross" Data="M1,1 L11,11 M11,1 L1,11" Stroke="{StaticResource Muted}" StrokeThickness="1.5"
+          StrokeStartLineCap="Round" StrokeEndLineCap="Round" HorizontalAlignment="Center"
+          VerticalAlignment="Center" IsHitTestVisible="False"/>
+       </Border>
+       <ControlTemplate.Triggers>
+        <Trigger Property="IsMouseOver" Value="True">
+         <Setter TargetName="Surface" Property="Background" Value="#FFFFE6E6"/>
+         <Setter TargetName="Cross" Property="Stroke" Value="#AE2436"/>
+        </Trigger>
+        <Trigger Property="IsKeyboardFocused" Value="True">
+         <Setter TargetName="Surface" Property="Background" Value="#20286AFB"/>
+        </Trigger>
+       </ControlTemplate.Triggers>
+      </ControlTemplate>
+     </Button.Template>
+    </Button>
   </StackPanel>
  </Grid>
 </Window>

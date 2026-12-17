@@ -6,18 +6,26 @@
     <AssemblyName>Groundfly</AssemblyName>
     <RootNamespace>Groundfly.Windows</RootNamespace>
     <Product>Groundfly</Product>
-    <Description>Windows desktop assistant with optional Qwen Omni and MOSS-Live voice sessions</Description>
+    <Description>Windows desktop assistant with optional Qwen Omni voice collaboration</Description>
     <Version>0.1.0</Version>
     <ApplicationIcon>Assets/Groundfly.ico</ApplicationIcon>
     <ApplicationManifest>app.manifest</ApplicationManifest>
   </PropertyGroup>
   <ItemGroup>
     <Resource Include="Assets/Wing.png" />
-    <InternalsVisibleTo Include="Groundfly.Windows.Tests" />
+    <InternalsVisibleTo Include="Groundfly.Windows.Tests" Condition="'$(PublishSingleFile)' != 'true'" />
     <ProjectReference Include="../Groundfly.Core/Groundfly.Core.csproj"/>
     <PackageReference Include="NAudio.WinMM" Version="3.3.0" />
     <PackageReference Include="System.Speech" Version="10.0.16" />
     <PackageReference Include="SkiaSharp" Version="4.159.0" />
+  </ItemGroup>
+  <!-- Keep the gallery and its child windows in the development/test host only. -->
+  <PropertyGroup Condition="'$(PublishSingleFile)' != 'true'">
+    <DefineConstants>$(DefineConstants);GROUNDFLY_FIXTURES</DefineConstants>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(PublishSingleFile)' == 'true'">
+    <Compile Remove="HomeWindow.xaml.cs;MainWindow.xaml.cs;DayWindow.xaml.cs;PracticeWindow.xaml.cs;ChartConversation.cs;ExcelWorkspace.cs;ExcelSample.cs;ExcelChartTarget.cs;PlotRenderer.cs;Voice.cs;DayDemo.cs;DayPractice.cs" />
+    <Page Remove="HomeWindow.xaml;MainWindow.xaml;DayWindow.xaml;PracticeWindow.xaml;WorkspaceChrome.xaml" />
   </ItemGroup>
   <!-- The Win32 runtime pack also labels its native debug symbols as a runtime asset. -->
   <Target Name="ExcludeSkiaDebugSymbols" AfterTargets="ComputeResolvedFilesToPublishList" Condition="'$(DebugType)' == 'None'">

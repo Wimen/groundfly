@@ -1,4 +1,6 @@
-# Choosing a voice model for Windows
+# Comparing realtime models on Windows
+
+The rebuilt 0.1.0 desktop app uses Qwen only. MOSS remains available in the [comparison workflow](../.github/workflows/compare.yml). The [key selector](dock-setup-moss.png), [review settings](settings-moss-review.png) and [review confirmation](share-moss-review.png) illustrate earlier builds.
 
 **Use Qwen3.8-Omni Flash Realtime for the meeting demo.** It showed the first valid edit preview in 1.34–1.38 seconds in three earlier paired trials. MOSS-Live 1.1 took 3.98–6.97 seconds. MOSS remains useful for continuous video and corrections. In the two-correction test, only MOSS completed the final edit.
 

@@ -2,23 +2,21 @@
 
 [English](../README.md) · [简体中文](../README.zh-CN.md) · [Mermaid source](flow.mmd) · [中文架构图](windows-flow.zh-CN.png) · [矢量图](windows-flow.zh-CN.svg) · [中文 Mermaid](windows-flow.zh-CN.mmd) · [Windows automation](windows-automation.md) · [Skydive evidence](skydive-notes.md) · [Live tests](voice-trials.md)
 
-The chosen realtime model understands speech and screen content and can propose a sequence of actions. Windows owns the actual input devices, verifies the active application and draws the overlay. The optional decision model can flag a step for review. It has no input channel into Windows.
+Qwen Omni understands speech and screen content and can propose a sequence of actions. Windows owns the actual input devices, verifies the active application and draws the overlay. The optional decision model can flag a step for review. It has no input channel into Windows.
 
 ```mermaid
 flowchart TB
     W["Floating control on Windows<br/>Open over any app"]
     W -->|"Type or hold F9"| L["Recognize a short command locally"]
-    W -->|"Review the desktop and recipients"| S["Share microphone and screen"]
+    W -->|"Approve once, then click the mic"| S["Share microphone and screen"]
     S --> Q["Qwen Omni<br/>PCM and JPEG"]
-    S --> M["MOSS Live<br/>PCM and VP8"]
     Q --> T["Match the turn and tool call"]
-    M --> T
     T -.->|"Caption or first Qwen step"| H["Read-only hint"]
     T -->|"Complete proposal"| P["Check the plan and active app"]
     L --> P
     P -->|"Guidance"| G["Draw arrows, notes and outlines"]
     H --> G
-    P -->|"App change"| F["Resolve one open window<br/>Check the Windows foreground"]
+    P -->|"App change"| F["Resolve an app or window<br/>Check the Windows foreground"]
     P -->|"Edit"| A["Locate the control<br/>Show a cancellable preview"]
     A --> E["Check again, act once and read back"]
     A -.->|"Optional"| D["Bailian decision-model<br/>Review or stop a step"]
@@ -28,28 +26,32 @@ flowchart TB
     classDef cloud fill:#e7f0ff,stroke:#3970bb,color:#123b70
     classDef local fill:#f7f8fa,stroke:#8694a6,color:#122b43
     classDef interrupt fill:#fff4e0,stroke:#a76721,color:#693808
-    class Q,M,D cloud
+    class Q,D cloud
     class W,L,S,T,H,P,G,A,F,E local
     class I interrupt
 ```
 
 ## From the floating control to a turn
 
-1. [DesktopHost](../src/Groundfly.Windows/DesktopHost.cs) starts a non-activating wing. It registers hotkeys, waits for deliberate input and opens settings only on request. With a saved profile, the wing shows settings and a microphone on hover. There is no app picker at startup.
+1. [DesktopHost](../src/Groundfly.Windows/DesktopHost.cs) starts a non-activating wing with a dismissible [first-use guide](../src/Groundfly.Windows/QuickStartWindow.xaml.cs). Reopen the guide from the wing menu. Its local acknowledgment is independent of the voice grant. It registers hotkeys, waits for deliberate input and opens settings only on request. Hovering shows settings, a microphone when configured and a quit button. [App](../src/Groundfly.Windows/App.xaml.cs) keeps one resident instance per Windows user and session. Quitting releases both hotkeys. There is no app picker at startup.
 2. [Local commands](../src/Groundfly.Windows/LocalCommands.cs) resolve a small set of complete phrases before any cloud request. Holding F9 while the bar has focus uses the optional Microsoft Mandarin [SAPI recognizer](../src/Groundfly.Windows/PushSpeech.cs). It accepts one high-confidence phrase on release. A miss never starts a network session. In a live session, the microphone continues streaming under the existing grant.
-3. [ShareDialog](../src/Groundfly.Windows/ShareDialog.xaml.cs) shows the exact source and recipients. [DesktopScreen](../src/Groundfly.Windows/DesktopScreen.cs) captures all connected displays, preserves negative origins and gaps, excludes the assistant surfaces and checks the monitor layout. Changing the active application keeps an authorized live desktop session open. A display-layout change ends the grant. A client-only example uses [WindowFrame](../src/Groundfly.Windows/WindowFrame.cs) and PrintWindow. Failure of either source stops that request.
+3. [VoicePermissionDialog](../src/Groundfly.Windows/VoicePermissionDialog.xaml.cs) asks for desktop and microphone access before capturing any screen pixels for a live call. The microphone preflight takes priority. With an unavailable input device the app shows the relevant help and stops. [ShareDialog](../src/Groundfly.Windows/ShareDialog.xaml.cs) handles one-time options and the preview for a single image. [VoiceGrant](../src/Groundfly.Windows/VoiceGrant.cs) saves only the chosen action mode under current-user DPAPI. Reopening with the same provider endpoint, key and display layout can start live sharing on a microphone click. A Shift-click changes options for one session. Captions and extra decision review require a separate opt-in each time. Text with an image and single-utterance sessions always ask first. [DesktopScreen](../src/Groundfly.Windows/DesktopScreen.cs) captures all connected displays, preserves negative origins and gaps, excludes the assistant surfaces and checks the monitor layout. Changing the active application keeps an authorized live desktop session open. A display-layout change ends the grant. A client-only example uses [WindowFrame](../src/Groundfly.Windows/WindowFrame.cs) and PrintWindow. Failure of either source stops that request.
 4. [ProviderSession](../src/Groundfly.Windows/ProviderSession.cs) opens the selected WebSocket. Microphone input is mono PCM16 at 16 kHz. Capture, upload and model events have separate work loops. Early speech can highlight a visible control without granting a click. The app accepts complete proposals only through the [action schema](../src/Groundfly.Core/DesktopPlanner.cs).
 5. [DesktopExecution](../src/Groundfly.Windows/DesktopExecution.cs) checks the plan, current grant and application. A new turn can revoke an approval before dispatch. The app looks up each target again, submits once and reports the observed result. An uncertain result stops further writes.
 
 ### Microphone and slow controls
 
-[The input adapter](../src/Groundfly.Windows/Voice.cs) opens the Windows [wave mapper](https://learn.microsoft.com/en-us/windows/win32/api/mmeapi/nf-mmeapi-waveinopen) at the beginning of a session instead of assuming device zero is the preferred microphone. Windows selects an input that supports 16 kHz, mono, 16-bit PCM. This does not select a specific communications headset or follow a hot swap. End sharing and reconnect to resolve the device again.
+Before a voice connection, [MicrophoneAccess](../src/Groundfly.Windows/MicrophoneAccess.cs) checks the Windows device and desktop-app switches and the available input count. If access is denied or no device is present, [MicrophoneHelp](../src/Groundfly.Windows/MicrophoneHelp.xaml.cs) can open the relevant Windows settings page on request. Changing a system setting never starts a call.
+
+[The input adapter](../src/Groundfly.Windows/DeviceCapture.cs) opens the Windows [wave mapper](https://learn.microsoft.com/en-us/windows/win32/api/mmeapi/nf-mmeapi-waveinopen) at the beginning of a session instead of assuming device zero is the preferred microphone. Windows selects an input that supports 16 kHz, mono, 16-bit PCM. This does not select a specific communications headset or follow a hot swap. End sharing and reconnect to resolve the device again.
 
 [NAudio 3.3](https://github.com/naudio/NAudio/blob/v3.3.0/src/NAudio.WinMM/WaveIn.cs) dispatches WinMM events on a dedicated recording thread. The adapter still requests three 40 ms buffers. Increasing the buffer count would not fix delayed scheduling in the separate [replay producer](../tests/Groundfly.Windows.Tests/VerifiedExchange.cs). The timer for sample age begins when the managed callback receives a block. It cannot measure latency or a dropout inside the hardware driver. The Windows tests exercise repeated opening of an invalid device ID without ever selecting a working input. They cannot establish physical capture quality.
 
 [Editor lookup](../src/Groundfly.Windows/LocalCommands.cs) checks the deadline again after the dispatcher resumes. An expired lookup cannot create a preview or cause a retry in a different field. The bar distinguishes a slow application from a missing field and does not replace an explicit cancellation with a timeout warning. A timeout after a completed step directs the user to check the existing changes.
 
-## The two realtime paths
+## Realtime adapters
+
+[Desktop configuration](../src/Groundfly.Windows/CloudProfile.cs) enables Qwen only. A previously active MOSS profile cannot open a desktop session or repurpose an old review credential. The [comparison harness](../.github/workflows/compare.yml) retains MOSS for protocol and performance studies. The MOSS notes on this page apply to those experiments.
 
 | | Qwen 3.8 Omni Flash Realtime | MOSS-Live 1.1 |
 | --- | --- | --- |
@@ -128,10 +130,10 @@ For Qwen desktop requests, [the tool configuration](../src/Groundfly.Core/Deskto
 
 ## Execution and guidance
 
-The shared action set includes pointing, explaining, typing into an eligible field, [continuing a verified draft](desktop-editing.md), clicking a named control, changing checkbox state, scrolling, a restricted set of keys and switching to an existing app. Cloud suggestions cannot run arbitrary code. A coordinate supplied by a model may place a visual hint. A coordinate alone cannot dispatch a click.
+The shared action set includes pointing, explaining, typing into an eligible field, [continuing a verified draft](desktop-editing.md), clicking a named control, changing checkbox state, scrolling, a restricted set of keys, app launch and switching to an existing window. Cloud suggestions cannot run arbitrary code. A coordinate supplied by a model may place a visual hint. A coordinate alone cannot dispatch a click.
 
-- A direct command or a Qwen desktop request in preview mode can proceed after a cancellable 430 ms preview by default. The permitted set covers empty fields, supported checkbox changes, UI Automation scrolls, one verified board move or a unique app switch while the bar holds focus. The manual path remains available with Shift+Enter for local commands. MOSS and ambiguous destinations use explicit approval. Generic buttons and key sequences still require review.
-- [Window switching](windows-automation.md) is a separate action. A switch must be the only step. The next action starts with the new app’s pixels and a new lookup.
+- A direct command or a Qwen desktop request in preview mode can proceed after a cancellable 430 ms preview by default. The permitted set covers empty fields, supported checkbox changes, UI Automation scrolls, one verified board move, opening a supported application or switching to a unique window. The manual path remains available with Shift+Enter for local commands. MOSS and ambiguous destinations use explicit approval. Generic buttons and key sequences still require review.
+- [Opening an application](windows-automation.md#opening-an-application) and switching to an existing window each require a single-step plan. The next action starts with the new app’s pixels and a new lookup.
 - [UI Automation](../src/Groundfly.Windows/DesktopTarget.cs) rechecks identity, geometry, visibility, enabled state and the role of each target. Direct editing is limited to supported empty fields. A verified scroll can anchor “再往下一点” for twelve seconds if the same container is still at the verified position. The preview reports a full page when that is the actual step.
 - For a recognized search box followed by a result click, [ResultGate](../src/Groundfly.Windows/ResultGate.cs) records matching UI Automation identities before the edit. It requires a fresh and stable identity after the edit. Reused rows can lead to a stop. Explicit search buttons are not treated as suggestions.
 - [GuideLayer](../src/Groundfly.Windows/GuideLayer.cs) draws click-through labels and arrows. The client places labels away from controls, the floating bar and other marks, using a compact fallback if space is tight. The virtual pointer never drives the physical mouse.
@@ -148,7 +150,7 @@ These [WPF rendering tests](../tests/Groundfly.Windows.Tests/AnnotationTests.cs)
 
 ## Isolated examples
 
-The opt-in `--examples` gallery remains available for development. Its offline day walkthrough starts an independent child and keeps the launcher in the foreground until the bar is ready. Only this child receives the example-specific local commands. UI Automation reads the randomized recipe label and sets the requested checkbox state. A superseded write stays behind a blocked approval until cancelled. The normal cloud path receives the window image and user input, with no ingredient key. The chart workspace exports a new macro-free Excel workbook from the same series as the preview.
+The [single-file build](../src/Groundfly.Windows/Groundfly.Windows.csproj) omits the gallery, practice windows, chart workspace and application launch test hooks. It rejects all command-line arguments. The development host still supports `--examples` from a source checkout. Its offline day walkthrough starts an independent child and keeps the launcher in the foreground until the bar is ready. Only this child receives the example-specific local commands. UI Automation reads the randomized recipe label and sets the requested checkbox state. A superseded write stays behind a blocked approval until cancelled. The normal cloud path receives the window image and user input, with no ingredient key. The chart workspace exports a new macro-free Excel workbook from the same series as the preview.
 
 ### Monthly data and optional desktop Excel
 

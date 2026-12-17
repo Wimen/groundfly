@@ -26,8 +26,8 @@ static class InstantCommandTests
             Parse("切到 demo.exe -arg") == null && Parse("切到 example.com") == null,
             "Window captions with document names and process names stay local");
         check(new[] { "切换到记事本然后输入内容", "切到上一个再点保存", "切换到 C:\\demo.exe", "别切到记事本",
-            "切到窗口，算了", "切换到浏览器并打开网页", "打开记事本" }.All(t => Parse(t) == null),
-            "No local switch for a path, launch, compound or correction");
+            "切到窗口，算了", "切换到浏览器并打开网页", "切到并启动记事本" }.All(t => Parse(t) == null),
+            "No local switch for a path, compound request or correction");
         check(Parse("指一下G7，旁边写上候选位置") is { Requested: { Value: "G7", Note: "候选位置", Shape: MarkerShape.Arrow } } &&
             Parse("指一下H8，旁边写上改到正中央") is { Requested: { Value: "H8", Note: "改到正中央" } } &&
             Parse("指一下弹窗里的第二个保存，旁边写上先保存草稿") is { Ordinal:2, PopupOnly:true, Requested.Note:"先保存草稿" },

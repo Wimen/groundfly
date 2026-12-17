@@ -8,9 +8,13 @@ static partial class ConversationTests
     {
         public int Closed;
         public bool FailOnStop;
+        public Exception? OpenError;
         public void Push(byte[] pcm) => Capture(pcm);
         public void Disconnect() => Stopped(new IOException("private driver details"));
-        protected override void Start() { }
+        protected override void Start()
+        {
+            if (OpenError != null) throw OpenError;
+        }
         protected override void Stop()
         {
             Closed++;
@@ -79,6 +83,24 @@ static partial class ConversationTests
 
     static async Task MissingMicrophone(Action<bool,string> check,CancellationToken ct)
     {
+        foreach (var reason in new[] { MicrophoneIssue.Denied, MicrophoneIssue.Busy, MicrophoneIssue.Unavailable })
+        {
+            var broken = new Device
+            {
+                FailOnStop = true,
+                OpenError = reason == MicrophoneIssue.Unavailable ? new IOException("private driver details") :
+                    new MicrophoneStalledException(reason)
+            };
+            await using var reader = broken.GetAsyncEnumerator(ct);
+            bool reported = false;
+            try { await reader.MoveNextAsync(); }
+            catch (MicrophoneStalledException ex)
+            {
+                reported = ex.Issue == reason && ex.InnerException == null && !ex.ToString().Contains("private driver details");
+            }
+            check(reported && broken.Closed == 1, $"microphone open error {reason} survives driver cleanup without device details");
+        }
+
         foreach (var mode in new[] { "startup", "mid-stream", "driver error" })
         {
             var device = new Device { StallTimeout=TimeSpan.FromMilliseconds(100) };

@@ -1,0 +1,92 @@
+<Window x:Class="Groundfly.Windows.QuickStartWindow" x:ClassModifier="internal"
+ xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+ xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+ Title="Groundfly · 快速上手" AutomationProperties.AutomationId="QuickStartWindow"
+ WindowStyle="None" AllowsTransparency="True" Background="{x:Null}" ShowActivated="False"
+ ShowInTaskbar="False" Topmost="True" ResizeMode="NoResize" Width="364" SizeToContent="Height"
+ FontFamily="Segoe UI, Microsoft YaHei UI" FontSize="14" Foreground="#192541"
+ UseLayoutRounding="True" TextOptions.TextFormattingMode="Display">
+ <Window.Resources>
+  <ResourceDictionary>
+   <ResourceDictionary.MergedDictionaries>
+    <ResourceDictionary Source="WingChrome.xaml"/>
+   </ResourceDictionary.MergedDictionaries>
+   <Style x:Key="Key" TargetType="Border">
+    <Setter Property="CornerRadius" Value="5"/>
+    <Setter Property="BorderThickness" Value="1,1,1,2"/>
+    <Setter Property="BorderBrush" Value="#CDDBED"/>
+    <Setter Property="Background" Value="White"/>
+    <Setter Property="Padding" Value="6,1,6,2"/>
+    <Setter Property="TextElement.FontSize" Value="12"/>
+    <Setter Property="TextElement.FontWeight" Value="SemiBold"/>
+    <Setter Property="TextElement.Foreground" Value="#395574"/>
+   </Style>
+   <Style x:Key="Symbol" TargetType="Path">
+    <Setter Property="Stroke" Value="{StaticResource Blue}"/>
+    <Setter Property="StrokeThickness" Value="1.55"/>
+    <Setter Property="StrokeLineJoin" Value="Round"/>
+    <Setter Property="StrokeStartLineCap" Value="Round"/>
+    <Setter Property="StrokeEndLineCap" Value="Round"/>
+    <Setter Property="Width" Value="22"/>
+    <Setter Property="Height" Value="22"/>
+    <Setter Property="Margin" Value="0,0,11,0"/>
+    <Setter Property="VerticalAlignment" Value="Center"/>
+   </Style>
+  </ResourceDictionary>
+ </Window.Resources>
+ <Grid Margin="12">
+  <Border Background="White" CornerRadius="21" IsHitTestVisible="False">
+   <Border.Effect><DropShadowEffect Color="#18396A" BlurRadius="12" Opacity=".23" Direction="270" ShadowDepth="3"/></Border.Effect>
+  </Border>
+  <Border Background="{StaticResource Panel}" CornerRadius="21" BorderBrush="#F9FDFF" BorderThickness="1">
+   <Grid Margin="20,11,20,17">
+    <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition/></Grid.RowDefinitions>
+    <DockPanel Margin="0,0,-8,11">
+     <Button x:Name="CloseButton" DockPanel.Dock="Right" Width="32" Height="32" MinHeight="32" Padding="0"
+       Focusable="False" Background="Transparent" BorderThickness="0" ToolTip="关闭快速上手"
+       AutomationProperties.Name="关闭快速上手" AutomationProperties.AutomationId="CloseQuickStart">
+      <Path Data="M1 1 L11 11 M1 11 L11 1" Stroke="{StaticResource Muted}" StrokeThickness="1.5"
+        StrokeStartLineCap="Round" StrokeEndLineCap="Round"/>
+     </Button>
+     <TextBlock x:Name="Heading" Text="快速上手" FontSize="18" FontWeight="SemiBold" VerticalAlignment="Center"
+       AutomationProperties.AutomationId="QuickStartTitle"/>
+    </DockPanel>
+    <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Focusable="False">
+     <StackPanel>
+      <DockPanel>
+       <Path Style="{StaticResource Symbol}" Data="M4,4 H18 Q21,4 21,7 V15 Q21,18 18,18 H4 Q1,18 1,15 V7 Q1,4 4,4 Z M5,8 H6 M10,8 H12 M16,8 H17 M5,11 H6 M10,11 H12 M16,11 H17 M7,14 H15"/>
+       <StackPanel x:Name="Shortcut" DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center"
+         AutomationProperties.Name="Ctrl+Alt+G" Margin="6,0,0,0">
+        <Border Style="{StaticResource Key}"><TextBlock Text="Ctrl"/></Border>
+        <Border Style="{StaticResource Key}" Margin="4,0"><TextBlock Text="Alt"/></Border>
+        <Border Style="{StaticResource Key}"><TextBlock Text="G"/></Border>
+       </StackPanel>
+       <TextBlock Text="点击翼标输入指令" VerticalAlignment="Center" TextWrapping="Wrap"/>
+      </DockPanel>
+      <TextBlock Text="试试「打开浏览器」" Style="{StaticResource Note}" Margin="33,3,0,0"/>
+      <DockPanel Margin="0,13,0,0">
+       <Path Style="{StaticResource Symbol}" Data="M7,5 A4,4 0 0 1 15,5 V10 A4,4 0 0 1 7,10 Z M3,9 A8,8 0 0 0 19,9 M11,17 V21 M7,21 H15"/>
+       <TextBlock x:Name="QuickVoice" AutomationProperties.AutomationId="QuickVoice" Text="点「配置」填好密钥，再点麦克风说话" VerticalAlignment="Center" TextWrapping="Wrap"/>
+      </DockPanel>
+      <DockPanel Margin="0,13,0,0">
+       <Path Style="{StaticResource Symbol}" Data="M11,1 V10 M6,4 A9,9 0 1 0 16,4"/>
+       <TextBlock Text="鼠标移到翼标上，点右侧 × 退出" VerticalAlignment="Center" TextWrapping="Wrap"/>
+      </DockPanel>
+      <Border Margin="0,16,0,0" BorderBrush="{StaticResource Line}" BorderThickness="0,1,0,0" Padding="0,13,0,0">
+       <UniformGrid Rows="1">
+        <DockPanel>
+         <Border Style="{StaticResource Key}" VerticalAlignment="Center"><TextBlock Text="F8"/></Border>
+         <TextBlock Text="跳过本轮" Style="{StaticResource Note}" VerticalAlignment="Center" Margin="8,0,0,0"/>
+        </DockPanel>
+        <DockPanel HorizontalAlignment="Right">
+         <Border Style="{StaticResource Key}" VerticalAlignment="Center"><TextBlock Text="Esc"/></Border>
+         <TextBlock Text="结束协作" Style="{StaticResource Note}" VerticalAlignment="Center" Margin="8,0,0,0"/>
+        </DockPanel>
+       </UniformGrid>
+      </Border>
+     </StackPanel>
+    </ScrollViewer>
+   </Grid>
+  </Border>
+ </Grid>
+</Window>

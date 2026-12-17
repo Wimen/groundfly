@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <svg xmlns="http://www.w3.org/2000/svg" width="1920" height="1080" viewBox="0 0 1920 1080" role="img" aria-labelledby="title summary" xml:lang="zh-CN">
-  <title id="title">Groundfly 0.4 的 Windows 实时桌面协作架构</title>
-  <desc id="summary">在 Windows 浮条上确认共享后，语音和整个桌面画面发送给 Qwen 或 MOSS。可选字幕或 Qwen 首个完整步骤只用于提前标记。完整方案和本地短指令在 Windows 上核对目标和权限。百炼可选复核默认关闭。Windows 在执行前复查控件，执行后回读结果，并在共享期间更新画面。</desc>
+  <title id="title">Groundfly 0.1.0 的 Windows 实时桌面协作架构</title>
+  <desc id="summary">在 Windows 浮条上确认共享后，语音和整个桌面画面发送给 Qwen。可选字幕或 Qwen 首个完整步骤只用于提前标记。完整方案和本地短指令在 Windows 上核对目标和权限。百炼可选复核默认关闭。Windows 在执行前复查控件，执行后回读结果，并在共享期间更新画面。</desc>
   <defs>
     <style>
       text { font-family:"Segoe UI","Microsoft YaHei UI","Noto Sans CJK SC","PingFang SC",sans-serif; fill:#202224; }
@@ -30,22 +30,22 @@
   </defs>
   <rect width="1920" height="1080" fill="white"/>
   <g id="headline">
-    <text x="66" y="78" class="heading">Groundfly 0.4  /  Windows 实时桌面协作架构</text>
+    <text x="66" y="78" class="heading">Groundfly 0.1.0  /  Windows 实时桌面协作架构</text>
     <text x="68" y="132" class="intro">云端模型理解语音和画面，Windows 核对目标、执行操作并回读结果。</text>
   </g>
 
   <!-- Only the two service boundaries use blue. Both providers use the same microphone format. -->
   <g id="realtime">
     <rect class="service" x="68" y="172" width="1006" height="198" rx="16"/>
-    <text class="service-title" x="98" y="221">云端实时模型 · 二选一</text>
+    <text class="service-title" x="98" y="221">云端实时模型 · Qwen 3.8 Omni Flash Realtime</text>
     <text class="service-meta" x="1041" y="220">WebSocket</text>
     <path class="service-divider" d="M98 243 H1043"/>
-    <text class="service-body bold" x="98" y="286">Qwen 3.8 Omni Flash Realtime（默认）</text>
+    <text class="service-body bold" x="98" y="286">实时桌面画面</text>
     <text class="service-body" x="682" y="286">JPEG 图像</text>
     <text class="service-body" x="1041" y="286" text-anchor="end">最高 1 帧 / 秒</text>
-    <text class="service-body bold" x="98" y="336">MOSS-Live 1.1</text>
-    <text class="service-body" x="682" y="336">VP8 视频</text>
-    <text class="service-body" x="1041" y="336" text-anchor="end">最高 5 帧 / 秒</text>
+    <text class="service-body bold" x="98" y="336">麦克风音频</text>
+    <text class="service-body" x="682" y="336">单声道 PCM16</text>
+    <text class="service-body" x="1041" y="336" text-anchor="end">16 kHz</text>
   </g>
   <g id="decision">
     <rect class="service" x="1114" y="172" width="738" height="198" rx="16" stroke-dasharray="10 7"/>
@@ -83,10 +83,10 @@
   <g id="voice">
     <rect class="node" x="94" y="535" width="382" height="192" rx="12"/>
     <text class="step" x="119" y="580">01</text>
-    <text class="node-title" x="165" y="581">Voice 授权与采集</text>
-    <text class="body" x="119" y="628">从浮条预览全部屏幕</text>
-    <text class="body" x="119" y="665">确认后共享整个桌面和麦克风</text>
-    <text class="body" x="119" y="702">单声道 PCM16 · 16 kHz</text>
+    <text class="node-title" x="165" y="581">授权与采集</text>
+    <text class="body" x="119" y="628">先检查麦克风是否可用</text>
+    <text class="body" x="119" y="665">首次授权后，点麦克风开始</text>
+    <text class="body" x="119" y="702">采集整个桌面和麦克风声音</text>
   </g>
   <g id="session">
     <rect class="node" x="544" y="535" width="382" height="192" rx="12"/>
@@ -102,7 +102,7 @@
     <text class="node-title" x="1065" y="581">校验目标与权限</text>
     <text class="body" x="1019" y="628">核对前台应用和目标控件</text>
     <text class="body" x="1019" y="665">预览可取消，必要时手动确认</text>
-    <text class="body" x="1019" y="702">MOSS 每步修改都需确认</text>
+    <text class="body" x="1019" y="702">打开应用后核对前台窗口</text>
   </g>
   <g id="execution">
     <rect class="node" x="1444" y="535" width="382" height="192" rx="12"/>

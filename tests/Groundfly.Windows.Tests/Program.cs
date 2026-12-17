@@ -51,6 +51,7 @@ static partial class Program
     static int Main(string[] args)
     {
         using var profileIsolation = ProfileStore.UseTemporaryDirectoryForTests();
+        if (args is ["--verify-grant"]) return VoiceGrantTests.VerifyInChild(profileIsolation.Folder);
         if (args is ["--browser"] or ["--browser-qwen"]) return Browser(args[0] == "--browser-qwen");
         if (args is ["--browser-handoff"] or ["--browser-handoff-qwen"]) return Browser(args[0] == "--browser-handoff-qwen", handoff:true);
         if (args is ["--browser-conversation"] or ["--browser-conversation-qwen"]) return Browser(args[0] == "--browser-conversation-qwen", conversation:true);
@@ -72,6 +73,7 @@ static partial class Program
         if (args is ["--redirect-twice"] or ["--redirect-twice-live"] or ["--redirect-twice-moss"])
             return Practice(args[0] != "--redirect-twice", redirect: true, moss: args[0] == "--redirect-twice-moss", repeat: true);
         if (args is ["--cancel-plan"]) return Practice(false, true, true);
+        if (args is ["--launch"] or ["--launch-live"]) return SpokenLaunch(args[0] == "--launch-live");
         if (args is ["--notepad"]) return NotepadTests.Run();
         if (args is ["--notepad-draft"] or ["--notepad-draft-live"]) return SpokenNotepad(args[0] == "--notepad-draft-live",draft:true);
         if (args is ["--notepad-voice"] or ["--notepad-voice-live"]) return SpokenNotepad(args[0] == "--notepad-voice-live");
@@ -140,6 +142,10 @@ static partial class Program
                     await CheckOffline(nameof(ScreenCaptureTests), () => ScreenCaptureTests.Run());
                     await CheckOffline(nameof(DesktopFollowTests), () => DesktopFollowTests.Run());
                     await CheckOffline(nameof(SettingsTests), () => SettingsTests.Run(window));
+                    await CheckOffline(nameof(MicrophoneAccessTests), () => MicrophoneAccessTests.Run(window));
+                    await CheckOffline(nameof(VoiceGrantTests), () => VoiceGrantTests.Run(window));
+                    await CheckOffline(nameof(InstalledAppsTests), () => Task.Run(InstalledAppsTests.Run));
+                    await CheckOffline(nameof(BrowserLaunchTests), BrowserLaunchTests.Run);
                     await CheckOffline(nameof(ProviderSettingsTests), () => ProviderSettingsTests.Run(window));
                     if (failures.Count > 0) throw new AggregateException(failures);
                 }

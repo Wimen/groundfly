@@ -100,6 +100,18 @@ public static class ResidentWindow {
         if (!$launcher.HasExited) { $launcher.Kill() }
         $launcher.Dispose()
     }
+    foreach ($arg in @("--smoke-test", "--examples", "--day", "--practice")) {
+        $unexpected = Start-Process -FilePath $app -ArgumentList $arg -PassThru -WorkingDirectory $out
+        try {
+            if (!$unexpected.WaitForExit(7000) -or $unexpected.ExitCode -ne 2) {
+                throw "The portable app accepted an internal test option"
+            }
+        } finally {
+            if (!$unexpected.HasExited) { $unexpected.Kill() }
+            $unexpected.Dispose()
+        }
+    }
+    Write-Host "PASS / portable build rejected all four test and gallery entry points"
     $env:GROUNDFLY_PACKAGED_TEST = $app
     try {
         dotnet run --project tests/Groundfly.Windows.Tests -c Release --no-build -- --day
@@ -108,7 +120,7 @@ public static class ResidentWindow {
         if ($LASTEXITCODE -ne 0) { $failed.Add("Read-only guidance") }
         if ($env:GITHUB_ACTIONS -eq "true") {
             dotnet run --project tests/Groundfly.Windows.Tests -c Release --no-build -- --tour
-            if ($LASTEXITCODE -ne 0) { $failed.Add("Packaged one-click demonstration") }
+            if ($LASTEXITCODE -ne 0) { $failed.Add("Windows fixture demonstration") }
             dotnet run --project tests/Groundfly.Windows.Tests -c Release --no-build -- --floating
             if ($LASTEXITCODE -ne 0) { $failed.Add("Floating companion and Notepad") }
             if ($env:RUNNER_ENVIRONMENT -eq "github-hosted" -and $env:GITHUB_WORKFLOW -eq "Windows validation" -and
@@ -128,7 +140,9 @@ public static class ResidentWindow {
         dotnet run --project tests/Groundfly.Windows.Tests -c Release --no-build -- --cancel-plan
         if ($LASTEXITCODE -ne 0) { $failed.Add("Cancel pending plan without disconnecting") }
     } finally { $env:GROUNDFLY_PACKAGED_TEST = $null }
-    $proc = Start-Process -FilePath $app -ArgumentList "--smoke-test" -PassThru -WorkingDirectory $out
+    $testHost = Join-Path $repo "tests/Groundfly.Windows.Tests/bin/Release/net10.0-windows/Groundfly.exe"
+    if (!(Test-Path $testHost -PathType Leaf)) { throw "Missing Windows test host" }
+    $proc = Start-Process -FilePath $testHost -ArgumentList "--smoke-test" -PassThru -WorkingDirectory $out
     if (-not $proc.WaitForExit(45000)) {
         $proc.Kill()
         throw "WPF smoke test timed out"
@@ -137,6 +151,8 @@ public static class ResidentWindow {
     Get-Content (Join-Path $out "smoke-result.txt")
     if ($proc.ExitCode -ne 0) { throw "WPF smoke test failed" }
     if ($env:GITHUB_ACTIONS -eq "true") {
+        dotnet run --project tests/Groundfly.Windows.Tests -c Release --no-build -- --launch
+        if ($LASTEXITCODE -ne 0) { $failed.Add("Desktop to browser, Notepad and verified typing") }
         dotnet run --project tests/Groundfly.Windows.Tests -c Release --no-build -- --notepad
         if ($LASTEXITCODE -ne 0) { $failed.Add("Notepad integration") }
         if ($env:RUNNER_ENVIRONMENT -eq "github-hosted" -and $env:GITHUB_WORKFLOW -eq "Windows validation" -and

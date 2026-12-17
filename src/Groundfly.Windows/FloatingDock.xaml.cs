@@ -22,6 +22,8 @@ public partial class FloatingDock : Window
     Rect startRect;
     bool moved;
     bool? configured;
+    internal bool VoiceReady => configured == true;
+    bool expanded;
     bool introduced;
     (object? Tip, string Help)? previousHelp;
     readonly DispatcherTimer introduction = new() { Interval = TimeSpan.FromSeconds(3) };
@@ -49,6 +51,7 @@ public partial class FloatingDock : Window
             if (pressed is { IsMouseCaptured: false }) { pressed = null; origin = null; }
             UpdateActions();
         };
+        ExitDock.MouseLeave += (_,_) => { if (pressed == ExitDock) moved = true; };
         IsKeyboardFocusWithinChanged += (_,_) => UpdateActions();
         introduction.Tick += (_,_) => EndIntroduction();
         retract.Tick += (_,_) =>
@@ -89,6 +92,8 @@ public partial class FloatingDock : Window
             State.Visibility = Orb.Visibility = Visibility.Collapsed;
             Wing.Visibility = Visibility.Visible;
             InputButton.Focusable = Voice.Focusable = true;
+            if (QuickStartItem.Visibility == Visibility.Visible)
+                InputButton.ToolTip = "点击打字，拖动移位，右键查看快速上手或退出";
             // ToggleButton normally calls Focus() on a mouse press, even
             // on a non-activating HWND. Keep keyboard/UIA activation and
             // route physical taps through the same guard as the wing.
@@ -97,10 +102,12 @@ public partial class FloatingDock : Window
             Voice.LostMouseCapture += CancelDrag;
             Voice.Width = Voice.Height = 34;
             Voice.Margin = new Thickness(0,0,4,0);
+            Voice.ToolTip = DesktopBar.MicHint;
+            AutomationProperties.SetHelpText(Voice,DesktopBar.MicHint);
             // Reserve room for the expanded controls without moving or
             // resizing the native window on hover, including at 125% DPI.
             Width = Capsule.Margin.Left + Wing.Width + ConfigDock.Width + ConfigDock.Margin.Right +
-                Voice.Width + Voice.Margin.Right + Capsule.Margin.Right;
+                Voice.Width + Voice.Margin.Right + ExitDock.Width + ExitDock.Margin.Right + Capsule.Margin.Right;
             Height = Capsule.Margin.Top + Wing.Height + Capsule.Margin.Bottom;
             Left = SystemParameters.WorkArea.Left + (SystemParameters.WorkArea.Width - Wing.Width) / 2 - Capsule.Margin.Left;
             if (!SystemParameters.HighContrast)
@@ -160,21 +167,25 @@ public partial class FloatingDock : Window
     void UpdateActions()
     {
         retract.Stop();
-        if (configured != true || !IsVisible || pressed != null) return;
+        if (configured == null || !IsVisible || pressed != null) return;
         if (Capsule.IsMouseOver || IsKeyboardFocusWithin) Expand(true);
-        else if (Voice.Visibility == Visibility.Visible) retract.Start();
+        else if (expanded) retract.Start();
     }
 
     void Expand(bool show)
     {
-        if (configured != true || show == (Voice.Visibility == Visibility.Visible)) return;
+        if (configured == null || show == expanded) return;
+        expanded = show;
         EndIntroduction();
-        Voice.Visibility = ConfigDock.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
+        Voice.Visibility = show && configured.Value ? Visibility.Visible : Visibility.Collapsed;
+        ConfigDock.Visibility = show || !configured.Value ? Visibility.Visible : Visibility.Collapsed;
+        ExitDock.Visibility = show && quit != null ? Visibility.Visible : Visibility.Collapsed;
         var fade = show && PointerTrail.Animated
             ? new DoubleAnimation(.12,1,TimeSpan.FromMilliseconds(105)) { FillBehavior = FillBehavior.Stop }
             : null;
         Voice.BeginAnimation(OpacityProperty,fade);
-        ConfigDock.BeginAnimation(OpacityProperty,fade);
+        if (configured.Value) ConfigDock.BeginAnimation(OpacityProperty,fade);
+        ExitDock.BeginAnimation(OpacityProperty,fade);
     }
 
     internal void SettingsShortcut(bool available)
@@ -185,7 +196,7 @@ public partial class FloatingDock : Window
         AutomationProperties.SetHelpText(ConfigDock, hint);
     }
 
-    static nint KeepFocus(nint hwnd, int message, nint w, nint l, ref bool handled)
+    internal static nint KeepFocus(nint hwnd, int message, nint w, nint l, ref bool handled)
     {
         if (message != 0x21) return 0;
         handled = true;
@@ -212,11 +223,15 @@ public partial class FloatingDock : Window
     }
 
     void Restore(object sender, RoutedEventArgs e) => restore();
-    void ExitApp(object sender, RoutedEventArgs e) => (quit ?? restore)();
-    internal void ShortcutUnavailable() => InputButton.ToolTip = "快捷键已被占用。点击输入，拖动移位，右键设置。";
+    void ExitApp(object sender, RoutedEventArgs e)
+    {
+        if (sender != ExitDock || ExitDock.IsVisible) (quit ?? restore)();
+    }
+    internal void ShortcutUnavailable() => InputButton.ToolTip = "快捷键已被占用。点击输入，拖动移位，右键设置或退出。";
 
     void Grab(object sender, MouseButtonEventArgs e)
     {
+        e.Handled = true;
         if (!WindowNavigation.GetCursorPos(out var mouse) || !GetWindowRect(Handle, out var box)) return;
         // A non-activating HWND may be denied capture. An in-place tap must
         // still work if the pointer remains inside the control.
@@ -225,7 +240,6 @@ public partial class FloatingDock : Window
         moved = false;
         origin = mouse;
         startRect = box.Rect;
-        e.Handled = true;
     }
 
     bool DragDistance(WindowNavigation.Point from, WindowNavigation.Point mouse)
@@ -238,7 +252,14 @@ public partial class FloatingDock : Window
     void Move(object sender, MouseEventArgs e)
     {
         if (origin is not { } from || e.LeftButton != MouseButtonState.Pressed ||
-            !((UIElement)sender).IsMouseCaptured || !WindowNavigation.GetCursorPos(out var mouse)) return;
+            !WindowNavigation.GetCursorPos(out var mouse)) return;
+        if (sender == ExitDock)
+        {
+            // Dragging away cancels the exit, even if the pointer returns.
+            moved |= DragDistance(from, mouse);
+            return;
+        }
+        if (!((UIElement)sender).IsMouseCaptured) return;
         if (!moved)
         {
             if (!DragDistance(from, mouse)) return;
@@ -273,9 +294,11 @@ public partial class FloatingDock : Window
             // drag, or a release over an adjacent control, as a tap.
             if (!inside || !WindowNavigation.GetCursorPos(out var mouse) || DragDistance(from, mouse)) return;
             if (button == ConfigDock) restore();
+            else if (button == ExitDock) quit?.Invoke();
             else Open(button == Voice);
             return;
         }
+        if (button == ExitDock) return;
         var work = WorkArea(Handle);
         if (work.IsEmpty || !GetWindowRect(Handle, out var bounds)) return;
         var r = bounds.Rect;

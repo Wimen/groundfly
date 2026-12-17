@@ -1,0 +1,107 @@
+using System.Windows;
+using System.Windows.Media;
+using System.Windows.Media.Imaging;
+using Groundfly.Core;
+using Groundfly.Windows;
+
+internal static class WindowTaskChecks
+{
+    static void Require(bool ok, string scenario)
+    {
+        if (!ok) throw new InvalidOperationException("Window task check failed: " + scenario);
+    }
+
+    static void Reject(Action action)
+    {
+        try { action(); }
+        catch (Exception ex) when (ex.GetType().Name == "LocalMiss") { return; }
+        throw new InvalidOperationException("Unsafe step accepted");
+    }
+
+    // These checks create only synthetic images and unshown WPF elements.
+    // No shared desktop, microphone, global input or network is required.
+    internal static void Run(Window owner)
+    {
+        var outer = new Rect(-950,10,870,630);
+        var client = new Rect(-940,30,850,600);
+        var scope = new ControlScope(42,21,999,true,outer,client,144);
+        var pixels = BitmapSource.Create(34,24,96,96,PixelFormats.Gray8,null,new byte[34*24],34);
+        var image = new WindowFrame([1,2,3], pixels,outer) { Scope=scope };
+        var desktop = new WindowFrame([1,2,3], pixels,new Rect(0,0,1280,720))
+            { Screen=new(new Rect(0,0,1280,720),(1,new Rect(0,0,1280,720))) };
+        var edit = new DesktopMatch(new(DesktopAction.Fill,"hello","Name"),outer,new Rect(-720,150,200,40),
+            [1,2],Mechanism.Fill) { Scope=scope };
+        var click = edit with { Command=new(DesktopAction.Click,"Choice"),Id=[1,3],Method=Mechanism.Select };
+        var guard = new DesktopBar.WindowStepGuard(image,[edit]);
+        guard.Validate(click);
+        guard.CheckApproval(image with { Jpeg=[1,2,3] });
+        Reject(() => guard.CheckApproval(image with { Jpeg=[1,2,4] }));
+        Reject(() => guard.CheckApproval(desktop));
+        Reject(() => guard.Validate(click with { Id=[] }));
+        Reject(() => guard.Validate(click with { Id=[1,2] }));
+        Reject(() => guard.Validate(click with { Bounds=new Rect(-900,12,30,12) }));
+        Reject(() => guard.Validate(click with { Method=Mechanism.Navigate }));
+        Reject(() => guard.Validate(click with { Method=Mechanism.BoardMove }));
+        Reject(() => new DesktopBar.WindowStepGuard(image,[edit with { SearchInput=true }]).Validate(click));
+        Reject(() => new DesktopBar.WindowStepGuard(desktop,[]).Validate(click));
+        foreach (var stale in new[] { scope with { ProcessStart=1000 }, scope with { Dpi=96 },
+            scope with { Handle=41 }, scope with { Client=outer }, scope with { Desktop=false } })
+        {
+            Reject(() => guard.CheckApproval(image with { Scope=stale }));
+            Reject(() => guard.Validate(click with { Scope=stale }));
+        }
+        Console.WriteLine("PASS / task rejects stale windows, changed pixels, old rows, repeated controls and key fallbacks");
+
+        ShareDialog Review(WindowFrame frame, bool moss, ShareMode mode = ShareMode.Steps) =>
+            new(owner, frame, "Test", "cn", DashScopeWire.DefaultModel, mode, true, moss);
+        bool refused = false;
+        try { Review(desktop, false); }
+        catch (InvalidOperationException) { refused = true; }
+        Require(refused, "refuse desktop in window consent");
+        foreach (bool moss in new[] { false, true })
+        {
+            var dialog = Review(image,moss);
+            Require(!dialog.Approve.IsEnabled && !dialog.Approve.IsDefault && dialog.Approve.Content is "开始分步" &&
+                dialog.ModeChoice == Permission.Ask && dialog.Mode.Visibility == Visibility.Collapsed &&
+                dialog.More.Visibility == Visibility.Collapsed && !dialog.DecisionOptIn.IsEnabled &&
+                dialog.LiveOptions.Visibility == Visibility.Collapsed && dialog.Snapshot.Source == pixels &&
+                dialog.Scope.Text.Contains("麦克风关闭") && dialog.Summary.Text.Contains($"{WindowTask.MaxImages} 张") &&
+                dialog.Summary.Text.Contains($"{WindowTask.Seconds} 秒") && dialog.Recipients.Text.Contains(moss ? "MOSS" : "百炼") &&
+                dialog.Explanation.Text.Contains($"{WindowTask.MaxSteps} 步"), "bounded manual window consent");
+            dialog.Close();
+            var single = Review(desktop,moss,ShareMode.Text);
+            Require(single.Approve.Content is "发送" && single.ScopeNote.Text.Contains("仅发送这一帧") &&
+                single.Mode.Visibility == Visibility.Visible && single.More.Visibility == Visibility.Visible,
+                "one-shot consent remains independent");
+            single.Close();
+        }
+        Console.WriteLine("PASS / both window task disclosures and unchanged single-image consent");
+
+        var bar = new DesktopBar(DesktopTarget.ForDesktop(0));
+        try
+        {
+            void Layout(int available)
+            {
+                bar.FitWidth(available);
+                var view = bar.Backing;
+                view.Measure(new Size(available,1000));
+                view.Arrange(new Rect(view.DesiredSize));
+                view.UpdateLayout();
+            }
+            Layout(500);
+            Require(bar.Steps.Visibility == Visibility.Collapsed, "no task without text");
+            bar.Command.Text = "test";
+            Layout(500);
+            Require(bar.Steps.Visibility == Visibility.Visible &&
+                bar.Steps.TranslatePoint(new Point(bar.Steps.ActualWidth,0),bar.EntryAction).X <=
+                bar.Voice.TranslatePoint(new Point(),bar.EntryAction).X, "separate task and send targets");
+            Layout(340);
+            Require(bar.Steps.Visibility == Visibility.Collapsed, "compact layout reserves Send");
+            bar.Command.IsReadOnly = true;
+            Layout(500);
+            Require(bar.Steps.Visibility == Visibility.Collapsed, "cannot start another task during a share");
+        }
+        finally { bar.Close(); }
+        Console.WriteLine("PASS / empty, wide, compact and sharing layouts");
+    }
+}

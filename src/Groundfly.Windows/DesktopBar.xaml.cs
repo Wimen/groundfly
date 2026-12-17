@@ -142,6 +142,11 @@ public partial class DesktopBar : Window
             {
                 e.Handled = true;
                 if (e.IsRepeat || submitting || sharing || string.IsNullOrWhiteSpace(Command.Text)) return;
+                if (Keyboard.Modifiers == (ModifierKeys.Control | ModifierKeys.Shift))
+                {
+                    await ShareAsync(ShareMode.Steps);
+                    return;
+                }
                 await SubmitAsync(Keyboard.Modifiers.HasFlag(ModifierKeys.Control),
                     manual:Keyboard.Modifiers.HasFlag(ModifierKeys.Shift));
             }
@@ -516,6 +521,12 @@ public partial class DesktopBar : Window
     }
 
     async void Apply(object sender, RoutedEventArgs e) => await ConfirmAsync();
+
+    async void StartSteps(object sender, RoutedEventArgs e)
+    {
+        if (!sharing && localRelease == null && !string.IsNullOrWhiteSpace(Command.Text))
+            await ShareAsync(ShareMode.Steps);
+    }
 
     async Task SubmitAsync(bool sendScreen = false, bool manual = false)
     {

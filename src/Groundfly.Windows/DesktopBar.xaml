@@ -104,7 +104,7 @@
        <TextBox Name="Command" AutomationProperties.Name="桌面指令" TextChanged="Changed" VerticalContentAlignment="Center"
          MaxLength="800" TextWrapping="Wrap" MaxLines="3" Padding="0,2" BorderThickness="0" FontSize="16" Background="Transparent"
          CaretBrush="{StaticResource Signal}" Foreground="{StaticResource Ink}" SelectionBrush="#80ABDA" VerticalScrollBarVisibility="Hidden"
-         AutomationProperties.HelpText="Enter 提交，Shift+Enter 仅预览本机操作，按住 F9 本机听写，Ctrl+Enter 看屏发送，Ctrl+Shift+Space 说一句，Esc 收起。"/>
+         AutomationProperties.HelpText="Enter 提交，Shift+Enter 仅预览本机操作，按住 F9 本机听写，Ctrl+Enter 看屏发送，Ctrl+Shift+Enter 分步处理当前窗口，Ctrl+Shift+Space 说一句，Esc 收起。"/>
        <TextBlock x:Name="Placeholder" Text="想让我做什么？" Foreground="{StaticResource Muted}" FontSize="16"
          TextTrimming="CharacterEllipsis" AutomationProperties.LiveSetting="Polite"
          Margin="3,0,0,0" IsHitTestVisible="False" VerticalAlignment="Center"/>
@@ -130,6 +130,43 @@
          </Style.Triggers>
         </Style>
        </Grid.Style>
+       <!-- Use the reserved space beside Send. Never move the stop or confirmation buttons. -->
+       <Button x:Name="Steps" Click="StartSteps" Content="分步" Width="42" Height="34" HorizontalAlignment="Left"
+        AutomationProperties.Name="分步处理当前窗口" AutomationProperties.AutomationId="WindowTask"
+        AutomationProperties.AcceleratorKey="Ctrl+Shift+Enter" ToolTip="预览当前窗口，每一步都问我 · Ctrl+Shift+Enter">
+        <Button.Style>
+         <Style TargetType="Button">
+          <Setter Property="Visibility" Value="Collapsed"/>
+          <Setter Property="Background" Value="#E8F0FF"/>
+          <Setter Property="Foreground" Value="#194FC6"/>
+          <Setter Property="FontSize" Value="13"/>
+          <Setter Property="FontWeight" Value="SemiBold"/>
+          <Setter Property="Cursor" Value="Hand"/>
+          <Setter Property="FocusVisualStyle" Value="{StaticResource RoundFocus}"/>
+          <Setter Property="Template"><Setter.Value>
+           <ControlTemplate TargetType="Button">
+            <Border CornerRadius="17" Background="{TemplateBinding Background}">
+             <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+            </Border>
+           </ControlTemplate>
+          </Setter.Value></Setter>
+          <Style.Triggers>
+           <MultiDataTrigger>
+            <MultiDataTrigger.Conditions>
+             <Condition Binding="{Binding Sending,ElementName=Voice}" Value="True"/>
+             <Condition Binding="{Binding Visibility,ElementName=Voice}" Value="Visible"/>
+             <Condition Binding="{Binding Visibility,ElementName=EntryPanel}" Value="Visible"/>
+             <Condition Binding="{Binding IsReadOnly,ElementName=Command}" Value="False"/>
+             <Condition Binding="{Binding Width,ElementName=Backing,Converter={StaticResource Compact}}" Value="False"/>
+            </MultiDataTrigger.Conditions>
+            <Setter Property="Visibility" Value="Visible"/>
+           </MultiDataTrigger>
+           <Trigger Property="IsMouseOver" Value="True"><Setter Property="Background" Value="#D6E6FF"/></Trigger>
+           <Trigger Property="IsPressed" Value="True"><Setter Property="Background" Value="#C0D9FF"/></Trigger>
+          </Style.Triggers>
+         </Style>
+        </Button.Style>
+       </Button>
        <local:VoiceSwitch x:Name="Voice" Width="42" Height="42" Requested="ToggleVoice" VerticalAlignment="Center" HorizontalAlignment="Right">
         <local:VoiceSwitch.Style>
          <Style TargetType="{x:Type local:VoiceSwitch}" BasedOn="{StaticResource {x:Type local:VoiceSwitch}}">
@@ -256,6 +293,20 @@
     </Border>
     <local:SubmissionTrace x:Name="Trace" Height="3" Margin="32,0,32,1" VerticalAlignment="Bottom" IsHitTestVisible="False"/>
    </Grid>
+   <Border Style="{StaticResource Shell}" Margin="0,6,0,0" Padding="16,8" CornerRadius="17"
+    x:Name="TaskHistory" Visibility="Collapsed">
+    <ItemsControl x:Name="VerifiedSteps" AutomationProperties.Name="已核对的步骤" AutomationProperties.LiveSetting="Polite">
+     <ItemsControl.ItemTemplate>
+      <DataTemplate>
+       <DockPanel Margin="0,2" TextElement.FontSize="13">
+        <Path Data="M1,5 L5,9 L12,1" Stroke="#08795D" StrokeThickness="1.8" StrokeStartLineCap="Round"
+         StrokeEndLineCap="Round" StrokeLineJoin="Round" Margin="0,0,9,0" VerticalAlignment="Center"/>
+        <TextBlock Text="{Binding}" TextTrimming="CharacterEllipsis" Foreground="{StaticResource Muted}"/>
+       </DockPanel>
+      </DataTemplate>
+     </ItemsControl.ItemTemplate>
+    </ItemsControl>
+   </Border>
    <Border x:Name="Chooser" Visibility="Collapsed" Style="{StaticResource Shell}" Margin="0,8,0,0"
      Padding="10,6" CornerRadius="17">
     <ListBox x:Name="Choices" BorderThickness="0" Background="Transparent" SelectionChanged="ChooseWindow"

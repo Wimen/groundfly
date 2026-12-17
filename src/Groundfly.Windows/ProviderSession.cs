@@ -32,6 +32,11 @@ internal sealed class ProviderSession : IDisposable
             ? new MossTurn(moss).PlanTextAsync(text, jpeg, ct, guideOnly)
             : new QwenTurn(Wire).PlanTextAsync(text, jpeg, ct, guideOnly);
 
+    internal Task<WindowTask.Step?> PlanStepAsync(WindowTask.Turn turn, byte[] jpeg, Action checkWindow, CancellationToken ct) =>
+        Wire is IMossWire moss
+            ? new MossTurn(moss).PlanStepAsync(turn, jpeg, checkWindow, ct)
+            : new QwenTurn(Wire).PlanStepAsync(turn, jpeg, checkWindow, ct);
+
     internal Task<DesktopPlan?> ListenPlanAsync(IAsyncEnumerable<byte[]> audio, byte[] jpeg, Action<string> status,
         CancellationToken ct, bool guideOnly = false) =>
         Wire is IMossWire moss

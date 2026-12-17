@@ -16,6 +16,8 @@ public partial class ShareDialog : Window
     internal ShareDialog(Window owner, WindowFrame frame, string app, string region, string model, ShareMode mode,
         bool dedicated, bool moss = false)
     {
+        if (mode == ShareMode.Steps && (frame.Screen != null || frame.Scope == null))
+            throw new InvalidOperationException("A window task requires a client preview");
         InitializeComponent();
         Owner = owner;
         DialogLayout.Fit(this);
@@ -33,7 +35,18 @@ public partial class ShareDialog : Window
         Service.Text = moss ? "MOSS · MOSS-Live 1.1" : $"百炼（{location}） · {service}";
         Service.ToolTip = moss ? "MOSS-Live 1.1" : model;
         Snapshot.Source = frame.Preview;
-        if (frame.Screen is { } screen)
+        if (mode == ShareMode.Steps)
+        {
+            dedicated = false;
+            Heading.Text = "分步处理这个窗口？";
+            Scope.Text = "仅此窗口 · 麦克风关闭";
+            AppName.Text = app;
+            AppName.ToolTip = app;
+            ScopeNote.Text = "切换应用或按 Esc 即结束。";
+            Summary.Text = $"{destination}将收到你的文字目标、已核对的步骤和这个窗口的画面。每步核对后会再发一张新图，可能包含新出现的内容。最多 {WindowTask.MaxImages} 张，最长 {WindowTask.Seconds} 秒，按次请求可能增加费用。";
+            Mode.Visibility = More.Visibility = Visibility.Collapsed;
+        }
+        else if (frame.Screen is { } screen)
         {
             Heading.Text = mode switch
             {
@@ -66,8 +79,12 @@ public partial class ShareDialog : Window
             };
         }
         AutomationProperties.SetName(Snapshot, "共享预览 · " + Scope.Text);
-        Approve.Content = mode switch { ShareMode.Text => "发送", ShareMode.Once => "说一句", _ => "开始语音" };
-        if (mode == ShareMode.Text) Approve.ContentTemplate = null;
+        Approve.Content = mode switch
+        {
+            ShareMode.Steps => "开始分步", ShareMode.Text => "发送",
+            ShareMode.Once => "说一句", _ => "开始语音"
+        };
+        if (mode is ShareMode.Text or ShareMode.Steps) Approve.ContentTemplate = null;
         AutomationProperties.SetName(Approve, (string)Approve.Content);
         LiveOptions.Visibility = mode == ShareMode.Live ? Visibility.Visible : Visibility.Collapsed;
         More.Header = mode == ShareMode.Live ? "字幕与决策复核" : "决策复核";
@@ -84,7 +101,9 @@ public partial class ShareDialog : Window
         More.Expanded += (_, _) => Dispatcher.InvokeAsync(Body.ScrollToBottom, DispatcherPriority.Loaded);
         Mode.SelectionChanged += (_, _) => Describe();
         ShowRecipients();
-        Describe();
+        if (mode == ShareMode.Steps)
+            Explanation.Text = $"每一步都等你确认，最多 {WindowTask.MaxSteps} 步。仅在当前窗口填空、勾选、点击或滚动。无法核对时停止，已执行的操作不会撤销。";
+        else Describe();
 
         SizeChanged += (_, _) =>
         {

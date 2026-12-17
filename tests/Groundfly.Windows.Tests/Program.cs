@@ -51,6 +51,19 @@ static partial class Program
     static int Main(string[] args)
     {
         using var profileIsolation = ProfileStore.UseTemporaryDirectoryForTests();
+        if (args is ["--window-task-fixture"]) return WindowTaskScenario.Fixture();
+        if (args is ["--window-task"] or ["--window-task-images"])
+            return WindowTaskScenario.Start(args[0] == "--window-task-images");
+        if (args is ["--window-task-checks"])
+        {
+            var test = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
+            var owner = new Window();
+            new System.Windows.Interop.WindowInteropHelper(owner).EnsureHandle();
+            WindowTaskChecks.Run(owner);
+            owner.Close();
+            test.Shutdown();
+            return 0;
+        }
         if (args is ["--browser"] or ["--browser-qwen"]) return Browser(args[0] == "--browser-qwen");
         if (args is ["--browser-handoff"] or ["--browser-handoff-qwen"]) return Browser(args[0] == "--browser-handoff-qwen", handoff:true);
         if (args is ["--browser-conversation"] or ["--browser-conversation-qwen"]) return Browser(args[0] == "--browser-conversation-qwen", conversation:true);
@@ -130,6 +143,8 @@ static partial class Program
                     await CheckOffline(nameof(ReviewShadowTests), () => { ReviewShadowTests.Run(); return Task.CompletedTask; });
                     await CheckOffline(nameof(PushSpeechTests), () => PushSpeechTests.Run());
                     await CheckOffline(nameof(WindowCatalogTests), () => WindowCatalogTests.Run());
+                    if (DayRecorder.Allowed) await CheckOffline(nameof(WindowTaskScenario), WindowTaskScenario.Run);
+                    await CheckOffline(nameof(WindowTaskChecks), () => { WindowTaskChecks.Run(window); return Task.CompletedTask; });
                     await CheckOffline(nameof(ClientGeometryTests), () => { ClientGeometryTests.Run(); return Task.CompletedTask; });
                     await CheckOffline(nameof(InputSurfaceTests), () => InputSurfaceTests.Run(window));
                     await CheckOffline(nameof(ControlSnapshotTests), () => ControlSnapshotTests.Run());

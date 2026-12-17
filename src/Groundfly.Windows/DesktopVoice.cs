@@ -8,7 +8,7 @@ using static Groundfly.Windows.Native;
 
 namespace Groundfly.Windows;
 
-internal enum ShareMode { Text, Once, Live }
+internal enum ShareMode { Text, Once, Live, Steps }
 
 public partial class DesktopBar
 {
@@ -48,7 +48,7 @@ public partial class DesktopBar
     void ComposerMode()
     {
         Voice.Sending = !string.IsNullOrWhiteSpace(Command.Text);
-        Voice.ToolTip = Voice.Sending ? "提交指令 · Enter" :
+        Voice.ToolTip = Voice.Sending ? "提交指令 · Enter\n分步处理当前窗口 · Ctrl+Shift+Enter" :
             target.Desktop ? "打开语音，先预览整个桌面" : $"打开语音，先预览 {app}";
         System.Windows.Automation.AutomationProperties.SetName(Voice,Voice.Sending ? "提交指令" : "开启语音");
     }
@@ -59,7 +59,7 @@ public partial class DesktopBar
         if (localRelease != null) { Cancel("已停止本机听写。"); return; }
         if (sharing)
         {
-            Cancel("已停止共享");
+            Cancel(dispatch.Busy || RequireFreshReview ? "已停止共享，请核对刚才发出的操作。" : "已停止共享");
             if (LivePanel.IsVisible) ShowPhase("正在结束");
             return;
         }
@@ -91,7 +91,7 @@ public partial class DesktopBar
         ShowStopControls();
         System.Windows.Automation.AutomationProperties.SetName(Voice,
             mode is ShareMode.Live or ShareMode.Once ? "关闭 Voice 并停止共享" : "结束本次共享");
-        ShareScope.Text = target.Desktop ? "整个桌面" : "窗口";
+        ShareScope.Text = mode == ShareMode.Steps ? "仅此窗口" : target.Desktop ? "整个桌面" : "窗口";
         Hint.Text = "";
         if (IsActive) Voice.Focus();
     }
@@ -178,6 +178,7 @@ public partial class DesktopBar
         try
         {
             if (dialog.ShowDialog() != true) return false;
+            if (mode == ShareMode.Steps) return true; // No automatic actions, second service or microphone.
             allowSimple = !moss && dialog.ModeChoice == Permission.Preview;
             guideOnly = dialog.ModeChoice == Permission.Guide;
             useDecision = dedicated && dialog.DecisionOptIn.IsChecked == true;
@@ -201,9 +202,16 @@ public partial class DesktopBar
     {
         if (submitting || demoRunning || !IsVisible) return;
         if (sharing) { Cancel("已停止共享和待执行的操作"); return; }
-        Cancel(target.Desktop ? "正在准备桌面预览…" : "准备窗口预览…");
+        var steps = mode == ShareMode.Steps;
+        var selected = target;
+        Cancel(!steps && selected.Desktop ? "正在准备桌面预览…" : "准备窗口预览…");
+        if (steps && (selected.Background || dispatch.Busy))
+        {
+            Hint.Text = dispatch.Busy ? ProviderBusy : "请先打开要操作的窗口，再唤出浮条。";
+            return;
+        }
         var text = Command.Text.Trim();
-        if (mode == ShareMode.Text && string.IsNullOrWhiteSpace(text))
+        if (mode is ShareMode.Text or ShareMode.Steps && string.IsNullOrWhiteSpace(text))
         {
             Hint.Text = "请输入想让助手做的事";
             return;
@@ -250,15 +258,31 @@ public partial class DesktopBar
         Command.IsReadOnly = true;
         try
         {
-            if (target.Desktop) ExcludeControls();
-            var frame = await Task.Run(() => target.Desktop ? DesktopScreen.Capture() :
-                WindowFrame.Capture(target), ct).WaitAsync(ct);
-            if (request != source || !IsActive) return;
+            var wholeDesktop = !steps && selected.Desktop;
+            if (wholeDesktop) ExcludeControls();
+            var frame = await Task.Run(() => wholeDesktop ? DesktopScreen.Capture() :
+                WindowFrame.Capture(selected), ct).WaitAsync(ct);
+            if (request != source || !IsActive || selected != target) return;
             source.CancelAfter(Timeout.InfiniteTimeSpan);
             if (!Review(frame, options.Region, options.Model, mode, profile.DecisionKey != null, profile.IsMoss) || request != source || !IsActive ||
-                !FrameCurrent(frame) || ct.IsCancellationRequested)
+                selected != target || !(steps ? frame.IsClientCurrent(selected) : FrameCurrent(frame)) || ct.IsCancellationRequested)
             {
                 if (request == source) Cancel("共享已取消或显示区域已变化");
+                return;
+            }
+            if (steps)
+            {
+                source.CancelAfter(TimeSpan.FromSeconds(WindowTask.Seconds));
+                sharedUntil = Environment.TickCount64 + WindowTask.Seconds * 1000;
+                sharedMode = "分步处理 · 仅此窗口 · 麦克风关闭";
+                async Task<WindowTask.Step?> Propose(WindowTask.Turn turn, byte[] image, Action check, CancellationToken token)
+                {
+                    using var session = new ProviderSession(profile);
+                    await session.ConnectAsync(token);
+                    check();
+                    return await session.PlanStepAsync(turn, image, check, token);
+                }
+                await RunWindowTaskAsync(text, frame, Propose, ct);
                 return;
             }
             var readOnly = guideOnly;
@@ -329,6 +353,12 @@ public partial class DesktopBar
                 // closes immediately, so a failure hint there would disappear.
                 if (target.Desktop && IsVisible && !IsActive && !ct.IsCancellationRequested)
                     DockNotice = ProviderErrors.Brief(ex);
+                if (steps)
+                {
+                    Cancel((ex is LocalMiss stopped ? stopped.Message : ProviderErrors.Explain(ex) ?? (ct.IsCancellationRequested ? "分步任务已超时。" :
+                        "无法继续，请核对窗口、共享范围或模型连接。")) + " 已发出的操作不会重试，请检查结果。");
+                    return;
+                }
                 Cancel(ProviderErrors.Explain(ex) ?? (ct.IsCancellationRequested ? "本次会话已结束。请核对窗口中已完成的操作。" :
                     "已停止。请检查窗口是否可见、模型设置、网络及麦克风权限。"));
             }

@@ -56,9 +56,13 @@ public partial class DesktopBar
     // Every step resolves a new target. A subsequent user command, microphone
     // onset or focus loss invalidates outstanding confirmations and previews.
     internal async Task<Outcome> ExecutePlanAsync(DesktopPlan plan, bool allowSimple, CancellationToken ct,
-        Action<DesktopMatch>? preview = null, Action<Applied>? applied = null, DesktopReview? review = null, bool guidance = false)
+        Action<DesktopMatch>? preview = null, Action<Applied>? applied = null, DesktopReview? review = null, bool guidance = false,
+        WindowStepGuard? windowTask = null)
     {
         if (plan.Steps.Count is < 1 or > DesktopPlan.Limit) return Outcome.Rejected;
+        if (windowTask != null && (allowSimple || review != null || plan.Steps is not
+            [{ Action: DesktopAction.Fill or DesktopAction.Check or DesktopAction.Uncheck or DesktopAction.Click or DesktopAction.Scroll }]))
+            return Outcome.Rejected;
         var carry = !guidance && !dispatch.Busy && CanHoldFor(plan.Steps[0]);
         if (carry) SetCaption(null); // Carry pixels only, never transcript text into a review.
         else InterruptPlan();
@@ -150,7 +154,7 @@ public partial class DesktopBar
                     match = step.Action == DesktopAction.Point ? await ResolvePoint(step, review, Check, ct) :
                         await LocateAsync(step, ct);
                 }
-                catch (InvalidOperationException ex) when (ex is not EditorIssue && step.Action == DesktopAction.Fill && step.Target != null)
+                catch (InvalidOperationException ex) when (windowTask == null && ex is not EditorIssue && step.Action == DesktopAction.Fill && step.Target != null)
                 {
                     // A verbatim label is preferred. An alternative can only be
                     // offered for explicit review if there is one blank editor.
@@ -160,6 +164,7 @@ public partial class DesktopBar
                     mismatch = true;
                 }
                 Check();
+                windowTask?.Validate(match);
                 if (!match.ReadOnly) resultGate?.Verify(match);
                 if (match.Board != null && !match.ReadOnly && plan.Steps.Count(s => s.Action != DesktopAction.Explain) != 1)
                     throw new BoardException("请每次只指定一手棋。");
@@ -230,6 +235,8 @@ public partial class DesktopBar
                     if (approval == gate) approval = null;
                 }
                 Check();
+                if (windowTask != null)
+                    windowTask.CheckApproval(await ReviewFrame(Check, ct));
                 if (before != null)
                 {
                     var latest = await ReviewFrame(Check, ct);

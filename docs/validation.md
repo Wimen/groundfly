@@ -115,6 +115,9 @@ dotnet run --project tests/Groundfly.Tests -c Release
 | --- | --- |
 | `Groundfly.Tests` | Grammar, bounded plans, tool identity, interruption, provisional labels, PCM scheduling, delayed frames, codecs, task revisions, acknowledgments and partial outcomes. |
 | `--offline`, `--correction`, `--chart-workspace` | Chart pixels, a revised color, numeric edits, simulated Excel interop and detachment after cancellation. |
+| `--window-task-checks` | Synthetic client geometry, scope and consent for both providers, changed pixels, search results, key fallbacks and narrow layouts. No window needs to be shown. |
+| `--window-task-images` | A separate WPF form chooses a color after the first transition. Three client JPEGs go to a scripted planner. UI Automation reads the newly visible field. The form changes its own state. |
+| `--window-task` | On an interactive desktop the same fixture requires two confirmations and two native dispatches. A later change during approval must stop a third dispatch. This also runs in the hosted offline suite. |
 | `--desktop` | A separate WinForms app, focus, native input, ambiguous controls, old approvals, busy providers and verified results. |
 | `--speech-vision`, `--speech-move`, `--speech-switch` | A randomly named target, movement and a change in which control is blue. The last case changes a visual target within one window. |
 | `--day`, `--guide` | Schedule and quantity changes, read-only marks, collision checks, fresh lookups, provisional labels without captions and retirement after corrections. |
@@ -126,6 +129,19 @@ The [Windows workflow](../.github/workflows/windows.yml) has three optional chec
 - `browser` runs the public same-device game in Edge, a two-turn voice replay and a four-turn replay across Edge and Notepad. The site needs network access.
 - `handoff_only` runs the four-turn replay and records its test windows. An [earlier run with differently sized windows](https://github.com/Wimen/groundfly/actions/runs/49795935742) exposed a stale bounds check. The [fixed run](https://github.com/Wimen/groundfly/actions/runs/49796713756/job/153417988515) verified four receipts and three dispatches without a confirmation. The first arrow made no move. See [how we fixed the issue](open-skydive.md#what-happens-when-windows-changes-focus-mid-sentence).
 - `capture_probe` measures Windows Graphics Capture on a dedicated test window.
+
+### Reproduce the window task tests
+
+Use a source build of this branch. Each command runs with scripted replies and synthetic data. The last command needs an unlocked interactive Windows desktop. Keep the test bar in the foreground.
+
+```powershell
+dotnet run --project tests/Groundfly.Tests -c Release
+dotnet run --project tests/Groundfly.Windows.Tests -c Release -- --window-task-checks
+dotnet run --project tests/Groundfly.Windows.Tests -c Release -- --window-task-images
+dotnet run --project tests/Groundfly.Windows.Tests -c Release -- --window-task
+```
+
+[Protocol tests](../tests/Groundfly.Tests/WindowTaskTests.cs) replay Qwen and MOSS tools, including a randomly named field that first appears after a verified change. [Windows checks](../tests/Groundfly.Windows.Tests/WindowTaskChecks.cs) cover consent and stale targets. The [cross-process fixture](../tests/Groundfly.Windows.Tests/WindowTaskScenario.cs) reports the actual checkbox count, edit count and whether the other field stayed empty. Only the interactive test exercises the native dispatch path. These tests make no claims about live model accuracy.
 
 ## Four-turn voice checks
 

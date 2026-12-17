@@ -83,6 +83,14 @@ On a form with controls named Name, Email and Save, this command displays three 
 
 Groundfly checks the stone’s color and position against the visible grid. The board adapter supports local play on this specific page. [Watch the move](docs/gomoku.mp4) · [View the screenshot](docs/gomoku.png) · [Results for 40 moves](docs/validation.md#reproducible-windows-evidence)
 
+### Let the next step depend on what appears
+
+**Feature branch builds only.** Open a form, type a goal such as `Show the details and enter Friday in the field matching the new color`, then press **Ctrl+Shift+Enter** or select **分步** beside Send. Review the single window and the provider. Choose **开始分步** to begin.
+
+Groundfly shows one proposed action at a time. Confirm it and wait for a check mark. Windows reads the result before the assistant sends an updated window image to decide what to do next. Press **Esc** to stop. Changes already sent to the app may remain.
+
+The microphone stays off. The selected provider receives the goal, verified step labels and up to five images of that window in 60 seconds. Each request can incur charges. The limit is four actions. If the image changes during approval, a result is uncertain or a target repeats, the task stops. [Scope and limits](docs/architecture.md#window-tasks)
+
 ## Start a conversation
 
 **Live sharing includes every display, the microphone and visible notifications for up to 60 seconds.** Close sensitive content first. The wing captures nothing while idle. Providers may charge for usage.
@@ -144,6 +152,7 @@ Paste an unmasked key in Settings. Remembering a profile is optional and uses Wi
 | **Enter** / **Shift+Enter** | Submit / preview a local action for manual confirmation |
 | Hold **F9** in the bar | Dictate a short local command for up to 8 seconds. Requires a compatible Microsoft Mandarin SAPI engine. Unrecognized speech stays editable. |
 | **Ctrl+Enter** / **Ctrl+Shift+Space** | Review one image with text / one image with up to 25 seconds of speech |
+| **Ctrl+Shift+Enter** | Preview a [window task](#let-the-next-step-depend-on-what-appears) with manual confirmation at each step |
 | **F8** / **Esc** | Skip the current live request / end sharing and return to standby |
 
 Speak again or press **F8** to interrupt a pending action. If a shortcut is busy, use the button on the bar. With Qwen captions or MOSS transcription, “please stop” can cancel a pending turn. A correction can cancel the first request without issuing a replacement. Repeat the new instruction if needed. **Stopping cannot undo an action already sent to Windows.**

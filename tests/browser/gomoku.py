@@ -1,7 +1,7 @@
 """Exercise the public local two-player board in a fresh Chromium profile.
 
 --probe checks only the site's input and public move history. The separate
---driver run leaves every stone, preview and refusal to Groundfly on Windows.
+--driver uses the Windows client. In --match, Playwright plays only black.
 """
 import argparse
 import os
@@ -12,6 +12,7 @@ import shutil
 import subprocess
 import sys
 import threading
+import time
 
 from playwright.sync_api import expect, sync_playwright
 
@@ -31,18 +32,21 @@ def options():
                         default="msedge" if sys.platform == "win32" else "chromium")
     parser.add_argument("--qwen", action="store_true", help="two voice requests, a center hint and a move")
     parser.add_argument("--conversation", action="store_true", help="one two-turn session, replayed unless --qwen is set")
+    parser.add_argument("--match", action="store_true", help="invite Groundfly once and play black to the end")
     parser.add_argument("--handoff", action="store_true",
                         help="follow the board requests with a spoken switch and a Notepad edit")
     parser.add_argument("--short", action="store_true", help="stop after the first stone and occupied-cell check")
     parser.add_argument("--artifacts", type=Path)
     args = parser.parse_args()
+    if args.match and (args.handoff or args.short or args.conversation or not args.driver):
+        parser.error("a match requires its own Windows driver run")
     if args.handoff:
         if args.short or args.conversation:
             parser.error("select one board scenario")
         args.conversation = True
     if not args.artifacts:
         folder = "qwen-board" if args.qwen else "browser"
-        args.artifacts = Path("artifacts") / (folder + ("-handoff" if args.handoff else "-conversation" if args.conversation else ""))
+        args.artifacts = Path("artifacts") / (folder + ("-match" if args.match else "-handoff" if args.handoff else "-conversation" if args.conversation else ""))
     if (args.qwen or args.conversation) and not args.driver:
         parser.error("voice requires the Windows driver")
     if args.driver:
@@ -86,6 +90,7 @@ class Board:
         expect(page.get_by_text("执子颜色", exact=True)).to_have_count(0)
         self.size.select_option(label="15×15")
         self.moves = []
+        self.winner = None
 
         # Wheel over a page margin, outside the scrollable move log. Only
         # standard viewport geometry is read from the browser.
@@ -114,8 +119,12 @@ class Board:
             self.moves.append(added)
         expect(self.mode).to_have_value("local")
         expect(self.size).to_have_value("15")
-        turn = "白方回合" if len(self.moves) % 2 else "黑方回合"
-        expect(self.page.get_by_text(turn, exact=True)).to_be_in_viewport(ratio=1)
+        if self.winner:
+            expect(self.page.get_by_role("button", name="再玩一局", exact=True)).to_be_visible()
+            expect(self.page.get_by_text(self.winner + "方获胜！", exact=True).first).to_be_visible()
+        else:
+            turn = "白方回合" if len(self.moves) % 2 else "黑方回合"
+            expect(self.page.get_by_text(turn, exact=True)).to_be_in_viewport(ratio=1)
         expect(self.canvas).to_be_in_viewport(ratio=1)
         expect(self.history).to_be_in_viewport(ratio=1)
         # Match the complete visible log, including row numbers and colors.
@@ -144,6 +153,65 @@ def probe(board, moves):
         board.verify(cell)
 
 
+def has_five(moves):
+    points = {(ord(cell[0]), int(cell[1:])) for cell in moves}
+    return any(all((x + k * dx, y + k * dy) in points for k in range(5))
+               for x, y in points for dx, dy in ((1, 0), (0, 1), (1, -1), (1, 1)))
+
+
+def match_game(board, args, replies):
+    # Drive the human side only. The Windows program is never told these
+    # moves and it gets no request from this process until after the result.
+    # Vary the human strategy. A long cross-board attack exercises defence
+    # and the human-win path. The voice trial starts with a shorter opening.
+    candidates = [] if args.qwen else "F7 H5 G7 I6 F5 K10 F8 I5 G5 E5".split()
+    candidates += "H8 G8 I9 H9 F8 G10 G7 J7 H6 H10 I7 J10 G9 K10 H5 E8 F5 F6 F7 F9 I10 L6".split()
+    page = board.page
+    box = board.canvas.bounding_box()
+    page.mouse.move(box["x"] + box["width"] / 2, box["y"] + box["height"] / 2)
+    page.wait_for_timeout(1800)
+    board.verify()
+    while not board.winner:
+        cell = next((p for p in candidates if p not in board.moves), None)
+        if not cell or len(board.moves) >= 32 or not replies.empty():
+            raise RuntimeError("unexpected turn or excessive match length")
+        x = box["x"] + box["width"] * (ord(cell[0]) - 64) / 16
+        y = box["y"] + box["height"] * int(cell[1:]) / 16
+        page.mouse.move(x, y, steps=6)
+        page.wait_for_timeout(450)
+        start = time.monotonic()
+        page.mouse.click(x, y)
+        board.moves.append(cell)
+        print(f"Human test move {cell}", flush=True)
+        answer = replies.get(timeout=TIMEOUT)
+        delay = round(1000 * (time.monotonic() - start))
+        if has_five(board.moves[::2]):
+            if answer != ("GF:LOSS " + cell).encode("ascii"):
+                raise RuntimeError("did not recognise a human win")
+            board.winner = "黑"
+            board.verify()
+        else:
+            receipt = re.fullmatch(rb"GF:(STONE|WIN) ([A-O](?:[1-9]|1[0-5]))", answer or b"")
+            if not receipt:
+                raise RuntimeError("no verified autonomous reply")
+            white = receipt[2].decode("ascii")
+            if white in board.moves:
+                raise RuntimeError("repeated a move")
+            five = has_five(board.moves[1::2] + [white])
+            if five != (receipt[1] == b"WIN"):
+                raise RuntimeError("app result does not match the board")
+            if five:
+                board.winner = "白"
+            board.verify(white)
+            print(f"Autonomous reply {white}, click to receipt {delay} ms", flush=True)
+        if len(board.moves) == 2 or board.winner:
+            board.snapshot(args.artifacts)
+        page.wait_for_timeout(840)
+        board.verify()
+    winner = "black" if board.winner == "黑" else "white"
+    print(f"PASS / independent history, {len(board.moves)} moves, winner {winner}", flush=True)
+
+
 def exercise(board, args, moves, model_settings):
     replies = queue.Queue()
 
@@ -169,12 +237,12 @@ def exercise(board, args, moves, model_settings):
         print(answer.decode("ascii"), flush=True)
 
     board.page.bring_to_front()
-    mode = "--browser" + ("-handoff" if args.handoff else "-conversation" if args.conversation else "") + ("-qwen" if args.qwen else "")
+    mode = "--browser" + ("-match" if args.match else "-handoff" if args.handoff else "-conversation" if args.conversation else "") + ("-qwen" if args.qwen else "")
     driver_env = child_environment() | model_settings
-    if args.handoff:
-        # The Notepad fixture checks its repository, and for live runs also
+    if args.handoff or args.match:
+        # Recorded fixtures check the repository, and for live runs also
         # checks the ref. Only the driver may record the verified windows.
-        for name in ("GITHUB_REPOSITORY", "GITHUB_REF", "GROUNDFLY_RECORD_HANDOFF"):
+        for name in ("GITHUB_REPOSITORY", "GITHUB_REF", "GROUNDFLY_RECORD_HANDOFF", "GROUNDFLY_RECORD_MATCH"):
             if name in os.environ:
                 driver_env[name] = os.environ[name]
     with subprocess.Popen(["dotnet", str(args.driver.resolve()), mode],
@@ -184,22 +252,25 @@ def exercise(board, args, moves, model_settings):
         reader.start()
         try:
             exchange(None, "READY")
-            hints = ("POINT H8",) if args.qwen or args.conversation else (
-                "POINT A1", "POINT O8", "POINT G7", "POINT H8", "REVISE G7", "WRONG H8")
-            for request in hints:
-                exchange(request)
-                board.verify()
-            for cell in moves:
-                exchange(f"PLAY {cell}", f"PLAYED {cell}")
-                board.verify(cell)
-                if cell == moves[0] and not args.conversation:
-                    exchange(f"REFUSE {cell}", f"REFUSED {cell}")
+            if args.match:
+                match_game(board, args, replies)
+            else:
+                hints = ("POINT H8",) if args.qwen or args.conversation else (
+                    "POINT A1", "POINT O8", "POINT G7", "POINT H8", "REVISE G7", "WRONG H8")
+                for request in hints:
+                    exchange(request)
                     board.verify()
-                if cell in (moves[0], moves[-1]):
-                    board.snapshot(args.artifacts)
-            if args.handoff:
-                exchange("SWITCH", "NOTED")
-                board.verify()
+                for cell in moves:
+                    exchange(f"PLAY {cell}", f"PLAYED {cell}")
+                    board.verify(cell)
+                    if cell == moves[0] and not args.conversation:
+                        exchange(f"REFUSE {cell}", f"REFUSED {cell}")
+                        board.verify()
+                    if cell in (moves[0], moves[-1]):
+                        board.snapshot(args.artifacts)
+                if args.handoff:
+                    exchange("SWITCH", "NOTED")
+                    board.verify()
             exchange("QUIT", "DONE")
             process.stdin.close()
             if process.wait(timeout=TIMEOUT):

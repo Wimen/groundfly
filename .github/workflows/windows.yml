@@ -17,6 +17,10 @@ on:
         description: Also verify the public Gomoku site with Edge (local play, no model).
         type: boolean
         default: false
+      match_only:
+        description: Play one local Gomoku game against the Windows app in Edge.
+        type: boolean
+        default: false
       handoff_only:
         description: Run only the offline Edge to Notepad voice scenario and record the two test windows.
         type: boolean
@@ -36,11 +40,11 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: windows-${{ github.ref }}-${{ inputs.draft_id || inputs.handoff_only && 'handoff' || 'build' }}
+  group: windows-${{ github.ref }}-${{ inputs.draft_id || inputs.match_only && 'match' || inputs.handoff_only && 'handoff' || 'build' }}
   cancel-in-progress: true
 jobs:
   windows:
-    if: github.event_name == 'push' || (!inputs.handoff_only && inputs.source_run == '' && inputs.draft_id == '')
+    if: github.event_name == 'push' || (!inputs.match_only && !inputs.handoff_only && inputs.source_run == '' && inputs.draft_id == '')
     runs-on: windows-latest
     timeout-minutes: 20
     steps:
@@ -72,7 +76,7 @@ jobs:
           if-no-files-found: error
           retention-days: ${{ github.event_name == 'workflow_dispatch' && 30 || 2 }}
   browser:
-    if: github.event_name == 'workflow_dispatch' && (inputs.browser || inputs.handoff_only) && inputs.source_run == '' && inputs.draft_id == ''
+    if: github.event_name == 'workflow_dispatch' && (inputs.browser || inputs.handoff_only || inputs.match_only) && inputs.source_run == '' && inputs.draft_id == ''
     runs-on: windows-latest
     timeout-minutes: 8
     steps:
@@ -85,15 +89,19 @@ jobs:
       - name: Prepare the independent browser observer
         run: ./scripts/browser-test.ps1 -Build
       - name: Play ten local moves with the real Windows client and verify the website history
-        if: inputs.handoff_only == false
+        if: inputs.handoff_only == false && inputs.match_only == false
         run: ./scripts/browser-test.ps1
       - name: Verify two spoken requests on one connection with offline events
-        if: inputs.handoff_only == false
+        if: inputs.handoff_only == false && inputs.match_only == false
         run: ./scripts/browser-test.ps1 -Conversation
       - name: Follow four spoken requests across Edge and Notepad with offline events
+        if: inputs.match_only == false
         env:
           GROUNDFLY_RECORD_HANDOFF: ${{ inputs.handoff_only && 'true' || 'false' }}
         run: ./scripts/browser-test.ps1 -Handoff
+      - name: Verify one invitation, autonomous replies and the final score from the public move history
+        if: inputs.match_only || (inputs.browser && !inputs.handoff_only)
+        run: ./scripts/browser-test.ps1 -Match
       - name: Save the verified Edge and Notepad windows and audio offsets
         if: inputs.handoff_only
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -110,6 +118,7 @@ jobs:
           name: browser-board
           path: |
             artifacts/browser/
+            artifacts/browser-match/
             artifacts/browser-handoff/history-01.png
           retention-days: 5
   capture-probe:

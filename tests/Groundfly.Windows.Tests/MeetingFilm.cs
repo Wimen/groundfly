@@ -72,21 +72,46 @@ sealed partial class MeetingFilm : IAsyncDisposable
         return notepad ? "notepad" : moss ? "moss" : "qwen";
     }
 
+    // Optional hosted Qwen proof. Read the verified browser through
+    // PrintWindow, plus this process's measured WPF bar and marker only.
+    // The desktop and the provider's wire never enter the recording.
+    readonly BoardPage? game;
+
+    internal static MeetingFilm? StartMatch(DesktopTarget browser, BoardPage board, DesktopBar bar, Stopwatch clock)
+    {
+        if (Environment.GetEnvironmentVariable("GROUNDFLY_RECORD_MATCH") != "true") return null;
+        if (Environment.GetEnvironmentVariable("GITHUB_ACTIONS") != "true" ||
+            Environment.GetEnvironmentVariable("RUNNER_ENVIRONMENT") != "github-hosted" ||
+            Environment.GetEnvironmentVariable("GITHUB_WORKFLOW") != "Groundfly model comparison" ||
+            Environment.GetEnvironmentVariable("GITHUB_REPOSITORY") != "Wimen/groundfly" ||
+            Environment.GetEnvironmentVariable("GITHUB_REF") != "refs/heads/main" ||
+            !browser.Desktop || !BrowserWindow.IsBrowser(browser,true) || !bar.IsVisible || !bar.IsActive ||
+            bar.CurrentTarget!=browser || board.Scope!=ControlScope.Read(browser) ||
+            board.Grid.Cells.Any(c=>c!='.') || string.IsNullOrEmpty(board.DocumentId))
+            throw new PracticeFailure("match recording requires the hosted empty board");
+        using var edge=Process.GetProcessById(browser.Pid);
+        if (!string.Equals(edge.ProcessName,"msedge",StringComparison.OrdinalIgnoreCase))
+            throw new PracticeFailure("match recording requires Edge");
+        return new MeetingFilm(browser,bar,clock,"match",null,board:board);
+    }
+
+
     internal MeetingFilm(DesktopTarget target, DesktopBar bar, Process child, Stopwatch clock, bool moss, bool notepad = false, bool draft = false)
         : this(target, bar, clock, PracticeFolder(target, child, moss, notepad || draft), null, draft) { }
 
-    MeetingFilm(DesktopTarget target, DesktopBar bar, Stopwatch clock, string name, Handoff? handoff, bool draft = false)
+    MeetingFilm(DesktopTarget target, DesktopBar bar, Stopwatch clock, string name, Handoff? handoff, bool draft = false, BoardPage? board=null)
     {
         this.target = target;
         this.bar = bar;
         this.clock = clock;
         this.handoff = handoff;
         this.draft = draft;
+        game = board;
         expected = target.Frame;
         client = ClientArea(target);
         folder = Path.Combine("artifacts", "recording-in-progress", name);
-        if (handoff != null && Directory.Exists(folder))
-            throw new PracticeFailure("handoff recording requires an empty destination");
+        if ((handoff != null || game != null) && Directory.Exists(folder))
+            throw new PracticeFailure("browser recording requires an empty destination");
         // The timing loop blocks on a private timer and the dispatcher.
         // Keep it out of the pool serving speech, networking and encoding.
         frames = Task.Factory.StartNew(() => Collect(done.Token), CancellationToken.None,
@@ -205,6 +230,8 @@ sealed partial class MeetingFilm : IAsyncDisposable
     ClientFrame Capture()
     {
         var before = clock.ElapsedMilliseconds;
+        if (game != null && game.Scope!=ControlScope.Read(target))
+            throw new PracticeFailure("match recording changed browser scope");
         var (pixels, note) = handoff == null ? (ReadPixels(target, expected, client, wholeWindow:draft), null) : handoff.Capture(client);
         var ready = clock.ElapsedMilliseconds;
         return new(pixels, note, ready, ready - before);
@@ -221,7 +248,7 @@ sealed partial class MeetingFilm : IAsyncDisposable
         var ages = new List<long>();
         Task<ClientFrame>? pending = null;
         long next = clock.Elapsed.Ticks * FramesPerSecond;
-        var deadline = handoff == null && !draft ? 30_000 : clock.ElapsedMilliseconds + 60_000;
+        var deadline = handoff == null && game == null && !draft ? 30_000 : clock.ElapsedMilliseconds + 60_000;
         try
         {
             while (!ct.IsCancellationRequested && clock.ElapsedMilliseconds < deadline)
@@ -286,6 +313,9 @@ sealed partial class MeetingFilm : IAsyncDisposable
         await Task.Delay(1100);
         done.Cancel();
         try { await frames; } catch (OperationCanceledException) when (done.IsCancellationRequested) { }
+        if (game != null && (speech.Count!=1 || last<=checkedAt || !bar.MatchOpen || bar.CurrentTarget!=target ||
+            await Task.Run(()=>game.Result(target,CancellationToken.None,false)).WaitAsync(TimeSpan.FromSeconds(4))==null))
+            throw new PracticeFailure("recording ended without the same browser's result dialog");
         if (count < 10 || (handoff != null ? !handoff.Verified(speech, checkedAt) :
                 draft ? speech.Count != 4 : speech.Count is < 1 or > 2) ||
             first >= speech[0] || last <= speech[^1])

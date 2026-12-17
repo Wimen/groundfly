@@ -13,7 +13,7 @@ using static Groundfly.Windows.Native;
 // site's history independently. This executable is never part of the app.
 static partial class Program
 {
-    static int Browser(bool online, bool conversation = false, bool handoff = false)
+    static int Browser(bool online, bool conversation = false, bool handoff = false, bool match = false)
     {
         if (Environment.GetEnvironmentVariable("RUNNER_ENVIRONMENT") != "github-hosted" ||
             Environment.GetEnvironmentVariable("GITHUB_ACTIONS") != "true" ||
@@ -28,7 +28,7 @@ static partial class Program
             {
                 await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
                 Clock.Start();
-                await ExerciseBoard(online, conversation, handoff);
+                await ExerciseBoard(online, conversation, handoff, match);
                 app.Shutdown(0);
             }
             catch (Exception failure)
@@ -42,7 +42,7 @@ static partial class Program
         return app.Run();
     }
 
-    static async Task ExerciseBoard(bool online, bool conversation, bool handoff)
+    static async Task ExerciseBoard(bool online, bool conversation, bool handoff, bool match)
     {
         using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(145));
         var ct = stop.Token;
@@ -76,7 +76,8 @@ static partial class Program
         if (board.Grid.Cells.Any(c=>c!='.')) throw new InvalidOperationException();
         if (DayRecorder.Allowed)
         {
-            FloatingTests.DismissBrowserOffer(selected);
+            // Dismiss any browser translation bubble outside the page.
+            FloatingTests.BrowserEscape(selected);
             await Task.Delay(420,ct);
             if (GetForegroundWindow() != selected.Handle ||
                 await Task.Run(() => BoardPage.Read(selected,ct),ct).WaitAsync(ct) != board)
@@ -94,6 +95,7 @@ static partial class Program
             await BoardHandoff(online,selected,board,anchor,ct);
             return;
         }
+        if (match && DayRecorder.Allowed) await CancelMatchPreview(selected,board,anchor,ct);
         var bar = new DesktopBar(selected,anchor);
         var count = 0;
         bar.DispatchStarted += _ => Interlocked.Increment(ref count);
@@ -105,7 +107,7 @@ static partial class Program
         using var film = CancellationTokenSource.CreateLinkedTokenSource(ct);
         var recording = Stopwatch.StartNew();
         var record = DayRecorder.Allowed && !conversation;
-        var video = record ? RecordBoard(selected,crop,recording,film.Token) : Task.CompletedTask;
+        var video = record ? RecordBoard(selected,crop,recording,film.Token,match) : Task.CompletedTask;
         try
         {
             var move = 0;
@@ -113,6 +115,11 @@ static partial class Program
             int approvals = 0;
             bar.ConfirmationAvailable += _ => approvals++;
             void Return(string text) { Console.WriteLine("GF:"+text); Console.Out.Flush(); }
+            if (match)
+            {
+                await BrowserMatch(online,selected,board,bar,Return,()=>count,()=>approvals,ct);
+                return;
+            }
             Return("READY");
             while (await Task.Run(Console.ReadLine,ct).WaitAsync(ct) is { } input)
             {
@@ -253,14 +260,14 @@ static partial class Program
         }
     }
 
-    static async Task RecordBoard(DesktopTarget browser,Rect crop,Stopwatch clock,CancellationToken ct)
+    static async Task RecordBoard(DesktopTarget browser,Rect crop,Stopwatch clock,CancellationToken ct,bool match)
     {
         // Only the bounds of this disposable browser, never credentials or other apps.
         if (!DayRecorder.Allowed) throw new InvalidOperationException();
         var scene = new DayRecorder(browser,Environment.ProcessId);
         var top = new WindowNavigation.Point { X=(int)crop.Left,Y=(int)crop.Top };
         var box = new Box { Right=(int)crop.Width, Bottom=(int)crop.Height };
-        await using var frames = new RecordingFrames(Path.Combine("artifacts","browser","board"));
+        await using var frames = new RecordingFrames(Path.Combine("artifacts",match ? "browser-match" : "browser","board"));
         await Task.Run(async () =>
         {
             long due=0;

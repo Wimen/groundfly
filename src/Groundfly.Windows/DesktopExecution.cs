@@ -98,6 +98,8 @@ public partial class DesktopBar
         LiveIntent? intent = null, WindowStepGuard? windowTask = null)
     {
         if (plan.Steps.Count is < 1 or > DesktopPlan.Limit) return Outcome.Rejected;
+        // Match invitations have their own foreground and session checks.
+        if (plan.Steps.Any(s => s.Action == DesktopAction.PlayGomoku)) return Outcome.Rejected;
         if (windowTask != null && (allowSimple || review != null || intent != null || guidance || plan.Steps is not
             [{ Action: DesktopAction.Fill or DesktopAction.Check or DesktopAction.Uncheck or DesktopAction.Click or DesktopAction.Scroll }]))
             return Outcome.Rejected;

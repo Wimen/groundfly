@@ -55,7 +55,8 @@ internal sealed record BoardPage(ControlScope Scope, string DocumentId, Rect Vie
         return false;
     }
 
-    internal static BoardPage Read(DesktopTarget target, CancellationToken ct)
+    static (ControlScope Scope, string Id, Rect Viewport, AutomationElement Document) DocumentFor(
+        DesktopTarget target, CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
         var scope = ControlScope.Read(target);
@@ -80,14 +81,85 @@ internal sealed record BoardPage(ControlScope Scope, string DocumentId, Rect Vie
         var id = string.Join(',',document.GetRuntimeId());
         if (id.Length == 0) throw new BoardException("无法核对当前标签页。");
         ct.ThrowIfCancellationRequested();
+        return (scope,id,viewport,document);
+    }
+
+    internal static BoardPage Read(DesktopTarget target, CancellationToken ct, bool match = false)
+    {
+        var (scope,id,viewport,document) = DocumentFor(target,ct);
+        if (match) CheckLocalMode(document,ct);
         var pixels = ReadGrid(target,scope,ct);
         var area = new Rect(scope.Client.Left + pixels.Left,scope.Client.Top + pixels.Top,
             pixels.Right - pixels.Left,pixels.Bottom - pixels.Top);
         if (!viewport.Contains(area) || !document.Current.IsEnabled ||
             document.Current.IsOffscreen || document.Current.BoundingRectangle != viewport)
             throw new BoardException("请将完整棋盘滚动到浏览器可见区域。");
+        if (match)
+        {
+            string turn = pixels.Cells.Count(c=>c=='B')==pixels.Cells.Count(c=>c=='W') ? "黑方回合" : "白方回合";
+            if (!VisibleText(document,turn)) throw new BoardException("没能核对当前回合，请显示完整棋盘和回合提示。");
+        }
         return new(scope,id,viewport,pixels);
     }
+
+    static bool VisibleText(AutomationElement doc, string label) =>
+        doc.FindFirst(TreeScope.Descendants, new AndCondition(
+            new PropertyCondition(AutomationElement.NameProperty,label),
+            new PropertyCondition(AutomationElement.IsOffscreenProperty,false))) != null;
+
+    // The ordinary one-stone adapter can guide several locales. Match play
+    // additionally needs the selected local mode and an independent turn
+    // label. Never infer these from text elsewhere on the page.
+    static void CheckLocalMode(AutomationElement doc, CancellationToken ct)
+    {
+        bool local = false;
+        foreach (AutomationElement combo in doc.FindAll(TreeScope.Descendants,
+            new PropertyCondition(AutomationElement.ControlTypeProperty,ControlType.ComboBox)))
+        {
+            ct.ThrowIfCancellationRequested();
+            if (combo.Current.IsOffscreen || !combo.Current.IsEnabled) continue;
+            if (combo.GetCurrentPropertyValue(ValuePattern.ValueProperty,true) is "与朋友对战" ||
+                combo.TryGetCurrentPattern(SelectionPattern.Pattern,out var p) &&
+                ((SelectionPattern)p).Current.GetSelection() is [var selected] && selected.Current.Name=="与朋友对战")
+                local = true;
+        }
+        if (!local) throw new BoardException("请在简体中文棋盘选「与朋友对战」，让设置和棋盘都可见。");
+        bool standard=false;
+        foreach (AutomationElement box in doc.FindAll(TreeScope.Descendants,
+            new PropertyCondition(AutomationElement.ControlTypeProperty,ControlType.CheckBox)))
+        {
+            if (!box.Current.Name.Contains("禁手",StringComparison.Ordinal)) continue;
+            if (box.GetCurrentPropertyValue(TogglePattern.ToggleStateProperty,true) is not ToggleState.Off)
+                throw new BoardException("请关闭禁手规则，使用普通五子棋。");
+            standard=true;
+        }
+        if (!standard) throw new BoardException("无法核对棋盘规则，请检查「禁手规则」选项。");
+    }
+
+    // A verified modal ends the game even after a resignation. Claim the
+    // exact last cell only if the website's log agrees with the old board.
+    internal (char Winner,BoardPoint? Move)? Result(DesktopTarget target, CancellationToken ct, bool history=true)
+    {
+        var (scope,id,viewport,doc) = DocumentFor(target,ct);
+        if (scope!=Scope || id!=DocumentId || viewport!=Viewport)
+            throw new BoardException("已离开原来的棋盘，对局结束。");
+        if (!VisibleText(doc,"再玩一局")) return null;
+        char side=VisibleText(doc,"黑方获胜！") ? 'B' : VisibleText(doc,"白方获胜！") ? 'W' : '.';
+        if (side=='.') return null;
+        if (!history) return (side,null);
+        ct.ThrowIfCancellationRequested();
+        var cache=new CacheRequest { TreeScope=TreeScope.Element, AutomationElementMode=AutomationElementMode.None };
+        cache.Add(AutomationElement.NameProperty);
+        using (cache.Activate())
+        {
+            var fields=doc.FindAll(TreeScope.Descendants,
+                new PropertyCondition(AutomationElement.ControlTypeProperty,ControlType.Text));
+            if (fields.Count>1200) return (side,null);
+            var text=string.Join(" ",fields.Cast<AutomationElement>().Select(e=>e.Cached.Name));
+            return (side,GomokuMatch.ClosingMove(Grid,text,side));
+        }
+    }
+
 
     internal static IntersectionGrid ReadGrid(DesktopTarget target, ControlScope scope, CancellationToken ct)
     {

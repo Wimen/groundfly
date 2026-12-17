@@ -72,6 +72,7 @@ InstantCommandTests.Run(Check);
 BrowserCommandTests.Run(Check);
 IntersectionGridTests.Run(Check);
 BoardPointTests.Run(Check);
+GomokuTests.Run(Check);
 await MonthlyTests.Run(Check);
 WorkbookTests.Run(Check);
 ExcelObjectTests.Run(Check);

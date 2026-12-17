@@ -129,6 +129,16 @@ Run `dotnet run --project tests/Groundfly.Windows.Tests -c Release -- --window-t
 
 The probe timestamps connection start, connection open, session readiness, each frame, tool proposal and receipt. It reports provider token counts when available. A successful trial requires one connection, three responses and two verified results. The offline replay verifies the protocol and counts. It cannot measure live service latency or accuracy.
 
+[A live Windows probe](https://github.com/Wimen/groundfly/actions/runs/50016184228/job/154177785435) completed the check, fill and finish sequence in one Qwen connection. The [native dispatch run](https://github.com/Wimen/groundfly/actions/runs/50016185208/job/154177780502) is separate.
+
+## One invitation on the public board
+
+Choose `match_only` in [Windows validation](../.github/workflows/windows.yml) for a keyboard opening. The hosted test presses Escape during an opening preview and checks that the board stayed empty. It then starts a fresh match with one typed instruction. A separate [Playwright observer](../tests/browser/gomoku.py) sets up local two-player mode on the [public site](https://playgomokuonline.com/zh-hans/play/) and plays black. It sends no coordinates or requests to the [Windows client](../tests/Groundfly.Windows.Tests/BrowserMatch.cs) during play. It checks the site's full numbered move history, computes the winning line independently and compares the result dialog with the client's decision. The client must have one mouse dispatch per reply, no approvals and no extra move after the game ends.
+
+[The 31-second recording](Gomoku-Match.mp4) retains all 693 source frames at their original timestamps before encoding at 30 fps. It shows the hosted browser and floating bar with one typed invitation, without audio. [The hosted Edge run](https://github.com/Wimen/groundfly/actions/runs/50018109659/job/154184310476) stopped a black opening preview with Escape. In the next game, the test player won as black at E5 on move 19. Groundfly issued nine white clicks, waited after each, and stopped without replying to the winning move. Time from each simulated human click to the corresponding receipt ranged from 1.13 to 1.52 seconds, with a median of 1.33 seconds. These are nine local replies on one runner. They exclude speech and connection setup.
+
+Choose `gomoku-match` in the Qwen workflow for a second opening. After the typed rehearsal, one synthetic Mandarin clip asks to play as black. Only the verified empty board crop and synthetic audio go to Qwen. The microphone device is not used. The optional recorder reads the isolated Edge window and the actual Groundfly overlays at their measured positions. The published 0.1.0 ZIP predates this match mode.
+
 ## Four-turn voice checks
 
 See [continuous editing](desktop-editing.md) for the exact spoken phrases and log measurements. The `draft` test expects a verified dispatch on all four turns. The `handoff` test requires a read-only guide in Edge followed by one stone, one foreground transfer and one verified entry in Notepad. Both start with an offline rehearsal. The independent browser check reads the public site's visible move list.
@@ -145,6 +155,7 @@ The [Qwen workflow](../.github/workflows/voice.yml) and the [comparison workflow
 | `pause` | Add 280 ms of quiet at a clause boundary in the meeting request. Require one server start and commit, two edits, one receipt and no premature preview. |
 | `direct` | Qwen hears the meeting instruction. Require both edits to verify with the normal short previews, no manual approvals and no decision review. |
 | `gomoku` | Two Qwen requests using a cropped empty board and two synthetic phrases. First point to the center without clicking. Then place a single stone and verify the page history. A local game check runs before using the key. |
+| `gomoku-match` | [Play to a result after one invitation](#one-invitation-on-the-public-board). Verify turns independently of the Windows client. |
 | `board-conversation` | The same two Qwen phrases in one connection. Verify an arrow, an empty page history, then one black stone, one dispatch and the Pointed and Done receipts. An offline two-turn rehearsal runs before using the provider. |
 | `handoff` | One Qwen connection and four spoken requests across Edge and a fresh system Notepad. Verify a center arrow, a black stone, a unique foreground switch and a note. The observer checks web history before the switch. The driver checks the destination and exact editor text. Only checked game crops and a blank editor client may be uploaded. |
 | `meeting`, `dual` | Verify the title, checkbox and rendered preview. Manual confirmation is simulated. The dual case adds up to four Bailian review calls per provider. |
@@ -155,7 +166,7 @@ The [Qwen workflow](../.github/workflows/voice.yml) and the [comparison workflow
 
 For provider restrictions, alternate speech detectors, recording options and log analysis, see [running voice trials](voice-trials.md). The [browser job](../.github/workflows/compare.yml) also saves the verified public board. Local desktop sharing covers all displays. The workflow limits what it sends to controlled test images.
 
-The fifteen [baseline WAV fixtures](../tests/Groundfly.Windows.Tests) and two [app launch requests](../tests/Groundfly.Windows.Tests/LaunchAudio) use offline [MeloTTS](https://huggingface.co/csukuangfj/vits-melo-tts-zh_en) synthesis through sherpa-onnx and 16 kHz mono PCM. The fixture loader checks hashes before playback. The files stay outside the distributed app.
+The sixteen [baseline WAV fixtures](../tests/Groundfly.Windows.Tests) and two [app launch requests](../tests/Groundfly.Windows.Tests/LaunchAudio) use offline [MeloTTS](https://huggingface.co/csukuangfj/vits-melo-tts-zh_en) synthesis through sherpa-onnx and 16 kHz mono PCM. The fixture loader checks hashes before playback. The files stay outside the distributed app.
 
 ## Manual acceptance on a Windows PC
 

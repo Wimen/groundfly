@@ -69,7 +69,37 @@
       capsule and its visible disclosure have pixels on the layered HWND. -->
  <Border x:Name="Backing" Padding="16,10,16,18" Width="480" MinHeight="166">
   <StackPanel x:Name="Cards" VerticalAlignment="Top">
-   <Grid>
+   <Grid x:Name="MatchStrip" Visibility="Collapsed">
+    <Border Style="{StaticResource Shadow}" CornerRadius="23"/>
+    <Border Style="{StaticResource Shell}" CornerRadius="23" Padding="14,8,8,8">
+     <DockPanel>
+      <Grid DockPanel.Dock="Left" Width="34" Height="32" VerticalAlignment="Center" Margin="0,0,10,0">
+       <Ellipse Width="22" Height="22" Fill="#172438" HorizontalAlignment="Left" VerticalAlignment="Top"/>
+       <Ellipse Width="22" Height="22" Fill="#FDFEFF" Stroke="#93A5C0" StrokeThickness="1.2"
+        HorizontalAlignment="Right" VerticalAlignment="Bottom"/>
+      </Grid>
+      <Button DockPanel.Dock="Right" Width="32" Height="32" Cursor="Hand" VerticalAlignment="Center"
+        Click="LeaveMatch" ToolTip="结束对局" AutomationProperties.Name="结束对局" FocusVisualStyle="{StaticResource RoundFocus}">
+       <Button.Template>
+        <ControlTemplate TargetType="Button">
+         <Border x:Name="Surface" CornerRadius="16" Background="Transparent">
+          <Path Data="M0,0 L10,10 M10,0 L0,10" HorizontalAlignment="Center" VerticalAlignment="Center"
+           Stroke="{StaticResource Muted}" StrokeThickness="1.6" StrokeStartLineCap="Round" StrokeEndLineCap="Round"/>
+         </Border>
+         <ControlTemplate.Triggers>
+          <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Surface" Property="Background" Value="#DFE9FA"/></Trigger>
+         </ControlTemplate.Triggers>
+        </ControlTemplate>
+       </Button.Template>
+      </Button>
+      <StackPanel VerticalAlignment="Center" Margin="0,0,5,0">
+       <TextBlock x:Name="MatchTitle" FontWeight="SemiBold" FontSize="15" AutomationProperties.LiveSetting="Polite"/>
+       <TextBlock x:Name="MatchDetail" Foreground="{StaticResource Muted}" FontSize="12" TextWrapping="Wrap" Margin="0,2,0,0"/>
+      </StackPanel>
+     </DockPanel>
+    </Border>
+   </Grid>
+   <Grid x:Name="ComposerCard">
     <Border Style="{StaticResource Shadow}"/>
     <Border x:Name="Capsule" MinHeight="58">
      <Border.Style>

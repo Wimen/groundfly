@@ -5,7 +5,7 @@ on:
       scenario:
         description: Use Qwen for window-task, launch, direct, pause, Notepad and board tasks. Window-task uses a synthetic form without audio recording.
         type: choice
-        options: [guide, meeting, direct, pause, launch, window-task, notepad, draft, redirect, redirect-quiet, redirect-ambient, dual, vision, move, repeat, switch, gomoku, board-conversation, handoff]
+        options: [guide, meeting, direct, pause, launch, window-task, notepad, draft, redirect, redirect-quiet, redirect-ambient, dual, vision, move, repeat, switch, gomoku, gomoku-match, board-conversation, handoff]
       provider:
         description: One connection per provider, or two short Qwen requests for Gomoku
         type: choice
@@ -22,7 +22,7 @@ on:
         options: [shipping, concise, normal, sync]
         default: shipping
       record_fixture:
-        description: Record verified meeting, Notepad or Edge-to-Notepad test surfaces with Groundfly overlays
+        description: Record verified meeting, board or Notepad test surfaces with Groundfly overlays
         type: boolean
         required: false
         default: false
@@ -35,7 +35,7 @@ permissions:
   contents: read
 jobs:
   compare:
-    if: github.ref == 'refs/heads/main' && inputs.allow_billing && inputs.scenario != 'gomoku' && inputs.scenario != 'board-conversation' && inputs.scenario != 'handoff'
+    if: github.ref == 'refs/heads/main' && inputs.allow_billing && inputs.scenario != 'gomoku' && inputs.scenario != 'gomoku-match' && inputs.scenario != 'board-conversation' && inputs.scenario != 'handoff'
     # Paired runs stay on one host. Only jobs that use MOSS share the account slot.
     concurrency:
       group: groundfly-compare-${{ inputs.provider == 'qwen' && github.run_id || 'moss' }}
@@ -134,7 +134,7 @@ jobs:
           if-no-files-found: error
           retention-days: 3
   gomoku:
-    if: github.ref == 'refs/heads/main' && inputs.allow_billing && (inputs.scenario == 'gomoku' || inputs.scenario == 'board-conversation' || inputs.scenario == 'handoff')
+    if: github.ref == 'refs/heads/main' && inputs.allow_billing && (inputs.scenario == 'gomoku' || inputs.scenario == 'gomoku-match' || inputs.scenario == 'board-conversation' || inputs.scenario == 'handoff')
     runs-on: windows-latest
     timeout-minutes: 8
     steps:
@@ -155,9 +155,11 @@ jobs:
         run: |
           if ($env:CASE -eq 'handoff') { ./scripts/browser-test.ps1 -Handoff }
           elseif ($env:CASE -eq 'board-conversation') { ./scripts/browser-test.ps1 -Conversation }
+          elseif ($env:CASE -eq 'gomoku-match') { ./scripts/browser-test.ps1 -Match }
           else { ./scripts/browser-test.ps1 -Short }
       - name: Verify the board task and any requested Notepad handoff with Qwen
         env:
+          GROUNDFLY_RECORD_MATCH: ${{ inputs.record_fixture && inputs.scenario == 'gomoku-match' && 'true' || 'false' }}
           GROUNDFLY_RECORD_HANDOFF: ${{ inputs.record_fixture && inputs.scenario == 'handoff' && 'true' || 'false' }}
           DASHSCOPE_API_KEY: ${{ secrets.DASHSCOPE_API_KEY }}
           DASHSCOPE_BASE_URL: ${{ vars.DASHSCOPE_BASE_URL }}
@@ -167,6 +169,7 @@ jobs:
         run: |
           if ($env:CASE -eq 'handoff') { ./scripts/browser-test.ps1 -Handoff -Qwen }
           elseif ($env:CASE -eq 'board-conversation') { ./scripts/browser-test.ps1 -Conversation -Qwen }
+          elseif ($env:CASE -eq 'gomoku-match') { ./scripts/browser-test.ps1 -Match -Qwen }
           else { ./scripts/browser-test.ps1 -Qwen }
       - name: Save the verified Edge and Notepad windows and audio offsets
         if: inputs.scenario == 'handoff' && inputs.record_fixture
@@ -177,10 +180,19 @@ jobs:
           if-no-files-found: error
           compression-level: 1
           retention-days: 3
+      - name: Save the verified Edge match and audio offset
+        if: inputs.scenario == 'gomoku-match' && inputs.record_fixture
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: verified-match
+          path: artifacts/verified-meeting/match/
+          if-no-files-found: error
+          compression-level: 1
+          retention-days: 3
       - name: Keep the final verified public board
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: verified-board
-          path: artifacts/qwen-board*/history-01.png
+          path: artifacts/qwen-board*/history-*.png
           if-no-files-found: error
           retention-days: 5

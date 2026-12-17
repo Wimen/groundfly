@@ -74,6 +74,7 @@ static partial class Program
             return 0;
         }
         if (args is ["--browser"] or ["--browser-qwen"]) return Browser(args[0] == "--browser-qwen");
+        if (args is ["--browser-match"] or ["--browser-match-qwen"]) return Browser(args[0] == "--browser-match-qwen", match:true);
         if (args is ["--browser-handoff"] or ["--browser-handoff-qwen"]) return Browser(args[0] == "--browser-handoff-qwen", handoff:true);
         if (args is ["--browser-conversation"] or ["--browser-conversation-qwen"]) return Browser(args[0] == "--browser-conversation-qwen", conversation:true);
         if (args is ["--autocomplete-fixture"]) return AutocompleteTests.Fixture();
@@ -203,12 +204,13 @@ static partial class Program
         return pcm;
     }
 
-    static async IAsyncEnumerable<byte[]> Replay(byte[] pcm, FakeWire? fake,
+    static async IAsyncEnumerable<byte[]> Replay(byte[] pcm, FakeWire? fake, Action? start=null,
         [EnumeratorCancellation] CancellationToken ct = default)
     {
         var silence = new byte[FrameSize];
         // Start with 200 ms of quiet so the chart reaches the model before speech.
         for (int i = 0; i < 5; i++) yield return await Frame(silence);
+        start?.Invoke();
         Mark("sending synthetic speech");
         for (int offset = 0; offset < pcm.Length; offset += FrameSize)
         {

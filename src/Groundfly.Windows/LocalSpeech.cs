@@ -63,7 +63,8 @@ public partial class DesktopBar
         }
         Command.Text = words;
         Command.CaretIndex = words.Length;
-        if (MarkStyle.Parse(words) != null || MarkStyle.Note(words) != null || InstantCommand.Parse(words) != null || BoardPoint.Local(words) != null)
+        if (GomokuMatch.Invitation(words) != null || MarkStyle.Parse(words) != null || MarkStyle.Note(words) != null ||
+            InstantCommand.Parse(words) != null || BoardPoint.Local(words) != null)
             await PreviewAsync(direct:target.Desktop);
         else
         {

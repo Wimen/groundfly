@@ -35,7 +35,7 @@ internal static class BoardMove
     static bool Idle() => new[]{1,2,4,5,6,0x10,0x11,0x12,0x5b,0x5c}.All(k => GetAsyncKeyState(k) >= 0);
 
     internal static Applied Play(DesktopTarget target, DesktopMatch match, nint bar, uint? tick,
-        DesktopDispatch.Ticket ticket)
+        DesktopDispatch.Ticket ticket, bool matchPlay = false)
     {
         if (match.Board is not { } board || match.Method != Mechanism.BoardMove || !Environment.Is64BitProcess ||
             match.Command.Action != DesktopAction.Click || BoardPoint.Parse(match.Command.Value) is not { } cell ||
@@ -54,7 +54,7 @@ internal static class BoardMove
                 if (ct.WaitHandle.WaitOne(15)) ct.ThrowIfCancellationRequested();
             }
             // Re-read the tab and every intersection, not just the requested spot.
-            if (GetForegroundWindow() != target.Handle || BoardPage.Read(target,ct) != board)
+            if (GetForegroundWindow() != target.Handle || BoardPage.Read(target,ct,matchPlay) != board)
                 throw new BoardException("棋局或标签页已变化，没有落子。");
             var (x,y) = Absolute(center,GetSystemMetrics(76),GetSystemMetrics(77),GetSystemMetrics(78),GetSystemMetrics(79));
             const uint move = 1, down = 2, up = 4, absolute = 0x8000, virtualDesk = 0x4000;
@@ -80,11 +80,17 @@ internal static class BoardMove
                 {
                     var fresh = BoardPage.ReadGrid(target,board.Scope,ct);
                     if (fresh == board.Grid) continue;
-                    if (cell.Verified(board.Grid,fresh) && BoardPage.Read(target,ct) == (board with { Grid = fresh }))
-                        return new(Outcome.Done, $"已核对 {cell.Cell} 的{(cell.Expected(board.Grid)=='B' ? "黑" : "白")}子") { GestureTick = tick };
+                    if (cell.Verified(board.Grid,fresh) && BoardPage.Read(target,ct,matchPlay) == (board with { Grid = fresh }))
+                        return new(Outcome.Done, $"已核对 {cell.Cell} 的{(cell.Expected(board.Grid)=='B' ? "黑" : "白")}子")
+                            { GestureTick = tick, VerifiedBoard = fresh };
                     break;
                 }
-                catch (BoardException) { /* A frame may still be repainting. Never replay the click. */ }
+                catch (BoardException)
+                {
+                    // A verified win dialog obscures the intersections. No
+                    // further input may be issued, even when readback fails.
+                    if (matchPlay && board.Result(target,ct,false) != null) break;
+                }
             }
             return new(Outcome.Unverified, "已点击，没能核对新棋子。请查看棋谱，不会重复落子。") { GestureTick = tick };
         }

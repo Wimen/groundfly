@@ -253,7 +253,7 @@ public partial class DesktopBar
 
     async Task ShareAsync(ShareMode mode, bool adjust = false)
     {
-        if (submitting || demoRunning || !IsVisible) return;
+        if (submitting || demoRunning || !IsVisible || MatchOpen) return;
         if (sharing) { Cancel("已停止共享和待执行的操作"); return; }
         var steps = mode == ShareMode.Steps;
         var selected = target;
@@ -280,6 +280,7 @@ public partial class DesktopBar
         PrepareShare(mode);
         var options = profile.Options;
         using var source = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        (DesktopTarget Target, GomokuSide Side)? match = null;
         request = source;
         var ct = source.Token;
         // Follow actual microphone lifetime for either provider. Status text
@@ -394,7 +395,12 @@ public partial class DesktopBar
                 if (request != source || (!IsActive && !Following) || !FrameCurrent(frame)) throw new InvalidOperationException();
                 if (mode == ShareMode.Live)
                 {
-                    await RunDesktopSessionAsync(session.Wire, DeviceCapture.Record(), frame, automatic, ct, subtitles: captions, decider: decider, guidance: readOnly);
+                    await RunDesktopSessionAsync(session.Wire, DeviceCapture.Record(), frame, automatic, ct,
+                        subtitles: captions, decider: decider, guidance: readOnly, invite: side =>
+                        {
+                            match = (target,side);
+                            source.Cancel();
+                        });
                     return;
                 }
                 plan = mode == ShareMode.Text ? await session.PlanTextAsync(text, frame.Jpeg, omni.Token, readOnly) :
@@ -428,8 +434,10 @@ public partial class DesktopBar
             await ExecutePlanAsync(plan, automatic, ct, review: decider == null ? null :
                 ReviewFor(decider, mode == ShareMode.Text ? text : null), guidance:readOnly);
         }
+        catch (OperationCanceledException) when (match != null && ct.IsCancellationRequested) { }
         catch (Exception ex)
         {
+            match = null;
             if (request == source)
             {
                 if (!ct.IsCancellationRequested && mode is (ShareMode.Live or ShareMode.Once))
@@ -450,12 +458,14 @@ public partial class DesktopBar
         }
         finally
         {
+            bool accepted = request == source && match != null && match.Value.Target == target && IsVisible;
             if (request == source) request = null;
             if (drawing?.HiddenAt != null) drawing = null;
             sharing = false;
             Command.IsReadOnly = false;
             EndSharing();
-            if (PassiveDesktop) Close();
+            if (accepted && match is { } game) await PlayMatchAsync(game.Side);
+            else if (PassiveDesktop) Close();
             else HelpMicrophone(issue);
         }
     }
@@ -465,7 +475,7 @@ public partial class DesktopBar
         bool subtitles = false, IDecider? decider = null, bool guidance = false, Action<string>? trace = null,
         Func<IMossWire,Action<string>?,MossTurn>? mossFactory = null, Action<FrameTiming>? frameSent = null,
         Action<QwenReply>? replyCompleted = null, QwenVad? detection = null,
-        Func<CancellationToken, Task<byte[]>>? scopedSource = null)
+        Func<CancellationToken, Task<byte[]>>? scopedSource = null, Action<GomokuSide>? invite = null)
     {
         // Consent can stay open for seconds. Capture the first live frame
         // again after the connection is ready, even for a single-window share.
@@ -552,6 +562,19 @@ public partial class DesktopBar
                 // OfferSwitch requires a local identity and a unique choice.
                 bool namedLaunch = plan.Steps is [{ Action: DesktopAction.OpenApp }];
                 bool canPreview = automatic && wire is not IMossWire && (view == FrameCheck.Current || namedLaunch);
+                if (plan.Steps is [{ Action:DesktopAction.PlayGomoku } game])
+                {
+                    current.Token.ThrowIfCancellationRequested();
+                    if (!canPreview || guidance || review != null || invite == null || !Following || !OwnsFocus() ||
+                        !BrowserWindow.IsBrowser(target,true) || RequireFreshReview || dispatch.Busy)
+                    {
+                        Hint.Text = "请打开双人棋盘，在浮条输入「陪我下五子棋」。";
+                        return Outcome.Rejected;
+                    }
+                    intent.Complete();
+                    invite(game.Value == "black" ? GomokuSide.Black : GomokuSide.White);
+                    return Outcome.Stopped;
+                }
                 var outcome = await ExecutePlanAsync(plan, canPreview,
                     current.Token, preview, applied, review, guidance, intent);
                 if (outcome is Outcome.Done or Outcome.Pointed) intent.Complete();

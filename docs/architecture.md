@@ -86,7 +86,7 @@ The [offline tests](validation.md#offline-checks) separate provider protocol che
 
 In 0.1.0, a live Qwen desktop session exposes [one tool](../src/Groundfly.Core/DesktopPlanner.cs) called `propose_steps`. Its JSON arguments can contain one to five steps. The [decoder](../src/Groundfly.Core/DesktopCommand.cs) checks each step and which combinations can appear together.
 
-The live action list has 15 entries. Live guidance allows only `point`, `explain`, `screen_note` and `annotation`. A one-shot request omits the last two, leaving 13 actions in regular mode and two in guidance mode.
+The release has 15 live actions. Source builds add `play_gomoku` as a sixteenth action in live control mode. Live guidance allows only `point`, `explain`, `screen_note` and `annotation`. A one-shot request omits the last two, leaving 13 actions in regular mode and two in guidance mode.
 
 The [window task](#window-tasks) in source builds has a separate list. Qwen chooses one of `type`, `check`, `uncheck`, `click`, `scroll` or `finish` per image. A `blocked` result ends the task. A new event cannot resume it.
 
@@ -97,7 +97,8 @@ The [window task](#window-tasks) in source builds has a separate list. Qwen choo
 | Text | `type`, `append`, `new_line`, `replace_last` | An initial write needs an eligible empty field. Continuing a [draft](desktop-editing.md) requires its verified editor and contents. One text step accepts up to 256 UTF-16 units. |
 | Apps | `open_app`, `switch` | Either action occupies a whole plan. [Windows](windows-automation.md) verifies the foreground before the next request. |
 | Visual guidance and replies | `point`, `screen_note`, `annotation`, `explain` | Outlines, circles, arrows, labels and notes are drawn on a separate WPF layer. Standalone line segments and freehand strokes are unavailable. |
-| Waiting and inspection | No model command | The client can [wait for refreshed results](../src/Groundfly.Windows/ResultGate.cs) and verify changes. An external event alone cannot start a new intent. |
+| Local game in source builds | `play_gomoku` | A single invitation selects a side. The local game handles turns and movement. |
+| Waiting and inspection | No general model command | The client can [wait for refreshed results](../src/Groundfly.Windows/ResultGate.cs) and verify changes. An external event alone cannot start a new intent. |
 
 ## From speech to a Windows action
 
@@ -170,6 +171,14 @@ The shared action set includes pointing, explaining, typing into an eligible fie
 - For a recognized search box followed by a result click, [ResultGate](../src/Groundfly.Windows/ResultGate.cs) records matching UI Automation identities before the edit. It requires a fresh and stable identity after the edit. Reused rows can lead to a stop. Explicit search buttons are not treated as suggestions.
 - [GuideLayer](../src/Groundfly.Windows/GuideLayer.cs) draws click-through labels and arrows. The client places labels away from controls, the floating bar and other marks, using a compact fallback if space is tight. The virtual pointer never drives the physical mouse.
 - [BoardPoint](../src/Groundfly.Core/BoardPoint.cs) converts explicit local requests for the center, four corners and four edge midpoints into a row and column. A requested stone color travels with the address. The check applies when the local parser or the model includes a color. [BoardPage](../src/Groundfly.Windows/BoardPage.cs) verifies the browser, document, origin and viewport. [IntersectionGrid](../src/Groundfly.Core/IntersectionGrid.cs) estimates a single 15×15 board and all stones from client pixels. [BoardMove](../src/Groundfly.Windows/BoardMove.cs) allows one click at a named empty intersection. It checks foreground ownership, modifiers, user input and the unchanged board immediately before dispatch. A successful result requires exactly one additional stone at the expected cell, of the expected color. An ambiguous outcome never triggers a retry.
+
+### Local Gomoku matches
+
+A typed invitation or one live Qwen proposal starts [a local match](../src/Groundfly.Windows/DesktopGomoku.cs). The proposal contains only the side Groundfly plays. The voice path requires preview mode, a current observation of the foreground browser and no extra reviewer. It closes the stream before any game input. A question, pointer request or specified move has its own path. General window tasks cannot enter this mode.
+
+[The rules](../src/Groundfly.Core/GomokuMatch.cs) count stones to establish the turn. A repeated frame never authorizes input. A new opposing stone must survive two reads of the same 15 × 15 grid and agree with the web page's turn indicator. A local heuristic scores five-cell lines through every empty intersection, preferring immediate wins and blocks. After the cancellable preview, the Windows executor rechecks the document, local mode, geometry and stones. Each click must produce one verified change. The site's result dialog can cover the board, so the last move is checked against the previous grid and the site's move log. A resignation alone cannot establish five in a row.
+
+This adapter covers one Simplified Chinese two-player page, with Renju off, for up to 30 minutes. It uses Windows UI Automation and client pixels. Playwright only participates in [the test](validation.md#one-invitation-on-the-public-board). A changed board layout, unverified input, focus loss or user cancellation stops further play. The current session cannot answer a spoken follow-up, calculate win probabilities or open an arbitrary game site.
 
 ### Drawing over the active app
 

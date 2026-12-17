@@ -262,9 +262,8 @@ static class FloatingTests
         [FieldOffset(20)] public uint Flags;
     }
 
-    internal static void DismissBrowserOffer(DesktopTarget browser)
+    internal static void BrowserEscape(DesktopTarget browser)
     {
-        // A browser translation bubble is outside the page's DevTools context.
         // Use one physical Escape on the isolated, already-verified browser.
         if (!DayRecorder.Allowed || Environment.GetEnvironmentVariable("GITHUB_ACTIONS") != "true" ||
             !Environment.Is64BitProcess || !BrowserWindow.IsBrowser(browser,true) ||
@@ -274,7 +273,7 @@ static class FloatingTests
         var size = Marshal.SizeOf<KeyboardInput>();
         var sent = SendKeys(2,[new() { Type=1, Code=0x1b },up],size);
         if (sent == 1) SendKeys(1,[up],size);
-        if (sent != 2) throw new InvalidOperationException("Failed browser dismissal");
+        if (sent != 2) throw new InvalidOperationException("Failed to press Escape in the browser");
     }
 
     internal static async Task MoveTo(int owner, int x, int y)

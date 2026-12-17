@@ -17,6 +17,19 @@ internal readonly record struct Applied(Outcome Outcome, string Message)
 // recall a COM call, so the worker owns the slot until the provider returns.
 internal sealed class DesktopDispatch
 {
+    // A live preview may start with either the bar or the app in front.
+    // Keep the original input time through the worker's last UIA lookup.
+    // Manual confirmations and local typed commands do not carry this guard.
+    internal sealed class PreviewInput(uint tick, Func<uint?> read)
+    {
+        internal bool Current => read() == tick;
+        internal void Check()
+        {
+            if (!Current) throw new InputChanged();
+        }
+    }
+    internal sealed class InputChanged() : InvalidOperationException("你已接管，后续操作已停止。");
+
     readonly Lock gate = new();
     Ticket? active;
     long screenRevision;
@@ -51,21 +64,23 @@ internal sealed class DesktopDispatch
     }
 
     internal Task<Applied> RunAsync(Func<Ticket,Applied> work, CancellationToken request, object? session = null,
-        Action? onClaim = null, long? expectedRevision = null)
+        Action? onClaim = null, long? expectedRevision = null, PreviewInput? previewInput = null)
     {
         request.ThrowIfCancellationRequested();
         Ticket ticket;
         lock (gate)
         {
             if (active != null) throw new InvalidOperationException("A desktop operation is still in progress.");
-            active = ticket = new(this,request,session,onClaim,expectedRevision);
+            active = ticket = new(this,request,session,onClaim,expectedRevision,previewInput);
         }
         return ticket.RunAsync(work);
     }
 
     internal sealed class Ticket(DesktopDispatch owner, CancellationToken request, object? session,
-        Action? onClaim = null, long? expectedRevision = null)
+        Action? onClaim = null, long? expectedRevision = null, PreviewInput? previewInput = null)
     {
+        internal bool InputCurrent => previewInput?.Current != false;
+        internal void CheckInput() => previewInput?.Check();
         internal object? Session { get; } = session;
         readonly TaskCompletionSource<Applied> result = new(TaskCreationOptions.RunContinuationsAsynchronously);
         // The caller can dispose its timeout while the provider is still using
@@ -80,6 +95,7 @@ internal sealed class DesktopDispatch
         // immediately before the sole irreversible native operation.
         internal void Claim()
         {
+            CheckInput();
             lock (owner.gate)
             {
                 if (owner.active != this || request.IsCancellationRequested || result.Task.IsCompleted)

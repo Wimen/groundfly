@@ -9,7 +9,7 @@ using static Groundfly.Windows.Native;
 
 namespace Groundfly.Windows;
 
-internal enum ShareMode { Text, Once, Live }
+internal enum ShareMode { Text, Once, Live, Steps }
 
 public partial class DesktopBar
 {
@@ -58,7 +58,7 @@ public partial class DesktopBar
     void ComposerMode()
     {
         Voice.Sending = !string.IsNullOrWhiteSpace(Command.Text);
-        Voice.ToolTip = Voice.Sending ? "提交指令 · Enter" :
+        Voice.ToolTip = Voice.Sending ? "提交指令 · Enter\n分步处理当前窗口 · Ctrl+Shift+Enter" :
             target.Desktop ? MicHint : $"打开语音，先预览 {app}";
         System.Windows.Automation.AutomationProperties.SetName(Voice,Voice.Sending ? "提交指令" : "开启语音");
     }
@@ -69,7 +69,7 @@ public partial class DesktopBar
         if (localRelease != null) { Cancel("已停止本机听写。"); return; }
         if (sharing)
         {
-            Cancel("已停止共享");
+            Cancel(dispatch.Busy || RequireFreshReview ? "已停止共享，请核对刚才发出的操作。" : "已停止共享");
             if (LivePanel.IsVisible) ShowPhase("正在结束");
             return;
         }
@@ -89,7 +89,7 @@ public partial class DesktopBar
         LivePanel.Visibility = Visibility.Visible;
         ShowPhase(text, working: true);
         var permission = guideOnly ? "只做指引" : allowSimple ? "简单操作预览后执行" : "每一步都问我";
-        var scope = target.Desktop ? "整个桌面" : "当前窗口";
+        var scope = mode == ShareMode.Steps ? "仅此窗口 · 麦克风关闭" : target.Desktop ? "整个桌面" : "当前窗口";
         var description = $"{scope} · {permission}";
         LiveState.ToolTip = SharingNotice.ToolTip = description;
         System.Windows.Automation.AutomationProperties.SetHelpText(LiveState, description);
@@ -212,11 +212,12 @@ public partial class DesktopBar
         Permission? initial, Func<bool> current)
     {
         var dialog = new ShareDialog(this,frame,app,mode,profile.DecisionKey != null,profile.IsMoss);
-        if (initial is { } modeChoice) dialog.Mode.SelectedIndex = (int)modeChoice;
+        if (mode != ShareMode.Steps && initial is { } modeChoice) dialog.Mode.SelectedIndex = (int)modeChoice;
         prompting = true;
         try
         {
             if (dialog.ShowDialog() != true || !current()) return null;
+            if (mode == ShareMode.Steps) return new(Permission.Ask);
             return new(dialog.ModeChoice, mode == ShareMode.Live && dialog.PartialSpeech.IsChecked == true,
                 profile.DecisionKey != null && dialog.DecisionOptIn.IsChecked == true);
         }
@@ -246,7 +247,7 @@ public partial class DesktopBar
     // finished, read-only scene from this same bar for a spoken follow-up.
     internal void PrepareShare(ShareMode mode)
     {
-        bool keep = mode != ShareMode.Text && CanKeepDrawing && drawing is { } scene && DrawingBelongsHere(scene);
+        bool keep = mode is (ShareMode.Live or ShareMode.Once) && CanKeepDrawing && drawing is { } scene && DrawingBelongsHere(scene);
         Cancel(mode == ShareMode.Live ? "正在准备协作…" : "正在准备预览…", keepDrawing:keep);
     }
 
@@ -254,14 +255,21 @@ public partial class DesktopBar
     {
         if (submitting || demoRunning || !IsVisible) return;
         if (sharing) { Cancel("已停止共享和待执行的操作"); return; }
+        var steps = mode == ShareMode.Steps;
+        var selected = target;
+        if (steps && (selected.Background || dispatch.Busy))
+        {
+            Hint.Text = dispatch.Busy ? ProviderBusy : "请先打开要操作的窗口，再唤出浮条。";
+            return;
+        }
         var text = Command.Text.Trim();
-        if (mode == ShareMode.Text && string.IsNullOrWhiteSpace(text))
+        if (mode is (ShareMode.Text or ShareMode.Steps) && string.IsNullOrWhiteSpace(text))
         {
             Cancel("请输入想让助手做的事");
             return;
         }
         var problem = "按 Esc 回到悬浮条，点击「配置」填写 API Key。";
-        var profile = target.Desktop ? CloudProfile.ForDesktop() : CloudProfile.Current(out problem);
+        var profile = steps || target.Desktop ? CloudProfile.ForDesktop() : CloudProfile.Current(out problem);
         if (profile == null)
         {
             // Opening an editor or asking a question never opens a settings page.
@@ -307,6 +315,11 @@ public partial class DesktopBar
         try
         {
             bool Current() => request == source && IsActive && IsVisible && !ct.IsCancellationRequested;
+            if (steps)
+            {
+                await ShareWindowTaskAsync(text, selected, profile, source);
+                return;
+            }
             if (mode != ShareMode.Text)
             {
                 // A blocked system permission is the only prompt on this tap.
@@ -419,12 +432,18 @@ public partial class DesktopBar
         {
             if (request == source)
             {
-                if (!ct.IsCancellationRequested && mode != ShareMode.Text)
+                if (!ct.IsCancellationRequested && mode is (ShareMode.Live or ShareMode.Once))
                     issue = MicrophoneAccess.Failure(ex);
                 // A passive desktop session returns to the wing. Its normal bar
                 // closes immediately, so a failure hint there would disappear.
                 if (PassiveDesktop && !ct.IsCancellationRequested)
                     DockNotice = ProviderErrors.Brief(ex);
+                if (steps)
+                {
+                    Cancel((ex is LocalMiss stopped ? stopped.Message : ProviderErrors.Explain(ex) ?? (ct.IsCancellationRequested ? "分步任务已超时。" :
+                        "无法继续，请核对窗口、共享范围或模型连接。")) + " 已发出的操作不会重试，请检查结果。");
+                    return;
+                }
                 Cancel(ProviderErrors.Explain(ex) ?? (ct.IsCancellationRequested ? "本次会话已结束。请核对窗口中已完成的操作。" :
                     "已停止。请检查窗口是否可见、模型设置、网络及麦克风权限。"));
             }

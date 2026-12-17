@@ -70,11 +70,84 @@ static class DesktopDispatchTests
         Console.WriteLine("PASS / late and expired lookups cannot preview, session cancellation wins over timeout");
     }
 
+    static async Task CheckPreviewInput(CancellationToken ct)
+    {
+        var dispatch = new DesktopDispatch();
+        uint? now = 5;
+        var input = new DesktopDispatch.PreviewInput(5, () => now);
+        int claims = 0, writes = 0;
+        Applied Write(DesktopDispatch.Ticket ticket)
+        {
+            ticket.Claim();
+            writes++;
+            return new(Outcome.Done,"verified");
+        }
+
+        foreach (var late in new uint?[] { 6, 0, null })
+        {
+            now = 5;
+            using var resume = new ManualResetEventSlim();
+            var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var pending = dispatch.RunAsync(ticket =>
+            {
+                if (!ticket.InputCurrent) throw new InvalidOperationException("Missing initial input");
+                started.SetResult();
+                resume.Wait(ct); // A slow UIA lookup spans a key or wheel gesture.
+                return Write(ticket);
+            }, ct, onClaim: () => claims++, expectedRevision:0, previewInput:input);
+            await started.Task.WaitAsync(ct);
+            now = late;
+            resume.Set();
+            try
+            {
+                await pending.WaitAsync(ct);
+                throw new InvalidOperationException("Input changed during lookup");
+            }
+            catch (DesktopDispatch.InputChanged) { }
+            if (dispatch.Busy || claims != 0 || writes != 0 || dispatch.ScreenRevision != 0)
+                throw new InvalidOperationException("Takeover allowed a dispatch");
+        }
+
+        now = 5;
+        try
+        {
+            await dispatch.RunAsync(Write,ct,expectedRevision:1,previewInput:input);
+            throw new InvalidOperationException("Matching input authorized the wrong screen revision");
+        }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested) { }
+        if (writes != 0 || dispatch.Busy || dispatch.ScreenRevision != 0)
+            throw new InvalidOperationException("Stale revision claimed a current preview");
+
+        // A manual confirmation must not inherit the last preview's stamp.
+        now = null;
+        if ((await dispatch.RunAsync(Write,ct)).Outcome != Outcome.Done || writes != 1)
+            throw new InvalidOperationException("Stale guard prevented a manual confirmation");
+        now = 5;
+        if ((await dispatch.RunAsync(Write,ct,expectedRevision:2,previewInput:input)).Outcome != Outcome.Done || writes != 2)
+            throw new InvalidOperationException("Unchanged live preview did not run");
+
+        // Some providers block again after Claim. Preserve uncertainty if the
+        // caller has already been notified and never start a second write.
+        var interrupted = await dispatch.RunAsync(ticket =>
+        {
+            ticket.Claim();
+            ticket.CheckInput();
+            now = 6;
+            ticket.CheckInput();
+            writes++;
+            return new(Outcome.Done,"unexpected");
+        },ct,previewInput:input);
+        if (interrupted != Applied.Unknown || writes != 2 || dispatch.Busy || dispatch.ScreenRevision != 6)
+            throw new InvalidOperationException("Takeover after claim lost an uncertain receipt");
+        Console.WriteLine("PASS / input changed or missing during lookup, safe late stop, fresh manual and automatic writes");
+    }
+
     internal static async Task Run()
     {
         await CheckSlowLookup();
         using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(8));
         var ct = deadline.Token;
+        await CheckPreviewInput(ct);
         var dispatch = new DesktopDispatch();
         void AssertRevision(long revision)
         {

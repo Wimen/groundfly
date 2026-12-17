@@ -52,6 +52,27 @@ static partial class Program
     {
         using var profileIsolation = ProfileStore.UseTemporaryDirectoryForTests();
         if (args is ["--verify-grant"]) return VoiceGrantTests.VerifyInChild(profileIsolation.Folder);
+        if (args is ["--dispatch-checks"])
+        {
+            DesktopDispatchTests.Run().GetAwaiter().GetResult();
+            KeyDeliveryTests.Run().GetAwaiter().GetResult();
+            return 0;
+        }
+        if (args is ["--window-task-fixture"]) return WindowTaskScenario.Fixture();
+        if (args is ["--window-task-qwen"]) return WindowTaskScenario.Start(imagesOnly:true, live:true);
+        if (args is ["--window-task"] or ["--window-task-images"])
+            return WindowTaskScenario.Start(args[0] == "--window-task-images");
+        if (args is ["--window-task-checks"])
+        {
+            var test = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
+            var owner = new Window();
+            new System.Windows.Interop.WindowInteropHelper(owner).EnsureHandle();
+            MarkStyleTests.Run();
+            WindowTaskChecks.Run(owner);
+            owner.Close();
+            test.Shutdown();
+            return 0;
+        }
         if (args is ["--browser"] or ["--browser-qwen"]) return Browser(args[0] == "--browser-qwen");
         if (args is ["--browser-handoff"] or ["--browser-handoff-qwen"]) return Browser(args[0] == "--browser-handoff-qwen", handoff:true);
         if (args is ["--browser-conversation"] or ["--browser-conversation-qwen"]) return Browser(args[0] == "--browser-conversation-qwen", conversation:true);
@@ -101,6 +122,9 @@ static partial class Program
         {
             "--chart-workspace" => 720, "--excel-installed" => 1100, "--correction" or "--correction-live" => 850, _ => 120
         });
+        // The offline chart uses its own visual tree and a fake workbook.
+        // Let the user's application keep keyboard focus during this replay.
+        if (args is ["--chart-workspace"] or ["--correction"]) window.ShowActivated = false;
         window.Loaded += async (_, _) =>
         {
             try
@@ -133,6 +157,8 @@ static partial class Program
                     await CheckOffline(nameof(ReviewShadowTests), () => { ReviewShadowTests.Run(); return Task.CompletedTask; });
                     await CheckOffline(nameof(PushSpeechTests), () => PushSpeechTests.Run());
                     await CheckOffline(nameof(WindowCatalogTests), () => WindowCatalogTests.Run());
+                    if (DayRecorder.Allowed) await CheckOffline(nameof(WindowTaskScenario), WindowTaskScenario.Run);
+                    await CheckOffline(nameof(WindowTaskChecks), () => { WindowTaskChecks.Run(window); return Task.CompletedTask; });
                     await CheckOffline(nameof(ClientGeometryTests), () => { ClientGeometryTests.Run(); return Task.CompletedTask; });
                     await CheckOffline(nameof(InputSurfaceTests), () => InputSurfaceTests.Run(window));
                     await CheckOffline(nameof(ControlSnapshotTests), () => ControlSnapshotTests.Run());

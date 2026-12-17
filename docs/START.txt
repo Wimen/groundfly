@@ -11,6 +11,10 @@ Quick start
    Click the microphone. If Windows asks for access, follow the prompt and try
    again. Approve desktop collaboration once. On later calls, just click the mic.
 
+For a window task, type a goal and press Ctrl+Shift+Enter. Check the preview
+and confirm each step. Qwen stays connected for this task only. It receives up
+to five images of this window in 60 seconds. The microphone stays off.
+
 Right-click the wing to reopen Quick Start.
 F8 skips the current request. Esc stops sharing and returns to the wing.
 To quit Groundfly, hover over the wing and click × or use its right-click menu.
@@ -29,6 +33,13 @@ Verification   https://github.com/Wimen/groundfly/blob/main/docs/validation.md
 3. 要用语音，点「配置」，填入 Qwen 的百炼 API Key。
    把鼠标移到翼标上，点麦克风。若 Windows 提示权限或设备问题，按提示设置后再点一次。
    第一次点「允许并开始」。此后直接点麦克风，看到「正在听」就可以说话。
+
+单窗口分步任务
+
+输入目标后，点「分步」或按 Ctrl+Shift+Enter。预览目标窗口并点「开始分步」。
+每一步都由你确认，Windows 核对结果后才发送新图。用同一条 Qwen 连接，
+最多 60 秒、5 张图、4 步操作。百炼可参考本次任务中先前的画面，每轮可能计费。
+分步任务不使用麦克风，不沿用语音授权。连接中断时停止，不会自动重试。
 
 随时接管
 

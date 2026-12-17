@@ -70,7 +70,8 @@ static class ChartWorkspaceTests
             window.Input.Text = phrase;
             var task = window.Run(phrase);
             await Snapshot();
-            Ensure(await task == expected, "chart command result");
+            var actual = await task;
+            Ensure(actual == expected, $"Chart fixture expected {expected}, got {actual} at {clock.ElapsedMilliseconds} ms");
             await Snapshot();
             await Task.Delay(480);
         }
@@ -112,8 +113,10 @@ static class ChartWorkspaceTests
         Ensure(response == Outcome.Done && probe.State.Series.March == 270 && probe.Updates.Count == 2 &&
             probe.State.Series.Total == 1381, "numerical tool proposal");
         probe.Fail = true;
-        Ensure(await window.Run("把三月改成330") == Outcome.Unverified && probe.Disposed && probe.Updates.Count == 2 &&
-            window.Read().Series.March == 330 && probe.State.Series.March == 270, "failed verification detaches");
+        var failedWrite = await window.Run("把三月改成330");
+        Ensure(failedWrite == Outcome.Unverified && probe.Disposed && probe.Updates.Count == 2 &&
+            window.Read().Series.March == 330 && probe.State.Series.March == 270,
+            $"Verification failure should detach the link, got {failedWrite}, detached={probe.Disposed}, writes={probe.Updates.Count}");
         Ensure(await window.Run("C7=350") == Outcome.Done && probe.Updates.Count == 2 &&
             window.Read().Series.March == 350 && !window.ExcelNotice.IsVisible, "local edit still available");
         var blocked = new WorkbookProbe { State = window.Read(), Hold = new(TaskCreationOptions.RunContinuationsAsynchronously) };

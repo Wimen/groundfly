@@ -138,6 +138,16 @@ static class VoiceGrantTests
             Check(await Review(expectDialog:false) == new DesktopBar.ShareChoice(Permission.Guide),
                 "next tap keeps guide mode and drops both paid options");
             Check(await Review(current:false,expectDialog:false) == null, "stale grant cannot start a session");
+            var client = frame with { Screen=null, Scope=new ControlScope(42,21,999,true,area,area,96) };
+            Check(await Review(ShareMode.Steps,image:client) == null, "a remembered voice grant cannot start a typed task");
+            var task = await Review(ShareMode.Steps,image:client,adjust: dialog =>
+            {
+                Check(dialog.ModeChoice == Permission.Ask && !dialog.Mode.IsVisible && !dialog.More.IsVisible &&
+                    !dialog.DecisionOptIn.IsEnabled && dialog.Scope.Text.Contains("麦克风关闭"),
+                    "a window task shows a separate manual grant without voice or optional services");
+            });
+            Check(task == new DesktopBar.ShareChoice(Permission.Ask) &&
+                VoiceGrant.Read(Qwen,one)?.Mode == Permission.Guide, "a typed task never inherits or overwrites voice permission");
             var temporary = await Review(adjust: dialog =>
             {
                 Check(dialog.ModeChoice == Permission.Guide &&

@@ -101,6 +101,16 @@ Use `mark 2 red`, `mark 2 text Enter your work email` and `mark 2 left` to revis
 
 Groundfly checks the stone’s color and position against the visible grid. The board adapter supports local play on this specific page. [Watch the move](docs/gomoku.mp4) · [View the screenshot](docs/gomoku.png) · [Results for 40 moves](docs/validation.md#reproducible-windows-evidence)
 
+### Let the next step depend on what appears
+
+The v0.1.0 download above predates the **分步** button. In a build with this button, open a form, type a goal such as `Show the details and enter Friday in the date field that appears`, then press **Ctrl+Shift+Enter** or select **分步** beside Send. Review the single window and the provider. Choose **开始分步** to begin.
+
+Groundfly shows one proposed action at a time. Confirm it and wait for a check mark. Windows reads the result before the assistant sends an updated window image to decide what to do next. Press **Esc** to stop. Changes already sent to the app may remain.
+
+Each task uses one Qwen connection for up to 60 seconds, including review time. The microphone stays off. Qwen receives the goal, verified steps and up to five images of the selected window. Earlier images remain in the same conversation. Each request can incur charges. A new task needs a new preview even if you have granted voice access.
+
+The limit is four actions. A changed title, a changed image during approval, a lost connection, an uncertain result or a repeated target stops the task. Even an unsaved indicator in the window title can end the session. Groundfly never retries a submitted action automatically. [Scope and limits](docs/architecture.md#window-tasks)
+
 ## Start a conversation
 
 **Live sharing includes every display, the microphone and visible notifications for up to 60 seconds.** Close sensitive content first. The wing captures nothing while idle. DashScope may charge for usage.
@@ -161,6 +171,7 @@ Paste an unmasked key in Settings. Remembering a profile is optional and uses Wi
 | **Enter** / **Shift+Enter** | Submit / preview a local action for manual confirmation |
 | Hold **F9** in the bar | Dictate a short local command for up to 8 seconds. Requires a compatible Microsoft Mandarin SAPI engine. Unrecognized speech stays editable. |
 | **Ctrl+Enter** / **Ctrl+Shift+Space** | Review one image with text / one image with up to 25 seconds of speech |
+| **Ctrl+Shift+Enter** | Preview a [window task](#let-the-next-step-depend-on-what-appears) with manual confirmation at each step |
 | **F8** / **Esc** | Skip the current live request / end sharing and return to standby |
 
 Speak again or press **F8** to interrupt a pending action. If a shortcut is busy, use the button on the bar. With Qwen captions, “please stop” can cancel a pending turn. A correction can cancel the first request without issuing a replacement. Repeat the new instruction if needed. **Stopping cannot undo an action already sent to Windows.**

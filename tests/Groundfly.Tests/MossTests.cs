@@ -15,9 +15,11 @@ sealed class MossTestWire : IMossWire
         Emit("media.configured",new {error="",video=new {stream=new{codec="vp8",fps=5,bitrate_kbps=1200,max_long_side=960}}});
     }
     internal string? ToolSetup;
+    internal Action<JsonElement>? Observe { get; init; }
     public Task SendAsync(string json, CancellationToken token)
     {
         using var d = JsonDocument.Parse(json);
+        Observe?.Invoke(d.RootElement);
         var action = d.RootElement.GetProperty("action").GetString()!;
         if (action == "session.update") ToolSetup = json;
         Events.Add(action);

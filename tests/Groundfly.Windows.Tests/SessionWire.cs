@@ -6,6 +6,7 @@ using Groundfly.Core;
 sealed class SessionWire(IRealtimeWire inner, Action<string> log) : IRealtimeWire
 {
     public string? QwenModel => inner.QwenModel;
+    internal bool WindowSteps { get; init; }
     internal int Captions { get; private set; }
     internal int SpeechStarts { get; private set; }
     internal int SpeechCommits { get; private set; }
@@ -166,7 +167,8 @@ sealed class SessionWire(IRealtimeWire inner, Action<string> log) : IRealtimeWir
                 log($"missing steps, root type {root.ValueKind}");
                 return;
             }
-            log($"plan fields {root.EnumerateObject().Count()}, steps type {steps.ValueKind}, validated {DesktopPlan.Decode(args) != null}");
+            var valid = WindowSteps ? WindowTask.Step.Decode(args) != null : DesktopPlan.Decode(args) != null;
+            log($"plan fields {root.EnumerateObject().Count()}, steps type {steps.ValueKind}, validated {valid}");
             if (steps.ValueKind != JsonValueKind.Array) return;
             foreach (var step in steps.EnumerateArray().Take(6))
             {

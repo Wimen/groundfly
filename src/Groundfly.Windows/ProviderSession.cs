@@ -32,6 +32,10 @@ internal sealed class ProviderSession : IDisposable
             ? new MossTurn(moss).PlanTextAsync(text, jpeg, ct, guideOnly)
             : new QwenTurn(Wire).PlanTextAsync(text, jpeg, ct, guideOnly);
 
+    internal QwenWindowSession StartWindowTask(CancellationToken ct) =>
+        Wire is DashScopeWire ? new QwenWindowSession(Wire, ConnectAsync, ct)
+            : throw new InvalidOperationException("Window tasks require Qwen");
+
     internal Task<DesktopPlan?> ListenPlanAsync(IAsyncEnumerable<byte[]> audio, byte[] jpeg, Action<string> status,
         CancellationToken ct, bool guideOnly = false) =>
         Wire is IMossWire moss

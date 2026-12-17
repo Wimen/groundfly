@@ -71,6 +71,8 @@ public partial class DesktopBar
 
     void CheckEvidence(DesktopMatch match, bool automatic)
     {
+        if (match.TaskStamp is { } task && task != TaskStamp())
+            throw new LocalMiss("窗口标题或内容已变化，已撤下这一步。");
         if (match.Evidence is not { } proof) return;
         if (utterance is not { Stage:IntentStage.Ready } intent || intent.Progress.Id != proof.IntentId)
             throw new StaleView("turn");
@@ -93,9 +95,12 @@ public partial class DesktopBar
     // onset or focus loss invalidates outstanding confirmations and previews.
     internal async Task<Outcome> ExecutePlanAsync(DesktopPlan plan, bool allowSimple, CancellationToken ct,
         Action<DesktopMatch>? preview = null, Action<Applied>? applied = null, DesktopReview? review = null, bool guidance = false,
-        LiveIntent? intent = null)
+        LiveIntent? intent = null, WindowStepGuard? windowTask = null)
     {
         if (plan.Steps.Count is < 1 or > DesktopPlan.Limit) return Outcome.Rejected;
+        if (windowTask != null && (allowSimple || review != null || intent != null || guidance || plan.Steps is not
+            [{ Action: DesktopAction.Fill or DesktopAction.Check or DesktopAction.Uncheck or DesktopAction.Click or DesktopAction.Scroll }]))
+            return Outcome.Rejected;
         if (plan.Steps.Any(s => s.DrawsOnly))
         {
             if (plan.Steps.Count == 1) return await UpdateDrawingAsync(plan.Steps[0], ct);
@@ -195,7 +200,7 @@ public partial class DesktopBar
                     match = step.Action == DesktopAction.Point ? await ResolvePoint(step, review, Check, ct) :
                         await LocateAsync(step, ct);
                 }
-                catch (InvalidOperationException ex) when (ex is not EditorIssue && step.Action == DesktopAction.Fill && step.Target != null)
+                catch (InvalidOperationException ex) when (windowTask == null && ex is not EditorIssue && step.Action == DesktopAction.Fill && step.Target != null)
                 {
                     // A verbatim label is preferred. An alternative can only be
                     // offered for explicit review if there is one blank editor.
@@ -206,6 +211,7 @@ public partial class DesktopBar
                 }
                 Check();
                 match = WithEvidence(match,intent,i+1);
+                if (windowTask != null) match = windowTask.Bind(match);
                 if (!match.ReadOnly) resultGate?.Verify(match);
                 if (match.Board != null && !match.ReadOnly && plan.Steps.Count(s => s.Action != DesktopAction.Explain) != 1)
                     throw new BoardException("请每次只指定一手棋。");
@@ -288,6 +294,11 @@ public partial class DesktopBar
                     Clear();
                     continue;
                 }
+                if (windowTask != null)
+                {
+                    CheckEvidence(match, false);
+                    windowTask.CheckApproval(await ReviewFrame(Check, ct));
+                }
                 if (before != null)
                 {
                     var latest = await ReviewFrame(Check, ct);
@@ -360,6 +371,12 @@ public partial class DesktopBar
             }
             if (explanation != null) Hint.Text = explanation;
             return touched ? Outcome.Done : Outcome.Pointed;
+        }
+        catch (DesktopDispatch.InputChanged changed)
+        {
+            if (issued) RequireFreshReview = true;
+            if (ticket == version) Withdraw(changed.Message);
+            return issued ? Outcome.Unverified : Outcome.Stopped;
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested || ticket != version)
         {

@@ -43,14 +43,14 @@ public sealed partial class MossTurn(IMossWire wire, Action<string>? trace = nul
     int started;
     Func<bool>? allowed;
 
-    internal static object Setup(bool chart, bool guidance, bool realtime, MossStudy study = default, bool spokenOnce = false)
+    internal static object Setup(bool chart, bool guidance, bool realtime, MossStudy study = default, bool spokenOnce = false, bool windowTask = false)
     {
         if (study != default && (chart || guidance || !realtime))
             throw new InvalidOperationException("A MOSS study requires the live desktop action fixture");
         // The provider envelopes differ. Share the command vocabulary and
         // validation rules so both models face exactly the same constraints.
         // A single utterance can edit a local drawing but keeps synchronous tools.
-        var spec = JsonSerializer.SerializeToElement(chart ? QwenTurn.Config : QwenTurn.PlanConfig(realtime || spokenOnce,false,guidance));
+        var spec = JsonSerializer.SerializeToElement(chart ? QwenTurn.Config : QwenTurn.PlanConfig(realtime || spokenOnce,false,guidance,windowTask:windowTask));
         var tool = spec.GetProperty("tools")[0].GetProperty("function");
         // A short command to a foreground window does not need a spoken
         // preamble. Keep semantic turn-taking and the same validated tool path.
@@ -131,10 +131,10 @@ public sealed partial class MossTurn(IMossWire wire, Action<string>? trace = nul
         throw MossWire.Failure(FailureKind.Service);
     }
 
-    async Task Start(bool chart,bool guidance,bool realtime,CancellationToken ct, bool spokenOnce = false)
+    async Task Start(bool chart,bool guidance,bool realtime,CancellationToken ct, bool spokenOnce = false, bool windowTask = false)
     {
         if (Interlocked.Exchange(ref started,1) != 0) throw new InvalidOperationException("One request per connection");
-        var setup = Setup(chart,guidance,realtime,Study,spokenOnce);
+        var setup = Setup(chart,guidance,realtime,Study,spokenOnce,windowTask);
         await Send(new { action="attach_session", memory_scope="session", delegation=new { type="none" } },ct);
         var hello = await WaitFor("session_attached",ct);
         attached = true;
@@ -177,19 +177,33 @@ public sealed partial class MossTurn(IMossWire wire, Action<string>? trace = nul
     public async Task<DesktopPlan?> PlanTextAsync(string text, byte[] jpeg, CancellationToken ct, bool guidance = false)
     {
         if (!DesktopCommand.Literal(text,800)) throw new ArgumentException("Invalid request");
+        return (await ReadTextAsync(text, jpeg, ct, guidance, null))?.Plan(guidance);
+    }
+
+    public async Task<WindowTask.Step?> PlanStepAsync(WindowTask.Turn turn, byte[] jpeg, Action checkWindow, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(checkWindow);
+        var reply = await ReadTextAsync(turn.Text, jpeg, ct, false, checkWindow);
+        return WindowTask.Step.Decode(reply?.Arguments);
+    }
+
+    async Task<TextReply?> ReadTextAsync(string text, byte[] jpeg, CancellationToken ct, bool guidance, Action? checkWindow)
+    {
         QwenTurn.CheckImage(jpeg);
         try
         {
-            await Start(false,guidance,false,ct);
+            await Start(false,guidance,false,ct,windowTask:checkWindow != null);
             await Send(new {action="media.configure",playback="server"},ct);
             await WaitFor("media.configured",ct);
             var content = new object[] { new {type="input_image",image_url="data:image/jpeg;base64,"+Convert.ToBase64String(jpeg)},
                 new {type="input_text",text} };
+            checkWindow?.Invoke();
             await Send(new {action="conversation.item.create",item=new {type="message",role="user",content}},ct);
             trace?.Invoke("frame 1");
             await WaitFor("conversation.item.created",ct);
             await Send(new {action="response.create",response=new {
-                instructions="请立即针对刚刚用户提供的图片调用 propose_steps 工具，严格按参数定义传入 steps 数组。用户的请求是：" + text
+                instructions=checkWindow != null ? "根据用户给出的目标、已核对的步骤和最新窗口，只提议下一步或结束。" :
+                    "请立即针对刚刚用户提供的图片调用 propose_steps 工具，严格按参数定义传入 steps 数组。用户的请求是：" + text
             }},ct);
             var calls = new MossCalls("propose_steps");
             string? reply = null;
@@ -209,7 +223,7 @@ public sealed partial class MossTurn(IMossWire wire, Action<string>? trace = nul
                         var call = calls.Finish(next.Data);
                         trace?.Invoke(call == null ? "tool pair rejected" : "tool pair verified");
                         ct.ThrowIfCancellationRequested();
-                        return call == null ? null : DesktopPlan.DecodeForSession(call.Arguments,guidance);
+                        return call == null ? null : new(call.Arguments);
                     case "output.transcript.done":
                         reply = next.Field("text");
                         trace?.Invoke($"text reply received ({reply?.Length ?? 0} characters)");
@@ -220,7 +234,7 @@ public sealed partial class MossTurn(IMossWire wire, Action<string>? trace = nul
                         trace?.Invoke(EndStatus(next));
                         ct.ThrowIfCancellationRequested();
                         return next.Field("status") == "completed" && DesktopCommand.Literal(reply,256)
-                            ? new DesktopPlan([new(DesktopAction.Explain, reply!)]) : null;
+                            ? new(null, reply) : null;
                 }
             }
             return null;

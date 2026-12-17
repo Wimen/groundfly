@@ -181,7 +181,7 @@ internal static class WindowCatalog
 
             ticket.Claim();
             var unknown = new Applied(Outcome.Unverified, $"请检查 {app.Name} 是否已打开，不会重复启动。");
-            if (ct.IsCancellationRequested || !Focused(foreground,source)) return unknown;
+            if (ct.IsCancellationRequested || !ticket.InputCurrent || !Focused(foreground,source)) return unknown;
             issued = true;
             app.Open();
             var clock = Stopwatch.StartNew();
@@ -195,7 +195,8 @@ internal static class WindowCatalog
                         !ct.WaitHandle.WaitOne(70) && GetForegroundWindow() == current &&
                         Read(current) is { Minimized:false } second && first.Pid == second.Pid &&
                         first.ProcessStart == second.ProcessStart && app.Matches(current) &&
-                        InputSurface.Available(current) && GetForegroundWindow() == current && !ct.IsCancellationRequested)
+                        InputSurface.Available(current) && GetForegroundWindow() == current &&
+                        ticket.InputCurrent && !ct.IsCancellationRequested)
                     {
                         Verified = second;
                         return new(Outcome.Done,$"已打开 {app.Name}。");
@@ -212,7 +213,7 @@ internal static class WindowCatalog
     {
         var ct = ticket.Token;
         ct.ThrowIfCancellationRequested();
-        bool OwnsFocus() => Focused(foreground,source);
+        bool OwnsFocus() => ticket.InputCurrent && Focused(foreground,source);
         // A second matching window may have appeared during the preview.
         bool StillSelected() => uniqueRequest == null ? source == null && CurrentDesktop(ct).Contains(choice.Handle) :
             Find(uniqueRequest,ct,application) is [var only] && only == choice;
@@ -237,7 +238,7 @@ internal static class WindowCatalog
                 if (!OwnsFocus() || !Pause()) return unknown;
             if (Read(choice.Handle) != restored || !OwnsFocus()) return unknown;
         }
-        if (!InTime()) return unknown;
+        if (!InTime() || !ticket.InputCurrent) return unknown;
         if (choice.Handle != foreground && !SetForegroundWindow(choice.Handle))
             return OwnsFocus() && InTime()
                 ? new Applied(Outcome.Unverified, "Windows 未切换窗口，请从任务栏手动切换。") : unknown;
@@ -246,7 +247,7 @@ internal static class WindowCatalog
             var current = GetForegroundWindow();
             if (current == choice.Handle)
                 return InputSurface.Available(current) && Read(current) == restored &&
-                    GetForegroundWindow() == current && (source == null || LastInputTick() == source.Tick) && InTime()
+                    GetForegroundWindow() == current && ticket.InputCurrent && (source == null || LastInputTick() == source.Tick) && InTime()
                     ? new Applied(Outcome.Done, "已切换窗口。") : unknown;
             if (current != 0 && current != foreground || !DesktopScreen.CanInteract()) break;
         } while (Pause());

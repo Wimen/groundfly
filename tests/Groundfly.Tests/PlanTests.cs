@@ -109,11 +109,13 @@ sealed class PlanWire(string args = PlanTests.Good) : IRealtimeWire
     internal readonly List<string> Sent = [];
     internal string?[] Actions = [];
     internal bool HasEditorTarget;
+    internal Action<JsonElement>? Observe { get; init; }
     int stage;
     public Task SendAsync(string json, CancellationToken token)
     {
         using var packet = JsonDocument.Parse(json);
         var e = packet.RootElement;
+        Observe?.Invoke(e);
         var type = e.GetProperty("type").GetString()!;
         Sent.Add(type);
         switch (type)

@@ -33,7 +33,9 @@ internal static class ControlSnapshotTests
     {
         var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
         var surface = new Canvas();
-        var main = new Window { Left = 28, Top = 30, Width = 820, Height = 640, Content = surface,
+        // The test bar owns native foreground. Child activation can prevent
+        // the parent from taking it back on a local interactive desktop.
+        var main = new Window { ShowActivated = false, Left = 28, Top = 30, Width = 820, Height = 640, Content = surface,
             WindowStyle = WindowStyle.None, ResizeMode = ResizeMode.NoResize, Title = "Groundfly control fixture" };
         int clicks = 0;
         Button Button(string name, string id)
@@ -72,12 +74,14 @@ internal static class ControlSnapshotTests
         var password = new PasswordBox { Password = "not collected" };
         AutomationProperties.SetName(password, "Credential");
         Place(password, 555, 180, 220, 40);
+        // Give the popup a logical selection before it has a native window.
+        // Calling Focus after Show would activate this child process.
+        System.Windows.Input.FocusManager.SetFocusedElement(main, second);
         main.Loaded += async (_, _) =>
         {
             var other = new Window { Owner = main, Content = Button("Outside scope", "sibling"),
                 Left = 600, Top = 36, Width = 180, Height = 48, ShowActivated = false, WindowStyle = WindowStyle.None };
             other.Show();
-            second.Focus();
             var firstHandle = new WindowInteropHelper(main).Handle;
             var otherHandle = new WindowInteropHelper(other).Handle;
             while (true)

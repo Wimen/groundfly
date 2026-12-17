@@ -1,3 +1,4 @@
+using Groundfly.Core;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Input;
@@ -15,6 +16,10 @@ public partial class ShareDialog : Window
     internal ShareDialog(Window owner, WindowFrame frame, string app, ShareMode mode,
         bool dedicated, bool moss = false)
     {
+        bool steps = mode == ShareMode.Steps;
+        if (steps && (moss || frame.Screen != null || frame.Scope == null))
+            throw new InvalidOperationException("Window tasks require Qwen and a client preview");
+        if (steps) dedicated = false;
         InitializeComponent();
         Owner = owner;
         DialogLayout.Fit(this);
@@ -40,23 +45,26 @@ public partial class ShareDialog : Window
         {
             Heading.Text = mode switch
             {
+                ShareMode.Steps => "分步处理这个窗口？",
                 ShareMode.Text => "发送窗口截图和文字？",
                 ShareMode.Once => "发送窗口截图和一句语音？",
                 _ => "共享这个窗口和麦克风？"
             };
-            Scope.Text = "仅此窗口";
+            Scope.Text = steps ? "仅此窗口 · 麦克风关闭" : "仅此窗口";
             AppName.Text = app;
             AppName.ToolTip = app;
             AppName.MaxHeight = 42;
         }
         Summary.Text = mode switch
         {
+            ShareMode.Steps => $"百炼将在同一会话中收到目标、已核对的步骤和窗口画面。等待确认时保持连接，核对后才发送新图。前后画面可一起用于判断。最多 {WindowTask.MaxImages} 张，最长 {WindowTask.Seconds} 秒，可能产生费用。",
             ShareMode.Text => "发送这张截图和文字。麦克风保持关闭。",
             ShareMode.Once => "发送这张截图和你接下来的一句语音。",
             _ => "使用麦克风并共享屏幕。按 Esc 随时结束。"
         };
         ScopeNote.Text = mode switch
         {
+            ShareMode.Steps => "切换应用或按 Esc 即结束。",
             ShareMode.Text => "仅发送预览中的这一张截图。",
             ShareMode.Once => "按 Esc 取消",
             _ => "也可以点浮条右侧结束"
@@ -64,11 +72,12 @@ public partial class ShareDialog : Window
         AutomationProperties.SetName(Snapshot, "共享预览 · " + Scope.Text);
         Approve.Content = mode switch
         {
+            ShareMode.Steps => "开始分步",
             ShareMode.Text => "发送",
             ShareMode.Once => "说一句",
             _ => "开始语音"
         };
-        if (mode == ShareMode.Text) Approve.ContentTemplate = null;
+        if (steps || mode == ShareMode.Text) Approve.ContentTemplate = null;
         AutomationProperties.SetName(Approve, (string)Approve.Content);
         LiveOptions.Visibility = live ? Visibility.Visible : Visibility.Collapsed;
         CaptionNote.Text = moss ? "边说边显示字幕和目标位置。" : "另行转写语音，在说完前标出目标。";
@@ -83,9 +92,18 @@ public partial class ShareDialog : Window
         PartialSpeech.Checked += (_, _) => ShowRecipients();
         PartialSpeech.Unchecked += (_, _) => ShowRecipients();
         More.Expanded += (_, _) => Dispatcher.InvokeAsync(Body.ScrollToBottom, DispatcherPriority.Loaded);
-        Mode.SelectionChanged += (_, _) => Describe(desktop);
-        ShowRecipients();
-        Describe(desktop);
+        if (steps)
+        {
+            Mode.Visibility = Visibility.Collapsed;
+            Recipients.Text = "百炼 · Qwen";
+            Explanation.Text = $"每一步都等你确认，最多 {WindowTask.MaxSteps} 步。仅在当前窗口填空、勾选、点击或滚动。无法核对时停止，已执行的操作不会撤销。";
+        }
+        else
+        {
+            Mode.SelectionChanged += (_, _) => Describe(desktop);
+            ShowRecipients();
+            Describe(desktop);
+        }
 
         SizeChanged += (_, _) =>
         {

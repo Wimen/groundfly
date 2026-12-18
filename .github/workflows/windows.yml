@@ -16,33 +16,26 @@ concurrency:
 jobs:
   visual-turn:
     if: github.repository == 'Wimen/groundfly' && github.ref == 'refs/heads/test/omni-silent-view' && inputs.allow_billing && github.run_attempt == 1
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
+    runs-on: windows-latest
+    timeout-minutes: 7
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-      - name: Use the installed Chrome browser without any local resources
-        shell: bash
-        run: |
-          set -euo pipefail
-          python3 -m venv "$RUNNER_TEMP/probe"
-          "$RUNNER_TEMP/probe/bin/python" -m pip install --only-binary=:all: --disable-pip-version-check playwright==1.62.0
-          ln -s "$(command -v google-chrome)" "$RUNNER_TEMP/probe/bin/chromium"
+      - name: Use the installed Edge browser
+        run: python -m pip install --only-binary=:all: --disable-pip-version-check playwright==1.62.0
       - name: Check new and deliberately stale labels locally first
-        shell: bash
+        shell: pwsh
         run: |
-          set -euo pipefail
-          export PATH="$RUNNER_TEMP/probe/bin:$PATH"
           python -B tests/browser/webrtc.py --continuation --probe late
+          if ($LASTEXITCODE -ne 0) { throw 'Delayed observation failed' }
           python -B tests/browser/webrtc.py --continuation --probe stale
+          if ($LASTEXITCODE -ne 0) { throw 'Stale observation failed' }
       - name: Compare delayed tool results, delayed triggers, structured observations and a second utterance
         timeout-minutes: 4
-        shell: bash
+        shell: pwsh
         env:
           DASHSCOPE_API_KEY: ${{ secrets.DASHSCOPE_API_KEY }}
           DASHSCOPE_BASE_URL: ${{ vars.DASHSCOPE_BASE_URL || secrets.DASHSCOPE_BASE_URL }}
         run: |
-          set -euo pipefail
-          export PATH="$RUNNER_TEMP/probe/bin:$PATH"
           python -B tests/browser/compare_silent.py

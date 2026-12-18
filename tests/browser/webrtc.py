@@ -355,7 +355,7 @@ def main():
                     result["arm"]=args.probe
                     result["textFact"]=args.probe in ("state","state-stale")
                     result["videoOnlyCorrect"]=not result["textFact"] and result.get("freshVideo",False)
-                    if args.probe not in ("baseline","speech") and (data.get("exposure",0)<4400 or data.get("sentAfterChange",0)<5):
+                    if not result.get("error") and args.probe not in ("baseline","speech") and (data.get("exposure",0)<4400 or data.get("sentAfterChange",0)<5):
                         result.update({"pass":False,"error":"exposure_too_short"})
                 print(json.dumps(result, sort_keys=True), flush=True)
                 if not result.get("pass"):

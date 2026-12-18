@@ -4,26 +4,27 @@ using System.IO;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.RegularExpressions;
+using Point=System.Windows.Point;
 using System.Windows.Automation;
 using Groundfly.Core;
 using Groundfly.Windows;
 using static Groundfly.Windows.Native;
 
-// Temporary Windows UIA experiment. Only public searches and PageDown on
-// verified result pages. No site visits, CDP access, sign-in or consent.
+// Hosted test only. No provider, credentials, site selection or board
+// gestures. Scroll only the verified foreground search result document.
 internal sealed class BrowserSearchTests(IsolatedEdge edge, DesktopTarget target, CancellationToken ct)
 {
-    static readonly string[] Queries=["五子棋","双人五子棋","五子棋网站","双人五子棋网站","五子棋 双人 同屏 在线玩"];
+    static readonly string[] Queries=["双人五子棋","五子棋网站"];
+    internal const string Ply="https://gomoku.plyyard.com/zh/board/";
+    internal const string Pili="https://cn.piliapp.com/game/gomoku/";
+    internal const string Puzzle="https://puzzlepave.com/zh/gomoku";
     static readonly Condition Shown=new PropertyCondition(AutomationElement.IsOffscreenProperty,false);
     static readonly TreeWalker Walker=TreeWalker.RawViewWalker;
-    static readonly Regex Gate=new(@"[Cc]aptcha|[Vv]erify you are (?:a )?human|[Vv]erify (?:that )?you.re (?:a )?human|[Uu]nusual traffic|只有一步|验证你是人|人机验证|输入验证码|不是机器人|[Oo]ne last step|[Jj]ust a moment",RegexOptions.CultureInvariant);
+    static readonly Regex Gate=new(@"[Cc]aptcha|[Vv]erify you are (?:a )?human|[Vv]erify (?:that )?you.re (?:a )?human|[Uu]nusual traffic|只有一步|验证你是人|人机验证|输入验证码|不是机器人|[Oo]ne last step|[Jj]ust a moment|[Aa]ccess [Dd]enied",RegexOptions.CultureInvariant);
     static string Report => Environment.GetEnvironmentVariable("SEARCH_REPORT") ?? throw new InvalidOperationException();
     static void Log(string text)=>File.AppendAllText(Report,"OBS "+text+"\n",new UTF8Encoding(false));
     readonly DesktopDispatch dispatch=new();
     readonly TaskIntervention control=new();
-    readonly Stopwatch since=Stopwatch.StartNew();
-    string query="";
-    string label="";
     bool Current => edge.Owns(target.Handle) && GetForegroundWindow()==target.Handle && InputSurface.Available(target.Handle);
     void Guard()
     {
@@ -32,230 +33,229 @@ internal sealed class BrowserSearchTests(IsolatedEdge edge, DesktopTarget target
     }
     static bool Recoverable(Exception e)=>e is ElementNotAvailableException or COMException or InvalidOperationException or
         CollaborationView.Moving or TimeoutException or ArgumentException or NotSupportedException;
-    static string PathOnly(Uri page)
-    {
-        var host=page.IdnHost;
-        if(page.Scheme!="https" || !page.IsDefaultPort || page.HostNameType!=UriHostNameType.Dns || page.IsLoopback ||
-           !host.Contains('.') || host.Length>75 || page.UserInfo.Length!=0 ||
-           !Regex.IsMatch(host,@"^[A-Za-z0-9.-]+$") || Regex.IsMatch(host,@"[A-Za-z0-9]{28,}")) return "-";
-        var text=host;
-        foreach (var segment in page.AbsolutePath.Split('/',StringSplitOptions.RemoveEmptyEntries).Take(4))
-        {
-            if(!Regex.IsMatch(segment,@"^[A-Za-z][A-Za-z0-9-]{0,18}(?:\.html?)?$") ||
-                Regex.IsMatch(segment,@"(?i)token|auth|session|sign|tracking|password|secret|key"))break;
-            text+="/"+segment;
-        }
-        return text==host ? host+"/" : text;
-    }
-    static string Title(string title)
-    {
-        if(Regex.IsMatch(title,@"(?i)https?|www\.|[?@=%#&]|token|password|secret|[a-z0-9_-]{26,}")) return "[omitted]";
-        return string.Concat(title.Where(c=>char.IsLetterOrDigit(c)||" -—_，、。·()（）".Contains(c)).Take(88));
-    }
     static Uri? Url(AutomationElement item) =>
         item.GetCurrentPropertyValue(ValuePattern.ValueProperty,true) is string {Length:<=8192} text &&
         Uri.TryCreate(text,UriKind.Absolute,out var address) ? address : null;
     static AutomationElement[] Visible(AutomationElement element, ControlType role) =>
         element.FindAll(TreeScope.Descendants,new AndCondition(Shown,
             new PropertyCondition(AutomationElement.ControlTypeProperty,role))).Cast<AutomationElement>().ToArray();
+    static bool Top(AutomationElement root,AutomationElement item)
+    {
+        for(int depth=0;depth<40;depth++)
+        {
+            var parent=Walker.GetParent(item);
+            if(parent==null || parent.Current.ControlType==ControlType.Document)return false;
+            if(Automation.Compare(parent,root))return true;
+            item=parent;
+        }
+        return false;
+    }
     AutomationElement? Document()
     {
         Guard();
-        var docs=Visible(AutomationElement.FromHandle(target.Handle),ControlType.Document).Where(d=>
-             d.Current.ProcessId==target.Pid && d.Current.BoundingRectangle is {Width:>=220,Height:>=220}).ToArray();
+        var root=AutomationElement.FromHandle(target.Handle);
+        var docs=Visible(root,ControlType.Document).Where(d=>d.Current.ProcessId==target.Pid &&
+            !d.Current.IsPassword && d.Current.IsEnabled && d.Current.BoundingRectangle is {Width:>=220,Height:>=220} &&
+            Top(root,d)).ToArray();
         return docs.Length==1 ? docs[0] : null;
     }
+    AutomationElement? Tab()
+    {
+        Guard();
+        var root=AutomationElement.FromHandle(target.Handle);
+        var tabs=Visible(root,ControlType.TabItem).Where(t=>t.Current.ProcessId==target.Pid && t.Current.IsEnabled &&
+            t.GetCurrentPropertyValue(SelectionItemPattern.IsSelectedProperty,true) is true && Top(root,t)).ToArray();
+        return tabs.Length==1 ? tabs[0] : null;
+    }
+    static string Focus(AutomationElement document)
+    {
+        var focus=AutomationElement.FocusedElement;
+        if(focus==null || focus.Current.ProcessId!=document.Current.ProcessId || focus.Current.IsPassword)return "other";
+        string kind=focus.Current.ControlType.ProgrammaticName[12..];
+        for (int i=0;i<32&&focus!=null;i++,focus=Walker.GetParent(focus))
+            if(Automation.Compare(document,focus))return "doc."+kind;
+        return "browser."+kind;
+    }
     static bool Blocked(AutomationElement document) =>
-        Gate.IsMatch(document.Current.Name) || Visible(document,ControlType.Text).Take(80)
+        Gate.IsMatch(document.Current.Name) || Visible(document,ControlType.Text).Take(70)
             .Any(t=>!t.Current.IsPassword && Gate.IsMatch(t.Current.Name));
-    static bool Heading(AutomationElement e)=>e.GetCurrentPropertyValue(AutomationElement.HeadingLevelProperty,true)
-        is AutomationHeadingLevel.Level2 or AutomationHeadingLevel.Level3;
-    static bool HeadingLink(AutomationElement doc,AutomationElement link)
+    void Rows(string phase,string query)
     {
-        bool heading=Heading(link)||Walker.GetFirstChild(link) is { } child && Heading(child);
-        var p=link;
-        for(int depth=0;depth<24;depth++)
-        {
-            p=Walker.GetParent(p);
-            if (p==null) return false;
-            if (p.Current.ControlType==ControlType.Document) return heading&&Automation.Compare(p,doc);
-            if (depth<2) heading|=Heading(p);
-            if (depth>=1 && !heading) return false;
-        }
-        return false;
-    }
-    static bool Hit(AutomationElement link)
-    {
-        if (!link.TryGetClickablePoint(out var point) || !link.Current.BoundingRectangle.Contains(point)) return false;
-        var hit=AutomationElement.FromPoint(point);
-        for(int i=0;i<6 && hit!=null;i++,hit=Walker.GetParent(hit))
-            if(Automation.Compare(hit,link)) return true;
-        return false;
-    }
-    bool Inspect(string stage,BrowserSearch.Result[] rows)
-    {
-        string key=$"{label} {stage}";
-        var document=Document();
-        if (document!=null && Blocked(document))
-        {
-            Log($"{key} challenge_stop");
-            throw new OperationCanceledException();
-        }
-        if (document==null || Url(document) is not { } page || !BrowserSearch.SearchPage(page,query))
-        {
-            Log($"{key} search_document=unverified");
-            return false;
-        }
-        var area=document.Current.BoundingRectangle;
-        var links=Visible(document,ControlType.Hyperlink);
-        int headings=0,inside=0,hits=0,https=0,valid=0,invokes=0,other=0,bad=0,printed=0,matched=0;
-        foreach(var link in links.Take(100))
-        {
-            try
-            {
-                ct.ThrowIfCancellationRequested();
-                if(link.Current.IsPassword || link.Current.ProcessId!=target.Pid)continue;
-                var box=link.Current.BoundingRectangle;
-                if(!HeadingLink(document,link))
-                {
-                    if(area.Contains(box) && link.Current.IsEnabled && link.Current.Name.Contains("五子棋"))
-                    {
-                        other++;
-                        if(other<=8 && Hit(link) && Url(link) is { } external && external.Host!=page.Host &&
-                            PathOnly(external)!="-" && link.TryGetCurrentPattern(InvokePattern.Pattern,out _))
-                            Log($"{key} nonheading_link title={Title(link.Current.Name)} public={PathOnly(external)}");
-                    }
-                    continue;
-                }
-                headings++;
-                if (!link.Current.IsEnabled || box is not {Width:>=8,Height:>=8} || !area.Contains(box))continue;
-                inside++;
-                if(!Hit(link))continue;
-                hits++;
-                if(Url(link) is not { } dest || dest==page || PathOnly(dest)=="-") continue;
-                https++;
-                bool invoke=link.TryGetCurrentPattern(InvokePattern.Pattern,out _);
-                if(invoke) invokes++;
-                var title=link.Current.Name.Trim();
-                if(title.Length is >=2 and <=160 && !title.Any(c=>char.IsControl(c)||
-                    char.GetUnicodeCategory(c)==UnicodeCategory.Format)) valid++;
-                bool read=rows.Any(row=>row.Title==title && row.Bounds==box);
-                if(read)matched++;
-                if(printed++<10) Log($"{key} accepted={read} invoke={invoke} title={Title(title)} public={PathOnly(dest)}");
-            }
-            catch(Exception e) when(Recoverable(e)) {bad++;}
-        }
-        Guard();
-        Log($"{key} ms={since.ElapsedMilliseconds} page={PathOnly(page)} view={area.Width}x{area.Height} links={links.Length} h23={headings} inview={inside} hit={hits} public={https} invoke={invokes} valid={valid} product={rows.Length} matched={matched} nonheading_keyword={other} stale={bad}");
-        return true;
-    }
-    BrowserSearch.Result[] Rows(string phase)
-    {
-        Guard();
-        var timer=Stopwatch.StartNew();
         try
-        {
-            var rows=BrowserSearch.Results(target,ct,query);
-            Log($"{label} {phase} ms={since.ElapsedMilliseconds} count={rows.Length} read_ms={timer.ElapsedMilliseconds}");
-            return rows;
-        }
-        catch(Exception e) when(Recoverable(e))
-        {
-            Log($"{label} {phase} transient={e.GetType().Name}");
-            return [];
-        }
-    }
-    async Task<bool> Observe(int screen)
-    {
-        string phase="p"+screen;
-        since.Restart();
-        await Task.Delay(screen==0 ? 200 : 500,ct);
-        var first=Rows(phase+"_early");
-        TaskBrowser? task=null;
-        CollaborationView? original=null;
-        try
-        {
-            original=CollaborationView.Read(target,1,false,true,ct);
-            if (original.Frame?.Scope is { } scope)
-            {
-                task=new(query);
-                task.Complete(new(DesktopAction.WebSearch,query),scope);
-                var timer=Stopwatch.StartNew();
-                await task.ReadAsync(original,ct);
-                Log($"{label} {phase} task_has={task.HasResults} task_ms={timer.ElapsedMilliseconds}");
-            }
-        }
-        catch(Exception e) when(Recoverable(e)) {Log($"{label} {phase} read={e.GetType().Name}");}
-        int wait=(int)Math.Max(500,(screen==0?3000:1800)-since.ElapsedMilliseconds);
-        await Task.Delay(wait,ct);
-        var stable=Rows(phase+"_settled");
-        bool same=stable.Length==first.Length && stable.Zip(first,(a,b)=>a.Matches(b)).All(b=>b);
-        if(task!=null && original!=null)
-        {
-            try
-            {
-                var recent=CollaborationView.Read(target,1,false,true,ct);
-                bool sameRows=await task.SameResults(original,recent,ct);
-                Log($"{label} {phase} pixels_same={original.Equivalent(recent)} rows_same={same} task_same={sameRows}");
-            } catch(Exception e) when(Recoverable(e)) {Log($"{label} {phase} compare={e.GetType().Name}");}
-        }
-        try {return Inspect(phase,stable);}
-        catch(Exception e) when(Recoverable(e))
-        {
-            Log($"{label} {phase} inspect={e.GetType().Name}");
-            await Task.Delay(500,ct);
-            return Inspect(phase+"_retry",Rows(phase+"_retry"));
-        }
-    }
-    async Task<bool> PageDown()
-    {
-        Guard();
-        var doc=Document();
-        if(doc==null||Url(doc) is not { } page || !BrowserSearch.SearchPage(page,query)) return false;
-        if(Blocked(doc)) throw new OperationCanceledException();
-        var frame=target.Frame;
-        var scope=ControlScope.Read(target);
-        var match=new DesktopMatch(new(DesktopAction.Scroll,"down"),frame,scope.Client,[],Mechanism.Navigate){Scope=scope};
-        var input=LastInputTick();
-        if(input==null)return false;
-        var sent=await dispatch.RunAsync(ticket=>
         {
             Guard();
-            if(ControlScope.Read(target)!=scope || Document() is not { } active || Url(active)!=page)
-                throw new InvalidOperationException();
-            return WindowNavigation.Navigate(target,match,target.Handle,ticket);
-        },ct,previewInput:new(input.Value,LastInputTick));
-        return sent.CanReview;
+            var rows=BrowserSearch.Results(target,ct,query);
+            string flags="";
+            if(Document() is { } doc)
+            {
+                foreach(var link in Visible(doc,ControlType.Hyperlink))
+                {
+                    if(!link.Current.IsPassword && rows.Any(r=>r.Title==link.Current.Name.Trim() && r.Bounds==link.Current.BoundingRectangle))
+                    {
+                        var addr=Url(link)?.AbsoluteUri;
+                        if(addr is Ply or Pili or Puzzle or "https://wuziqi.xuecan.net/" or "https://theworldatplay.com/zh-CN/gomoku")
+                            flags+=" "+addr;
+                    }
+                }
+            }
+            Log($"{phase} titles={rows.Length} exact={flags}");
+        }
+        catch(Exception e) when(Recoverable(e)) {Log($"{phase} read={e.GetType().Name}");}
     }
-    async Task RunOne(int index)
+    async Task<bool> Scroll(string key,string query)
     {
         Guard();
-        query=Queries[index];
-        label="q"+(index+1);
-        since.Restart();
-        if(!TaskSearch.Valid(query)||!BrowserSearch.IsReady(target,ct))throw new InvalidOperationException();
+        var tick=LastInputTick();
+        var scope=ControlScope.Read(target);
+        var doc=Document();
+        var tab=Tab();
+        if(tick==null || tab==null || doc==null || Url(doc) is not { } page || !BrowserSearch.SearchPage(page,query))
+        {
+            Log($"{key} no_verified_document");
+            return false;
+        }
+        if(Blocked(doc))throw new OperationCanceledException();
+        var frame=doc.Current.BoundingRectangle;
+        string basic="unavailable";
+        try
+        {
+            var general=target.Locate(new(DesktopAction.Scroll,"down"),ct);
+            basic=general.Method.ToString()+"/"+general.CanRunWithConsent+"/"+(general.Bounds==frame);
+        }
+        catch (Exception e) when(Recoverable(e)) {basic=e.GetType().Name;}
+        var list=AutomationElement.FromHandle(target.Handle).FindAll(TreeScope.Subtree,
+            new AndCondition(Shown,new PropertyCondition(AutomationElement.IsScrollPatternAvailableProperty,true)));
+        bool available=doc.TryGetCurrentPattern(ScrollPattern.Pattern,out var pattern);
+        Log($"{key} available={available} visible_patterns={list.Count} generic={basic} focus={Focus(doc)}");
+        if(pattern is not ScrollPattern scroll)return false;
+        var prior=scroll.Current;
+        var pct=prior.VerticalScrollPercent;
+        var size=prior.VerticalViewSize;
+        Log($"{key} vertical={prior.VerticallyScrollable} start_pct={pct:F2} start_size={size:F2}");
+        if(!prior.VerticallyScrollable || pct is not (>=0 and <100) || size is not (>0 and <100))return false;
+        bool Same() => Current && tick==LastInputTick() && scope==ControlScope.Read(target)
+            && Tab() is { } now && Automation.Compare(tab,now) && Document() is { } active &&
+            Automation.Compare(doc,active) && frame==active.Current.BoundingRectangle && page==Url(active) &&
+            tick==LastInputTick() && Current;
+        if(!Same() || scroll.Current.VerticalScrollPercent!=pct || scroll.Current.VerticalViewSize!=size)
+        {
+            Log($"{key} preflight_changed");
+            return false;
+        }
+        Guard();
+        scroll.Scroll(ScrollAmount.NoAmount,ScrollAmount.LargeIncrement);
+        var timer=Stopwatch.StartNew();
+        long first=-1;
+        for(int i=0;i<7;i++)
+        {
+            await Task.Delay(i==0?45:125,ct);
+            if(scroll.Current.VerticalScrollPercent>pct && first<0)first=timer.ElapsedMilliseconds;
+        }
+        var after=scroll.Current;
+        bool same=Same();
+        bool progress=same && after.VerticallyScrollable && after.VerticalScrollPercent>pct && after.VerticalScrollPercent<=100;
+        Log($"{key} compare_same={same} first_move_ms={first} end_pct={after.VerticalScrollPercent:F2} end_size={after.VerticalViewSize:F2} size_exact={size==after.VerticalViewSize} advanced={progress}");
+        return progress;
+    }
+    async Task RunOne(string query)
+    {
+        Guard();
+        int n=Array.IndexOf(Queries,query)+1;
+        string key="q"+n;
+        if(!TaskSearch.Valid(query) || !BrowserSearch.IsReady(target,ct))throw new InvalidOperationException();
         bool used=false;
         BrowserSearch.FixtureAllowsSearch=words=>Current && words==query && !used && (used=true);
         BrowserSearch.FixtureAllowsDestination=_=>false;
         var permit=new BrowserSearch.InputPermit(control,control.Revision,dispatch,dispatch.ScreenRevision);
         var response=await dispatch.RunAsync(t=>BrowserSearch.Search(target,query,t,permit),ct,
              expectedRevision:permit.ObservedScreen);
-        Log($"{label} submit={response.Outcome} time_ms={since.ElapsedMilliseconds} frame={target.Frame.Width}x{target.Frame.Height}");
-        for(int page=0;page<=2;page++)
+        Log($"{key} submit={response.Outcome} frame={target.Frame.Width}x{target.Frame.Height}");
+        if(response.Outcome!=Outcome.Done)return;
+        await Task.Delay(2500,ct);
+        if(Document() is not { } doc || Blocked(doc)) throw new OperationCanceledException();
+        Rows(key+"_initial",query);
+        if(await Scroll(key+"_first",query))
         {
-            if(!await Observe(page)||page==2)break;
-            if(!await PageDown())
+            Rows(key+"_below",query);
+            if(await Scroll(key+"_second",query)) Rows(key+"_more",query);
+        }
+    }
+    async Task Board(string address)
+    {
+        var scope=ControlScope.Read(target);
+        ChromiumAccessibility.Prepare(target,scope,ct);
+        AutomationElement? doc=null;
+        for(int i=0;i<22;i++)
+        {
+            Guard();
+            try
             {
-                Log($"{label} unable_to_scroll");
-                break;
+                if(Document() is { } page && Url(page)?.AbsoluteUri==address && !string.IsNullOrWhiteSpace(page.Current.Name))
+                {
+                    doc=page;
+                    break;
+                }
             }
+            catch(Exception e) when(Recoverable(e)) { }
+            await Task.Delay(400,ct);
+        }
+        await Task.Delay(2500,ct);
+        if(doc==null || Document() is not { } fresh || Url(fresh)?.AbsoluteUri!=address)
+        {
+            Log("board no_exact_match");
+            return;
+        }
+        if(Blocked(fresh)) {Log("board blocked_stop");return;}
+        bool correct=fresh.Current.Name.Contains("五子棋")||fresh.Current.Name.Contains("Gomoku",StringComparison.OrdinalIgnoreCase);
+        Log($"board exact={address} expected_title={correct} viewport={fresh.Current.BoundingRectangle.Width}x{fresh.Current.BoundingRectangle.Height}");
+        if(!correct)return;
+        for(int sample=1;sample<=2;sample++)
+        {
+            Guard();
+            if(Document() is not { } loaded || Url(loaded)?.AbsoluteUri!=address || Blocked(loaded))return;
+            var children=loaded.FindAll(TreeScope.Descendants,Shown).Cast<AutomationElement>().Take(850).ToArray();
+            var squares=children.Where(c=>c.Current.ProcessId==target.Pid && !c.Current.IsPassword && c.Current.IsEnabled &&
+                 c.Current.BoundingRectangle is {Width:>=145,Height:>=145} b && Math.Abs(b.Width-b.Height)<32).ToArray();
+            int images=0,tags=0,canvases=0,bound=0;
+            var layout=DesktopScreen.Current() ?? throw new InvalidOperationException();
+            var desktop=layout.Bounds;
+            foreach(var e in squares.Take(15))
+            {
+                var r=e.Current.BoundingRectangle;
+                var at=new Point(r.Left+r.Width/2,r.Top+r.Height/2);
+                var hit=AutomationElement.FromPoint(at);
+                bool self=hit!=null && Automation.Compare(e,hit);
+                bool fits=BrowserCanvas.Fits(scope,r,at) && loaded.Current.BoundingRectangle.Contains(r);
+                bool image=e.Current.ControlType==ControlType.Image;
+                if(image)images++;
+                bool tag=self && CanvasNode.At(at,r);
+                if(tag)tags++;
+                var surface=BrowserCanvas.At(scope,at,ct);
+                bool matches=surface!=null && surface.Surface==r;
+                if(matches)canvases++;
+                bool bind=false;
+                if(matches)
+                {
+                    int x=(int)Math.Round(1000*(at.X-desktop.Left)/(desktop.Width-1));
+                    int y=(int)Math.Round(1000*(at.Y-desktop.Top)/(desktop.Height-1));
+                    var view=CollaborationView.Read(target,1,false,true,ct);
+                    var preview=VisualClick.Bind(view,new(DesktopAction.Click,"test",Point:new ImagePoint(x,y)),ct);
+                    bind=preview!=null && preview.Surface==r;
+                    if(bind)bound++;
+                }
+                Log($"board sample={sample} role={e.Current.ControlType.ProgrammaticName[12..]} size={r.Width}x{r.Height} fits={fits} self={self} hit={hit?.Current.ControlType.ProgrammaticName[12..]} ia2_canvas={tag} surface={matches} bind_only={bind}");
+            }
+            bool black=children.Where(c=>c.Current.ControlType==ControlType.Text && !c.Current.IsPassword)
+                .Any(c=>c.Current.Name is "轮到黑棋" or "轮到黑方" or "Black to play");
+            Log($"board sample={sample} visible_squares={squares.Length} image={images} ia2={tags} identified={canvases} preview={bound} black_to_play={black} no_input=True");
+            await Task.Delay(900,ct);
         }
     }
     internal static async Task<int> Run()
     {
         if(!DayRecorder.Allowed || Environment.GetEnvironmentVariable("GITHUB_REPOSITORY")!="Wimen/groundfly" ||
            Environment.GetEnvironmentVariable("GITHUB_REF")!="refs/heads/test/browser-task")return 2;
-        using var stop=new CancellationTokenSource(TimeSpan.FromSeconds(230));
+        using var stop=new CancellationTokenSource(TimeSpan.FromSeconds(190));
         var ct=stop.Token;
         try
         {
@@ -264,25 +264,33 @@ internal sealed class BrowserSearchTests(IsolatedEdge edge, DesktopTarget target
             var test=new BrowserSearchTests(edge,browser,ct);
             var bounds=DesktopScreen.Current()?.Bounds;
             Log($"desktop={bounds?.Width}x{bounds?.Height}");
-            int done=0;
-            for(int i=0;i<Queries.Length;i++)
+            foreach(var query in Queries)
             {
-                try { await test.RunOne(i);done++; }
-                catch(Exception e) when(Recoverable(e))
-                {
-                    Log($"q{i+1} stopped={e.GetType().Name}");
-                    if(!test.Current)break;
-                }
-                if(i+1<Queries.Length)await Task.Delay(1200,ct);
+                try { await test.RunOne(query); }
+                catch(Exception e) when(Recoverable(e)) { Log($"scroll stopped={e.GetType().Name}"); }
+                if(!test.Current)break;
+                await Task.Delay(800,ct);
             }
-            Log($"completed={done} no_site_selected");
-            return done>0 ? 0 : 1;
         }
-        catch(Exception e) { Log($"stopped={e.GetType().Name}"); return 1; }
+        catch(Exception e) { Log($"search stopped={e.GetType().Name}"); }
         finally
         {
             BrowserSearch.FixtureAllowsSearch=null;
             BrowserSearch.FixtureAllowsDestination=null;
         }
+        foreach(var address in new[]{Ply,Pili,Puzzle})
+        {
+            if(ct.IsCancellationRequested)return 1;
+            Log($"inspect {address}");
+            try
+            {
+                await using var edge=new IsolatedEdge(publicBoard:address);
+                var browser=await BrowserResultFixture.Launch(edge,ct);
+                await new BrowserSearchTests(edge,browser,ct).Board(address);
+            }
+            catch(Exception e){Log($"board stopped={e.GetType().Name}");}
+        }
+        Log("completed no_board_input");
+        return 0;
     }
 }

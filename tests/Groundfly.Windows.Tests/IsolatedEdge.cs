@@ -8,15 +8,19 @@ internal sealed class IsolatedEdge : IAsyncDisposable
 {
     readonly DirectoryInfo folder;
     readonly bool observe;
+    readonly string? publicBoard;
     Process? browser;
 
-    internal IsolatedEdge(bool observe=false)
+    internal IsolatedEdge(bool observe=false,string? publicBoard=null)
     {
         if (Environment.GetEnvironmentVariable("GITHUB_ACTIONS") != "true" ||
             Environment.GetEnvironmentVariable("RUNNER_ENVIRONMENT") != "github-hosted" ||
             Environment.GetEnvironmentVariable("GITHUB_WORKFLOW") is not ("Windows validation" or "Groundfly model comparison") ||
             BrowserLaunch.FixtureStart != null || WindowCatalog.Find("Edge",CancellationToken.None).Length != 0)
             throw new InvalidOperationException("The test requires an isolated Windows desktop without an Edge window");
+        if(publicBoard!=null && (observe || publicBoard is not (BrowserSearchTests.Ply or BrowserSearchTests.Pili or BrowserSearchTests.Puzzle)))
+            throw new InvalidOperationException();
+        this.publicBoard=publicBoard;
         this.observe = observe;
         folder = Directory.CreateTempSubdirectory("Groundfly-Edge-");
         BrowserLaunch.FixtureStart = Start;
@@ -29,6 +33,7 @@ internal sealed class IsolatedEdge : IAsyncDisposable
             info.WorkingDirectory != Path.GetDirectoryName(info.FileName) || !info.ArgumentList.SequenceEqual(["about:blank"]) ||
             info.Environment.ContainsKey("DASHSCOPE_API_KEY") || info.Environment.ContainsKey("MOSS_API_KEY"))
             throw new InvalidOperationException("Unexpected browser process request");
+        if(publicBoard!=null)info.ArgumentList[0]=publicBoard;
         info.ArgumentList.Insert(0,"--user-data-dir=" + folder.FullName);
         info.ArgumentList.Insert(0,"--no-first-run");
         info.ArgumentList.Insert(0,"--no-default-browser-check");

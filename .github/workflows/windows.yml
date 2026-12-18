@@ -1,5 +1,5 @@
 name: Windows validation
-run-name: Verify tooltip behavior and foreground input with a clean app stack
+run-name: Read native Edge document readiness on a new profile, one Ctrl+T per trial
 on:
   workflow_dispatch:
 permissions:
@@ -10,28 +10,26 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        check: [one, two]
+        runner: [first, second]
     runs-on: windows-latest
-    timeout-minutes: 8
+    timeout-minutes: 6
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-          fetch-depth: 3
       - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73
         with:
           dotnet-version: '10.0.x'
-      - name: Observe foreground and local change bounds
+      - name: Validate unchanged product source and compile the Edge fixture
         run: |
-          $env:CHECK_FOCUS='1'
+          if ((git rev-parse HEAD:src) -ne '89d4d688f43185b8c1bfc2b17bc3b74d6ef42771') { throw 'Unexpected source' }
+          dotnet build tests/Groundfly.Windows.Tests -c Release -v:q
+      - name: Independent blank profile trials, no account or microphone
+        run: |
           $failed=0
-          foreach ($version in @('current')) {
-            dotnet build tests/Groundfly.Windows.Tests -c Release -v:q
-            if ($LASTEXITCODE) { throw 'Build failed' }
-            for ($i=1; $i -le 1; $i++) {
-              Write-Host "Run $version $i"
-              dotnet tests/Groundfly.Windows.Tests/bin/Release/net10.0-windows/Groundfly.Windows.Tests.dll --offline
-              if ($LASTEXITCODE) { $failed++ }
-            }
+          for ($i=1; $i -le 5; $i++) {
+            Write-Host "Fresh isolated Edge profile $i"
+            dotnet tests/Groundfly.Windows.Tests/bin/Release/net10.0-windows/Groundfly.Windows.Tests.dll --new-tab
+            if ($LASTEXITCODE) { $failed++ }
           }
-          if ($failed) { throw "$failed desktop rehearsals withdrew input" }
+          if ($failed) { throw "$failed native Edge readbacks failed" }

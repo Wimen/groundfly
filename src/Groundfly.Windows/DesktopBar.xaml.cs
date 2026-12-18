@@ -62,17 +62,6 @@ public partial class DesktopBar : Window
         // current target field on every tick, including after a switch.
         target = initialTarget;
         InitializeComponent();
-        foreach (var item in new FrameworkElement[]{LiveState,SharingNotice,Orb,Voice,Capsule})
-        {
-            item.ToolTipOpening+=(_,e)=>
-            {
-                if(desktopFrame!=null)
-                {
-                    Console.WriteLine($"Tooltip opening {item.Name} following={Following}");
-                    e.Handled=true;
-                }
-            };
-        }
         Confirm.IsEnabled = false;
         DescribeTarget();
         Loaded += (_, _) =>
@@ -93,6 +82,7 @@ public partial class DesktopBar : Window
         LocationChanged += (_, _) => UpdateGuideExclusion();
         watch.Tick += (_, _) =>
         {
+            CheckNotes();
             if (CollaborationOpen)
             {
                 if (!changingSettings && (!TaskForeground() || !DesktopScreen.CanInteract())) Close();
@@ -213,7 +203,7 @@ public partial class DesktopBar : Window
                     (foreground != 0 && foreground != target.Handle && foreground != new WindowInteropHelper(this).Handle))) Close();
             });
         };
-        Closed += (_, _) => { watch.Stop(); EndTaskKeys(); EndFollowing(); Cancel(""); };
+        Closed += (_, _) => { watch.Stop(); DropNotes(); EndTaskKeys(); EndFollowing(); Cancel(""); };
     }
 
     // Some UIA providers transfer native foreground ownership during a
@@ -255,11 +245,10 @@ public partial class DesktopBar : Window
         var owner = GetForegroundWindow();
         if (RequireFreshReview || !OwnsFocus(owner) || !WindowNavigation.GetCursorPos(out var cursor)) return false;
         var input = LastInputTick();
-        if (InputSinceSpeech(owner,input))
-        {
-            if (switchingWindow) throw new OperationCanceledException();
-            return false; // Even a small pointer movement may accompany a tab change. Ask instead of losing the request.
-        }
+        // A gesture before the preview may be a deliberate intervention or
+        // just pointer movement. Keep the choice on the bar, never auto-run
+        // it. A change of owner still retires the original voice turn.
+        if (InputSinceSpeech(owner,input)) return false;
         if (owner != new WindowInteropHelper(this).Handle)
         {
             if (target.Background && !fromDesktop || !TargetIsFront(owner) || input is not { } stamp) return false;
@@ -398,8 +387,10 @@ public partial class DesktopBar : Window
     Rect[]? guideBounds;
     void UpdateGuideExclusion()
     {
-        if (ring?.Tag is MarkLayer guide && GetWindowRect(new WindowInteropHelper(this).Handle, out var b))
-            guide.Avoid(CardBounds(b.Rect));
+        if (ring==null && notes==null || !GetWindowRect(new WindowInteropHelper(this).Handle, out var b)) return;
+        var card=CardBounds(b.Rect);
+        if (ring?.Tag is MarkLayer guide) guide.Avoid(card);
+        notes?.Layer.Avoid(card);
     }
 
     void DrawOverlay(Rect bounds, FrameworkElement layer, IReadOnlyList<DesktopMatch>? targets = null)
@@ -420,28 +411,33 @@ public partial class DesktopBar : Window
             content = new Grid { ClipToBounds = true, IsHitTestVisible = false,
                 Children = { layer, new PointerTrail(origin,targets) } };
         }
-        ring = new Window
+        ring=OpenOverlay(bounds,layer,content);
+        notes?.Layer.AvoidTargets(targets?.Select(m=>m.Bounds).ToArray() ?? []);
+        UpdateGuideExclusion();
+    }
+
+    Window OpenOverlay(Rect bounds,FrameworkElement layer,FrameworkElement content)
+    {
+        var overlay = new Window
         {
             WindowStyle = WindowStyle.None, AllowsTransparency = true, Topmost = true, ShowActivated = false,
             ResizeMode = ResizeMode.NoResize, ShowInTaskbar = false, IsHitTestVisible = false,
             Width = 20, Height = 20, Background = Brushes.Transparent,
             Content = content, Tag = layer
         };
-        var h = new WindowInteropHelper(ring).EnsureHandle();
-        SetStyle(h, -20, GetStyle(h, -20) | 0x08000020);
-        if (desktopFrame != null && !DesktopScreen.Exclude(ring))
+        try
         {
-            CloseOverlay();
-            throw new InvalidOperationException("Unable to exclude the annotation layer");
+            var h = new WindowInteropHelper(overlay).EnsureHandle();
+            SetStyle(h, -20, GetStyle(h, -20) | 0x08000020);
+            if (desktopFrame != null && !DesktopScreen.Exclude(overlay))
+                throw new InvalidOperationException("Unable to exclude the annotation layer");
+            overlay.Show();
+            if (!SetWindowPos(h, -1, (int)bounds.Left, (int)bounds.Top,
+                (int)Math.Ceiling(bounds.Width), (int)Math.Ceiling(bounds.Height), 0x0010))
+                throw new InvalidOperationException("Could not place overlay");
+            return overlay;
         }
-        ring.Show();
-        if (!SetWindowPos(h, -1, (int)bounds.Left, (int)bounds.Top,
-            (int)Math.Ceiling(bounds.Width), (int)Math.Ceiling(bounds.Height), 0x0010))
-        {
-            Clear();
-            throw new InvalidOperationException("Could not place overlay");
-        }
-        UpdateGuideExclusion();
+        catch { overlay.Close(); throw; }
     }
 
     void CloseOverlay()
@@ -455,6 +451,7 @@ public partial class DesktopBar : Window
         }
         ring?.Close();
         ring = null;
+        notes?.Layer.AvoidTargets([]);
     }
 
     void ShowMatch(DesktopMatch match, string prefix = "", bool manual = true, bool showLabel = true,

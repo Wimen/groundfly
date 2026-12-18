@@ -19,6 +19,7 @@ static partial class CollaborationTests
         await Binding(check);
         await ScreenEvidence(check);
         await Handoffs(check);
+        await Drawings(check);
         await SharedEditing(check);
         await Boundaries(check);
         await Interrupt(check);
@@ -207,7 +208,7 @@ static partial class CollaborationTests
                     .GetProperty("enum").EnumerateArray().Select(x=>x.GetString()).ToHashSet();
                 check(schema.GetProperty("minItems").GetInt32()==1 && schema.GetProperty("maxItems").GetInt32()==1 &&
                     actions.SetEquals(["open_app","switch","type","append","new_line","replace_last","check","uncheck","scroll","click",
-                        "wait","await_user","finish","blocked"]) &&
+                        "point","screen_note","annotation","wait","await_user","finish","blocked"]) &&
                     !e.GetProperty("session").GetProperty("instructions").GetString()!.Contains("棋"),"the Qwen session requests one decision from the collaboration action set");
             }
             if (e.GetProperty("type").GetString()=="conversation.item.create")

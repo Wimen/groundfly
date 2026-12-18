@@ -41,7 +41,7 @@ static partial class ConversationTests
         check(stale.OnSpeech(4_999)==TimeSpan.Zero && stale.OnSpeech(5_001)==TimeSpan.Zero,
             "a reversed local clock cannot revive an expired deadline");
         foreach (var scenario in new[]{"complete","manual","revise","pause-click","pause-go","stale-go","vad","duplicate","revision","visual",
-            "read-control","read-moved","read-paused"})
+            "read-control","read-moved","read-paused","drawing"})
             await ContinueOnTracks(scenario,check);
         await TrackInputChecks(check);
         await TaskReturnChecks(check);
@@ -92,6 +92,18 @@ static partial class ConversationTests
                 var state=Volatile.Read(ref screen);
                 return Task.FromResult(new View(Image(state),"surface-"+state,true)
                 {
+                    ShowDrawing=scenario=="drawing" ? (command,active)=>
+                    {
+                        active.ThrowIfCancellationRequested();
+                        if ((++guides) switch
+                        {
+                            1=>command is { Action:DesktopAction.ScreenNote, Value:"我先标出来。" },
+                            2=>command is { Action:DesktopAction.Point, Shape:MarkerShape.Arrow, Note:"从这里开始" },
+                            3=>command is { Action:DesktopAction.Annotation, Value:"red", MarkNumber:1 },
+                            _=>false
+                        }) return Task.FromResult(Outcome.Pointed);
+                        throw new Exception("Unexpected task annotation");
+                    } : null,
                     ReadChangedView=observe ? Read : null,
                     StillCurrent=scenario=="read-moved" ? _=>Task.FromResult(Volatile.Read(ref reads)!=1 || Volatile.Read(ref cancelled)!=0) : null
                 });
@@ -143,7 +155,7 @@ static partial class ConversationTests
                 throw new Exception("Unexpected RTC task packet or echoed edit");
             return sent;
         }
-        async Task Receipt(string id,int frame=0,string previous="")
+        async Task Receipt(string id,int frame=0,string previous="",int? pixels=null)
         {
             var (packet,last)=await Next("conversation.item.create");
             var item=packet.GetProperty("item");
@@ -168,9 +180,9 @@ static partial class ConversationTests
             }
             if (!turns.TryDequeue(out var turn) || !JsonElement.DeepEquals(observation,turn.Data) ||
                 output.EnumerateObject().Count()!=(supplemented ? 3 : 2) || last.CaptureStarted<turn.Started ||
-                !last.Jpeg.Span.SequenceEqual(Image(100+frame)) ||
+                !last.Jpeg.Span.SequenceEqual(Image(100+(pixels??frame))) ||
                 observation.GetProperty("frame").GetInt32()!=frame || observation.GetProperty("goal").GetString()!=request ||
-                observation.GetProperty("facts").GetString()!="surface-"+frame ||
+                observation.GetProperty("facts").GetString()!="surface-"+(pixels??frame) ||
                 observation.GetProperty("previous").GetString()!=previous)
                 throw new Exception("Wrong task frame or observation for "+id);
             if (previous=="Resumed")
@@ -217,7 +229,24 @@ static partial class ConversationTests
             wire.Reply("""{"type":"session.updated"}""");
             await Receipt("invite",1,"Start");
 
-            if (observe)
+            if (scenario=="drawing")
+            {
+                Proposal(wire,"note",args:"""{"steps":[{"action":"screen_note","value":"我先标出来。"}]}""");
+                await Receipt("note",2,"Displayed",1);
+                Proposal(wire,"point",args:"""{"steps":[{"action":"point","value":"Name","shape":"arrow","note":"从这里开始","x":303,"y":417}]}""");
+                await Receipt("point",3,"Displayed",1);
+                Proposal(wire,"tint",args:"""{"steps":[{"action":"annotation","value":"red","mark":1}]}""");
+                await Receipt("tint",4,"Displayed",1);
+                Proposal(wire,"wait",args:"""{"steps":[{"action":"wait","value":"填好我再看。"}]}""");
+                await wire.WaitUntil(()=>shown.Count==4,ct);
+                check(voice.Active && !voice.Control.Paused && !wire.MicClosed && peer.Outgoing.IsEmpty && writes==0,
+                    "RTC overlays leave the microphone and video open without entering the input executor");
+                Volatile.Write(ref screen,2);
+                await Receipt("wait",5,"Changed",2);
+                Proposal(wire,"finished",args:finish);
+                await Receipt("finished");
+            }
+            else if (observe)
             {
                 Proposal(wire,"wait",args:"""{"steps":[{"action":"wait","value":"until screen changes"}]}""");
                 await wire.WaitUntil(()=>Volatile.Read(ref polls)>=3,ct);
@@ -348,6 +377,8 @@ static partial class ConversationTests
                 "read-control" or "read-moved" or "read-paused" => result==new Report(Stop.Finished,2,0,1) &&
                     writes==0 && shown.SequenceEqual(["wait","finish"]),
                 "complete" or "manual" or "revise" or "pause-click" or "pause-go" or "stale-go"=>result==new Report(Stop.Finished,4,1,2) && writes==1 && shown.SequenceEqual(["wait","await_user","type","finish"]),
+                "drawing"=>result==new Report(Stop.Finished,5,0,1) && guides==3 && writes==0 &&
+                    shown.SequenceEqual(["screen_note","point","annotation","wait","finish"]),
                 "visual"=>result==new Report(Stop.Finished,3,0,2) && guides==1 && writes==0 && shown.SequenceEqual(["wait","click","finish"]),
                 "revision"=>result==new Report(Stop.Finished,2,0,0) && shown.SequenceEqual(["finish"]),
                 "duplicate"=>result?.Reason==Stop.Invalid && shown.IsEmpty,

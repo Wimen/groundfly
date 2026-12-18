@@ -27,6 +27,16 @@ public sealed class AnnotationScene
         return new([new(Interlocked.Increment(ref nextId),0,text,style)],true);
     }
 
+    // Keep each line's identity when appending. Removing an earlier line
+    // cannot renumber a reference that might still be in flight.
+    public AnnotationScene? AppendNote(string text)
+    {
+        if (!IsNote || Items.Count is 0 or >= DesktopPlan.Limit || !DesktopCommand.Literal(text,80)) return null;
+        var existing=Items.Select(item=>item.Number==0 ? item with { Number=1 } : item).ToArray();
+        int number=Enumerable.Range(1,DesktopPlan.Limit).First(n=>existing.All(i=>i.Number!=n));
+        return new([..existing,new(Interlocked.Increment(ref nextId),number,text)],true);
+    }
+
     public static AnnotationScene Guide(IReadOnlyList<string?> captions, MarkStyle style = default)
     {
         if (captions.Count is < 1 or > DesktopPlan.Limit ||

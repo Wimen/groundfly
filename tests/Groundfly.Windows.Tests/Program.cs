@@ -164,13 +164,6 @@ static partial class Program
                     app.Shutdown(0);
                     return;
                 }
-                if(args[0]=="--offline" && Environment.GetEnvironmentVariable("CHECK_FOCUS")=="1")
-                {
-                    await DesktopFollowTests.Run();
-                    await BrowserLaunchTests.Run();
-                    app.Shutdown(0);
-                    return;
-                }
                 if (args[0] == "--offline")
                 {
                     // Independent fixtures clean up their windows. Keep the other

@@ -144,6 +144,13 @@ internal sealed class RtcHost : QwenRtcConnection.IRawPeer
         var token = deadline.Token;
         try
         {
+            // Keep the original surface for local change detection. Bound
+            // only the transport copy, before crossing into the renderer.
+            var video = RtcSurface.Fit(new(bgrx,width,height));
+            bgrx = video.Bgrx;
+            width = video.Width;
+            height = video.Height;
+            token.ThrowIfCancellationRequested();
             // Cancellation withdraws a queued operation. Once it starts, wait
             // for the actual copy before allowing a pooled source to be reused.
             await dispatcher.InvokeAsync(() =>

@@ -93,9 +93,22 @@ public sealed partial class QwenTurn
 
     internal const string AnnotationInstructions =
         "用户明确要把一句话悬浮显示在屏幕上时，只用一步 screen_note，value 为最多 80 字的纯文字，勿写入应用。" +
+        "同一前台窗口内追加一句也用 screen_note，只给新增内容。" + EditAnnotationInstructions;
+
+    internal const string EditAnnotationInstructions =
         "修改上一组标注时只用一步 annotation，指定序号放在 mark（整数 1 到 5，整组则省略）。" +
         "value 填 larger、smaller、red、blue、green、amber、reset、clear、top、right、bottom、left、top_left、top_right、bottom_left、bottom_right、center。" +
         "改文字时 value 填 text，另用 text 放新文字（指引 36 字内，便签 80 字内）。只改标注，不移动目标、不点按、不改应用。标注由本机叠加，画面里看不到。";
+
+    // A mark means the same thing on an ordinary turn and a continuing task.
+    internal static void DrawingFields(Dictionary<string,object> fields,bool live)
+    {
+        fields["shape"] = Choices("box", "circle", "arrow");
+        fields["note"] = new { type = "string", maxLength = 36 };
+        if (!live) return;
+        fields["mark"] = new { type = "integer", minimum = 1, maximum = DesktopPlan.Limit };
+        fields["text"] = new { type = "string", maxLength = 80 };
+    }
 
     // Only editors need a distinct label. Advertising target for guidance
     // makes some models duplicate it alongside value and fail validation.
@@ -116,16 +129,10 @@ public sealed partial class QwenTurn
         {
             ["action"] = Choices(live ? [..actions, "screen_note", "annotation"] : actions),
             ["value"] = new { type = "string" },
-            ["shape"] = Choices("box", "circle", "arrow"),
-            ["note"] = new { type = "string", maxLength = 36 },
             ["x"] = new { type = "integer", minimum = 0, maximum = 1000 },
             ["y"] = new { type = "integer", minimum = 0, maximum = 1000 }
         };
-        if (live)
-        {
-            fields["mark"] = new { type = "integer", minimum = 1, maximum = DesktopPlan.Limit };
-            fields["text"] = new { type = "string", maxLength = 80 };
-        }
+        DrawingFields(fields,live);
         if (!guide) fields["target"] = new { type = "string" };
         return fields;
     }

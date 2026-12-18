@@ -93,6 +93,9 @@ public partial class DesktopBar
         var previous = drawing;
         try
         {
+            if (Following && !target.Background &&
+                (command.Action==DesktopAction.ScreenNote || previous==null && notes!=null))
+                return await DrawLiveNote(command,ct);
             if (command.Action == DesktopAction.ScreenNote)
             {
                 InterruptPlan();

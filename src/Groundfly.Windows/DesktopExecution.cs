@@ -88,7 +88,6 @@ public partial class DesktopBar
         var state=intent.Check(dispatch.ScreenRevision);
         // Expiry cannot be turned into a new confirmation opportunity.
         if (state==FrameCheck.Stale) throw new StaleView("expired");
-        if(EditorSurface.Trace) Console.WriteLine($"Probe ReviewNeeded state={state} binding={editBinding!=null} work={intent.WorkAreaCurrent(dispatch.ScreenRevision)} editor={SameEditor(intent,match)} frame={intent.Progress.Frame?.Sequence}");
         return state==FrameCheck.Review && !SameEditor(intent,match);
     }
 
@@ -100,7 +99,11 @@ public partial class DesktopBar
         if (utterance is not { Stage:IntentStage.Ready } intent || intent.Progress.Id != proof.IntentId)
             throw new StaleView("turn");
         if (dispatch.ScreenRevision != proof.LocalRevision) throw new StaleView("revision");
-        if (match.WindowTitleAtLookup != WindowCatalog.TitleStamp(target)) throw new StaleView("title");
+        // A browser can finish loading a tab during the preview of another
+        // installed app. The worker still checks source ownership and input,
+        // then looks up the same unique destination again before dispatch.
+        if (match.WindowTitleAtLookup != WindowCatalog.TitleStamp(target) &&
+            !(automatic && IndependentLaunch(match))) throw new StaleView("title");
         // After a verified first edit the new target is resolved from the
         // updated UI, while the original utterance stamp remains attached.
         if (proof.LocalRevision != proof.Frame.Revision || !automatic) return;

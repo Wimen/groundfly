@@ -63,31 +63,6 @@ internal sealed record EditorSurface(ControlScope Scope, int Title, nint Focus, 
         };
     }
 
-    internal static bool Trace { get; set; }
-    static byte[]? prior;
-    static EditorSurface? priorBinding;
-    internal static BitmapSource Changes(BitmapSource image, EditorSurface? binding)
-    {
-        int w=image.PixelWidth,h=image.PixelHeight;
-        var pixels=new byte[w*h*3];
-        new FormatConvertedBitmap(image, PixelFormats.Bgr24,null,0).CopyPixels(pixels, w*3,0);
-        int x0=w, x1=0, y0=h, y1=0, total=0;
-        var blocks=new HashSet<int>();
-        if(prior is { } old && old.Length==pixels.Length)
-            for (int j=0;j<pixels.Length;j+=3)
-            {
-                if(old[j]==pixels[j] && old[j+1]==pixels[j+1] && old[j+2]==pixels[j+2]) continue;
-                int x=j/3%w,y=j/3/w;
-                blocks.Add(y/32*100+x/32);
-                x0=Math.Min(x0,x); x1=Math.Max(x1,x); y0=Math.Min(y0,y); y1=y;
-                total++;
-            }
-        Console.WriteLine($"Probe captured width={w} height={h} editor={binding?.Editor} same={binding==priorBinding} changed={total} bounds={x0},{y0}-{x1},{y1} tiles={string.Join(',',blocks.Take(12))}");
-        prior=pixels;
-        priorBinding=binding;
-        return image;
-    }
-
     internal static EditorSurface? TryBind(DesktopTarget target, DesktopScreen.Layout layout)
     {
         const uint Root=2, GetState=4, GetTaskbarPos=5, AutoHide=1;
@@ -96,43 +71,43 @@ internal sealed record EditorSurface(ControlScope Scope, int Title, nint Focus, 
         try
         {
             if (layout.Count!=1 || !target.Desktop || target.Background || GetForegroundWindow()!=target.Handle ||
-                LastInputTick() is not uint tick || !target.Visible) { if(Trace) Console.WriteLine("Probe bind miss 0"); return default; }
+                LastInputTick() is not uint tick || !target.Visible) return null;
             var gui=new Gui { Size=(uint)Marshal.SizeOf<Gui>() };
             if (!GetGUIThreadInfo(0,ref gui) || gui.Active!=target.Handle || gui.Focus==0 ||
                 gui.Capture!=0 || gui.MenuOwner!=0 || gui.MoveSize!=0 || (gui.Flags & ~1u)!=0 ||
                 gui.Caret!=0 && gui.Caret!=gui.Focus || GetAncestor(gui.Focus,Root)!=target.Handle ||
-                (GetStyle(gui.Focus,-16) & (Child|Multiline|Password|ReadOnly))!=(Child|Multiline)) { if(Trace) Console.WriteLine("Probe bind miss 1"); return default; }
+                (GetStyle(gui.Focus,-16) & (Child|Multiline|Password|ReadOnly))!=(Child|Multiline)) return null;
             // Avoid sending any editor messages on the capture worker. The
             // executor separately checks Unicode, plain-text mode and caret.
             var name=new StringBuilder(128);
             if (GetClassName(gui.Focus,name,name.Capacity)==0 ||
-                name.ToString().ToUpperInvariant() is not ("EDIT" or "RICHEDITD2DPT" or "RICHEDIT50W")) { if(Trace) Console.WriteLine("Probe bind miss 2"); return default; }
+                name.ToString().ToUpperInvariant() is not ("EDIT" or "RICHEDITD2DPT" or "RICHEDIT50W")) return null;
             var thread=GetWindowThreadProcessId(gui.Focus,out var owner);
             if (thread==0 || owner!=target.Pid || !InputSurface.Available(gui.Focus) ||
-                !GetWindowRect(gui.Focus,out var edit) || !layout.SameAs(DesktopScreen.Current())) { if(Trace) Console.WriteLine("Probe bind miss 3"); return default; }
+                !GetWindowRect(gui.Focus,out var edit) || !layout.SameAs(DesktopScreen.Current())) return null;
 
             var shell=GetShellWindow();
             var tray=FindWindowEx(0,0,TrayClass,null);
             if (shell==0 || tray==0 || GetAncestor(tray,Root)!=tray ||
                 FindWindowEx(0,tray,TrayClass,null)!=0 || GetWindowThreadProcessId(shell,out var pid)==0 ||
                 pid==target.Pid || pid<=0 || GetWindowThreadProcessId(tray,out var trayPid)==0 ||
-                trayPid!=pid || !InputSurface.Available(tray) || !GetWindowRect(tray,out var box)) { if(Trace) Console.WriteLine("Probe bind miss 4"); return default; }
+                trayPid!=pid || !InputSurface.Available(tray) || !GetWindowRect(tray,out var box)) return null;
             var bar=new AppBar { Size=(uint)Marshal.SizeOf<AppBar>(), Window=tray };
             var monitor=MonitorFromWindow(target.Handle,0);
             var work=WorkArea(target.Handle);
             if (monitor==0 || MonitorFromWindow(tray,0)!=monitor ||
                 (SHAppBarMessage(GetState,ref bar) & AutoHide)!=0 || SHAppBarMessage(GetTaskbarPos,ref bar)==0 ||
                 bar.Bounds.Rect!=box.Rect || !FullEdge(layout.Bounds,work,box.Rect,bar.Edge) ||
-                !WindowNavigation.GetCursorPos(out var cursor) || box.Rect.Contains(cursor.X,cursor.Y)) { if(Trace) Console.WriteLine("Probe bind miss 5"); return default; }
+                !WindowNavigation.GetCursorPos(out var cursor) || box.Rect.Contains(cursor.X,cursor.Y)) return null;
 
             var scope=ControlScope.Read(target);
             if (!work.Contains(scope.Client) || !work.Contains(edit.Rect) || !scope.Frame.Contains(edit.Rect) ||
                 !scope.Client.IntersectsWith(edit.Rect) ||
                 edit.Right<=edit.Left || edit.Bottom<=edit.Top || WindowCatalog.TitleStamp(target) is not int title ||
-                GetForegroundWindow()!=target.Handle || LastInputTick()!=tick) { if(Trace) Console.WriteLine("Probe bind miss 6"); return default; }
+                GetForegroundWindow()!=target.Handle || LastInputTick()!=tick) return null;
             return new(scope,title,gui.Focus,edit.Rect,thread,tick,monitor,layout.Bounds,work,shell,pid,tray);
         }
-        catch (Exception) { { if(Trace) Console.WriteLine("Probe bind miss 7"); return default; } } // Optional evidence must never interrupt the desktop stream.
+        catch (Exception) { return null; } // Optional evidence must never interrupt the desktop stream.
     }
 
     internal byte[]? Fingerprint(BitmapSource full)

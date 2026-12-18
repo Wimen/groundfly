@@ -93,9 +93,13 @@ internal static class WindowCatalog
         // Cross-process GetWindowText reads the top-level caption from Windows.
         // Reserve an extra character so a truncated caption can never match.
         var buffer = new StringBuilder(MaxTitle + 2);
-        if (GetWindowText(hwnd, buffer, buffer.Capacity) is 0 or > MaxTitle) return null;
+        // A first-run Chromium window may already own the foreground but
+        // have no caption. Only a verified browser executable and native
+        // class can supply identity in that case. Never match by empty text.
+        int length = GetWindowText(hwnd, buffer, buffer.Capacity);
+        if (length > MaxTitle || length == 0 && application is not BrowserLaunch) return null;
         string title = buffer.ToString();
-        if (!Plain(title)) return null;
+        if (length != 0 && !Plain(title)) return null;
         try
         {
             using var process = Process.GetProcessById(pid);
@@ -191,9 +195,9 @@ internal static class WindowCatalog
                 if (current != 0 && current != foreground)
                 {
                     if (!app.Matches(current)) break;
-                    if (Read(current) is { Minimized:false } first && InputSurface.Available(current) &&
+                    if (Read(current,application:app) is { Minimized:false } first && InputSurface.Available(current) &&
                         !ct.WaitHandle.WaitOne(70) && GetForegroundWindow() == current &&
-                        Read(current) is { Minimized:false } second && first.Pid == second.Pid &&
+                        Read(current,application:app) is { Minimized:false } second && first.Pid == second.Pid &&
                         first.ProcessStart == second.ProcessStart && app.Matches(current) &&
                         InputSurface.Available(current) && GetForegroundWindow() == current &&
                         ticket.InputCurrent && !ct.IsCancellationRequested)
@@ -218,7 +222,7 @@ internal static class WindowCatalog
         bool StillSelected() => uniqueRequest == null ? source == null && CurrentDesktop(ct).Contains(choice.Handle) :
             Find(uniqueRequest,ct,application) is [var only] && only == choice;
         if (!OwnsFocus() || application != null && (!application.IsCurrent(ct) || !application.Matches(choice.Handle)) ||
-            !StillSelected() || Read(choice.Handle) != choice || !OwnsFocus())
+            !StillSelected() || Read(choice.Handle,application:application) != choice || !OwnsFocus())
             throw new InvalidOperationException("窗口或前台已变化，请重新选择。");
 
         ticket.Claim();
@@ -230,13 +234,13 @@ internal static class WindowCatalog
 
         // Restore without activating. There is at most one focus request, and
         // no retry or redirection to a different HWND if Windows refuses it.
-        if (Read(choice.Handle) != choice || !OwnsFocus() || !InTime()) return unknown;
+        if (Read(choice.Handle,application:application) != choice || !OwnsFocus() || !InTime()) return unknown;
         if (choice.Minimized)
         {
             if (!ShowWindowAsync(choice.Handle, ShowNoActivate)) return unknown;
             while (IsIconic(choice.Handle))
                 if (!OwnsFocus() || !Pause()) return unknown;
-            if (Read(choice.Handle) != restored || !OwnsFocus()) return unknown;
+            if (Read(choice.Handle,application:application) != restored || !OwnsFocus()) return unknown;
         }
         if (!InTime() || !ticket.InputCurrent) return unknown;
         if (choice.Handle != foreground && !SetForegroundWindow(choice.Handle))
@@ -246,7 +250,7 @@ internal static class WindowCatalog
         {
             var current = GetForegroundWindow();
             if (current == choice.Handle)
-                return InputSurface.Available(current) && Read(current) == restored &&
+                return InputSurface.Available(current) && Read(current,application:application) == restored &&
                     GetForegroundWindow() == current && ticket.InputCurrent && (source == null || LastInputTick() == source.Tick) && InTime()
                     ? new Applied(Outcome.Done, "已切换窗口。") : unknown;
             if (current != 0 && current != foreground || !DesktopScreen.CanInteract()) break;

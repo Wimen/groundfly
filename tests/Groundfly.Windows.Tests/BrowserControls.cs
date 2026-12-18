@@ -102,6 +102,9 @@ internal static class BrowserControls
         uri.UserInfo=="" && uri.IsDefaultPort && uri.Host=="ntp.msn.com" &&
         uri.AbsolutePath.TrimEnd('/') is "/edge/ntp" or "/edge/ntp/index.html";
 
+    static long start;
+    static bool seenMissing, seenValid;
+
     static bool BlankTab(AutomationElement root, ValuePattern address)
     {
         var value=address.Current.Value;
@@ -113,9 +116,23 @@ internal static class BrowserControls
             new PropertyCondition(AutomationElement.IsOffscreenProperty,false)));
         var pages = docs.Cast<AutomationElement>().Where(d=>BrowserOwned(root,d) &&
             d.Current.BoundingRectangle.Height>=220 && d.Current.BoundingRectangle.Width>=220).Take(2).ToArray();
-        if (pages.Length!=1) return false;
+        if (pages.Length!=1)
+        {
+            if (pages.Length==0 && !seenMissing)
+            {
+                seenMissing=true;
+                Console.WriteLine($"TAB monitor: no document after {Environment.TickCount64-start} ms");
+            }
+            return false;
+        }
         var url=pages[0].GetCurrentPropertyValue(ValuePattern.ValueProperty,true) as string;
-        return NativeNewTabUrl(url) || (value=="" && EdgeStartPage(url));
+        var valid=NativeNewTabUrl(url) || (value=="" && EdgeStartPage(url));
+        if (valid && !seenValid)
+        {
+            seenValid=true;
+            Console.WriteLine($"TAB monitor: first valid URL after {Environment.TickCount64-start} ms");
+        }
+        return valid;
     }
 
     static (AutomationElement Address, ValuePattern Value) OpenTab(DesktopTarget target, AutomationElement root,
@@ -123,9 +140,16 @@ internal static class BrowserControls
     {
         var original=SelectedTab(root) ?? throw new InvalidOperationException("无法确认浏览器当前标签页。");
         NewTabKey(target,ref tick,ct);
-        long deadline=Environment.TickCount64+5000;
+        start=Environment.TickCount64;
+        long deadline=start+14000;
+        bool slow=false;
         while (Environment.TickCount64<deadline)
         {
+            if(!slow && Environment.TickCount64-start>=5000)
+            {
+                slow=true;
+                Console.WriteLine($"TAB monitor: old deadline crossed, missing={seenMissing} valid={seenValid}");
+            }
             Pause(80,ct);
             Guard(target,tick,ct);
             if (original.GetCurrentPropertyValue(SelectionItemPattern.IsSelectedProperty,true) is not false ||
@@ -166,10 +190,12 @@ internal static class BrowserControls
         {
             OpenTab(target,root,ref tick,ct);
             Guard(target,tick,ct);
+            Console.WriteLine($"TAB monitor: selected and verified after {Environment.TickCount64-start} ms");
             return new(Outcome.Done,"已在同一窗口打开新标签页。") { GestureTick=tick };
         }
         catch (Exception ex) when (ex is COMException or ElementNotAvailableException or InvalidOperationException)
         {
+            Console.WriteLine($"TAB monitor: incomplete readback, method={ex.TargetSite?.Name} code={ex.GetType().Name} elapsed={Environment.TickCount64-start} ms");
             return new(Outcome.Unverified,"未能核对浏览器的新标签页。");
         }
     }

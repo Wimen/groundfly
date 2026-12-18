@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Windows;
+using System.Windows.Controls;
 using System.Windows.Interop;
 using Groundfly.Core;
 using static Groundfly.Windows.Native;
@@ -63,6 +64,17 @@ public partial class DesktopBar
         excluded = true;
     }
 
+    // A WPF ToolTip owns a separate HWND. Excluding the bar from capture
+    // does not exclude that popup. A stationary pointer over a changing
+    // label could otherwise invalidate the very edit we were previewing.
+    // Leave the inline instructions and accessibility names intact.
+    void AllowHoverTips(bool enabled)
+    {
+        foreach (var item in new FrameworkElement[] { Capsule, Orb, Voice, LiveState, SharingNotice,
+            SkipNow, Steps, TaskMic, TaskTitle, TaskRestore, StopTaskButton })
+            ToolTipService.SetIsEnabled(item,enabled);
+    }
+
     void BeginFollowing(WindowFrame approved,bool subtitles,CancellationToken ct,bool afterTask=false)
     {
         if (!target.Desktop) return;
@@ -77,6 +89,7 @@ public partial class DesktopBar
             voiceInTask=false;
         }
         else if (desktopFrame != null) return;
+        AllowHoverTips(false);
         followingToken = ct;
         followingCaptions = subtitles;
         desktopFrame = approved;
@@ -163,6 +176,7 @@ public partial class DesktopBar
 
     void AdoptForeground(DesktopTarget next)
     {
+        DropNotes();
         providerTick = null;
         learning?.Cancel();
         learning = null;
@@ -182,7 +196,11 @@ public partial class DesktopBar
         // Keep the original display grant for the audio worker. The task owns
         // focus and Escape from here, so stop following unrelated windows.
         voiceInTask=keepAudio;
-        if (!keepAudio) desktopFrame = null;
+        if (!keepAudio)
+        {
+            desktopFrame = null;
+            if (!voiceEntry) AllowHoverTips(true);
+        }
         speechFocus = default;
         followingCaptions = false;
         ShowStopControls();

@@ -290,8 +290,6 @@ internal static partial class DesktopFollowTests
     {
         if (!bar.IsVisible || Native.GetForegroundWindow()!=note.Handle || bar.CurrentTarget.Handle!=note.Handle ||
             !DesktopScreen.Exclude(bar)) throw new InvalidOperationException("Expected Notepad in front after switching");
-        EditorSurface.Trace=true;
-        Console.WriteLine($"Probe direct bar={bar.Left},{bar.Top},{bar.ActualWidth},{bar.ActualHeight} frame={note.Frame}");
         var frame = await Task.Run(DesktopScreen.Capture);
         var replay = new Replay();
         var wire = new SessionWire(replay,_=>{});
@@ -313,7 +311,6 @@ internal static partial class DesktopFollowTests
                 match.Method is not (Mechanism.Fill or Mechanism.StandardEdit) ||
                 Native.GetForegroundWindow()!=note.Handle || bar.CurrentTarget.Handle!=note.Handle)
                 throw new InvalidOperationException("Unexpected request in direct voice replay");
-            Console.WriteLine($"Probe preview bar={bar.Left},{bar.Top},{bar.ActualWidth},{bar.ActualHeight} match={match.Method} bounds={match.Bounds}");
             previews++;
         }, result=> { if (result.Outcome==Outcome.Done) writes++; });
 
@@ -327,6 +324,9 @@ internal static partial class DesktopFollowTests
                 await Task.Delay(20,stop.Token);
             if (session.IsCompleted) await session;
             stop.Token.ThrowIfCancellationRequested();
+            if (new FrameworkElement[] { bar.Capsule, bar.LiveState, bar.Voice, bar.SharingNotice,
+                bar.Orb, bar.TaskMic, bar.TaskTitle, bar.StopTaskButton }.Any(System.Windows.Controls.ToolTipService.GetIsEnabled))
+                throw new InvalidOperationException("A popup could obscure the shared desktop during the preview");
             if (session.IsCompleted || !bar.Following || bar.CanSkip || wire.Images==0 ||
                 Native.GetForegroundWindow()!=note.Handle || bar.CurrentTarget.Handle!=note.Handle)
                 throw new InvalidOperationException($"Direct input was not ready, {Progress()}");
@@ -362,6 +362,8 @@ internal static partial class DesktopFollowTests
             bar.DispatchStarted -= Claim;
             bar.ConfirmationAvailable -= Prompt;
         }
+        if (!System.Windows.Controls.ToolTipService.GetIsEnabled(bar.LiveState))
+            throw new InvalidOperationException("The reusable bar did not restore tips after sharing ended");
     }
 
     // Simulate the user returning to the meeting, then speaking twice while

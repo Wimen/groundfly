@@ -1,14 +1,15 @@
-# Groundfly 0.1.0 validation
+# Groundfly validation
 
 [Offline checks](#offline-checks) · [Windows walkthrough](#manual-acceptance-on-a-windows-pc) · [Live Qwen checks](#optional-live-checks) · [Office checks](office-validation.md)
 
-## Current Windows build
+## Released Windows build
 
-Groundfly 0.1.0 uses Qwen 3.8 Omni over WebRTC. Match the installer ZIP to the SHA-256 on the release page. The published app accepts voice requests and requires WebView2.
+Groundfly [0.1.0](https://github.com/Wimen/groundfly/releases/tag/v0.1.0) uses Qwen 3.8 Omni over WebRTC and requires WebView2. Match the installer ZIP to SHA-256 `f6329d12d6b4dc024d18f191e0b2ad8fc2c34ecbeae4588b1d80f9beacd70912`. The checks below include earlier integration tests. The browser and canvas recordings further down use development builds.
 
 | Check | Evidence and limits |
 | --- | --- |
-| Build | 1,715 Core checks and 32 Python tests passed. Both Windows projects cross-compiled with zero warnings. |
+| Build | [Release validation](https://github.com/Wimen/groundfly/actions/runs/50259493174) ran 1,756 Core checks and Windows tests. [Fresh setup](https://github.com/Wimen/groundfly/actions/runs/50261290393) and an [in-place update](https://github.com/Wimen/groundfly/actions/runs/50261455225) ran under standard accounts. |
+| Release media and actions | [Test connection](https://github.com/Wimen/groundfly/actions/runs/50259564417) checked a live response. [Edge, Notepad and Edge again](https://github.com/Wimen/groundfly/actions/runs/50260258382) ran on a single connection. A new code appeared after speech in two trials. The verified edits took [2.95 s with accessibility](https://github.com/Wimen/groundfly/actions/runs/50259612098) and [6.45 s with an extra read-only image request](https://github.com/Wimen/groundfly/actions/runs/50259798680). |
 | Local WebRTC | 21 Chromium tests passed against a scripted peer. One connection carried a wait, edit, verification and another spoken request. The receiver decoded the changed title and heard audio after the task. [Accessibility checks](../tests/browser/accessibility.py) also ran against Chromium. |
 | Native Windows | [Windows validation](https://github.com/Wimen/groundfly/actions/runs/50225665085) covered both SDP directions, cancellation, shared pixels, rejected payloads and temporary profile cleanup. |
 | Live Qwen, two spoken turns | [Windows trial](https://github.com/Wimen/groundfly/actions/runs/50223006823) used synthetic speech and a disposable WPF window. On the same connection, the first request wrote one title and verified it via UI Automation. After a random target appeared, the second request circled it without another edit. |
@@ -26,6 +27,48 @@ Groundfly 0.1.0 uses Qwen 3.8 Omni over WebRTC. Match the installer ZIP to the S
 | Still manual | A physical microphone and speakers, room echo, multiple physical displays with different scaling and Microsoft Word or Excel require separate trials. |
 
 The native two-turn trial measured **1.69 s to preview**, **2.89 s to verified text** and **1.53 s to the second marker** from the last audio block of each request. These are individual observations after connection. This test uses the application’s media, planner, preview, input and readback components. It supplies synthetic audio and the window of a dedicated child process, so it does not exercise a headset or record a whole desktop.
+
+## Finding a site by voice
+
+**Development build** · [46-second recording](voice/voice-search.mp4) · [Windows run](https://github.com/Wimen/groundfly/actions/runs/50280868013) · [Source used in this trial](https://github.com/Wimen/groundfly/tree/1ea42db9cd0787ab0fd411c46b56239d4ca9f932/src)
+
+The first synthetic request was “Open the browser.” The second asked for a two-player Gomoku site and specified who would play each color. The isolated Windows desktop started with no running Edge window. Both utterances used the same connected WebRTC peer. The test launched a clean browser profile, limited the public sites it would accept and checked the final document independently. It supplied no destination, result number or query to the planner.
+
+| Milestone | Time from the end of the relevant utterance |
+| --- | ---: |
+| Edge launch preview | 1.95 s |
+| Foreground Edge verified | 4.23 s |
+| Second request, search proposed | 4.44 s |
+| Search verified | 10.96 s |
+| Scroll verified after a layout change invalidated an earlier proposal | 18.16 s |
+| Omni proposed the second visible heading | 20.66 s |
+| Two independent reads confirmed the selected page | 33.38 s |
+
+The recording shows the actual WPF surfaces over a neutral background until Edge appears, then the browser window and the same surfaces. It preserves the measured audio offsets and all waits. Only temporary search address parameters are masked. Media setup precedes the recording. SHA-256 `be141db380cc909476f643d6b6daaf7ba18ca2eb8c06d14730824f97221ec28c`.
+
+**Failures matter.** In [one shorter request](https://github.com/Wimen/groundfly/actions/runs/50278820781) and [its repeat](https://github.com/Wimen/groundfly/actions/runs/50279558990), the model answered in text without issuing the selection tool. No page was opened. Later code separates result titles from instructions and can keep the task for a spoken choice. [Scripted RTC checks](../tests/Groundfly.Tests/SpokenChoiceTests.cs) cover corrections, repeated omissions, reordered choices, conflicting events and ending the task.
+
+The successful run ended at `wuziqi.xuecan.net`. That board uses HTML elements outside the tested single-canvas path. The next recording starts on a different site. The two experiments do not demonstrate a continuous search-to-game session.
+
+## Turn-taking on a live page
+
+**Experimental code after 0.1.0** · [72-second Windows recording](voice/turn-taking.mp4) · [Hosted run and independent event log](https://github.com/Wimen/groundfly/actions/runs/50272059716)
+
+An isolated Windows VM opened [a public two-player board](https://playgomokuonline.com/zh-hans/play/) in Edge before the recording started. One synthetic microphone request asked to play black first and let the assistant play white. No further spoken turns followed. The recording combines the actual Edge and WPF surfaces with the input audio at its measured offset. It preserves elapsed time and excludes the rest of the runner desktop.
+
+The test participant played five predetermined black moves with native mouse input. A separate observer read the site's history and verdict. It provided neither move choices nor board state to Groundfly. Omni chose the white positions. Windows checked the target and sent the clicks. All four appeared in the site's history.
+
+| Black | White | Time from black mouse release to observed white move |
+| --- | --- | --- |
+| H8 | J6 | 6.32 s |
+| G8 | I4 | 11.48 s |
+| I8 | K6 | 6.48 s |
+| F8 | D6 | 7.43 s |
+| J8 | Game over | Black won |
+
+The second black move arrived about one second after the first white move, before the assistant prompted the player. The read-only observation identified white's turn. The planner still requested a wait. One fresh check produced the next click. The planner issued `finish` after the site declared a winner. White missed a four-in-a-row threat. This trial measures turn-taking on one page. Browser discovery, physical microphone performance and playing strength require separate evaluation.
+
+Recording SHA-256 `9631406e3bcbcc3d3161afd8fbb756e091f3b392c49a173615a9eaafb707237f`. The recording used the [tested source tree](https://github.com/Wimen/groundfly/tree/882567b71b00d477f503dbfedff10899f61e4dbc/src) before later browser changes.
 
 ## Offline checks
 

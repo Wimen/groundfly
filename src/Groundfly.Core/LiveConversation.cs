@@ -42,7 +42,8 @@ internal sealed class LiveConversation<T>(
     long? taskSpeechStart, speechEndSample;
     bool? imageAtStop;
     Task? taskRun;
-    bool endedByVoice, unsafeReturn;
+    bool endedByVoice;
+    volatile bool unsafeReturn;
     TaskCompletionSource? controlReady;
     Action? renewListening;
 
@@ -368,7 +369,8 @@ internal sealed class LiveConversation<T>(
         {
             // Return this invitation with the first fresh observation. The
             // next tool remains on this peer throughout the entire task.
-            active.Control.TrackPlanner=trackTask=new(active.Goal,active.Control,media,callId!,IdleResponse);
+            active.Control.TrackPlanner=trackTask=new(active.Goal,active.Control,media,callId!,IdleResponse,
+                ()=>!unsafeReturn && !endedByVoice && interruptedResponse==null && drainDeadline==null);
             callId=null;
             return result;
         }
@@ -746,13 +748,14 @@ internal sealed class LiveConversation<T>(
                     {
                         var state=voice.Apply(directive,idForTask);
                         if (state=="stopped") { endedByVoice=true; break; }
-                        // The planner will answer this control call once, with
-                        // the fresh observation. A terminal ack here would
-                        // close the turn before the observation can be sent.
-                        if (trackTask!=null && state is ("resumed" or "revised" or "paused")) break;
+                        // The planner owns this call until a fresh observation
+                        // or a settled end-of-task receipt. Never answer twice.
+                        if (trackTask!=null && state is ("resumed" or "revised" or "paused" or "answered" or "ending")) break;
                         await media.SendAsync(QwenTurn.Receipt(idForTask,
                             state=="ignored" ? Outcome.Rejected : Outcome.Done,true),ct);
                     }
+                    else if (completed.CallId==null && IsTextOnly(end) && voice.Control.NeedsSpokenChoice)
+                        voice.ChoiceWithoutControl();
                     break;
                 }
                 if (summary || IsTextOnly(end))

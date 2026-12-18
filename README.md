@@ -10,6 +10,10 @@
 
 **Groundfly 0.1.0** adds a small wing at the top of your desktop. Ask it to mark a control, open an app or edit a note. Watch the preview, interrupt a request or take over at any point. The interface is in Simplified Chinese.
 
+**Two Windows experiments** · [Open Edge and find a site · 46 s](docs/voice/voice-search.mp4) · [Play a game together · 72 s](docs/voice/turn-taking.mp4) · [Timing and limitations](docs/validation.md#finding-a-site-by-voice)
+
+The first recording ends on a site chosen by Omni. The second starts on a different, already open board. A simulated player takes black and Omni plays white. Both use synthetic speech at the original pace. The 0.1.0 installer still leaves canvas clicks to you.
+
 <p align="center">
   <img src="docs/voice/listening.png" alt="Listening for a voice request" width="365">
   <img src="docs/voice/preview.png" alt="Preview before entering a title" width="365">
@@ -51,7 +55,7 @@ After permission is granted, Qwen receives microphone audio, desktop video and t
 
 ## Development
 
-Qwen interprets speech and desktop video over WebRTC. When an ongoing task needs a fresh view, Windows can identify a changed control or ask Qwen to read one published frame over a separate WebSocket. The original session chooses the next action. Windows checks the active window, draws guidance and verifies the result. See the [architecture](docs/architecture.md), [Mermaid diagram](docs/flow.mmd) and [verification limits](docs/validation.md#current-windows-build).
+Qwen interprets speech and desktop video over WebRTC. When an ongoing task needs a fresh view, Windows can identify a changed control or ask Qwen to read one published frame over a separate WebSocket. The original session chooses the next action. Windows checks the active window, draws guidance and verifies the result. See the [architecture](docs/architecture.md), [Mermaid diagram](docs/flow.mmd) and [verification limits](docs/validation.md#released-windows-build).
 
 Run the local checks from the repository root with .NET 10 and Python 3.
 

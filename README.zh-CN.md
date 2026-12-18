@@ -10,6 +10,10 @@
 
 **Groundfly 0.1.0** 在桌面顶部保留一个翼标。点开后直接说话，让它指出按钮、打开应用或编辑便签。可以先看预览，随时改口或接手。
 
+**开发分支的两段 Windows 原速实测** · [打开浏览器并选站，46 秒](docs/voice/voice-search.mp4) · [轮流下完一局，72 秒](docs/voice/turn-taking.mp4) · [测试条件和用时](docs/validation.md#finding-a-site-by-voice)
+
+两段分别录制，均使用合成语音。第一段到 Omni 选中并打开网页为止。第二段从另一个已经打开的双人棋盘开始，测试程序模拟黑棋，Omni 执白。已发布的 0.1.0 仍由你点击画布。
+
 <p align="center">
   <img src="docs/voice/listening.png" alt="正在听" width="365">
   <img src="docs/voice/preview.png" alt="即将输入标题的预览" width="365">
@@ -60,4 +64,4 @@
 
 声音和桌面视频通过 WebRTC 分轨传输，指令与回执走数据通道。持续任务需要核对新画面时，Windows 优先读取发生变化的可见控件，无法确认时通过独立 WebSocket 请同一模型读一帧已共享的画面。下一步由原会话决定。客户端核对焦点、定位控件、绘制标注并回读结果。
 
-[中文技术说明](docs/review.zh-CN.md) · [架构图](docs/windows-flow.zh-CN.png) · [Mermaid 源码](docs/windows-flow.zh-CN.mmd) · [验证范围](docs/validation.md#current-windows-build) · [Office 验收](docs/office-validation.md)
+[中文技术说明](docs/review.zh-CN.md) · [架构图](docs/windows-flow.zh-CN.png) · [Mermaid 源码](docs/windows-flow.zh-CN.mmd) · [验证范围](docs/validation.md#released-windows-build) · [Office 验收](docs/office-validation.md)

@@ -1,0 +1,178 @@
+using System.Runtime.InteropServices;
+using System.Security.Cryptography;
+using System.Text;
+using System.Windows;
+using System.Windows.Automation;
+using static Groundfly.Windows.Native;
+
+namespace Groundfly.Windows;
+
+// A foreground tab and an actual HTML canvas have independent identities.
+// No CSS selector, title, accessible label or model-supplied object name is
+// accepted as the element type. Never launch a browser or enable debugging.
+internal sealed record BrowserCanvas(string Document,string Element,Rect Viewport,Rect Surface)
+{
+    static string? Id(AutomationElement element) =>
+        element.GetRuntimeId() is { Length: >0 and <=64 } id ? string.Join(',',id) : null;
+
+    // A document can retain its runtime ID during same-tab navigation. Keep
+    // a local digest only. Browser settings and other internal pages do not
+    // authorize a web canvas action.
+    static string? WebDocument(AutomationElement element)
+    {
+        if (Id(element) is not { } id ||
+            element.GetCurrentPropertyValue(ValuePattern.ValueProperty,true) is not string { Length:>0 and <=8192 } url ||
+            !Uri.TryCreate(url,UriKind.Absolute,out var address) || address.Scheme is not ("https" or "http"))
+            return null;
+        return id+":"+Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(url)));
+    }
+
+    // Some providers expose the full element rectangle even if a document
+    // has clipped or covered one side. Verify the same hit identity near
+    // every corner. Insets tolerate a small rounded border.
+    static bool Edges(Rect surface,string element,CancellationToken ct)
+    {
+        double inset=Math.Clamp(Math.Min(surface.Width,surface.Height)*0.05,8,16);
+        foreach (double x in new[] { surface.Left+inset,surface.Right-inset })
+        foreach (double y in new[] { surface.Top+inset,surface.Bottom-inset })
+        {
+            ct.ThrowIfCancellationRequested();
+            var hit=AutomationElement.FromPoint(new Point(x,y));
+            if (hit==null || Id(hit)!=element) return false;
+        }
+        return true;
+    }
+
+    // Chromium can answer a synchronous hit test from its cached tree even
+    // when a sibling is painted above the target. Check the peers along the
+    // path to the document as well, without reading labels, text or values.
+    static bool ClearPeers(AutomationElement branch,Rect surface,ref int remaining,CancellationToken ct)
+    {
+        var cache=new CacheRequest { TreeScope=TreeScope.Element };
+        cache.Add(AutomationElement.IsOffscreenProperty);
+        cache.Add(AutomationElement.BoundingRectangleProperty);
+        var walker=TreeWalker.RawViewWalker;
+        foreach (bool forward in new[] { true,false })
+        {
+            var node=branch;
+            while (true)
+            {
+                ct.ThrowIfCancellationRequested();
+                node=forward ? walker.GetNextSibling(node,cache) : walker.GetPreviousSibling(node,cache);
+                if (node==null) break;
+                if (--remaining<0) return false;
+                var info=node.Cached;
+                if (info.IsOffscreen) continue;
+                var overlap=Rect.Intersect(surface,info.BoundingRectangle);
+                if (!overlap.IsEmpty && overlap.Width>0 && overlap.Height>0) return false;
+            }
+        }
+        return true;
+    }
+
+    internal static BrowserCanvas? At(ControlScope scope,Point at,CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        if (GetForegroundWindow()!=scope.Handle) return null;
+        var hit=AutomationElement.FromPoint(at);
+        if (hit==null || Id(hit) is not { } element) return null;
+        var info=hit.Current;
+        var surface=info.BoundingRectangle;
+        var role=info.ControlType;
+        if (info.ProcessId!=scope.Pid || info.IsOffscreen || info.IsPassword || !info.IsEnabled ||
+            role!=ControlType.Image ||
+            !Fits(scope,surface,at) || !CanvasNode.At(at,surface)) return null;
+
+        // A widget or a link wrapping a graphic is not a free drawing area.
+        // The first document must own the entire surface, and itself descend
+        // from this exact top-level browser. Do not accept iframe crossings.
+        var walker=TreeWalker.RawViewWalker;
+        var root=AutomationElement.FromHandle(scope.Handle);
+        int remaining=192;
+        string? document=null;
+        var viewport=Rect.Empty;
+        for (int depth=0;depth<48;depth++)
+        {
+            ct.ThrowIfCancellationRequested();
+            if (document==null && !ClearPeers(hit,surface,ref remaining,ct)) return null;
+            hit=walker.GetParent(hit);
+            if (hit==null) return null;
+            if (Automation.Compare(hit,root))
+                return document!=null && GetForegroundWindow()==scope.Handle ? new(document,element,viewport,surface) : null;
+            var parent=hit.Current;
+            if (parent.ProcessId!=scope.Pid || parent.IsOffscreen || !parent.IsEnabled || parent.IsPassword) return null;
+            var type=parent.ControlType;
+            if (type==ControlType.Document)
+            {
+                if (document!=null || WebDocument(hit) is not { } id) return null;
+                document=id;
+                viewport=parent.BoundingRectangle;
+                if (!viewport.Contains(surface) || !Edges(surface,element,ct)) return null;
+            }
+            else if (type==ControlType.ToolBar || type==ControlType.Menu || type==ControlType.MenuBar ||
+                type==ControlType.Button || type==ControlType.Hyperlink || type==ControlType.Edit ||
+                type==ControlType.ComboBox || type==ControlType.CheckBox || type==ControlType.RadioButton ||
+                type==ControlType.TabItem || type==ControlType.TitleBar || type==ControlType.Window) return null;
+        }
+        return null;
+    }
+
+    internal static bool Fits(ControlScope scope,Rect surface,Point at) =>
+        scope.Desktop && !surface.IsEmpty && surface.Width>=128 && surface.Height>=128 &&
+        scope.Client.Contains(surface) && scope.Frame.Contains(surface) &&
+        surface.Contains(new Rect(at.X-3,at.Y-3,6,6));
+}
+
+// UI Automation presents canvas and img as the same control type. Ask the
+// browser's accessibility provider for the tag of the single hit element.
+// IAccessible2 is an MSAA extension exposed by Chromium. A missing
+// provider leaves the user in control. No page JS, automation port or DOM walk.
+internal static class CanvasNode
+{
+    [DllImport("oleacc.dll")]
+    static extern int AccessibleObjectFromPoint(WindowNavigation.Point point,
+        [MarshalAs(UnmanagedType.Interface)] out Accessibility.IAccessible? accessible,
+        [MarshalAs(UnmanagedType.Struct)] out object? child);
+
+    [ComImport,Guid("6D5140C1-7436-11CE-8034-00AA006009FA"),InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    interface IServiceProvider
+    {
+        [PreserveSig] int QueryService(in Guid service,in Guid iid,[MarshalAs(UnmanagedType.Interface)] out IAccessible2_2? node);
+    }
+
+    // Inherited slots in the IAccessible2_2 IDL, after IUnknown. These
+    // private declarations preserve the native order only. The single read
+    // below requests the HTML element type, never text or other attributes.
+    [ComImport,Guid("6C9430E9-299D-4E6F-BD01-A82A1E88D3FF"),InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    interface IAccessible2_2
+    {
+        // IDispatch (4)
+        void GetTypeInfoCount(); void GetTypeInfo(); void GetIDsOfNames(); void Invoke();
+        // IAccessible (21)
+        void Parent(); void ChildCount(); void Child(); void Name(); void Value(); void Description();
+        void Role(); void State(); void Help(); void HelpTopic(); void KeyboardShortcut(); void Focus();
+        void Selection(); void DefaultAction(); void Select(); void Location(); void Navigate(); void HitTest();
+        void DoDefaultAction(); void PutName(); void PutValue();
+        // IAccessible2 (18)
+        void RelationCount(); void Relation(); void Relations(); void ExtendedRoleId(); void ScrollTo();
+        void ScrollToPoint(); void GroupPosition(); void States(); void ExtendedRole(); void LocalizedExtendedRole();
+        void ExtendedStateCount(); void ExtendedStates(); void LocalizedExtendedStates(); void UniqueId();
+        void WindowHandle(); void IndexInParent(); void Locale(); void Attributes();
+        // IAccessible2_2::get_attribute
+        [PreserveSig] int Attribute([MarshalAs(UnmanagedType.BStr)] string key,
+            [MarshalAs(UnmanagedType.Struct)] out object? value);
+    }
+
+    internal static bool At(Point at,Rect expected)
+    {
+        var point=new WindowNavigation.Point { X=(int)at.X,Y=(int)at.Y };
+        if (AccessibleObjectFromPoint(point,out var accessible,out var child)!=0 || child is not 0 ||
+            accessible is not IServiceProvider services) return false;
+        accessible.accLocation(out int left,out int top,out int width,out int height,child);
+        if (width<=0 || height<=0 || new Rect(left,top,width,height)!=expected) return false;
+        var iid=typeof(IAccessible2_2).GUID;
+        return services.QueryService(typeof(Accessibility.IAccessible).GUID,iid,out var node)==0 &&
+            node!=null && node.Attribute("tag",out var tag)==0 && tag is string name &&
+            string.Equals(name,"canvas",StringComparison.OrdinalIgnoreCase);
+    }
+}

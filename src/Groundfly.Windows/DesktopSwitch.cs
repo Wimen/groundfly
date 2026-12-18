@@ -220,7 +220,7 @@ public partial class DesktopBar
         var next = match.Destination;
         if (next==null && match.Command.Action!=DesktopAction.OpenApp) throw new InvalidOperationException();
         var launch = next == null ? new WindowCatalog.Opening(match.Application ?? throw new InvalidOperationException()) : null;
-        limit.CancelAfter(launch == null ? 3000 : 9000);
+        limit.CancelAfter(launch?.TimeoutMs ?? 3000);
         switching = next;
         opening = launch;
         submitting = true;

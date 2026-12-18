@@ -26,11 +26,12 @@ internal sealed class TaskScreenReader
         ex is TimeoutException or WebSocketException or InvalidDataException or IOException;
 
     internal async Task<Collaboration.Evidence> ReadAsync(CollaborationView? before,CollaborationView scene,
-        QwenVideoFrame video,string focus,Action check,CancellationToken ct)
+        QwenVideoFrame video,string focus,Action check,CancellationToken ct,bool canvas=false)
     {
         check();
         if (scene.Stamp.Revision!=video.Revision) throw new InvalidDataException("Stale published view");
-        var visible=await controls.ReadAsync(before,scene,ct);
+        // An unrelated changed label cannot describe a drawing surface.
+        var visible=canvas ? null : await controls.ReadAsync(before,scene,ct);
         check();
         if (visible!=null) return new(Collaboration.EvidenceSource.Control,visible);
 

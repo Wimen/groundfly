@@ -135,7 +135,21 @@ A task records verified action kinds, explicit handbacks, already satisfied stat
 
 The listening window expires after 60 seconds without accepted speech. Its five-minute ceiling does not restart on return from a task. A separately approved task has up to 180 seconds, 36 planning turns and 16 verified actions. The next ordinary turn requires an acknowledged tool reset, quiet audio and a still valid grant. A clean text-only continuation can return to listening with a request to speak again. An ambiguous reply, disconnect or uncertain operation cannot silently resume the task. No durable notebook, background task queue or automatic replay survives a disconnected session.
 
-Every ongoing task uses the same action schema. When Qwen provides only a visual position, [the client](../src/Groundfly.Windows/CollaborationView.cs) projects the cue onto the current foreground surface, rejects gutters and secondary thumbnails, and waits for the user to click and hand back control. There is no site-specific game player. An explicit handback triggers a new observation and does not certify what changed.
+The 0.1.0 installer treats a visual position as guidance. [The client](../src/Groundfly.Windows/CollaborationView.cs) projects the cue onto the foreground surface, rejects gutters and secondary thumbnails, and waits for the user to click and hand back control.
+
+### Current development branch
+
+The live track path adds three capabilities beyond the installer.
+
+* [Task voice](../src/Groundfly.Core/TaskVoice.cs) can answer a side question, display a note or end the current task while preserving the call. A side question grants no input. After a task ends, a fresh desktop request must wait for the tool reset to be acknowledged. Ending sharing closes the call.
+* [Browser search](../src/Groundfly.Windows/TaskBrowser.cs) previews words drawn from the model's transcription of the latest request. The browser and search provider receive the query. The host verifies the native address bar, opens a separate tab and returns visible headings in `search_results` with temporary IDs. The model can choose a row or scroll down at most twice. The preview shows the destination domain. Windows checks the tab, document, link, complete URL, bounds and input state before invocation. An unverified redirect hands control back.
+* [Visual input](../src/Groundfly.Windows/VisualClick.cs) can bind a single previewed click to a foreground Edge or Chrome canvas. Accessibility checks, the display projection and pixel comparisons must agree. A local change yields `Dispatched`. The model must still determine the effect. [A handoff](../src/Groundfly.Windows/CanvasHandoff.cs) needs a paired gesture in that canvas and stable visual evidence before another autonomous click. An early response can trigger one recheck of a conflicting wait. The client never selects replacement coordinates. See the [turn-taking trial](validation.md#turn-taking-on-a-live-page).
+
+When a clean text-only reply arrives while verified headings are visible, the [planner](../src/Groundfly.Core/QwenTrackPlanner.cs) pauses video and keeps the microphone available. It never converts prose to input. A new spoken control owns the next receipt. The observer reads the page again and asks for another choice if link identity or order changed. A partial tool, duplicate event or conflicting response cannot grant a click. Each reply consumes the task budget.
+
+### What the Android reference establishes
+
+[Joyride's session reader](https://github.com/fundotinc/joyride/blob/d30f86292e4580c4727d304abb671d8a27bccb26/kernel/runtime/skydive/session.mjs#L196-L215) receives command batches and label updates separately. Its [command buffer](https://github.com/fundotinc/joyride/blob/d30f86292e4580c4727d304abb671d8a27bccb26/kernel/runtime/skydive/commands.mjs#L174-L232) holds provisional fragments until a ready body arrives. It [distinguishes ending a voice turn from disconnecting](https://github.com/fundotinc/joyride/blob/d30f86292e4580c4727d304abb671d8a27bccb26/kernel/runtime/skydive/commands.mjs#L349-L360). Its capture timestamp is specific to its service. Groundfly uses Qwen's public RTC contract, local capture times and a fresh observation after intervention. No per-action server timestamp is assumed. The [Android benchmark](https://github.com/fundotinc/joyride/blob/d30f86292e4580c4727d304abb671d8a27bccb26/docs/benchmark.md#L15-L22) measures local video loopback. It cannot establish model response time.
 
 ## Optional decision review
 

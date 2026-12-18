@@ -49,6 +49,10 @@ static partial class ConversationTests
             "malformed","duplicate-key","duplicate-call","mismatched-call","unverified","provider-error"];
         var outcomes=await Task.WhenAll(recovery.Select(DiscardOnTracks));
         for (int i=0;i<recovery.Length;i++) check(outcomes[i],"non-action on an RTC continuation: "+recovery[i]);
+        string[] choiceCases=["revise","resume","twice","end","partial","overlap","moved","wrong-id","duplicate",
+            "missed","reshuffle","reject"];
+        var choices=await Task.WhenAll(choiceCases.Select(SpokenChoice));
+        for (int i=0;i<choiceCases.Length;i++) check(choices[i],"RTC visible selection after text: "+choiceCases[i]);
     }
 
     static async Task InterruptedInvitation(bool local,Action<bool,string> check)

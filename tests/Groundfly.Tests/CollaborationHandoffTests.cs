@@ -88,7 +88,7 @@ static partial class CollaborationTests
                 "only a new model decision can assign the next turn, without inferring an action or a result");
         }
 
-        foreach (var outcome in new[]{Outcome.Pointed,Outcome.Unverified,Outcome.Stale,Outcome.Done})
+        foreach (var outcome in new[]{Outcome.Pointed,Outcome.Unverified,Outcome.Stale,Outcome.Done,Outcome.Dispatched})
         {
             int calls=0;
             var report=await RunAsync("核对图形",_=>Task.FromResult(new View(Image(++calls),"surface")),
@@ -101,6 +101,49 @@ static partial class CollaborationTests
             (turn,_,_)=>Task.FromResult(turn.Tools.Decode(Visual)),(_,_)=>throw new Exception("No handback available"),
             _=>throw new Exception("Invalid cue"),ct);
         check(missing==new Report(Stop.Invalid,1,0,0),"a visual suggestion requires a handback channel");
+
+        foreach (var scenario in new[]{"reply","repeat","animation","second turn","pause"})
+        {
+            int calls=0, inputs=0;
+            var flow=new TaskIntervention();
+            var trace=new List<Transition>();
+            var messages=new List<string>();
+            var report=await RunAsync("我们轮流标记图形",_=>Task.FromResult(new View(Image(++calls),"surface")
+            {
+                ReadChangedView=(_,_,_,_)=>throw new Exception("Only the RTC planner conducts a read"),
+                StillCurrent=_=>Task.FromResult(true),
+                ParticipantInput=scenario=="second turn" && calls==3
+            }),(turn,_,_)=>
+            {
+                messages.Add(turn.Receipt);
+                if (turn.Receipt=="Dispatched")
+                {
+                    using var data=JsonDocument.Parse(turn.Text);
+                    var progress=data.RootElement.GetProperty("progress");
+                    check(progress.GetProperty("visual_inputs").GetInt32()==inputs &&
+                        progress.GetProperty("verified").GetArrayLength()==0,
+                        "a local pixel change does not verify the goal: "+scenario);
+                }
+                return Task.FromResult(turn.Tools.Decode((scenario,turn.Number) switch
+                {
+                    (_,1) => Visual,
+                    ("repeat",2) => Visual.Replace("738","780"),
+                    ("animation" or "second turn",2) => Wait,
+                    ("animation" or "second turn",3) => Visual.Replace("738","701"),
+                    _ => Finish
+                }));
+            },(_,_)=>{
+                inputs++;
+                if (scenario=="pause") flow.Pause();
+                return Task.FromResult(Outcome.Dispatched);
+            },_=>{},ct,flow,trace.Add);
+            check(report.Actions==0 && report.Reason==(scenario=="pause" ? Stop.Unverified : Stop.Finished) &&
+                inputs==(scenario=="second turn" ? 2 : 1) &&
+                trace.All(t=>t.Stage!=Phase.Verified) &&
+                messages.Contains("Rejected")== (scenario is "animation" or "repeat") &&
+                messages.Count(s=>s=="Dispatched")== (scenario=="pause" ? 0 : inputs),
+                "a visual gesture requires a fresh observation and a separate handoff: "+scenario);
+        }
 
         foreach (bool early in new[]{false,true})
         {

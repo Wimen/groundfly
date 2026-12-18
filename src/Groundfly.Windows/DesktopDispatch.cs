@@ -10,6 +10,9 @@ internal readonly record struct Applied(Outcome Outcome, string Message)
     // still see that exact tick so it cannot override later user input.
     internal uint? GestureTick { get; init; }
     internal double? VerifiedScrollPercent { get; init; }
+    // A search can only issue result IDs for the tab and document it opened.
+    // This is a local digest. It never enters a tool receipt or a model prompt.
+    internal string? SearchStamp { get; init; }
     internal static Applied Unknown => new(Outcome.Unverified, "操作已发出，结果未知。请核对窗口，不会自动重试。");
 }
 

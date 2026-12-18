@@ -68,6 +68,15 @@ static class VoiceGrantTests
         var two = new DesktopScreen.Layout(area,(1,left),(2,new Rect(left.Width,0,area.Width-left.Width,area.Height)));
         var frame = new WindowFrame(jpeg,preview,area) { Screen = one };
         Check(!VoiceGrant.Exists && VoiceGrant.Read(Qwen, one) == null, "start with no permission");
+        var invitation=new DesktopCommand(DesktopAction.Collaborate,"我们一起做这个任务");
+        Check(DesktopBar.CanObserveAgain(invitation,FrameCheck.Review,true) &&
+            !DesktopBar.CanObserveAgain(invitation,FrameCheck.Stale,true) &&
+            !DesktopBar.CanObserveAgain(invitation,FrameCheck.Review,false) &&
+            !DesktopBar.CanObserveAgain(invitation with { Target="target" },FrameCheck.Review,true) &&
+            !DesktopBar.CanObserveAgain(invitation with { Point=new(1,2) },FrameCheck.Review,true) &&
+            Enum.GetValues<DesktopAction>().All(action=>action==DesktopAction.Collaborate ||
+                !DesktopBar.CanObserveAgain(invitation with { Action=action },FrameCheck.Review,true)),
+            "only a payload-free task invitation on live tracks can reobserve a changed frame");
         var dispatch = new DesktopDispatch();
         var bar = new DesktopBar(DesktopTarget.ForDesktop(0),dispatch:dispatch);
 

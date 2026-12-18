@@ -45,6 +45,7 @@ static partial class ConversationTests
             await ContinueOnTracks(scenario,check);
         await TrackInputChecks(check);
         await TaskReturnChecks(check);
+        await TaskAsideChecks(check);
     }
 
     static async Task ContinueOnTracks(string scenario,Action<bool,string> check)
@@ -170,6 +171,8 @@ static partial class ConversationTests
                 return;
             }
             var observation=output.GetProperty("observation");
+            if (scenario=="visual" && !item.GetProperty("output").GetString()!.Contains(request,StringComparison.Ordinal))
+                throw new Exception("Chinese instructions were escaped inside function_call_output");
             bool supplemented=observe && frame==2;
             if (supplemented)
             {
@@ -215,7 +218,7 @@ static partial class ConversationTests
             wire.End("invite");
             Proposal(wire,"invite",args:JsonSerializer.Serialize(new {steps=new[]{new { action="collaborate",value=request }}}));
             var update=(await Next("session.update")).Packet.GetProperty("session");
-            var generic=JsonSerializer.SerializeToElement(TaskTools.Desktop.Configuration);
+            var generic=JsonSerializer.SerializeToElement(TaskTools.Live.Configuration);
             if (!JsonElement.DeepEquals(update.GetProperty("tools")[0],generic.GetProperty("tools")[0]) ||
                 !update.GetProperty("instructions").GetString()!.EndsWith(generic.GetProperty("instructions").GetString()!,StringComparison.Ordinal) ||
                 setup.GetProperty("instructions").GetString()!.Contains("棋") ||

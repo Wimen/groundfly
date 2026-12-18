@@ -60,6 +60,11 @@ static partial class Program
         if (args is ["--dispatch-checks"])
         {
             DesktopDispatchTests.Run().GetAwaiter().GetResult();
+            VisualPointerTests.Run().GetAwaiter().GetResult();
+            CanvasPixelsTests.Run().GetAwaiter().GetResult();
+            BrowserPermitTests.Run().GetAwaiter().GetResult();
+            VisualChangeTests.Run();
+            WebMotionTests.Run();
             KeyDeliveryTests.Run().GetAwaiter().GetResult();
             return 0;
         }
@@ -72,6 +77,11 @@ static partial class Program
         if (args is ["--text-size-probe"])
         {
             SystemTextSizeTests.DiagnoseAsync().GetAwaiter().GetResult();
+            return 0;
+        }
+        if (args is ["--search-results"])
+        {
+            BrowserResultFixture.Run().GetAwaiter().GetResult();
             return 0;
         }
         if (args is ["--new-tab"])
@@ -180,6 +190,9 @@ static partial class Program
                     }
                     await CheckOffline(nameof(ProfileStoreTests), () => { ProfileStoreTests.Run(); return Task.CompletedTask; });
                     await CheckOffline(nameof(AnnotationTests), () => { AnnotationTests.Run(); return Task.CompletedTask; });
+                    await CheckOffline(nameof(VisualPointerTests), VisualPointerTests.Run);
+                    await CheckOffline(nameof(VisualChangeTests), () => { VisualChangeTests.Run(); return Task.CompletedTask; });
+                    await CheckOffline(nameof(WebMotionTests), () => { WebMotionTests.Run(); return Task.CompletedTask; });
                     await CheckOffline(nameof(MarkStyleTests), () => { MarkStyleTests.Run(); return Task.CompletedTask; });
                     await CheckOffline(nameof(ReviewShadowTests), () => { ReviewShadowTests.Run(); return Task.CompletedTask; });
                     await CheckOffline(nameof(PushSpeechTests), () => PushSpeechTests.Run());

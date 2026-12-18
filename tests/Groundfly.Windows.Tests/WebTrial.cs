@@ -281,9 +281,9 @@ internal sealed partial class RtcAcceptance
                 ++waits;
                 if(blackRequests==whites && !Exists("finished"))
                 {
-                    // After the second white move ask a spoken side question.
+                    // Ask during the opening wait before either side can act.
                     // Keep the user still until the assistant has answered.
-                    if(whites==2 && !questionVerified)
+                    if(whites==0 && !questionVerified)
                     {
                         questionDue=true;
                         return;
@@ -469,9 +469,9 @@ internal sealed partial class RtcAcceptance
             await WaitUntil(()=>questionDue || retired || Exists("failed") || participant.HasExited ||
                 ongoing.RepeatControl || ongoing.NeedsPositionHelp || heldAgain ||
                 (plans>=3 && ongoing.NeedsSpokenChoice),90);
-            Require(questionDue && !retired && !response.Task.IsCompleted && whites==2 && blackRequests==2);
+            Require(questionDue && !retired && !response.Task.IsCompleted && whites==0 && blackRequests==0);
             await Task.Delay(900,ct);
-            Require(!ongoing.Paused && !Exists("wait-3"));
+            Require(!ongoing.Paused && !Exists("wait-1"));
             film?.Clip(Interlocked.Read(ref mic.ClipStart),speechEnd());
             Stage("spoken-question-while-watching");
             int beforeQuestion=attempts,planned=plans,shown=presented;
@@ -491,7 +491,7 @@ internal sealed partial class RtcAcceptance
             Log($"side_note visible={displayed} input_delta={attempts-beforeQuestion} plans_delta={plans-planned} "+
                 $"starts={trace.Starts} bound={trace.BoundInputs} mic_open={mic.DeviceStops==0} paused={ongoing.Paused}");
             Require(displayed && reply.OnScreen && reply.Watching && !numeric && !ongoing.Paused &&
-                !Exists("wait-3") && attempts==beforeQuestion && plans==planned && presented==shown &&
+                !Exists("wait-1") && attempts==beforeQuestion && plans==planned && presented==shown &&
                 trace.Starts==4 && trace.BoundInputs==4 && mic.DeviceStarts==1 && mic.DeviceStops==0);
             VerifyEdge();
             questionVerified=true;

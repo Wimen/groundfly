@@ -102,5 +102,38 @@ internal sealed partial class RtcAcceptance
         Log($"offline_result={actual.Outcome} claimed={attempts} verified={opening.Verified!=null} "+
             AppFlags(edge,start,ct));
         Require(attempts==1 && actual.Outcome==Outcome.Done && opening.Verified?.Handle==GetForegroundWindow());
+        var opened=opening.Verified!;
+        WindowChoice Identity(nint foreground)
+        {
+            var list=WindowCatalog.Find("default",ct,edge);
+            Require(list is [var only] && !only.Minimized && only.Handle==opened.Handle &&
+                only.Pid==opened.Pid && only.ProcessStart==opened.ProcessStart && only.ProcessStart>=start &&
+                GetWindowThreadProcessId(only.Handle,out int pid)!=0 && pid==only.Pid &&
+                edge.IsCurrent(ct) && edge.Matches(only.Handle) && InputSurface.Available(only.Handle));
+            using var proc=Process.GetProcessById(opened.Pid);
+            Require(!proc.HasExited && proc.StartTime.ToFileTimeUtc()==opened.ProcessStart &&
+                proc.ProcessName.Equals("msedge",StringComparison.OrdinalIgnoreCase) &&
+                GetForegroundWindow()==foreground);
+            return list[0];
+        }
+        Stage("offline-edge-identity");
+        Identity(opened.Handle);
+        Log("PASS foreground Microsoft Edge matched a single newly started trusted browser window");
+        // Model a new foreground application without creating any additional
+        // browser, changing settings, sending input or dismissing first run.
+        Stage("offline-return-to-owner");
+        Require(owner.IsVisible && owner.Activate());
+        await Task.Delay(420,ct);
+        Require(owner.IsActive && GetForegroundWindow()==hwnd && InputSurface.Available(hwnd));
+        var chosen=Identity(hwnd);
+        Stage("offline-reuse-existing-edge");
+        var reuse=await dispatch.RunAsync(ticket=>WindowCatalog.Activate(chosen,hwnd,ticket,"default",null,edge),
+            ct,onClaim:()=>Interlocked.Increment(ref attempts));
+        Log($"reuse_result={reuse.Outcome} claimed={attempts} "+AppFlags(edge,start,ct));
+        Require(attempts==2 && reuse.Outcome==Outcome.Done);
+        Identity(opened.Handle);
+        await Task.Delay(850,ct);
+        Identity(opened.Handle);
+        Log("PASS same Edge HWND, PID, process creation time and trusted executable in the foreground");
     }
 }

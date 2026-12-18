@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.IO;
+using System.Runtime.CompilerServices;
 using System.Text.Json;
 using System.Windows;
 using System.Windows.Automation;
@@ -187,6 +188,14 @@ internal sealed partial class RtcAcceptance
         }
     }
 
+    // The observer supplies its own disposable mic and transport, bypassing
+    // ShareAsync. Supply only the outer grant lifecycle its caller owns.
+    // The app must perform every task handoff and reset itself.
+    [UnsafeAccessor(UnsafeAccessorKind.Field, Name="request")]
+    static extern ref CancellationTokenSource? SessionOwner(DesktopBar host);
+    [UnsafeAccessor(UnsafeAccessorKind.Field, Name="sharing")]
+    static extern ref bool Sharing(DesktopBar host);
+
     async Task ExerciseWeb(CloudProfile profile,BrowserLaunch browser,DesktopBar bar,WindowFrame frame,
         byte[][] clips,TracePeer trace,QwenRtcConnection peer,CancellationToken ct,IsolatedEdge clean,string? reviewKey)
     {
@@ -356,6 +365,9 @@ internal sealed partial class RtcAcceptance
             retired=true;
         }
         Stage("desktop-media");
+        Require(SessionOwner(bar)==null && !Sharing(bar));
+        SessionOwner(bar)=stop;
+        Sharing(bar)=true;
         var session=bar.RunDesktopSessionAsync(peer,mic,frame,true,stop.Token,Preview,AppliedResult,
             replyCompleted:Reply,spokenTask:RunTask,trace:message=>
             {
@@ -445,7 +457,14 @@ internal sealed partial class RtcAcceptance
             }
             Require(finished && Exists("finished") && !Exists("failed") && !participant.HasExited);
             await WaitUntil(()=>retired,10);
+            Stage("listen-after-task");
+            int lastFrame=trace.Frames,lastBlock=trace.AudioBlocks;
+            await WaitUntil(()=>bar.Following && bar.CurrentViewSent &&
+                trace.Frames>lastFrame && trace.AudioBlocks>lastBlock+5,10);
             await Task.Delay(1800,ct);
+            Log($"post_finish following={bar.Following} mic_open={mic.DeviceStops==0} " +
+                $"new_frames={trace.Frames-lastFrame} utterances={proposals} preview_count={previews}");
+            Require(Sharing(bar) && SessionOwner(bar)==stop && bar.Following && !session.IsCompleted);
             Require(!failed && !Exists("failed") && !participant.HasExited &&
                 VerifyEdge().ProcessStart==first.ProcessStart && trace.Frames>pausedFrames &&
                 proposals==2 && trace.Starts==3 && trace.BoundInputs==3 && webTask==1 &&
@@ -464,6 +483,8 @@ internal sealed partial class RtcAcceptance
             catch(OperationCanceledException) when(stop.IsCancellationRequested) {}
             finally
             {
+                if(SessionOwner(bar)==stop) SessionOwner(bar)=null;
+                Sharing(bar)=false;
                 if(film!=null) await film.SaveAsync(verified,clips,targetEvidence.ToArray());
                 Log($"totals starts={trace.Starts} bound={trace.BoundInputs} mic={mic.DeviceStarts} calls={webTask} "+
                     $"steps={plans} presented={presented} whites={whites} search={searches} frames={trace.Frames} "+

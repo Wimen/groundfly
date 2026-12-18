@@ -438,7 +438,7 @@ def play(board, hwnd, args, log, end):
                 now = time.monotonic()
                 if due is None:
                     log("handoff", number=number)
-                    due = now + args.delay_ms / 1000
+                    due = now + (0.22 if number == 2 else args.delay_ms / 1000)
                 if now >= due:
                     rows = place_black(board, hwnd, rows, home, log)
                     if rows is None:

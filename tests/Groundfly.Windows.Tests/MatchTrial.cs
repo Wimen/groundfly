@@ -138,7 +138,12 @@ internal sealed partial class RtcAcceptance
         bar.CollaborationStep+=step=>
         {
             Note("presented",step.Action);
-            if(step.Action=="wait") Say("wait-"+(++waits));
+            if(step.Action=="wait")
+            {
+                ++waits;
+                string request="wait-"+(actions+1);
+                if(!Has(request)) Say(request);
+            }
             if(step.Action=="await_user" || step.Terminal) finishAt=clock.ElapsedMilliseconds+3450;
         };
         bar.CollaborationHandoff+=step=>
@@ -148,7 +153,18 @@ internal sealed partial class RtcAcceptance
             finishAt=pointed+4400;
         };
         bar.DispatchStarted+=_=>Note("claimed");
-        bar.CollaborationReceipt+=(step,result)=>{ actions++; Note("receipt",result.Outcome.ToString()); };
+        bar.CollaborationReceipt+=(step,result)=>
+        {
+            actions++;
+            Note("receipt",result.Outcome.ToString());
+            // Isolate the first early handoff. The simulator independently
+            // verifies a legal user turn in the browser before any input.
+            if(actions==1 && result.Outcome==Outcome.Dispatched)
+            {
+                Note("participant_before_wait");
+                Say("wait-2");
+            }
+        };
         async Task RunTask(string goal,TaskIntervention control,CancellationToken cancel)
         {
             Require(++invites==1 && inFront());
@@ -158,6 +174,8 @@ internal sealed partial class RtcAcceptance
             {
                 Require(inFront() && ++plans<=26);
                 Stage("turn-"+plans);
+                if(turn.Text.Contains("参与者操作及局部画面变化")) Note("participant_observed");
+                if(turn.Reconsidering) Note("tool_withheld");
                 var decision=await live.ProposeAsync(turn,jpeg,current,token);
                 current();
                 Require(inFront());

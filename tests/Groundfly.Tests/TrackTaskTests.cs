@@ -64,10 +64,10 @@ static partial class ConversationTests
         var turns=new ConcurrentQueue<(long Started,JsonElement Data)>();
         bool observe=scenario.StartsWith("read-",StringComparison.Ordinal);
         int reads=0,cancelled=0;
-        async Task<Evidence> Read(QwenVideoFrame video,string focus,Action current,CancellationToken cancel)
+        async Task<Evidence> Read(QwenVideoFrame video,ReadFocus focus,Action current,CancellationToken cancel)
         {
             current();
-            if (!video.Jpeg.Span.SequenceEqual(Image(102)) || !focus.Contains(request) || !focus.Contains("screen changes"))
+            if (!video.Jpeg.Span.SequenceEqual(Image(102)) || focus.OutcomeOnly || !focus.Text.Contains(request) || !focus.Text.Contains("screen changes"))
                 throw new Exception("Wrong published pixels or missing focus");
             if (Interlocked.Increment(ref reads)==1 && scenario!="read-control")
             {

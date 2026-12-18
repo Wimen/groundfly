@@ -23,6 +23,8 @@ static partial class CollaborationTests
             }, (turn,_,_)=>
             {
                 calls.Add(turn.Receipt);
+                if (turn.OutcomeOnly!=(reads==2 && next=="normal" || reads==4 && next=="act"))
+                    throw new Exception("Only an unreturned visual dispatch can skip target geometry");
                 string tool=reads switch
                 {
                     1=>Visual,

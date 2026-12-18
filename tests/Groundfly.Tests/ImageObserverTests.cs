@@ -86,6 +86,16 @@ static class ImageObserverTests
             map.Sent[4].GetProperty("item").GetRawText()==item.GetRawText(),
             "only a bound drawing surface asks for visual landmarks, with one read-only frame and no tool or click history");
 
+        var proof = new Wire(Hello,Ready,Commit,Echo,Start,Added,Delta,End("已完成，等待下一位"));
+        var result=await QwenImageObserver.ReadAsync(proof,Image,Focus,()=>{},default,canvas:true,outcomeOnly:true);
+        var concise=proof.Sent[0].GetProperty("session");
+        string hint=concise.GetProperty("instructions").GetString()!;
+        check(result=="已完成，等待下一位" && hint.Contains("最新记录") && !hint.Contains("空位") &&
+            !concise.TryGetProperty("tools",out _) && proof.Sent.Count==sent.Count &&
+            proof.Sent[2].GetProperty("image").GetBytesFromBase64().SequenceEqual(Image) &&
+            proof.Sent[4].GetProperty("item").GetRawText()==item.GetRawText(),
+            "pending visual delivery gets fresh read-only outcome evidence without generating possible targets");
+
         foreach (var events in new string[][]
         {
             [Ready], [Hello, Hello], [Hello, Commit], [Hello, Ready.Replace("null", "{}")],

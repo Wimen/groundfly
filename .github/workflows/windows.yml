@@ -1,10 +1,10 @@
 name: Windows validation
-run-name: Check native document scrolling and read-only board accessibility on isolated Edge
+run-name: Read aligned image accessibility metadata and native hit tests
 on:
   workflow_dispatch:
     inputs:
       browser:
-        description: Check public results and the approved read-only pages
+        description: Observe a single approved page without pressing keys or moving the mouse
         type: boolean
         default: false
 permissions:
@@ -39,7 +39,7 @@ jobs:
           $source=$source.Replace($marker,'if (args is ["--observe-search"]) return BrowserSearchTests.Run().GetAwaiter().GetResult();'+[Environment]::NewLine+'        '+$marker)
           Set-Content -LiteralPath "$tests/Program.cs" -Value $source -Encoding utf8
           dotnet build $tests -c Release
-      - name: Test outer document ScrollPattern and read-only canvas recognition
+      - name: Compare public UIA and IA2 accessibility metadata without input
         shell: pwsh
         env:
           SEARCH_PROFILE: '1'

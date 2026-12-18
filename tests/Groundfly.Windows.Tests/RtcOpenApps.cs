@@ -57,6 +57,15 @@ internal sealed partial class RtcAcceptance
         catch(Exception ex) { probe.Failure(ex); return 1; }
     }
 
+    // Emit only literal categories. A model may fill a switch argument
+    // with a caption containing sensitive information or a document name.
+    static string SwitchAlias(string value)=>value.ToLowerInvariant() switch
+    {
+        "浏览器" => "generic_zh", "browser" => "generic_en", "edge" => "edge_short",
+        "msedge" => "edge_process", "microsoft edge" => "edge_product",
+        "记事本" => "editor_zh", "notepad" => "editor_en", _ => "other"
+    };
+
     bool BrowserTurn(int turn)=>(turn!=2)!=reverseOpen;
     bool AllowedApp(DesktopCommand command,int turn)
     {
@@ -79,6 +88,7 @@ internal sealed partial class RtcAcceptance
             ? DesktopPlan.Decode(args) : null;
         var step=plan?.Steps is [var command] ? command : null;
         bool allowed=step!=null && AllowedApp(step,current);
+        if(step?.Action==DesktopAction.Switch) Log("switch_alias="+SwitchAlias(step.Value));
         Log($"turn={current} model_calls={calls.Length} action={step?.Action.ToString() ?? "none"} "+
             $"default_browser={step?.Value=="default"} allowed={allowed} heard={starts} confirmed={acknowledged}");
         Require(allowed && current==starts && current==acknowledged && posted==current-1 &&

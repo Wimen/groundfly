@@ -73,11 +73,24 @@ internal sealed partial class RtcAcceptance
     async Task DiagnoseEdge()
     {
         Stage("offline-edge-launch");
-        using var limit=new CancellationTokenSource(TimeSpan.FromSeconds(18));
+        using var limit=new CancellationTokenSource(TimeSpan.FromSeconds(28));
         var ct=limit.Token;
         var edge=BrowserLaunch.Resolve("default",ct) ?? throw new InvalidOperationException();
         Require(edge.Name=="Edge" && BrowserLaunch.FixtureStart==null && DesktopScreen.CanInteract() &&
             WindowCatalog.Find(edge.Name,ct,edge).Length==0);
+        // Query the same resolver that receives a Switch proposal. A missing
+        // target must yield no launch capability, including for the default
+        // browser. This path never submits a synthetic plan to a live model.
+        string[] aliases=["浏览器","browser","Edge","msedge","Microsoft Edge"];
+        Stage("offline-empty-switch");
+        foreach(string alias in aliases)
+        {
+            var empty=DesktopBar.ResolveSwitch(new(DesktopAction.Switch,alias),ct);
+            Require(empty.Windows.Length==0 && empty.App==null);
+        }
+        Require(WindowCatalog.Find(edge.Name,ct,edge).Length==0 && attempts==0);
+        Log("PASS five browser aliases with no windows, no launch offered");
+        Stage("offline-edge-open");
         var owner=new Window { Title="Groundfly launch probe",Width=240,Height=110 };
         owner.Show();
         owner.Activate();
@@ -135,5 +148,37 @@ internal sealed partial class RtcAcceptance
         await Task.Delay(850,ct);
         Identity(opened.Handle);
         Log("PASS same Edge HWND, PID, process creation time and trusted executable in the foreground");
+        Stage("offline-browser-switch-aliases");
+        Require(owner.IsVisible && owner.Activate());
+        await Task.Delay(420,ct);
+        Require(owner.IsActive && GetForegroundWindow()==hwnd && InputSurface.Available(hwnd));
+        var retained=Identity(hwnd);
+        // Capture no text. A titleless Edge is a useful first-run regression
+        // but the same identity checks also apply on imaged PCs with captions.
+        foreach(string alias in aliases)
+        {
+            var resolved=DesktopBar.ResolveSwitch(new(DesktopAction.Switch,alias),ct);
+            Log($"switch_alias={SwitchAlias(alias)} empty_caption={retained.Title.Length==0} "+
+                $"candidates={resolved.Windows.Length} trusted_app={resolved.App is BrowserLaunch}");
+            Require(resolved.App is BrowserLaunch { Name:"Edge" } app && app.IsCurrent(ct) &&
+                app.Matches(opened.Handle) && resolved.Windows is [var single] && single==retained &&
+                GetForegroundWindow()==hwnd);
+        }
+        foreach(string alias in new[]{"Chrome","Firefox"})
+        {
+            var absent=DesktopBar.ResolveSwitch(new(DesktopAction.Switch,alias),ct);
+            Require(absent.Windows.Length==0 && absent.App==null);
+        }
+        Stage("offline-browser-switch-execute");
+        var selection=DesktopBar.ResolveSwitch(new(DesktopAction.Switch,"浏览器"),ct);
+        Require(selection.Windows is [var target] && target==retained && selection.App!=null);
+        var switched=await dispatch.RunAsync(ticket=>WindowCatalog.Activate(selection.Windows[0],hwnd,ticket,
+            "浏览器",null,selection.App),ct,onClaim:()=>Interlocked.Increment(ref attempts));
+        Log($"alias_result={switched.Outcome} claimed={attempts} "+AppFlags(edge,start,ct));
+        Require(attempts==3 && switched.Outcome==Outcome.Done);
+        Identity(opened.Handle);
+        await Task.Delay(850,ct);
+        Identity(opened.Handle);
+        Log("PASS Switch reused the original still-running browser via a trusted alias without opening another window");
     }
 }

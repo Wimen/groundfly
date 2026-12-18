@@ -92,6 +92,7 @@ public static partial class Collaboration
         internal bool OutcomeOnly => Receipt=="Dispatched" && !ParticipantActed;
         internal bool HasSearchPage { get; }
         internal bool Monitored { get; init; }
+        internal Func<CancellationToken,Task<bool>>? RecheckResume { get; init; }
         // No input or uncertain delivery can be recovered from prose.
         // Only a task already under active observation can request a new
         // spoken turn after an otherwise clean response without a tool.
@@ -288,11 +289,23 @@ public static partial class Collaboration
             observedAt=captureStart;
             frames++;
             using var moved=current.ReadChangedView==null ? null : new CancellationTokenSource();
+            // The trial's on-demand check shares the monitor. Never run two
+            // window reads in parallel or forget a failed sample.
+            Func<CancellationToken,Task<bool>>? recheck=null;
+            if (control?.TrackPlanner is { RetrySpokenPlan:true } && control.SpokenResume(revision) &&
+                receipt=="Resumed" && last?.Waiting==true && pendingHandoff==null &&
+                current.ParticipantAfterDispatch==null && current.ResultTitles==null && controls==null &&
+                current.ReadChangedView!=null && current.StillCurrent!=null)
+            {
+                recheck=new ResumeMonitor(current.StillCurrent).CheckAsync;
+                current=current with { StillCurrent=recheck };
+            }
             var turn=new Turn(session,frames,goal,facts,last,receipt,current.CompleteState,update,
                 progress.Snapshot(frames,waits),current.ResultTitles,controls)
             {
                 Intervention=revision,CanCheck=current.Conflict!=null || current.StillCurrent!=null || current.ShowDrawing!=null,
                 ParticipantActed=participant,Monitored=current.StillCurrent!=null,
+                RecheckResume=recheck,
                 ChangedAfterDrawing=receipt=="Displayed" && prior!=null &&
                     (interrupted || participant || current.Facts!=prior.Facts || !current.Image.AsSpan().SequenceEqual(prior.Image)),
                 ReadChangedView=current.ReadChangedView,Moved=moved?.Token ?? default

@@ -314,6 +314,7 @@ internal sealed partial class RtcAcceptance
             Require(Interlocked.Increment(ref webTask)==1 && webTurn==2 && webOffers==2 && launched);
             VerifyEdge();
             var planner=control.TrackPlanner ?? throw new InvalidOperationException();
+            planner.RetrySpokenPlan=true;
             ongoing=control;
             control.Changed+=()=>Log($"control paused={control.Paused} choice={control.NeedsSpokenChoice} revision={control.Revision}");
             Log($"task_subject={goal.Contains("五子棋")} roles={goal.Contains("黑") && goal.Contains("白")} choose={goal.Contains("选")} after_ms={elapsed()}");

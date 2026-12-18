@@ -153,7 +153,9 @@ internal sealed class LiveConversation<T>(
                 }
                 if (packet.IsCompleted)
                 {
-                    using var message = JsonDocument.Parse(await packet);
+                    using var message = JsonDocument.Parse(await packet,new JsonDocumentOptions {
+                        AllowDuplicateProperties=trackTask?.RetrySpokenPlan!=true
+                    });
                     packet = null;
                     if (!await HandleAsync(message.RootElement, media, ct)) break;
                 }
@@ -444,6 +446,7 @@ internal sealed class LiveConversation<T>(
     // False ends this share when replies can no longer be attributed safely.
     async Task<bool> HandleAsync(JsonElement e, LiveMedia media, CancellationToken ct)
     {
+        if (trackTask is { RetrySpokenPlan:true }) trackTask.ObserveRetryPart(e);
         switch (Str(e, "type"))
         {
             case "error":

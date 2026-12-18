@@ -866,10 +866,10 @@ public partial class DesktopBar
                 var review = decider == null ? null : ReviewFor(decider, speech, subtitles);
                 // Only explicit step approval can authorize a MOSS desktop edit.
                 // MOSS run IDs and tool response IDs are separate namespaces.
-                // A verified application name is independent of the pixels
+                // A verified app or window name is independent of the pixels
                 // behind it. The stale turn check above still applies, and
                 // OfferSwitch requires a local identity and a unique choice.
-                bool namedLaunch = plan.Steps is [{ Action: DesktopAction.OpenApp }];
+                bool namedWindow = plan.Steps is [{ Action: DesktopAction.OpenApp or DesktopAction.Switch, Target:null, Point:null }];
                 // Only one literal, untargeted fill can use a second proof.
                 // Resolution must still find the same focused native editor.
                 var editor=observedEditor;
@@ -878,7 +878,7 @@ public partial class DesktopBar
                     editor!=null && frame.Screen is { Count:1 } && intent.WorkAreaCurrent(dispatch.ScreenRevision);
                 if (bindEditor) editBinding=(intent,editor!,frame.Screen!);
                 bool canPreview = automatic && wire is not IMossWire &&
-                    (view == FrameCheck.Current || namedLaunch || bindEditor);
+                    (view == FrameCheck.Current || namedWindow || bindEditor);
                 if (plan.Steps is [{ Action:DesktopAction.Collaborate or DesktopAction.TextSize } task])
                 {
                     current.Token.ThrowIfCancellationRequested();

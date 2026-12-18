@@ -86,7 +86,9 @@ public partial class DesktopBar
     bool ReviewNeeded(LiveIntent intent,DesktopMatch match)
     {
         var state=intent.Check(dispatch.ScreenRevision);
-        return state==FrameCheck.Stale || state==FrameCheck.Review && !SameEditor(intent,match);
+        // Expiry cannot be turned into a new confirmation opportunity.
+        if (state==FrameCheck.Stale) throw new StaleView("expired");
+        return state==FrameCheck.Review && !SameEditor(intent,match);
     }
 
     void CheckEvidence(DesktopMatch match, bool automatic)
@@ -103,12 +105,13 @@ public partial class DesktopBar
         if (proof.LocalRevision != proof.Frame.Revision || !automatic) return;
         var state = intent.Check(proof.LocalRevision);
         if (state == FrameCheck.Stale) throw new StaleView("expired");
-        // Opening a named app does not use screen coordinates or controls.
-        // Keep the turn, input epoch, source and expiry checks. Browser
-        // animations while counting down cannot redirect the launch. The
-        // dispatch worker revalidates the installation and window list.
-        if (state == FrameCheck.Review && !SameEditor(intent,match) && match is not { Method:Mechanism.Switch, Command.Action:DesktopAction.OpenApp,
-            Application.CanPreview:true, RequireUniqueDestination:true }) throw new StaleView("pixels");
+        // Named launches and switches use no coordinates. The dispatch worker
+        // rechecks the installation or exact unique window and input ownership.
+        bool namedWindow = match is { Method:Mechanism.Switch, RequireUniqueDestination:true,
+            Command:{ Point:null, Target:null } } && match is
+            ({ Command.Action:DesktopAction.OpenApp, Application.CanPreview:true } or
+             { Command.Action:DesktopAction.Switch, Destination:not null, Application:null });
+        if (state == FrameCheck.Review && !namedWindow && !SameEditor(intent,match)) throw new StaleView("pixels");
     }
 
     // Every step resolves a new target. A subsequent user command, microphone

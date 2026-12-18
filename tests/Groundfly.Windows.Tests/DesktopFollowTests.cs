@@ -413,9 +413,10 @@ internal static partial class DesktopFollowTests
             await Wait(() => wire.Outcomes.Count == 2, "verified destination or explicit Windows refusal");
             if (previews != 2 || claims != 1 || receipts.Count != 1 || replay.Configurations != 1 ||
                 !replay.Receipts.SequenceEqual(["change-2","change-3"]) ||
-                wire.Outcomes[1] != receipts[0].Outcome.ToString() ||
-                !await Task.Run(() => Read(note) == "项目复盘" && Read(meeting) == "测试会议"))
-                throw new InvalidOperationException("Automatic switch changed data or crossed turns");
+                wire.Outcomes[1] != receipts[0].Outcome.ToString())
+                throw new InvalidOperationException($"Switch crossed turns (previews {previews}, claims {claims}, receipts {receipts.Count}, configurations {replay.Configurations}, outcomes {string.Join(",",wire.Outcomes)})");
+            if (!await Task.Run(() => Read(note) == "项目复盘" && Read(meeting) == "测试会议"))
+                throw new InvalidOperationException("Switch changed the contents of an editor");
             if (receipts[0].Outcome == Outcome.Unverified && receipts[0].Message.Contains("任务栏") &&
                 bar.Hint.Text == receipts[0].Message && bar.CurrentTarget.Handle == meeting.Handle &&
                 Native.GetForegroundWindow() == meeting.Handle)

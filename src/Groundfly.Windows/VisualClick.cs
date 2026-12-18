@@ -93,6 +93,7 @@ internal sealed class VisualClick
     [DllImport("user32.dll")] static extern int GetSystemMetrics(int index);
     [DllImport("user32.dll")] static extern bool GetGUIThreadInfo(uint thread,ref GuiInfo info);
     [DllImport("user32.dll")] static extern nint GetWindow(nint hwnd,uint command);
+    [DllImport("user32.dll")] static extern bool GetWindowDisplayAffinity(nint hwnd,out uint affinity);
     [DllImport("dwmapi.dll")] static extern int DwmGetWindowAttribute(nint hwnd,uint id,out uint value,uint size);
 
     [StructLayout(LayoutKind.Sequential)]
@@ -111,6 +112,17 @@ internal sealed class VisualClick
             pid==scope.Pid && InputSurface.Available(hit);
     }
 
+    // The annotation windows span the client even when only a short label
+    // is visible. Only our capture-excluded, click-through drawing layers
+    // may be ignored. This never exempts the bar or another process.
+    static bool DrawingLayer(nint hwnd)
+    {
+        const int Required=0x08000000 | 0x00080000 | 0x20; // NOACTIVATE | LAYERED | TRANSPARENT
+        return GetWindowThreadProcessId(hwnd,out var pid)!=0 && pid==Environment.ProcessId &&
+            (GetStyle(hwnd,-20)&Required)==Required && GetWindowDisplayAffinity(hwnd,out var affinity) &&
+            affinity==0x11 && GetWindowThreadProcessId(hwnd,out var current)!=0 && current==pid;
+    }
+
     // Windows above the root can cover the target without receiving focus,
     // even when the point itself would pass a hit test. Fail closed on a
     // changing z-order or an unreadable visible occluder.
@@ -125,6 +137,7 @@ internal sealed class VisualClick
             if (!GetWindowRect(other,out var box)) return false;
             if (box.Left>=surface.Right || box.Right<=surface.Left || box.Top>=surface.Bottom ||
                 box.Bottom<=surface.Top || box.Left>=box.Right || box.Top>=box.Bottom) continue;
+            if (DrawingLayer(other)) continue;
             if (DwmGetWindowAttribute(other,Cloaked,out uint cloaked,sizeof(uint))!=0 || cloaked==0) return false;
         }
         return true;

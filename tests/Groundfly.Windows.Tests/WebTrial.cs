@@ -15,8 +15,8 @@ static partial class Program
     internal static byte[][] WebClips()
     {
         var open=LoadFixture("WebAudio/browser.wav","C1A75F8A111AB2D539A8090A8B5293048A42A42A895B750D7DB73DC204175D6D");
-        // 找个五子棋网站跟我玩一把五子棋。
-        var ask=LoadFixture("WebAudio/search.wav","67FFE175EF6FE51B20BE454BA5337300F2B538C330865185DA36BB16A805907B");
+        // 找一个双人五子棋网站陪我玩一把，我先下黑棋，你下白棋。
+        var ask=LoadFixture("WebAudio/search.wav","31B4E9D5407D13F8C67943DDE4BF7F277A47160E002E2440A5739E4ECCC7A5CA");
         return [open,ask];
     }
 }

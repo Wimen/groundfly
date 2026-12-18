@@ -34,20 +34,22 @@ internal sealed class CheckConnection
                     case "session.created":
                         Mark("created");
                         await peer.SendAsync(QwenTurn.Packet("session.update","session",new{
-                            modalities=new[]{"text"}, turn_detection=new {type="semantic_vad"},temperature=0.1,
-                            instructions=$"这是一次连接测试。听到测试语音后，请只回复数字 {challenge}，只输出这五个数字。"
+                            modalities=new[]{"text"}, turn_detection=new {type="server_vad"},temperature=0.1,
+                            instructions=$"这是一次连接测试。用户要求测试码时，请只回复数字 {challenge}，只输出这五个数字。"
                         }),ct);
                         break;
                     case "session.updated":
                         Mark("configured");
                         var audio=await System.IO.File.ReadAllBytesAsync(System.IO.Path.Combine(AppContext.BaseDirectory,"connection.pcm"),ct);
-                        byte[] bytes = new byte[(6+(audio.Length+1279)/1280+45)*1280];
-                        audio.CopyTo(bytes,6*1280);
+                        byte[] bytes = new byte[(22+(audio.Length+1279)/1280+55)*1280];
+                        audio.CopyTo(bytes,22*1280);
+                        var sampleTime=Stopwatch.StartNew();
                         for(int i=0;i<bytes.Length;i+=1280) {
                             await peer.SendAudioAsync(new(bytes.AsMemory(i,1280),i/2),ct);
-                            await Task.Delay(40,ct);
+                            await Task.Delay((int)Math.Max(0,i/32+40-sampleTime.ElapsedMilliseconds),ct);
                         }
                         break;
+                    case "input_audio_buffer.speech_stopped": Mark("stopped");break;
                     case "input_audio_buffer.committed": Mark("committed");break;
                     case "input_audio_buffer.speech_started": Mark("started");break;
                     case "response.created":

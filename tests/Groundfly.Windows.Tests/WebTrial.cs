@@ -321,7 +321,18 @@ internal sealed partial class RtcAcceptance
             await WaitUntil(()=>confirmed==2,68);
             Stage("independent-document-readback");
             var destination=Volatile.Read(ref selected) ?? throw new InvalidOperationException();
-            Require(await Task.Run(()=>DocumentMatches(first,destination),ct).WaitAsync(TimeSpan.FromSeconds(5),ct));
+            long until=clock.ElapsedMilliseconds+5200;
+            int stableReads=0;
+            while(stableReads<2 && clock.ElapsedMilliseconds<until)
+            {
+                Require(!failed && VerifyEdge().ProcessStart==first.ProcessStart);
+                bool ok=await Task.Run(()=>DocumentMatches(first,destination),ct).WaitAsync(TimeSpan.FromSeconds(4),ct);
+                stableReads=ok ? stableReads+1 : 0;
+                if(stableReads<2) await Task.Delay(220,ct);
+            }
+            Log($"stable_document_reads={stableReads} receipts={trace.Receipts} failed={failed} mic_stops={mic.DeviceStops}");
+            Require(stableReads==2);
+            Stage("verify-independent-counts");
             Require(!failed && VerifyEdge().ProcessStart==first.ProcessStart && proposals==2 &&
                 trace.Starts==2 && trace.BoundInputs==2 && trace.Receipts>=3 &&
                 searches==1 && opens==1 && plans==2 && mic.DeviceStarts==1 && mic.DeviceStops==0);
@@ -342,7 +353,7 @@ internal sealed partial class RtcAcceptance
         Require(mic.DeviceStops==1);
     }
 
-    static bool DocumentMatches(WindowChoice initial,string selected)
+    bool DocumentMatches(WindowChoice initial,string selected)
     {
         if(GetForegroundWindow()!=initial.Handle) return false;
         var root=AutomationElement.FromHandle(initial.Handle);
@@ -350,11 +361,13 @@ internal sealed partial class RtcAcceptance
         var documents=root.FindAll(TreeScope.Descendants,new AndCondition(
             new PropertyCondition(AutomationElement.ControlTypeProperty,ControlType.Document),
             new PropertyCondition(AutomationElement.IsOffscreenProperty,false)));
-        var matches=documents.Cast<AutomationElement>().Where(d=>d.Current.ProcessId==initial.Pid &&
+        var exact=documents.Cast<AutomationElement>().Where(d=>d.Current.ProcessId==initial.Pid &&
             !d.Current.IsPassword && d.GetCurrentPropertyValue(ValuePattern.ValueProperty,true) is string address &&
-            address==selected && (d.Current.Name.Contains("五子棋") ||
-                d.Current.Name.Contains("Gomoku",StringComparison.OrdinalIgnoreCase))).ToArray();
-        return matches.Length==1 && GetForegroundWindow()==initial.Handle;
+            address==selected).ToArray();
+        int titled=exact.Count(d=>d.Current.Name.Contains("五子棋") ||
+                d.Current.Name.Contains("Gomoku",StringComparison.OrdinalIgnoreCase));
+        Log($"readback_documents={documents.Count} exact={exact.Length} subject={titled}");
+        return exact.Length==1 && titled==1 && GetForegroundWindow()==initial.Handle;
     }
 }
 

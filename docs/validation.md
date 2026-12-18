@@ -27,6 +27,26 @@ Groundfly 0.1.0 uses Qwen 3.8 Omni over WebRTC. Match the installer ZIP to the S
 
 The native two-turn trial measured **1.69 s to preview**, **2.89 s to verified text** and **1.53 s to the second marker** from the last audio block of each request. These are individual observations after connection. This test uses the application’s media, planner, preview, input and readback components. It supplies synthetic audio and the window of a dedicated child process, so it does not exercise a headset or record a whole desktop.
 
+## Turn-taking on a live page
+
+**Experimental code after 0.1.0** · [72-second Windows recording](voice/turn-taking.mp4) · [Hosted run and independent event log](https://github.com/Wimen/groundfly/actions/runs/50272059716)
+
+An isolated Windows VM opened [a public two-player board](https://playgomokuonline.com/zh-hans/play/) in Edge before the recording started. One synthetic microphone request asked to play black first and let the assistant play white. No further spoken turns followed. The recording combines the actual Edge and WPF surfaces with the input audio at its measured offset. It preserves elapsed time and excludes the rest of the runner desktop.
+
+The test participant played five predetermined black moves with native mouse input. A separate observer read the site's history and verdict. It provided neither move choices nor board state to Groundfly. Omni chose the white positions. Windows checked the target and sent the clicks. All four appeared in the site's history.
+
+| Black | White | Time from black mouse release to observed white move |
+| --- | --- | --- |
+| H8 | J6 | 6.32 s |
+| G8 | I4 | 11.48 s |
+| I8 | K6 | 6.48 s |
+| F8 | D6 | 7.43 s |
+| J8 | Game over | Black won |
+
+The second black move arrived about one second after the first white move, before the assistant prompted the player. The read-only observation identified white's turn. The planner still requested a wait. One fresh check produced the next click. The planner issued `finish` after the site declared a winner. White missed a four-in-a-row threat. This trial measures turn-taking on one page. Browser discovery, physical microphone performance and playing strength require separate evaluation.
+
+Recording SHA-256 `9631406e3bcbcc3d3161afd8fbb756e091f3b392c49a173615a9eaafb707237f`. The recording used the [tested source tree](https://github.com/Wimen/groundfly/tree/882567b71b00d477f503dbfedff10899f61e4dbc/src) before later browser changes.
+
 ## Offline checks
 
 Use the .NET 10 SDK, Python 3 and Playwright with Edge on Windows or Chromium on Linux. After restoring dependencies, run [test-rtc.ps1](../scripts/test-rtc.ps1) with PowerShell 7.4 or later for the local media suite. The following commands run individual checks from the repository root. They require no provider key.

@@ -10,6 +10,8 @@
 
 **Groundfly 0.1.0** 在桌面顶部保留一个翼标。点开后直接说话，让它指出按钮、打开应用或编辑便签。可以先看预览，随时改口或接手。
 
+**开发分支实测** · [看 72 秒 Windows 原速录屏](docs/voice/turn-taking.mp4) · [查看测试条件和用时](docs/validation.md#turn-taking-on-a-live-page)。Edge 已打开双人对局，测试程序模拟黑棋，Omni 执白。已发布的 0.1.0 仍由你点击画布。
+
 <p align="center">
   <img src="docs/voice/listening.png" alt="正在听" width="365">
   <img src="docs/voice/preview.png" alt="即将输入标题的预览" width="365">

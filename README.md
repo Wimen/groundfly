@@ -10,6 +10,8 @@
 
 **Groundfly 0.1.0** adds a small wing at the top of your desktop. Ask it to mark a control, open an app or edit a note. Watch the preview, interrupt a request or take over at any point. The interface is in Simplified Chinese.
 
+**On this development branch** · [Watch one 72-second Windows session](docs/voice/turn-taking.mp4) · [What the test covers](docs/validation.md#turn-taking-on-a-live-page). A simulated player takes black and Omni plays white on a two-player page already open in Edge. The 0.1.0 installer still leaves canvas clicks to you.
+
 <p align="center">
   <img src="docs/voice/listening.png" alt="Listening for a voice request" width="365">
   <img src="docs/voice/preview.png" alt="Preview before entering a title" width="365">

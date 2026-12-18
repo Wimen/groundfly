@@ -40,7 +40,8 @@ static partial class ConversationTests
         var stale=new ListeningWindow(5_000);
         check(stale.OnSpeech(4_999)==TimeSpan.Zero && stale.OnSpeech(5_001)==TimeSpan.Zero,
             "a reversed local clock cannot revive an expired deadline");
-        foreach (var scenario in new[]{"complete","manual","revise","pause-click","pause-go","stale-go","vad","duplicate","revision","visual"})
+        foreach (var scenario in new[]{"complete","manual","revise","pause-click","pause-go","stale-go","vad","duplicate","revision","visual",
+            "read-control","read-moved","read-paused"})
             await ContinueOnTracks(scenario,check);
         await TrackInputChecks(check);
         await TaskReturnChecks(check);
@@ -58,9 +59,28 @@ static partial class ConversationTests
         var tracks=peer.Tracks;
         var wire=tracks.Events;
         int screen=0, polls=0, invites=0, writes=0, guides=0;
+        var turns=new ConcurrentQueue<(long Started,JsonElement Data)>();
+        bool observe=scenario.StartsWith("read-",StringComparison.Ordinal);
+        int reads=0,cancelled=0;
+        async Task<Evidence> Read(QwenVideoFrame video,string focus,Action current,CancellationToken cancel)
+        {
+            current();
+            if (!video.Jpeg.Span.SequenceEqual(Image(102)) || !focus.Contains(request) || !focus.Contains("screen changes"))
+                throw new Exception("Wrong published pixels or missing focus");
+            if (Interlocked.Increment(ref reads)==1 && scenario!="read-control")
+            {
+                try { await Task.Delay(Timeout.Infinite,cancel); }
+                catch (OperationCanceledException) when (cancel.IsCancellationRequested)
+                {
+                    if (!turns.TryDequeue(out _)) throw new Exception("Missing retired observation");
+                    Interlocked.Increment(ref cancelled);
+                    throw;
+                }
+            }
+            return new(scenario=="read-control" ? EvidenceSource.Control : EvidenceSource.Video,"new visible label");
+        }
         var windows=new List<TimeSpan>();
         var shown=new ConcurrentQueue<string>();
-        var turns=new ConcurrentQueue<(long Started,JsonElement Data)>();
         Report? result=null;
         static byte[] Image(int tag)=>[255,216,(byte)tag,255,217];
         var voice=new TaskVoice(async (goal,control,token)=>
@@ -70,7 +90,11 @@ static partial class ConversationTests
             {
                 Interlocked.Increment(ref polls);
                 var state=Volatile.Read(ref screen);
-                return Task.FromResult(new View(Image(state),"surface-"+state,true));
+                return Task.FromResult(new View(Image(state),"surface-"+state,true)
+                {
+                    ReadChangedView=observe ? Read : null,
+                    StillCurrent=scenario=="read-moved" ? _=>Task.FromResult(Volatile.Read(ref reads)!=1 || Volatile.Read(ref cancelled)!=0) : null
+                });
             },(turn,image,cancel)=>
             {
                 turns.Enqueue((Stopwatch.GetTimestamp(),JsonSerializer.Deserialize<JsonElement>(turn.Text)));
@@ -134,8 +158,16 @@ static partial class ConversationTests
                 return;
             }
             var observation=output.GetProperty("observation");
+            bool supplemented=observe && frame==2;
+            if (supplemented)
+            {
+                var proof=output.GetProperty("current_view");
+                check(proof.GetProperty("frame").GetInt32()==frame && proof.GetProperty("detail").GetString()=="new visible label" &&
+                    proof.GetProperty("source").GetString()==(scenario=="read-control" ? "control" : "video"),
+                    "only fresh evidence is bound to the original pending call: "+scenario);
+            }
             if (!turns.TryDequeue(out var turn) || !JsonElement.DeepEquals(observation,turn.Data) ||
-                output.EnumerateObject().Count()!=2 || last.CaptureStarted<turn.Started ||
+                output.EnumerateObject().Count()!=(supplemented ? 3 : 2) || last.CaptureStarted<turn.Started ||
                 !last.Jpeg.Span.SequenceEqual(Image(100+frame)) ||
                 observation.GetProperty("frame").GetInt32()!=frame || observation.GetProperty("goal").GetString()!=request ||
                 observation.GetProperty("facts").GetString()!="surface-"+frame ||
@@ -185,7 +217,29 @@ static partial class ConversationTests
             wire.Reply("""{"type":"session.updated"}""");
             await Receipt("invite",1,"Start");
 
-            if (scenario=="vad")
+            if (observe)
+            {
+                Proposal(wire,"wait",args:"""{"steps":[{"action":"wait","value":"until screen changes"}]}""");
+                await wire.WaitUntil(()=>Volatile.Read(ref polls)>=3,ct);
+                check(reads==0 && peer.Outgoing.IsEmpty && writes==0,
+                    "no supplemental reads at start or while waiting on unchanged pixels: "+scenario);
+                Volatile.Write(ref screen,2);
+                if (scenario=="read-paused")
+                {
+                    await wire.WaitUntil(()=>Volatile.Read(ref reads)==1,ct);
+                    long hold=voice.Control.Pause();
+                    await wire.WaitUntil(()=>Volatile.Read(ref cancelled)==1,ct);
+                    check(peer.Outgoing.IsEmpty && !wire.MicClosed && voice.Control.Paused && reads==1,
+                        "takeover cancels an in-flight screen read without sending its receipt");
+                    if (!voice.Control.Resume(hold)) throw new Exception("Manual handback failed");
+                }
+                await Receipt("wait",2,scenario=="read-paused" ? "Resumed" : "Changed");
+                check(reads==cancelled+1 && cancelled==(scenario=="read-control" ? 0 : 1) && writes==0,
+                    "only a completed current observation can advance the waiting task: "+scenario);
+                Proposal(wire,"finished",args:finish);
+                await Receipt("finished");
+            }
+            else if (scenario=="vad")
             {
                 // Neither response carries the originating audio ID. A new
                 // speech commit cannot inherit the unbound visual request.
@@ -291,6 +345,8 @@ static partial class ConversationTests
                 "only the accepted initial utterance renews listening, never task audio, video or receipts: "+scenario);
             bool correct=scenario switch
             {
+                "read-control" or "read-moved" or "read-paused" => result==new Report(Stop.Finished,2,0,1) &&
+                    writes==0 && shown.SequenceEqual(["wait","finish"]),
                 "complete" or "manual" or "revise" or "pause-click" or "pause-go" or "stale-go"=>result==new Report(Stop.Finished,4,1,2) && writes==1 && shown.SequenceEqual(["wait","await_user","type","finish"]),
                 "visual"=>result==new Report(Stop.Finished,3,0,2) && guides==1 && writes==0 && shown.SequenceEqual(["wait","click","finish"]),
                 "revision"=>result==new Report(Stop.Finished,2,0,0) && shown.SequenceEqual(["finish"]),

@@ -14,7 +14,7 @@ using Groundfly.Windows;
 internal sealed partial class RtcAcceptance
 {
     const string Label="会议主题", Expected="项目复盘";
-    static Process StartFixture()
+    static Process StartFixture(string? silent)
     {
         var launch=new ProcessStartInfo(Path.Combine(AppContext.BaseDirectory,"Groundfly.Windows.Tests.exe"))
         {
@@ -25,6 +25,7 @@ internal sealed partial class RtcAcceptance
         foreach(var name in Allowed)
             if(Env(name) is { } value) launch.Environment[name]=value;
         launch.Environment["GROUNDFLY_RTC_CHILD"]="1";
+        if(silent!=null) launch.Environment["GROUNDFLY_RTC_SILENT"]=silent;
         return Process.Start(launch) ?? throw new InvalidOperationException();
     }
 
@@ -41,6 +42,31 @@ internal sealed partial class RtcAcceptance
         var panel=new StackPanel { Margin=new Thickness(32,22,32,18) };
         panel.Children.Add(new TextBlock { Text=Label,FontSize=22,Margin=new Thickness(0,0,0,9) });
         panel.Children.Add(field);
+        string? mode=Env("GROUNDFLY_RTC_SILENT");
+        string? expected=mode==null ? Expected : null;
+        var badge=new Button { Height=76,Width=390,FontSize=34,Margin=new Thickness(0,24,0,0),
+            Background=Brushes.RoyalBlue,Foreground=Brushes.White,FontWeight=FontWeights.SemiBold };
+        badge.Click+=(_,_)=>clicks++;
+        var picture=new Image { Height=76,Width=390,Margin=badge.Margin };
+        void Paint(string label)
+        {
+            if(mode=="control") { badge.Content=label; return; }
+            var drawing=new DrawingGroup();
+            using(var pen=drawing.Open())
+            {
+                pen.DrawRectangle(Brushes.RoyalBlue,null,new Rect(0,0,390,76));
+                var text=new FormattedText(label,System.Globalization.CultureInfo.InvariantCulture,
+                    FlowDirection.LeftToRight,new Typeface("Microsoft YaHei UI"),36,Brushes.White,1);
+                pen.DrawText(text,new Point(195-text.Width/2,38-text.Height/2));
+            }
+            picture.Source=new DrawingImage(drawing);
+        }
+        if(mode!=null)
+        {
+            Require(mode is "control" or "video");
+            panel.Children.Add(mode=="control" ? badge : picture);
+            Paint("等待编号");
+        }
         var page=new StackPanel();
         page.Children.Add(new Border { Height=62,Background=new SolidColorBrush(Color.FromRgb(24,53,93)),
             Child=new TextBlock { Text="Meeting notes",FontSize=25,Foreground=Brushes.White,Margin=new Thickness(32,12,0,0) } });
@@ -67,15 +93,24 @@ internal sealed partial class RtcAcceptance
                 bool revealed=false;
                 while(await Task.Run(Console.ReadLine) is { } command)
                 {
+                    if(command=="publish")
+                    {
+                        Require(mode!=null && expected==null && field.Text=="" && writes==0 && clicks==0);
+                        expected=RandomNumberGenerator.GetInt32(100000,1000000).ToString(System.Globalization.CultureInfo.InvariantCulture);
+                        Paint("编号 "+expected);
+                        await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+                        Console.WriteLine(expected);
+                        continue;
+                    }
                     if(command=="status")
                     {
-                        Console.WriteLine(writes==1 && field.Text==Expected && clicks==0 ? "once" :
+                        Console.WriteLine(writes==1 && field.Text==expected && clicks==0 ? "once" :
                             writes==0 && field.Text=="" && clicks==0 ? "empty" : "other");
                         continue;
                     }
-                    Require(writes==1 && field.Text==Expected && clicks==0);
+                    Require(writes==1 && field.Text==expected && clicks==0);
                     if(command=="check") { Console.WriteLine("ok"); continue; }
-                    Require(command=="reveal" && !revealed);
+                    Require(mode==null && command=="reveal" && !revealed);
                     revealed=true;
                     // This challenge does not exist when Qwen makes its edit.
                     int blue=RandomNumberGenerator.GetInt32(1100,9900);
@@ -98,6 +133,15 @@ internal sealed partial class RtcAcceptance
     {
         sealed record Element(int[] Id,Rect Bounds);
         Element? editor,blue,gray;
+        string expectedText=Expected;
+        internal async Task<string> Publish(CancellationToken ct)
+        {
+            Require(Current() && Volatile.Read(ref scopedTask)==1 && expectedText==Expected);
+            await child.StandardInput.WriteLineAsync("publish");
+            expectedText=await child.StandardOutput.ReadLineAsync(ct) ?? "";
+            Require(expectedText.Length==6 && expectedText.All(char.IsAsciiDigit));
+            return expectedText;
+        }
         string? blueName;
         int writing;
         internal bool SawProviderFocus;
@@ -157,7 +201,7 @@ internal sealed partial class RtcAcceptance
                     var item=root.FindFirst(TreeScope.Descendants,new PropertyCondition(AutomationElement.ControlTypeProperty,ControlType.Edit));
                     Require(item.Current.ProcessId==child.Id && item.GetRuntimeId().SequenceEqual(editor!.Id));
                     var current=((ValuePattern)item.GetCurrentPattern(ValuePattern.Pattern)).Current.Value;
-                    return current==Expected ? "exact" : current=="" ? "empty" : "other";
+                    return current==expectedText ? "exact" : current=="" ? "empty" : "other";
                 },time.Token).WaitAsync(time.Token);
                 log("audit_uia="+state);
             }
@@ -217,7 +261,7 @@ internal sealed partial class RtcAcceptance
         }
         internal async Task VerifyWrite(CancellationToken ct)
         {
-            var observed=await Task.Run(()=>Find(ControlType.Edit,Label,Expected),ct).WaitAsync(ct);
+            var observed=await Task.Run(()=>Find(ControlType.Edit,Label,expectedText),ct).WaitAsync(ct);
             Require(observed.Id.SequenceEqual(editor!.Id) && observed.Bounds==editor.Bounds);
             await child.StandardInput.WriteLineAsync("check");
             Require(await child.StandardOutput.ReadLineAsync(ct)=="ok");
@@ -242,7 +286,7 @@ internal sealed partial class RtcAcceptance
                 match.Id.SequenceEqual(expected.Id) && expected.Bounds.Contains(
                     new Point(match.Bounds.Left+match.Bounds.Width/2,match.Bounds.Top+match.Bounds.Height/2)) &&
                 (guide ? match.ReadOnly && match.Command.Value==blueName && match.Command.Shape==MarkerShape.Circle :
-                    match.Method==Mechanism.Fill && match.Command.Value==Expected && match.Scope==scope);
+                    match.Method==Mechanism.Fill && match.Command.Value==expectedText && match.Scope==scope);
         }
         internal bool CorrectLabel(string value) => blueName!=null && value==blueName;
     }

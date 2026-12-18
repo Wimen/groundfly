@@ -91,6 +91,17 @@ internal sealed class ControlSnapshot
 
     static Point Center(Rect rect) => new(rect.Left + rect.Width / 2, rect.Top + rect.Height / 2);
 
+    // A passive observation must never infer ordering, choose among duplicate
+    // labels, or read an underlying control while a popup has ownership.
+    internal LocalControl[] ObservationRows()
+    {
+        if (!Complete || rows.Any(c => c.Popup != null)) return [];
+        return rows.Where(c => (c.Role == ControlType.Button || c.Role == ControlType.CheckBox) &&
+            c.Id.Length != 0 && !c.Bounds.IsEmpty && Scope.Client.Contains(c.Bounds) &&
+            DesktopCommand.Literal(c.Name,64) && !c.Name!.Contains('「') && !c.Name.Contains('」') &&
+            rows.Count(r => string.Equals(c.Name,r.Name,StringComparison.OrdinalIgnoreCase)) == 1).ToArray();
+    }
+
     LocalControl[] Named(string label, bool popupOnly)
     {
         if (!Complete) throw new InvalidOperationException("Incomplete control set");

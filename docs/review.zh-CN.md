@@ -33,11 +33,17 @@
 
 [意图状态用例](../tests/Groundfly.Tests/LiveIntentTests.cs) · [草稿分片与撤回用例](../tests/Groundfly.Tests/DraftPreviewTests.cs) · [部分执行回执用例](../tests/Groundfly.Tests/DesktopReceiptTests.cs)
 
-## 验收时要分别看三件事
+## 实测结果与验收边界
+
+**测试连接。** 在设置里点击「测试连接」，程序使用内置语音和随机测试码验证 [Qwen 的实际回复](https://github.com/Wimen/groundfly/actions/runs/50241445232)。测试不开麦、不共享桌面。通过后仍需在实际协作中核对麦克风权限和采集效果。
 
 **连接是否真的双工。** 保持同一连接，播放合成语音并更新桌面。接收端要能解码画面，看到真实输入后的文字，音频包仍在流动，工具回执能够对应原始调用。此项可用本地 Chromium 和脚本对端重复验证。
 
 **模型是否能看到新画面。** 首次操作后生成随机编号，不把编号写进回执。[再说一句时](https://github.com/Wimen/groundfly/actions/runs/50221595562)，模型读对了新编号并调用工具。用户保持安静时，[更新工具](https://github.com/Wimen/groundfly/actions/runs/50221870244)和[切换语音检测模式](https://github.com/Wimen/groundfly/actions/runs/50222289628)两次都返回了旧编号。持续送出视频不代表模型每次推理都采用最新画面。
+
+**安静时能否继续。** 持续任务等待画面变化时，客户端优先核对可见控件。无法确认时，通过独立 WebSocket 请同一模型只读一帧已经共享的画面。原 WebRTC 会话收到带画面编号的观察结果后决定下一步。用户主动要求「等我说继续」时暂停看屏，保持听音。
+
+两次实测都只说一句话，等模型决定等待之后才显示随机六位数。[可见按钮](https://github.com/Wimen/groundfly/actions/runs/50245562624)出现后 2.88 秒核实写入，[纯画面数字](https://github.com/Wimen/groundfly/actions/runs/50244091536)出现后 5.19 秒核实写入。两次均只写入一次。这里记录的是独立测试窗口的单次结果，不能推断任意网站都能持续协作。
 
 **Windows 操作是否可靠。** [同一连接上的两轮实测](https://github.com/Wimen/groundfly/actions/runs/50223006823)使用合成语音、真实 Qwen 服务和独立的 Windows 测试窗口。第一句结束后 1.69 秒显示预览，2.89 秒核实文字已写入，第二句结束后 1.53 秒圈出新出现的随机按钮。这是单次记录，不含建立连接的时间。实体麦克风、扬声器回声、多台物理屏幕的混合缩放和 Microsoft Office 仍需实机验证。
 

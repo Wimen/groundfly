@@ -200,6 +200,7 @@ static partial class Program
                     await CheckOffline(nameof(InstalledAppsTests), () => Task.Run(InstalledAppsTests.Run));
                     await CheckOffline(nameof(BrowserLaunchTests), BrowserLaunchTests.Run);
                     await CheckOffline(nameof(ProviderSettingsTests), () => ProviderSettingsTests.Run(window));
+                    await CheckOffline(nameof(ChangedControlTests), () => { ChangedControlTests.Run(); return Task.CompletedTask; });
                     if (failures.Count > 0) throw new AggregateException(failures);
                 }
                 if (args[0].StartsWith("--correction")) await CheckCorrection(window, args[0] == "--correction-live");

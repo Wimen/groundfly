@@ -9,6 +9,7 @@ Quick start
 2. Click the wing at the top of the screen or press Ctrl+Alt+G.
    Enter the API Key and API Host from the same Qwen Beijing workspace.
    The host field also accepts its workspace ID or Base URL.
+   Click 测试连接 to check a real reply without sharing your mic or desktop.
    To remember these on this PC, select 在本机加密保存. Click 完成配置.
 3. Click the wing again. If Windows needs microphone access, follow the
    prompts and retry. Review the permissions and click 允许并开始.
@@ -31,6 +32,7 @@ Checks    https://github.com/Wimen/groundfly/blob/main/docs/validation.md
 2. 点屏幕上方的翼标，或按 Ctrl+Alt+G。
    填入百炼北京地域的 API Key。在控制台顶部点开同一业务空间，
    复制 API Host，也可以粘贴该空间的 ID 或 Base URL。
+   点「测试连接」核对模型回复。测试期间不打开麦克风、不共享桌面。
    想下次直接使用，勾选「在本机加密保存」，再点「完成配置」。
 3. 再点翼标。如遇 Windows 麦克风权限提示，按引导设置后重试。
    确认桌面协作权限，点「允许并开始」。

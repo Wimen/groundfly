@@ -3,6 +3,8 @@
     <TargetFramework>net10.0</TargetFramework>
   </PropertyGroup>
   <ItemGroup>
+    <!-- Fixed synthetic "你好，请回复测试码。" (MeloTTS, 16 kHz mono PCM16). -->
+    <EmbeddedResource Include="ConnectionTest.pcm" LogicalName="Groundfly.ConnectionTest.pcm" />
     <InternalsVisibleTo Include="Groundfly.Tests" />
     <InternalsVisibleTo Include="Groundfly.Windows.Tests" />
   </ItemGroup>

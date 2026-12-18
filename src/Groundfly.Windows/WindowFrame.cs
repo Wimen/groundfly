@@ -120,10 +120,30 @@ internal sealed record WindowFrame(byte[] Jpeg, BitmapSource Preview, Rect Bound
         var source = Imaging.CreateBitmapSourceFromHBitmap(bitmap, 0, Int32Rect.Empty, BitmapSizeOptions.FromEmptyOptions());
         BitmapSource opaque = new FormatConvertedBitmap(source, PixelFormats.Bgr24, null, 0);
         if (compose != null) opaque = compose(opaque);
+        var jpeg=EncodeJpeg(opaque,screen!=null);
+        using var bytes=new MemoryStream(jpeg,false);
+        var preview = BitmapFrame.Create(bytes, BitmapCreateOptions.None, BitmapCacheOption.OnLoad);
+        preview.Freeze();
+        return new WindowFrame(jpeg, preview, bounds) { Screen = screen };
+    }
+
+    // Reuse the opaque buffer accepted by the video sender. Do not capture
+    // another window or substitute a local PrintWindow comparison image.
+    internal static byte[] PublishedJpeg(QwenVideoFrame video)
+    {
+        if (video.Pixels==null) return video.Jpeg.ToArray();
+        if (video.Pixels is not { Valid:true } raw || !video.Jpeg.IsEmpty) throw new InvalidDataException();
+        var source=BitmapSource.Create(raw.Width,raw.Height,96,96,PixelFormats.Bgr32,null,
+            raw.Bgrx.ToArray(),raw.Width*4);
+        return EncodeJpeg(new FormatConvertedBitmap(source,PixelFormats.Bgr24,null,0),true);
+    }
+
+    static byte[] EncodeJpeg(BitmapSource opaque,bool shrink)
+    {
         var scale = Math.Min(1, Math.Min(1280d / opaque.PixelWidth, 900d / opaque.PixelHeight));
         // For dense desktops only, allow a second, smaller pass instead of
         // silently dropping a busy scene or sending an over-budget frame.
-        for (int pass = 0; pass < (screen == null ? 1 : 2); pass++, scale *= .5)
+        for (int pass = 0; pass < (shrink ? 2 : 1); pass++, scale *= .5)
         {
             var resized = new TransformedBitmap(opaque, new ScaleTransform(scale, scale));
             // Small labels and digits can be lost in an early JPEG pass,
@@ -135,10 +155,7 @@ internal sealed record WindowFrame(byte[] Jpeg, BitmapSource Preview, Rect Bound
                 encoder.Frames.Add(BitmapFrame.Create(resized));
                 encoder.Save(bytes);
                 if (bytes.Length > 194560) continue;
-                bytes.Position = 0;
-                var preview = BitmapFrame.Create(bytes, BitmapCreateOptions.None, BitmapCacheOption.OnLoad);
-                preview.Freeze();
-                return new WindowFrame(bytes.ToArray(), preview, bounds) { Screen = screen };
+                return bytes.ToArray();
             }
         }
         throw new InvalidDataException("Image too large");

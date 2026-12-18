@@ -3,7 +3,7 @@ on:
   workflow_dispatch:
     inputs:
       allow_billing:
-        description: Use one billable Qwen session with two or three synthetic utterances and one isolated test window (55 seconds maximum)
+        description: Allow one 55s Qwen voice trial in an isolated window and up to one read-only image request for a silent trial
         type: boolean
         required: true
         default: false
@@ -12,6 +12,11 @@ on:
         type: boolean
         required: false
         default: false
+      silent:
+        description: Instead, wait for a new random number and fill it without a second utterance
+        type: choice
+        options: ['off', 'control', 'video']
+        default: 'off'
 permissions:
   contents: read
 concurrency:
@@ -37,8 +42,9 @@ jobs:
           DASHSCOPE_API_KEY: ${{ secrets.DASHSCOPE_API_KEY }}
           DASHSCOPE_BASE_URL: ${{ vars.DASHSCOPE_BASE_URL || secrets.DASHSCOPE_BASE_URL }}
           GROUNDFLY_RTC_WINDOW_LIVE: '1'
-          GROUNDFLY_RTC_VISUAL_FOLLOWUP: ${{ inputs.task && '0' || '1' }}
-          GROUNDFLY_RTC_TASK_TRIAL: ${{ inputs.task && '1' || '0' }}
+          GROUNDFLY_RTC_VISUAL_FOLLOWUP: ${{ (inputs.task || inputs.silent != 'off') && '0' || '1' }}
+          GROUNDFLY_RTC_TASK_TRIAL: ${{ (inputs.task || inputs.silent != 'off') && '1' || '0' }}
+          GROUNDFLY_RTC_SILENT: ${{ inputs.silent }}
         shell: pwsh
         run: |
           if (!$env:DASHSCOPE_API_KEY -or !$env:DASHSCOPE_BASE_URL) { throw 'Missing live configuration' }

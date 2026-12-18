@@ -48,6 +48,9 @@ internal sealed partial class RtcAcceptance
                 (0,"propose_steps","collaborate") or (1,"propose_steps","type") or
                 (2,"propose_steps","await_user") or (3,"control_task","resume") or
                 (4,"propose_steps","finish") or (5,"propose_steps","point");
+            if (silent!=null)
+                ordered=tool=="propose_steps" && (taskCalls.Count,action) is
+                    (0,"collaborate") or (1,"wait") or (2,"type") or (3,"finish");
             if(ordered && packet.TryGetProperty("call_id",out var id) && id.ValueKind==JsonValueKind.String &&
                 id.GetString() is {Length:>0 and <=256} call && !taskCalls.Contains(call))
                 taskCalls.Add(call);
@@ -61,11 +64,19 @@ internal sealed partial class RtcAcceptance
         // Spoken resume supersedes await_user. The third receipt must answer
         // the fourth call (control_task), never the pending third call.
         int expectedCalls=index switch { 1=>1, 2=>2, 3=>4, 4=>5, 5=>6, _=>0 };
+        if (silent!=null) expectedCalls=index;
         bool owner;
         lock(taskCalls)
             owner=expectedCalls>0 && !invalidTaskCall && taskCalls.Count==expectedCalls &&
                 item.GetProperty("type").GetString()=="function_call_output" &&
                 item.GetProperty("call_id").GetString()==taskCalls[^1];
+        if (silent!=null)
+        {
+            Require(owner);
+            CheckSilentReceipt(result,index);
+            Interlocked.Or(ref taskReceipts,1<<(index-1));
+            return;
+        }
         string? previous=index switch { 1=>"Start", 2=>"Done", 3=>"Resumed", _=>null };
         bool observed=result.TryGetProperty("observation",out var observation);
         if(index==5)

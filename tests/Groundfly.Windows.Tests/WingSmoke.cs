@@ -133,6 +133,7 @@ static partial class FloatingTests
                 await Hover(owner);
                 await Click(owner,"ConfigDock");
                 await Wait(owner,"EditCredentials");
+                await Wait(owner,"TestConnection","测试连接");
                 await Wait(owner,"Pace");
                 await Wait(owner,"PointerMotion");
                 await Wait(owner,"ClearSetup","清除本次配置");

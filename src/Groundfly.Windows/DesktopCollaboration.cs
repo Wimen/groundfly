@@ -103,7 +103,8 @@ public partial class DesktopBar
     {
         if (control.TrackPlanner is { } live)
         {
-            var report=await RunCollaborationAsync(goal,live.ProposeAsync,ct,control:control);
+            var report=await RunCollaborationAsync(goal,live.ProposeAsync,ct,control:control,
+                observer:new TaskScreenReader(profile));
             await live.CompleteAsync(report,ct);
             return;
         }
@@ -180,7 +181,8 @@ public partial class DesktopBar
 
     internal async Task<Collaboration.Report> RunCollaborationAsync(string goal,
         Func<Collaboration.Turn,byte[],Action,CancellationToken,Task<Collaboration.Decision?>> propose,
-        CancellationToken token,Func<CollaborationView,byte[]>? restrict=null,TaskIntervention? control=null)
+        CancellationToken token,Func<CollaborationView,byte[]>? restrict=null,TaskIntervention? control=null,
+        TaskScreenReader? observer=null)
     {
         if (request!=null || !IsVisible || dispatch.Busy || RequireFreshReview || CollaborationOpen)
             throw new InvalidOperationException("Another desktop action is active");
@@ -196,6 +198,14 @@ public partial class DesktopBar
         EditorDraft? draft=null;
         bool mayRebase=false;
         bool desktopVideo=control.TrackPlanner!=null && restrict==null;
+        if (observer!=null && control.TrackPlanner==null) throw new InvalidOperationException("Missing task peer");
+        CancellationTokenSource? baseline=null;
+        void ForgetBaseline()
+        {
+            baseline?.Cancel();
+            baseline?.Dispose();
+            baseline=null;
+        }
         bool leaveResult=false;
         long observed=control.Revision;
         bool Interrupted()=>!control.Current(observed);
@@ -234,6 +244,7 @@ public partial class DesktopBar
             void Changed()
             {
                 if (ct.IsCancellationRequested || request!=source || !IsVisible) return;
+                ForgetBaseline();
                 bool paused=control.Paused;
                 if (spoken)
                 {
@@ -371,11 +382,32 @@ public partial class DesktopBar
             // A caret blink must not wake a waiting model. A rejected
             // proposal or explicit handback always gets a fresh observation.
             if (waitingForUser && seen!=null && next.Equivalent(seen)) next=seen with { Tick=next.Tick };
+            var before=seen;
             seen=next;
             Current();
             var image=restrict!=null ? restrict(seen) : seen.Frame!.Jpeg;
             bool monitored=restrict==null && !seen.Target.Background;
             var scene=seen;
+            async Task<Collaboration.Evidence> Changed(QwenVideoFrame video,string focus,
+                Action current,CancellationToken active)
+            {
+                current();
+                long version=observed;
+                try
+                {
+                    return await observer!.ReadAsync(before,scene,video,focus,current,active);
+                }
+                catch (Exception ex) when (TaskScreenReader.Unavailable(ex) && !active.IsCancellationRequested &&
+                    control.Current(version))
+                {
+                    // The image could not be checked. Preserve the task and
+                    // microphone without letting the last spoken view decide.
+                    explicitWait="没看清这次变化";
+                    control.Hold(version);
+                    control.CheckObservation(version);
+                    throw;
+                }
+            }
             string? Conflict(Collaboration.Decision step)
             {
                 if (step.Command?.Point is not { } point) return null;
@@ -386,6 +418,7 @@ public partial class DesktopBar
             }
             return new(image,seen.Facts)
             {
+                ReadChangedView=observer==null ? null : Changed,
                 Conflict=Conflict,
                 StillCurrent=monitored ? StillCurrent : null,
                 WaitStillCurrent=monitored ? null : WaitStillCurrent
@@ -407,6 +440,7 @@ public partial class DesktopBar
             Current();
             waitingForUser=step.Waiting;
             if (step.Waiting) mayRebase=true;
+            ForgetBaseline();
             switch (step.Action)
             {
                 case "await_user":
@@ -415,6 +449,11 @@ public partial class DesktopBar
                     break;
                 case "wait":
                     TaskStatus("等你操作",step.Value);
+                    if (observer!=null)
+                    {
+                        baseline=CancellationTokenSource.CreateLinkedTokenSource(ct);
+                        _=observer.RememberAsync(seen!,baseline.Token);
+                    }
                     Comment(step.Value);
                     break;
                 case "finish":
@@ -607,6 +646,7 @@ public partial class DesktopBar
         {
             adoptDuringTask=null;
             control.Changed-=OnControl;
+            ForgetBaseline();
             taskControl=null;
             // F8 remains live while a spoken task hands the peer back.
             // ResumeListening or EndSharing releases it at the boundary.

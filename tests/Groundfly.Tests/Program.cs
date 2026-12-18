@@ -83,6 +83,8 @@ InstantCommandTests.Run(Check);
 BrowserCommandTests.Run(Check);
 await CollaborationTests.Run(Check);
 await RtcConnectionTests.Run(Check);
+await ConnectionCheckTests.Run(Check);
+await ImageObserverTests.Run(Check);
 await ConversationTests.TaskVoiceChecks(Check);
 await ConversationTests.TrackTaskChecks(Check);
 await MonthlyTests.Run(Check);

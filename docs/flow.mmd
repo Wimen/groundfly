@@ -1,18 +1,21 @@
 flowchart TB
-    H["Floating control<br/>Consent, draft preview, F8 and Esc"]
     C["Microphone and desktop capture<br/>Active monitor and thumbnails"]
+    Q["Qwen 3.8 Omni<br/>Speech, vision and tool selection"]
     W["Foreground accessibility<br/>Control name, bounds and state"]
     R["WebView2 RTC peer<br/>Audio, video and DataChannel"]
-    Q["Qwen 3.8 Omni<br/>Speech, vision and tool selection"]
+    O["On-demand observation<br/>Changed control or published frame"]
+    H["Floating control<br/>Consent, draft preview, F8 and Esc"]
     P["Session controller<br/>Turn ownership and task progress"]
-    T["Preflight<br/>Freshness, focus and intervention"]
     A["Click-through WPF overlays<br/>Arrows, outlines and labels"]
     E["Windows actions<br/>UI Automation, Win32 and readback"]
-    Q <-->|"Opus, H.264 or VP8<br/>Tools and optional speech"| R
+    T["Preflight<br/>Freshness, focus and intervention"]
     C -->|"PCM and desktop pixels"| R
+    Q <-->|"Opus, H.264 or VP8<br/>Tools and optional speech"| R
+    Q <-.->|"One frame via WSS when needed"| O
+    W -->|"Visible change"| O
     R <-->|"DataChannel commands and receipts"| P
+    O -->|"Fresh evidence"| P
     H -->|"Grant and stop"| P
-    W -->|"Locate and recheck"| T
     P -->|"Complete request"| T
     P -->|"Preview or guide"| A
     T -->|"One authorized action"| E

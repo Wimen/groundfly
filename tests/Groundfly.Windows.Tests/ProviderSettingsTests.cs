@@ -112,6 +112,7 @@ static class ProviderSettingsTests
         try
         {
             CloudProfile.Override = null;
+            await ModelCheck(owner);
             await Onboarding(owner);
             var first = new ConnectionDialog(Settings()) { Owner = owner };
             await Inspect(first, () =>
@@ -179,6 +180,96 @@ static class ProviderSettingsTests
             dialog.FindName("Bailian") == null &&
             dialog.FindName("MossPanel") == null && dialog.FindName("ReviewKey") == null,
             "one Qwen key, no provider picker or secondary credential");
+    }
+
+    static async Task ModelCheck(MainWindow owner)
+    {
+        var calls = new List<(CloudProfile Draft,CancellationToken Token,TaskCompletionSource Result)>();
+        Task Probe(CloudProfile draft, CancellationToken token)
+        {
+            var result = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            calls.Add((draft,token,result));
+            return result.Task;
+        }
+        var first = new ConnectionDialog(Settings()) { Owner=owner, FirstRun=true, Probe=Probe };
+        await Inspect(first, async () =>
+        {
+            Check(first.TestConnection.IsVisible && !first.ConnectionStatus.IsVisible && calls.Count==0,
+                "the first setup offers an opt-in connection test");
+            first.Key.Password="sk-**masked";
+            first.Base.Text=Beijing;
+            await first.TestConnectionAsync();
+            Check(first.Error.IsVisible && calls.Count==0, "no call for a masked credential");
+            first.Key.Password=DashScope;
+            first.Base.Text="https://example.invalid/";
+            await first.TestConnectionAsync();
+            Check(first.Error.IsVisible && calls.Count==0,"no call for a non-workspace host");
+
+            first.Base.Text="llm-example";
+            first.Remember.IsChecked=true;
+            var pending=first.TestConnectionAsync();
+            Check(calls.Count==1 && calls[0].Draft.Key==DashScope && calls[0].Draft.Options.BaseUrl==Beijing &&
+                !first.Error.IsVisible && Equals(first.TestConnection.Content,"取消测试") && first.ConnectionStatus.IsVisible,
+                "test the current draft with the same host parser as Save");
+            first.Base.Text=new Uri(Beijing).Host;
+            Check(calls[0].Token.IsCancellationRequested && !first.ConnectionStatus.IsVisible,"edit invalidates a pending test");
+            var next=first.TestConnectionAsync();
+            calls[0].Result.SetResult();
+            await pending;
+            Check(Equals(first.TestConnection.Content,"取消测试") && calls.Count==2,"late success cannot finish a newer test");
+            calls[1].Result.SetException(ProviderErrors.Reject(FailureKind.Permission));
+            await next;
+            Check(first.ConnectionStatus.Text.Contains("访问被拒绝") && !first.ConnectionStatus.Text.Contains(DashScope),
+                "access failure remains actionable without echoing the key");
+            await DesktopTests.SaveWindow(first,"setup-connection-denied");
+            var retry=first.TestConnectionAsync();
+            calls[2].Result.SetResult();
+            await retry;
+            Check(first.ConnectionStatus.Text.Contains("模型可用") && !VoiceGrant.Exists && !ProfileStore.IsSaved &&
+                CloudProfile.Override==null && first.IsVisible,"successful retries cannot save, authorize or start collaboration");
+            await DesktopTests.SaveWindow(first,"setup-connection-ok");
+            first.MaxHeight=360;
+            first.MaxWidth=360;
+            await CheckCompact(first,first.SaveButton,first.TestConnection,first.ConnectionStatus,first.Remember);
+            first.Key.Password=DashScope+"-other";
+            Check(!first.ConnectionStatus.IsVisible,"key edit removes a previous success");
+            var stopped=first.TestConnectionAsync();
+            await first.TestConnectionAsync();
+            Check(calls.Count==4 && calls[3].Token.IsCancellationRequested && !first.ConnectionStatus.IsVisible,
+                "clicking twice cancels the in-flight request without starting another one");
+            calls[3].Result.SetException(new IOException("late"));
+            await stopped;
+            Check(!first.ConnectionStatus.IsVisible,"cancelled failure cannot overwrite the form");
+        });
+
+        var profile=new CloudProfile(DashScope,new DashScopeOptions(baseUrl:Beijing));
+        var settings=new ConnectionDialog(new ConnectionDefaults(profile,_=>null)) { Owner=owner,Probe=Probe };
+        Task? closing=null;
+        await Inspect(settings,async () =>
+        {
+            Check(settings.TestConnection.IsVisible && !settings.Credentials.IsVisible && settings.Key.Password.Length==0,
+                "saved settings allow testing without revealing or retyping a key");
+            var check=settings.TestConnectionAsync();
+            Check(calls[4].Draft.Key==DashScope && calls[4].Draft.UseRtc,"test the saved candidate");
+            calls[4].Result.SetResult();
+            await check;
+            await DesktopTests.SaveWindow(settings,"settings-connection-ok");
+            closing=settings.TestConnectionAsync();
+        });
+        Check(calls[5].Token.IsCancellationRequested,"closing settings cancels the test");
+        calls[5].Result.SetResult();
+        await closing!;
+        Check(settings.ConnectionStatus.Text.Length==0 && CloudProfile.Override==null && !ProfileStore.IsSaved,
+            "the closed window receives no result and no persistent change");
+        foreach (var (error,remedy) in new (Exception,string)[] {
+            (new MediaStartupException(true),"WebView2"),(new TimeoutException(),"超时"),
+            (new IOException(DashScope),"网络"), (ProviderErrors.Reject(FailureKind.BillingOrLimit),"额度"),
+            (new InvalidDataException(DashScope),"有效") })
+        {
+            var message=ConnectionDialog.FailureMessage(error);
+            Check(message.Contains(remedy) && !message.Contains(DashScope),"local failure advice only");
+        }
+        Console.WriteLine("PASS / connection settings: draft, remembered key, failure, retry, cancellation and closure");
     }
 
     static async Task UpgradeProfiles(MainWindow owner)

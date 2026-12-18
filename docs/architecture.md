@@ -1,6 +1,6 @@
 # Windows voice architecture
 
-**Groundfly 0.1.0** uses one WebRTC connection for a spoken desktop session. Qwen interprets the microphone and screen, proposes actions and chooses when to wait. The foreground Windows process owns consent, overlays, targeting and the last check before input. Each side has different evidence about what happened.
+**Groundfly 0.1.0** keeps one WebRTC connection for speech, video and task decisions. Qwen interprets the microphone and screen, proposes actions and chooses when to wait. Windows owns consent, overlays, targeting and the last check before input. During a visual wait, a changed control or a separate read of a published frame can supply missing evidence.
 
 [English Mermaid source](flow.mmd) · [中文架构图](windows-flow.zh-CN.png) · [中文 Mermaid](windows-flow.zh-CN.mmd) · [Code index](architecture-review.md) · [Validation](validation.md)
 
@@ -41,7 +41,14 @@ sequenceDiagram
     else The target is still current and authorized
         W->>W: Preview, dispatch once and verify
     end
-    W->>P: Result, interruption or uncertainty
+    opt Ongoing task needs another observation
+        W->>W: Check the visible change and foreground
+        opt No unique control explains the change
+            W->>Q: One published frame over a short WebSocket
+            Q-->>W: Read-only description
+        end
+    end
+    W->>P: Outcome and any fresh observation
     P->>Q: function_call_output
     opt Further observation required
         P->>Q: response.create
@@ -58,7 +65,7 @@ sequenceDiagram
 | Control | One selected DataChannel carries Qwen events. The first `session.updated` unlocks the tracks. The first local PCM submission completes before desktop video starts. The desktop defaults to semantic VAD. Further tool updates keep the negotiated media and VAD unchanged. |
 | Timing | Local capture times, screen revisions and sender statistics constrain stale decisions. The application has no server acknowledgment of which frame the model selected, custom H.264 SEI, forced keyframe or hardware encoder guarantee. |
 
-The production voice path never sends `input_audio_buffer.append`, `input_image_buffer.append` or a manual audio commit. A failed WebRTC session closes. Separate development fixtures exercise typed commands and other transports.
+The WebRTC peer never sends manual audio or image buffer commits. A failed peer closes the session. The optional [connection check](../src/Groundfly.Core/QwenConnectionCheck.cs) opens a disposable peer with a built-in Mandarin clip and a random five-digit challenge. The dialog requires a completed, matching answer before it reports success. It opens no microphone, captures no screen and cannot run tools. It tests model access at that moment. It cannot establish device access or future service availability.
 
 The [Qwen WebRTC guide](https://help.aliyun.com/zh/model-studio/omni-realtime-webrtc-access) describes the dedicated workspace host, signaling and DataChannel. The [WebRTC example](https://help.aliyun.com/zh/model-studio/best-practice-webrtc-omni-realtime) covers media order and video cadence. [Client events](https://help.aliyun.com/zh/model-studio/client-events) and [server events](https://help.aliyun.com/zh/model-studio/server-events) define tool output and continuation.
 
@@ -101,6 +108,18 @@ A spoken request to open an application or switch to a named window has no scree
 ## Ongoing tasks
 
 [Task tools](../src/Groundfly.Core/TaskTools.cs) constrain the current goal. The [track planner](../src/Groundfly.Core/QwenTrackPlanner.cs) switches the tool vocabulary on the original connection. Spoken interventions use `control_task`. Visual decisions use `propose_steps`. A valid response must have one owner. An ambiguous response cannot release a pending edit.
+
+### Continuing without another utterance
+
+The [RTC comparison](https://github.com/Wimen/groundfly/actions/runs/50241349325) found that a silent `response.create` could use the previous visible label even after the encoder sent eleven new frames. The API provides no per-decision video receipt. Groundfly therefore adds explicit evidence to the pending tool result when a task needs to inspect a change.
+
+1. During `wait`, Windows compares the foreground client area locally. It ignores caret blinks, waits for input and pixels to settle, then waits for a new accepted video frame. An unchanged view costs no further inference. An explicit `await_user` pauses sampling and publication until the user hands back control.
+2. [ChangedControl](../src/Groundfly.Windows/ChangedControl.cs) can identify one visible button whose label changed or a checkbox whose label or checked state changed. Both samples must match the same control, bounds and window. Only the relevant visible label and state can enter the receipt. The full accessibility tree stays local.
+3. Without that match, [TaskScreenReader](../src/Groundfly.Windows/TaskScreenReader.cs) reuses the buffer already accepted by the video sender. The local window comparison image stays on the PC. A [read-only request](../src/Groundfly.Core/QwenImageObserver.cs) on a short [Qwen WebSocket](https://help.aliyun.com/zh/model-studio/omni-realtime-websocket-access) uses the same model, key and workspace. It commits 200 ms of zero PCM and one JPEG, then asks about the current task. It has no tools, microphone input or prior conversation. This extra request can add latency and model usage.
+4. The planner attaches a bounded `current_view` with its frame number and source to the original tool result. The RTC session chooses whether to act, wait again or finish. A handback, rejected proposal or navigation can also require a fresh view. A verified text edit or toggle already has a local readback.
+5. A takeover cancels an outstanding read. If the view changes before receipt, the controller discards that description and samples again with the pending call. Repeated changes, missing evidence and uncertain input cause a pause or stop. A late reply cannot authorize a write.
+
+### Intervention and progress
 
 When a user says “Continue” or revises the goal, the latest accepted control call owns the next observation. A direct button press during a requested wait keeps the pending call. If the user speaks first, the button waits for the new directive. A confirmed pause can be resumed by button or speech. A stale directive cannot release a newer hold. [Handoff tests](../tests/Groundfly.Tests/TrackTaskTests.cs) check the call IDs, frames and revision data.
 

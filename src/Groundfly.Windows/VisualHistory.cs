@@ -47,7 +47,7 @@ internal sealed class VisualHistory
         // Withhold only this proposal. Never synthesize a nearby position.
         foreach (var p in delivered)
             if (Math.Abs(point.X-p.X)<=7 && Math.Abs(point.Y-p.Y)<=7)
-                return $"你已点击过 ({p.X},{p.Y}) 附近，此次未执行。请查看最新画面，重新选择未操作过的目标、等待或结束。";
+                return $"你已点击过这个位置。重复点击已被拒绝，应用未收到输入。请从 current_view 中核对其他可见目标，换到确实不同的位置，不能微调旧坐标。没有把握就等用户或结束。";
         return null;
     }
 
@@ -66,6 +66,6 @@ internal sealed class VisualHistory
             range=$"网页画布左上({X(area.Left)},{Y(area.Top)})，右下({X(area.Right-1)},{Y(area.Bottom-1)})。";
         }
         string points=string.Join("、",delivered.Select(p=>$"({p.X},{p.Y})"));
-        return $"{range}你在当前画布已点击并看到局部变化的位置为{points}。不要重复。根据本轮可见信息核对效果。";
+        return $"{range}禁止再点的历史位置：{points}。这些位置已有局部变化。根据 current_view 核对当前状态。若任务需要空位，排除已占用位置。";
     }
 }

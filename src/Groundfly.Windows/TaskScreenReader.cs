@@ -45,7 +45,7 @@ internal sealed class TaskScreenReader
             var jpeg=await Task.Run(()=>WindowFrame.PublishedJpeg(video),limit.Token).WaitAsync(limit.Token);
             check();
             await session.ConnectAsync(limit.Token);
-            var text=await QwenImageObserver.ReadAsync(session.Wire,jpeg,focus,check,limit.Token);
+            var text=await QwenImageObserver.ReadAsync(session.Wire,jpeg,focus,check,limit.Token,canvas);
             check();
             return new(Collaboration.EvidenceSource.Video,text);
         }

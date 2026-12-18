@@ -114,7 +114,12 @@ internal sealed partial class RtcAcceptance
                                 test.CheckTaskReceipt(packet.GetProperty("item"),result.RootElement,Volatile.Read(ref Receipts)+1);
                             else
                             {
-                                var expected=Volatile.Read(ref Receipts)==0 ? "Done" : "Pointed";
+                                var expected=test.openTrial || Volatile.Read(ref Receipts)==0 ? "Done" : "Pointed";
+                                if (test.openTrial)
+                                {
+                                    var raw=result.RootElement.GetProperty("outcome").GetString();
+                                    test.Log("tool_result="+(Enum.TryParse<Outcome>(raw,out var outcome) ? outcome.ToString() : "Invalid"));
+                                }
                                 Require(result.RootElement.GetProperty("outcome").GetString()==expected);
                             }
                             Volatile.Write(ref receiptId,data.GetProperty("id").GetInt32());
@@ -181,6 +186,8 @@ internal sealed partial class RtcAcceptance
                             default: return original;
                         }
                         test.Log("server="+kind);
+                        if(test.openTrial && kind=="response.done")
+                            test.CheckOpenProposal(packet.RootElement.GetProperty("response"),Starts,BoundInputs,Receipts);
                         if(test.taskTrial && kind=="session.created") Require(Interlocked.Increment(ref sessions)==1);
                         if(test.taskTrial && kind=="session.updated") Acknowledged(packet.RootElement);
                         if(test.taskTrial && kind=="error")

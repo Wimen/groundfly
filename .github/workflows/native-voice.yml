@@ -1,22 +1,17 @@
 name: Native WebRTC voice check
+run-name: Verify real voice launch, foreground and reuse on a fresh Windows desktop
 on:
   workflow_dispatch:
     inputs:
       allow_billing:
-        description: Allow one 55s Qwen voice trial in an isolated window and up to one read-only image request for a silent trial
+        description: One native Qwen session up to 80 seconds with three synthetic utterances on a clean Windows VM
         type: boolean
         required: true
         default: false
       task:
-        description: Check an explicit wait, spoken handback and a fresh visual request
+        description: Start with Notepad instead of the default browser
         type: boolean
-        required: false
         default: false
-      silent:
-        description: Instead, wait for a new random number and fill it without a second utterance
-        type: choice
-        options: ['off', 'control', 'video']
-        default: 'off'
 permissions:
   contents: read
 concurrency:
@@ -24,7 +19,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   voice:
-    if: github.repository == 'Wimen/groundfly' && github.ref == 'refs/heads/main' && github.run_attempt == 1 && inputs.allow_billing
+    if: github.repository == 'Wimen/groundfly' && github.ref == 'refs/heads/test/native-app-open' && github.run_attempt == 1 && inputs.allow_billing
     runs-on: windows-latest
     timeout-minutes: 7
     steps:
@@ -34,26 +29,27 @@ jobs:
       - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73
         with:
           dotnet-version: '10.0.x'
-      - name: Build the isolated test driver
-        run: dotnet build tests/Groundfly.Windows.Tests -c Release
-      - name: Verify spoken collaboration on the same native peer
+      - name: Verify source matches the candidate and build the separate driver
+        run: |
+          if ((git rev-parse HEAD:src) -ne '2f0059a9f39eb0de7d9b3d423ac0204923762d39') { throw 'Source mismatch' }
+          dotnet build tests/Groundfly.Windows.Tests -c Release
+      - name: Send three synthetic microphone requests and verify the actual Windows foreground after each
         timeout-minutes: 2
         env:
           DASHSCOPE_API_KEY: ${{ secrets.DASHSCOPE_API_KEY }}
           DASHSCOPE_BASE_URL: ${{ vars.DASHSCOPE_BASE_URL || secrets.DASHSCOPE_BASE_URL }}
           GROUNDFLY_RTC_WINDOW_LIVE: '1'
-          GROUNDFLY_RTC_VISUAL_FOLLOWUP: ${{ (inputs.task || inputs.silent != 'off') && '0' || '1' }}
-          GROUNDFLY_RTC_TASK_TRIAL: ${{ (inputs.task || inputs.silent != 'off') && '1' || '0' }}
-          GROUNDFLY_RTC_SILENT: ${{ inputs.silent }}
+          GROUNDFLY_OPEN_APPROVED: '1'
+          GROUNDFLY_OPEN_ORDER: ${{ inputs.task && 'editor' || 'browser' }}
         shell: pwsh
         run: |
           if (!$env:DASHSCOPE_API_KEY -or !$env:DASHSCOPE_BASE_URL) { throw 'Missing live configuration' }
           $driver = 'tests/Groundfly.Windows.Tests/bin/Release/net10.0-windows/Groundfly.Windows.Tests.exe'
           if (!(Test-Path -LiteralPath $driver -PathType Leaf)) { throw 'Missing test driver' }
           try {
-            & $driver --rtc-window-live
+            & $driver --rtc-open
             $result = $LASTEXITCODE
           } finally {
             Remove-Item Env:DASHSCOPE_API_KEY,Env:DASHSCOPE_BASE_URL -ErrorAction SilentlyContinue
           }
-          if ($result -ne 0) { throw 'Native voice verification failed' }
+          if ($result -ne 0) { throw 'Launch verification failed' }

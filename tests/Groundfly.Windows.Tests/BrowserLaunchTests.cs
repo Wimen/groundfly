@@ -226,6 +226,32 @@ internal static partial class DesktopFollowTests
                     previews[4].Destination?.Handle!=browser.Handle || !edge.Owns(browser.Handle) ||
                     await Task.Run(()=>Read(editor),ct)!="开局记录") throw new InvalidOperationException();
                 Console.WriteLine("PASS / F8 blocked launch, desktop opened Edge, opened Notepad, wrote and verified text and reused Edge");
+
+                OpenStage = "independent launch guard";
+                var independent = previews[2] with { RequireUniqueDestination=true };
+                if (!DesktopBar.IndependentLaunch(independent) ||
+                    DesktopBar.IndependentLaunch(independent with { Application=null }) ||
+                    DesktopBar.IndependentLaunch(independent with { RequireUniqueDestination=false }) ||
+                    DesktopBar.IndependentLaunch(independent with { Command=new(DesktopAction.Switch,"记事本") }) ||
+                    DesktopBar.IndependentLaunch(independent with { Command=new(DesktopAction.OpenApp,"记事本",Point:new(1,2)) }) ||
+                    DesktopBar.IndependentLaunch(previews[3]))
+                    throw new InvalidOperationException("Launch exception reached a page-dependent gesture");
+                OpenStage = "movement before launch preview";
+                await Wait(()=>bar.CurrentViewSent && !bar.CanSkip);
+                replay.BeginDrawing(5);
+                await Wait(()=>starts==6);
+                var input=LastInputTick();
+                FloatingTests.MoveDuringSpeech(browser);
+                await Wait(()=>input!=LastInputTick());
+                replay.FinishDrawing(5,"""{"action":"open_app","value":"记事本"}""");
+                await Wait(()=>bar.Ready || wire.Receipts>5);
+                if (!bar.Ready || previews.Count!=6 || previews[5].RequireUniqueDestination || claims!=4)
+                    throw new InvalidOperationException("Movement must keep the choice without launching");
+                bar.CancelLivePlan();
+                await Wait(()=>wire.Receipts==6);
+                if (wire.Outcomes[5]!="Stopped" || claims!=4 || GetForegroundWindow()!=browser.Handle)
+                    throw new InvalidOperationException("A withdrawn approval switched windows");
+                Console.WriteLine("PASS / moving before the launch preview offered a cancellable choice without stealing focus");
             }
             finally
             {

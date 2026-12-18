@@ -33,6 +33,12 @@ public sealed class TaskIntervention
     public long Revision { get { lock (gate) return revision; } }
     internal long SpeechBarrier { get { lock (gate) return speechBarrier; } }
     public bool Current(long expected) { lock (gate) return held==null && revision==expected; }
+    // A revised request can replace the words allowed for a browser
+    // search. Never expose a pending or already superseded correction.
+    public string? PendingInstruction(long expected)
+    {
+        lock (gate) return held==null && revision==expected ? update : null;
+    }
     // Only a pre-dispatch check may signal a retired observation. Once a
     // native effect has been issued, its actual readback must be settled.
     internal sealed class Superseded : Exception { }

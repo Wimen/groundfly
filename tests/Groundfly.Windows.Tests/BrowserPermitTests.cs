@@ -7,6 +7,21 @@ internal static class BrowserPermitTests
 {
     internal static async Task Run()
     {
+        var task=new TaskBrowser("查找博物馆");
+        var owner=new TaskIntervention();
+        if (!task.Allows("博物馆") || task.Allows("书店"))
+            throw new InvalidOperationException("Wrong original request");
+        task.Complete(new(DesktopAction.WebSearch,"博物馆"),default);
+        if (!owner.Resume(owner.Pause())) throw new InvalidOperationException();
+        task.Resume(owner.PendingInstruction(owner.Revision));
+        if (!task.ReadingResults || task.Allows("博物馆"))
+            throw new InvalidOperationException("Handback must only re-read the existing search");
+        long old=owner.Revision;
+        if (!owner.Resume(owner.Pause(),"换成附近的书店") || owner.PendingInstruction(old)!=null)
+            throw new InvalidOperationException("Old generation can see a new request");
+        task.Resume(owner.PendingInstruction(owner.Revision));
+        if (task.ReadingResults || task.HasResults || task.Allows("博物馆") || !task.Allows("书店"))
+            throw new InvalidOperationException("A revision must revoke prior query words and results");
         using var stop=new CancellationTokenSource(TimeSpan.FromSeconds(8));
         var ct=stop.Token;
         foreach (string[] sequence in new[]{ new[]{"Ctrl+T","Ctrl+K","SetValue","Enter"}, new[]{"Invoke"} })

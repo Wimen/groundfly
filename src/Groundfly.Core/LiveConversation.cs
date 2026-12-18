@@ -597,7 +597,11 @@ internal sealed class LiveConversation<T>(
                 break;
             case "response.created":
                 var id = Id(e.GetProperty("response"), "id");
-                if (!responses.Add(id)) break;
+                if (!responses.Add(id))
+                {
+                    if (voice!=null) unsafeReturn=true;
+                    break;
+                }
                 if (trackTask?.Unbound==true)
                 {
                     if (awaiting!=Awaiting.Nothing || !trackTask.Begin(id)) return false;
@@ -627,8 +631,18 @@ internal sealed class LiveConversation<T>(
                 else if (awaiting == Awaiting.Obsolete && speaking == null) interruptedResponse = id;
                 awaiting = Awaiting.Nothing;
                 break;
+            case "response.output_item.added":
+            case "response.output_item.done":
+            case "response.text.delta":
+            case "response.text.done":
             case "response.function_call_arguments.delta":
-                if (response != null && Str(e,"response_id") == response.Id)
+                if (trackTask!=null && (response==null || Str(e,"response_id")!=response.Id))
+                {
+                    if (!trackTask.ObservePartial(e)) unsafeReturn=true;
+                    break;
+                }
+                if (Str(e,"type")=="response.function_call_arguments.delta" &&
+                    response != null && Str(e,"response_id") == response.Id)
                 {
                     hint?.Append(e);
                     draft?.Append(e);

@@ -31,7 +31,8 @@ public partial class FloatingDock : Window
     internal bool VoiceReady => configured == true;
     bool expanded;
     bool introduced;
-    (object? Tip, string Help)? previousHelp;
+    (object? Tip, string Help, object? MicTip, string MicHelp)? previousHelp;
+    bool noticePending;
     readonly DispatcherTimer introduction = new() { Interval = TimeSpan.FromSeconds(3) };
     readonly DispatcherTimer retract = new() { Interval = TimeSpan.FromMilliseconds(145) };
     string status = "待机";
@@ -64,7 +65,11 @@ public partial class FloatingDock : Window
         };
         ExitDock.MouseLeave += (_,_) => { if (pressed == ExitDock) moved = true; };
         IsKeyboardFocusWithinChanged += (_,_) => UpdateActions();
-        introduction.Tick += (_,_) => EndIntroduction();
+        introduction.Tick += (_,_) =>
+        {
+            noticePending = false;
+            EndIntroduction();
+        };
         retract.Tick += (_,_) =>
         {
             retract.Stop();
@@ -81,8 +86,11 @@ public partial class FloatingDock : Window
                 {
                     InputButton.ToolTip = original.Tip;
                     AutomationProperties.SetHelpText(InputButton,original.Help);
+                    Voice.ToolTip = original.MicTip;
+                    AutomationProperties.SetHelpText(Voice,original.MicHelp);
                     previousHelp = null;
                 }
+                noticePending = false;
                 EndIntroduction();
                 Expand(false);
                 return;
@@ -169,14 +177,25 @@ public partial class FloatingDock : Window
     internal void ShowNotice(string message)
     {
         if (configured != true || !IsVisible) return;
-        previousHelp ??= (InputButton.ToolTip,AutomationProperties.GetHelpText(InputButton));
+        previousHelp ??= (InputButton.ToolTip,AutomationProperties.GetHelpText(InputButton),
+            Voice.ToolTip,AutomationProperties.GetHelpText(Voice));
         var label = message.Replace("\n","，");
         AutomationProperties.SetHelpText(InputButton,label + "。" + previousHelp.Value.Help);
         InputButton.ToolTip = label + "\n" + previousHelp.Value.Tip;
-        if (Voice.IsVisible || Capsule.IsMouseOver || IsKeyboardFocusWithin) return;
+        AutomationProperties.SetHelpText(Voice,label + "。" + previousHelp.Value.MicHelp);
+        Voice.ToolTip = label + "\n" + previousHelp.Value.MicTip;
         EndIntroduction();
         FirstHint.Text = message;
         AutomationProperties.SetName(FirstHint,label);
+        noticePending = true;
+        RevealNotice();
+    }
+
+    // A quick failure can return while the pointer is still over the
+    // microphone. Count the five seconds only while the label has room.
+    void RevealNotice()
+    {
+        if (!noticePending || expanded || !IsVisible) return;
         FirstHint.Visibility = Visibility.Visible;
         RevealLabel(FirstHint);
         introduction.Interval = TimeSpan.FromSeconds(5);
@@ -212,7 +231,7 @@ public partial class FloatingDock : Window
         else if (expanded) retract.Start();
     }
 
-    void Expand(bool show)
+    internal void Expand(bool show)
     {
         if (configured == null || show == expanded) return;
         expanded = show;
@@ -224,6 +243,7 @@ public partial class FloatingDock : Window
         Voice.BeginAnimation(OpacityProperty,fade);
         if (configured.Value) ConfigDock.BeginAnimation(OpacityProperty,fade);
         ExitDock.BeginAnimation(OpacityProperty,fade);
+        if (!show) RevealNotice();
     }
 
     static DoubleAnimation? Reveal() => PointerTrail.Animated

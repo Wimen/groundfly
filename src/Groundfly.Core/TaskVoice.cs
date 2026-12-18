@@ -38,7 +38,7 @@ public sealed class TaskIntervention
     }
     // A tool asking for an explicit hold must not overwrite a newer pause
     // or a correction that arrived between display and the state transition.
-    internal bool Hold(long expected)
+    public bool Hold(long expected)
     {
         lock (gate)
         {

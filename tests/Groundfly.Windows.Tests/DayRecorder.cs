@@ -93,7 +93,7 @@ sealed class DayRecorder(DesktopTarget day, int home)
             if (!BitBlt(dc, 0, 0, box.Right, box.Bottom, screen, top.X, top.Y, 0x40CC0020)) return;
             long stamp = elapsed.ElapsedMilliseconds;
             if (!clean()) return;
-            if (folder is "desktop" or "spoken-tour" or "board")
+            if (folder is "desktop" or "spoken-tour")
             {
                 // BitBlt omits the hardware pointer. Include the Windows cursor
                 // at its live screen position, as in a normal screen recorder.

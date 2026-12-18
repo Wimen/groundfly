@@ -3,9 +3,9 @@ on:
   workflow_dispatch:
     inputs:
       scenario:
-        description: Use Qwen for window-task, launch, direct, pause, Notepad and board tasks. Window-task uses a synthetic form without audio recording.
+        description: Use Qwen for window-task, launch, direct, pause and Notepad tasks. Window-task uses a synthetic form without audio recording.
         type: choice
-        options: [guide, meeting, direct, pause, launch, text-size, window-task, collaboration-notepad, short-checks, notepad, draft, redirect, redirect-quiet, redirect-ambient, dual, vision, move, position, repeat, switch, gomoku, gomoku-match, gomoku-vision, gomoku-voice, gomoku-existing, board-conversation, handoff]
+        options: [guide, meeting, direct, pause, launch, text-size, window-task, collaboration-notepad, short-checks, notepad, draft, redirect, redirect-quiet, redirect-ambient, dual, vision, move, position, repeat, switch]
       provider:
         description: Qwen only for collaboration. Short checks use eight independent Qwen turns and eight decision questions.
         type: choice
@@ -22,7 +22,7 @@ on:
         options: [shipping, concise, normal, sync]
         default: shipping
       record_fixture:
-        description: Record verified meeting, board or Notepad test surfaces with Groundfly overlays
+        description: Record verified meeting or Notepad test surfaces with Groundfly overlays
         type: boolean
         required: false
         default: false
@@ -35,7 +35,7 @@ permissions:
   contents: read
 jobs:
   compare:
-    if: github.ref == 'refs/heads/main' && inputs.allow_billing && !startsWith(inputs.scenario, 'gomoku') && inputs.scenario != 'board-conversation' && inputs.scenario != 'handoff'
+    if: github.ref == 'refs/heads/main' && inputs.allow_billing
     # Paired runs stay on one host. Only jobs that use MOSS share the account slot.
     concurrency:
       group: groundfly-compare-${{ inputs.provider == 'qwen' && github.run_id || 'moss' }}
@@ -137,76 +137,3 @@ jobs:
           path: artifacts/verified-meeting/
           if-no-files-found: error
           retention-days: 3
-  gomoku:
-    if: github.ref == 'refs/heads/main' && inputs.allow_billing && (startsWith(inputs.scenario, 'gomoku') || inputs.scenario == 'board-conversation' || inputs.scenario == 'handoff')
-    runs-on: windows-latest
-    timeout-minutes: 8
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
-        with:
-          dotnet-version: '10.0.x'
-      - name: Prepare the independent browser observer
-        run: ./scripts/browser-test.ps1 -Build
-      - name: Require the explicit Qwen selection
-        if: inputs.provider != 'qwen' || inputs.qwen_vad != 'shipping'
-        run: throw "Select Qwen with the shipping detector for this scenario. No sessions started."
-      - name: Confirm same-device play and a verified change before using a provider
-        env:
-          CASE: ${{ inputs.scenario }}
-        run: |
-          if ($env:CASE -eq 'handoff') { ./scripts/browser-test.ps1 -Handoff }
-          elseif ($env:CASE -eq 'board-conversation') { ./scripts/browser-test.ps1 -Conversation }
-          elseif ($env:CASE -in 'gomoku-match','gomoku-vision') { ./scripts/browser-test.ps1 -Match }
-          elseif ($env:CASE -eq 'gomoku-voice') { ./scripts/browser-test.ps1 -Match -TaskVoice }
-          elseif ($env:CASE -eq 'gomoku-existing') { ./scripts/browser-test.ps1 -Match -Existing }
-          else { ./scripts/browser-test.ps1 -Short }
-      - name: Verify the board task and any requested Notepad handoff with Qwen
-        env:
-          GROUNDFLY_RECORD_MATCH: ${{ inputs.record_fixture && inputs.scenario == 'gomoku-match' && 'true' || 'false' }}
-          GROUNDFLY_RECORD_HANDOFF: ${{ inputs.record_fixture && inputs.scenario == 'handoff' && 'true' || 'false' }}
-          DASHSCOPE_API_KEY: ${{ secrets.DASHSCOPE_API_KEY }}
-          DASHSCOPE_BASE_URL: ${{ vars.DASHSCOPE_BASE_URL }}
-          GROUNDFLY_REGION: cn
-          GROUNDFLY_MODEL: qwen3.8-omni-flash-realtime
-          CASE: ${{ inputs.scenario }}
-        run: |
-          if ($env:CASE -eq 'handoff') { ./scripts/browser-test.ps1 -Handoff -Qwen }
-          elseif ($env:CASE -eq 'board-conversation') { ./scripts/browser-test.ps1 -Conversation -Qwen }
-          elseif ($env:CASE -eq 'gomoku-match') { ./scripts/browser-test.ps1 -Match -Qwen }
-          elseif ($env:CASE -eq 'gomoku-vision') { ./scripts/browser-test.ps1 -Match -Qwen -Vision }
-          elseif ($env:CASE -eq 'gomoku-voice') { ./scripts/browser-test.ps1 -Match -TaskVoice -Qwen }
-          elseif ($env:CASE -eq 'gomoku-existing') { ./scripts/browser-test.ps1 -Match -Existing -Qwen }
-          else { ./scripts/browser-test.ps1 -Qwen }
-      - name: Save the verified Edge and Notepad windows and audio offsets
-        if: inputs.scenario == 'handoff' && inputs.record_fixture
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: verified-handoff
-          path: artifacts/verified-meeting/handoff/
-          if-no-files-found: error
-          compression-level: 1
-          retention-days: 3
-      - name: Save the verified Edge game and window frame timestamps
-        if: inputs.scenario == 'gomoku-match' && inputs.record_fixture
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: verified-match
-          path: artifacts/verified-meeting/match/
-          if-no-files-found: error
-          compression-level: 1
-          retention-days: 3
-      - name: Keep the final verified public board
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: verified-board
-          path: |
-            artifacts/qwen-board*/history-*.png
-            artifacts/model-board/
-            artifacts/model-voice-board/
-            artifacts/model-vision-board/
-            artifacts/model-existing-board/
-          if-no-files-found: error
-          retention-days: 5

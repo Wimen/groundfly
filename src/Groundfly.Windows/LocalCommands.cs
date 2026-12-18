@@ -100,7 +100,7 @@ public partial class DesktopBar
     {
         var selected = target;
         var occupied = match.Command.Note == null && match.Command.Shape != MarkerShape.Arrow
-            ? [] : match.Board?.Stones() ?? await FreeSpaceAsync(source.Token);
+            ? [] : await FreeSpaceAsync(source.Token);
         if (source != request || source.IsCancellationRequested || selected != target || !IsActive ||
             selected.Frame != match.Frame) return;
         if (match.Origin != null)
@@ -127,19 +127,13 @@ public partial class DesktopBar
     void WatchMarks(IReadOnlyList<DesktopMatch> marks)
     {
         StopWatchingMarks();
-        if (!marks.Any(m => m.Origin != null || m.Board != null)) return;
+        if (marks.All(m => m.Origin == null)) return;
         watchingMarks = new();
         _ = RefreshMarksAsync(watchingMarks,target,marks);
     }
 
     static bool MarksStillMatch(DesktopTarget selected, IReadOnlyList<DesktopMatch> marks, CancellationToken token)
     {
-        if (marks.Any(m => m.Board != null))
-        {
-            var board = BoardPage.Read(selected, token);
-            if (marks.Any(m => m.Board != null && m.Board != board)) return false;
-        }
-        if (marks.All(m => m.Origin == null)) return true;
         var names = marks.Where(m => m.Origin != null).Select(m => m.Command.Value).ToArray();
         var inline = marks.All(m => m.Origin?.Popup != null);
         var fresh = ControlReader.Read(selected, true, token, requested:names, popupOnly:inline);

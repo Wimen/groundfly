@@ -13,7 +13,7 @@ public sealed class QwenTrackPlanner
     readonly TaskIntervention control;
     readonly LiveMedia media;
     readonly CollisionGuard guard;
-    readonly Collaboration.TaskTools tools;
+    readonly string goal;
     string? preceding;
     Collaboration.Turn? previous;
     Collaboration.Decision? accepted;
@@ -24,6 +24,8 @@ public sealed class QwenTrackPlanner
     TaskCompletionSource<long>? frame;
     TaskCompletionSource<Collaboration.Decision?>? pending;
     RealtimeResponse? response;
+    ReplyEvidence? evidence;
+    bool discarded;
     Collaboration.Turn? submitted;
 
     internal delegate bool CollisionGuard();
@@ -33,7 +35,7 @@ public sealed class QwenTrackPlanner
         this.control=control;
         this.media=media;
         this.guard=guard;
-        tools=Collaboration.TaskTools.For(goal);
+        this.goal=goal;
         preceding=invitation;
     }
 
@@ -43,7 +45,7 @@ public sealed class QwenTrackPlanner
     {
         get
         {
-            var plan=JsonSerializer.SerializeToElement(tools.Configuration);
+            var plan=JsonSerializer.SerializeToElement(Collaboration.TaskTools.Desktop.Configuration);
             var speech=JsonSerializer.SerializeToElement(TaskVoice.Configuration);
             return new
             {
@@ -107,7 +109,7 @@ public sealed class QwenTrackPlanner
         try
         {
             ct.ThrowIfCancellationRequested();
-            if (closed!=0 || preceding==null || !ReferenceEquals(turn.Tools,tools) ||
+            if (closed!=0 || preceding==null || !turn.HasGoal(goal) ||
                 (previous==null ? turn.Number!=1 : accepted==null || !turn.Follows(previous,accepted)))
                 throw new InvalidOperationException("Unexpected RTC observation");
             QwenTurn.CheckImage(image); // the window proof stays local on this transport
@@ -177,6 +179,19 @@ public sealed class QwenTrackPlanner
         {
             if (pending==null || response!=null) return false;
             response=new RealtimeResponse(id,QwenTurn.PlanTool);
+            evidence=new();
+            return true;
+        }
+    }
+
+    // Interim events cannot authorize an operation. For an otherwise
+    // recoverable reply they can rule out a clean end to the request.
+    internal bool ObservePartial(JsonElement e)
+    {
+        lock(gate)
+        {
+            if (response==null || Str(e,"response_id")!=response.Id) return false;
+            evidence!.Observe(e);
             return true;
         }
     }
@@ -186,6 +201,7 @@ public sealed class QwenTrackPlanner
         lock(gate)
         {
             if (response==null || Str(e,"response_id")!=response.Id) return false;
+            evidence!.Observe(e);
             response.Record(e);
             return true;
         }
@@ -200,8 +216,11 @@ public sealed class QwenTrackPlanner
             var step=submitted!.Tools.Decode(arguments);
             // Arguments can arrive before a cancelled or inconsistent final.
             // Do not issue even a terminal receipt for an unconfirmed call.
-            if (arguments==null || response.CallId is not { } id || !calls.Add(id)) step=null;
-            else preceding=id;
+            bool matched=arguments!=null && response.CallId is { } call && calls.Add(call);
+            if (matched) preceding=response.CallId;
+            else step=null;
+            discarded=step==null && evidence!.Discardable(end,matched ? arguments : null);
+            evidence=null;
             response=null;
             submitted=null;
             pending!.TrySetResult(step);
@@ -212,13 +231,18 @@ public sealed class QwenTrackPlanner
 
     // Terminal tools have a receipt too. Never continue inference from
     // this final acknowledgment or repeat an uncertain desktop operation.
-    // Only a fully matched finish and its successfully delivered local
-    // receipt may release this task back to the ordinary desktop tools.
+    // A finished task or a clearly attributed non-action can offer a
+    // return. The reader still owns the idle and session.updated gates.
     internal bool CanReturn => finishedRevision is { } revision && control.Current(revision);
+
+    public bool NeedsNewRequest => discarded && CanReturn;
 
     public async Task CompleteAsync(Collaboration.Report report,CancellationToken ct)
     {
-        if (Interlocked.Exchange(ref closed,1)!=0 || preceding==null) return;
+        if (Interlocked.Exchange(ref closed,1)!=0) return;
+        bool rejected=discarded && report.Reason==Collaboration.Stop.Invalid &&
+            previous?.Number==report.Frames && accepted==null;
+        if (preceding==null && !rejected) return;
         var result=report.Reason switch
         {
             Collaboration.Stop.Finished when accepted?.Action=="finish" => Outcome.Done,
@@ -226,8 +250,85 @@ public sealed class QwenTrackPlanner
             Collaboration.Stop.Unverified => Outcome.Unverified,
             _ => Outcome.Stopped
         };
-        await media.SendAsync(QwenTurn.Receipt(preceding,result,true),ct);
-        if (result==Outcome.Done && previous!=null && Volatile.Read(ref busy)==0 && !ct.IsCancellationRequested)
+        // A text-only reply has no call. Never reuse the prior call ID or
+        // request more inference. An unsupported tool gets one rejection.
+        if (preceding!=null) await media.SendAsync(QwenTurn.Receipt(preceding,result,true),ct);
+        if ((result==Outcome.Done || rejected && guard()) && previous!=null &&
+            Volatile.Read(ref busy)==0 && !ct.IsCancellationRequested)
             finishedRevision=previous.Intervention;
+    }
+
+    // Only classify omissions that can be retired without inferring what
+    // the model meant. Text is never displayed, parsed or replayed.
+    sealed class ReplyEvidence
+    {
+        bool tool,message,tainted;
+        string? call,text;
+        readonly System.Text.StringBuilder deltas=new();
+
+        internal void Observe(JsonElement packet)
+        {
+            if (tainted) return;
+            string? type=Str(packet,"type");
+            if (type is "response.output_item.added" or "response.output_item.done")
+            {
+                if (!packet.TryGetProperty("item",out packet)) { tainted=true; return; }
+                type=Str(packet,"type");
+            }
+            if (type is "function_call" or "response.function_call_arguments.delta" or "response.function_call_arguments.done")
+            {
+                tool=true;
+                if (Str(packet,"call_id") is not { Length:>0 and <=256 } id || call!=null && id!=call ||
+                    Str(packet,"name") is not (null or QwenTurn.PlanTool)) { tainted=true; return; }
+                call=id;
+            }
+            else if (type is "message" or "response.text.delta" or "response.text.done")
+            {
+                message=true;
+                if (type=="response.text.done")
+                {
+                    if (text!=null || Str(packet,"text") is not { Length:>0 and <=4096 } full) tainted=true;
+                    else text=full;
+                }
+            }
+            else tainted=true;
+            if (type is "response.text.delta" or "response.function_call_arguments.delta")
+            {
+                if (text!=null || Str(packet,"delta") is not { } part || deltas.Length+part.Length>4096) tainted=true;
+                else deltas.Append(part);
+            }
+        }
+
+        internal bool Discardable(JsonElement end,string? arguments)
+        {
+            if (tainted || Str(end,"status")!="completed" || !end.TryGetProperty("output",out var output) ||
+                output.ValueKind!=JsonValueKind.Array || output.GetArrayLength()!=1) return false;
+            var item=output[0];
+            if (Str(item,"status")!="completed") return false;
+            if (arguments!=null)
+                return tool && !message && Str(item,"call_id")==call && Matches(arguments) && SingleStep(arguments);
+            return !tool && Str(item,"type")=="message" && Str(item,"role")=="assistant" &&
+                item.TryGetProperty("content",out var content) && content.ValueKind==JsonValueKind.Array &&
+                content.GetArrayLength()==1 && Str(content[0],"type")=="text" &&
+                Str(content[0],"text") is { Length:>0 and <=4096 } reply && !string.IsNullOrWhiteSpace(reply) &&
+                (text==null || text==reply) && Matches(reply);
+        }
+
+        bool Matches(string complete) => deltas.Length==0 || deltas.ToString()==complete;
+
+        static bool SingleStep(string arguments)
+        {
+            try
+            {
+                using var doc=JsonDocument.Parse(arguments,new JsonDocumentOptions { AllowDuplicateProperties=false,MaxDepth=4 });
+                var root=doc.RootElement;
+                return root.ValueKind==JsonValueKind.Object && root.EnumerateObject().Count()==1 &&
+                    root.TryGetProperty("steps",out var steps) && steps.ValueKind==JsonValueKind.Array &&
+                    steps.GetArrayLength()==1 && steps[0].ValueKind==JsonValueKind.Object &&
+                    steps[0].EnumerateObject().Count()==2 && DesktopCommand.Literal(Str(steps[0],"action"),48) &&
+                    DesktopCommand.Literal(Str(steps[0],"value"),256);
+            }
+            catch (Exception e) when (e is JsonException or InvalidOperationException) { return false; }
+        }
     }
 }

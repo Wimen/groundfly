@@ -15,6 +15,7 @@ public partial class DesktopBar
 {
     bool prompting;
     internal const string MicHint = "语音协作 · 按住 Shift 点击可调整本次选项";
+    internal const string DisplayNotice = "无法共享桌面\n请检查显示设置";
     internal const string RestartNotice = "语音已中断\n点翼标重试";
     internal string? DockNotice { get; private set; }
     bool sharing, allowSimple, captions, useDecision, guideOnly;
@@ -355,6 +356,7 @@ public partial class DesktopBar
 
     void EndSharing()
     {
+        EndTaskSkip();
         TaskMic.Visibility=Visibility.Collapsed;
         TaskMicLevel.Opacity=0;
         EndFollowing();
@@ -437,7 +439,7 @@ public partial class DesktopBar
             }
         }
         var issue = MicrophoneIssue.None;
-        bool needsRuntime=false;
+        bool needsRuntime=false, checkingDisplay=false;
         sharing = true;
         Command.IsReadOnly = true;
         try
@@ -470,13 +472,21 @@ public partial class DesktopBar
                     return;
                 }
             }
+            // Display exclusion, layout discovery and first capture precede
+            // signaling. A failure here cannot be a network problem.
+            checkingDisplay = voiceEntry && target.Desktop;
             if (target.Desktop) ExcludeControls();
             DesktopScreen.Layout? layout = null;
             ShareChoice? choice = null;
             if (mode == ShareMode.Live && target.Desktop)
             {
                 layout = DesktopScreen.Current();
-                if (layout == null) { Cancel("请在已解锁的桌面上重新开始。"); return; }
+                if (layout == null)
+                {
+                    if (voiceEntry) DockNotice=DisplayNotice;
+                    Cancel("请在已解锁的桌面上重新开始。");
+                    return;
+                }
                 source.CancelAfter(Timeout.InfiniteTimeSpan);
                 choice = AuthorizeVoice(layout,profile,() => Current() && layout.SameAs(DesktopScreen.Current()));
                 if (choice == null)
@@ -485,9 +495,11 @@ public partial class DesktopBar
                     return;
                 }
             }
-            source.CancelAfter(TimeSpan.FromSeconds(5));
+            if (!checkingDisplay) source.CancelAfter(TimeSpan.FromSeconds(5));
             var frame = await Task.Run(() => layout != null ? DesktopScreen.Capture(layout) :
-                target.Desktop ? DesktopScreen.Capture() : WindowFrame.Capture(target),ct).WaitAsync(ct);
+                target.Desktop ? DesktopScreen.Capture() : WindowFrame.Capture(target),ct)
+                .WaitAsync(TimeSpan.FromSeconds(5),ct);
+            checkingDisplay=false;
             if (!Current()) return;
             source.CancelAfter(Timeout.InfiniteTimeSpan);
             bool FrameReady() => Current() && FrameCurrent(frame) && origin?.Current()!=false;
@@ -595,7 +607,7 @@ public partial class DesktopBar
             if (CollaborationOpen && IsVisible)
             {
                 CloseOverlay();
-                TaskStatus("协作已停止",ex is LocalMiss or BoardException ? ex.Message :
+                TaskStatus("协作已停止",ex is LocalMiss ? ex.Message :
                     ProviderErrors.Explain(ex) ?? "请检查当前窗口和语音连接。");
                 return;
             }
@@ -605,7 +617,9 @@ public partial class DesktopBar
                     issue = MicrophoneAccess.Failure(ex);
                 // A passive desktop session returns to the wing. Its normal bar
                 // closes immediately, so a failure hint there would disappear.
-                if (voiceEntry && !ct.IsCancellationRequested && ex is MediaStartupException startup)
+                if (checkingDisplay && !ct.IsCancellationRequested)
+                    DockNotice=DisplayNotice;
+                else if (voiceEntry && !ct.IsCancellationRequested && ex is MediaStartupException startup)
                 {
                     needsRuntime=startup.MissingRuntime;
                     DockNotice=needsRuntime ? null : "语音组件未就绪\n请重启后再试";
@@ -842,8 +856,14 @@ public partial class DesktopBar
                         voiceEntry && task.Action==DesktopAction.Collaborate && !withVoice || !Following || !OwnsFocus() ||
                         RequireFreshReview || dispatch.Busy)
                     {
-                        Hint.Text = task.Action==DesktopAction.TextSize ? "请回到设置窗口，再说一次要调整的文字大小。" :
-                            "请用「预览后自动点击或输入」模式，再说一次完整任务。";
+                        Hint.Text = RequireFreshReview ? "请先核对上一步的结果，再重新开始协作。" :
+                            dispatch.Busy ? "上一步还在执行，请稍后再说。" :
+                            !Following || !OwnsFocus() || view!=FrameCheck.Current ? "画面已变化，请回到目标应用再说一次。" :
+                            review!=null ? "本次已开启操作复核，请一次说一个普通操作。" :
+                            guidance || !automatic && task.Action==DesktopAction.Collaborate ?
+                                "按 Esc 后按住 Shift 点麦克风，选择「预览后执行」。" :
+                            task.Action==DesktopAction.TextSize ? "请重新说一次要调整的文字大小。" :
+                            "暂时无法继续任务，请一次说一个操作。";
                         return Outcome.Rejected;
                     }
                     intent.Complete();
@@ -862,8 +882,7 @@ public partial class DesktopBar
                 }
                 void ReadBack(Applied result)
                 {
-                    // An end-of-game banner alone cannot verify the requested cell.
-                    intent.ReadBack(result.BoardEvidence == BoardEvidence.ResultOnly ? Outcome.Unverified : result.Outcome);
+                    intent.ReadBack(result.Outcome);
                     applied?.Invoke(result);
                 }
                 Outcome outcome;
@@ -986,7 +1005,9 @@ public partial class DesktopBar
             TaskVoice=taskVoice,
             ReturnToListening=voiceEntry && originalSource!=null ? () =>
             {
+                var askAgain = taskVoice?.Control.TrackPlanner?.NeedsNewRequest == true;
                 if (!ResumeListening(frame,subtitles,originalSource,ct)) return false;
+                if (askAgain) Hint.Text="这一步未执行，请重新说。";
                 invited=spokenOver=null;
                 speech=guideHint=null;
                 spokenTitle=null;

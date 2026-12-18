@@ -1,6 +1,6 @@
 # Groundfly Setup for Windows x64
 
-`Groundfly-Setup.exe` installs Groundfly for the current user. The Simplified Chinese wizard offers one optional desktop shortcut. The Start menu shortcut is always included. The finish page offers to open Groundfly once. Setup does not register a login task, request administrator rights, change Windows security settings or grant microphone access.
+`Groundfly-Setup.exe` installs Groundfly for the current user on 64-bit Windows 10 build 19041 or newer, including Windows 11. The Simplified Chinese wizard offers one optional desktop shortcut. The Start menu shortcut is always included. The finish page offers to open Groundfly once. Setup does not register a login task, request administrator rights, change Windows security settings or grant microphone access.
 
 The installation lives in `%LOCALAPPDATA%\Programs\Groundfly`. To update, exit Groundfly from the wing and run the new installer. The app appears in **Settings → Apps → Installed apps**. Uninstalling keeps settings in `%LOCALAPPDATA%\Groundfly`. Clear saved credentials in Groundfly settings before uninstalling if you want to remove them.
 

@@ -1,66 +1,19 @@
-"""Exercise the public local two-player board in a fresh Chromium profile.
+"""Site-only smoke test of a public local two-player page.
 
---probe checks only the site's input and public move history. The separate
---driver uses the Windows client. With --typed-fixture, Playwright
-observes the public history while the test host handles keyboard input.
+This probe clicks a fixed sequence to check the website, independently of
+Groundfly. For externally played games use collaboration.py --observe.
 """
 import argparse
+from contextlib import contextmanager
 import os
-from pathlib import Path
-import queue
-import re
 import shutil
-import subprocess
 import sys
-import threading
-
-from playwright.sync_api import expect, sync_playwright
+from unittest.mock import patch
 
 
 URL = "https://playgomokuonline.com/zh-hans/play/"
 MOVES = "H8 I8 G7 I9 I7 H7 J6 G9 H6 G6".split()
-TIMEOUT = 45
-SECRET = re.compile(r"(?:^|_)(?:TOKEN|KEY|PASSWORD|PASSWD|CREDENTIALS?|SECRET|SECRETS|CONNECTION_STRING)(?:_|$)", re.I)
-
-
-def options():
-    parser = argparse.ArgumentParser(description=__doc__)
-    mode = parser.add_mutually_exclusive_group(required=True)
-    mode.add_argument("--probe", action="store_true", help="site-only mouse and move-history check")
-    mode.add_argument("--driver", type=Path, help="Groundfly.Windows.Tests.dll")
-    parser.add_argument("--channel", choices=("msedge", "chromium"),
-                        default="msedge" if sys.platform == "win32" else "chromium")
-    parser.add_argument("--qwen", action="store_true", help="two voice requests, a center hint and a move")
-    parser.add_argument("--conversation", action="store_true", help="one two-turn session, replayed unless --qwen is set")
-    parser.add_argument("--typed-fixture", action="store_true", help="test offline approval of one typed move")
-    parser.add_argument("--handoff", action="store_true",
-                        help="follow the board requests with a spoken switch and a Notepad edit")
-    parser.add_argument("--short", action="store_true", help="stop after the first stone and occupied-cell check")
-    parser.add_argument("--artifacts", type=Path)
-    args = parser.parse_args()
-    if args.typed_fixture and (not args.driver or args.qwen or args.handoff or args.short or args.conversation):
-        parser.error("the typed fixture requires a dedicated offline Windows driver")
-    if args.handoff:
-        if args.short or args.conversation:
-            parser.error("select one board scenario")
-        args.conversation = True
-    if not args.artifacts:
-        folder = "qwen-board" if args.qwen else "browser"
-        args.artifacts = Path("artifacts") / (folder + ("-match" if args.typed_fixture else "-handoff" if args.handoff else "-conversation" if args.conversation else ""))
-    if (args.qwen or args.conversation) and not args.driver:
-        parser.error("voice requires the Windows driver")
-    if args.driver:
-        if (sys.platform != "win32" or os.getenv("RUNNER_ENVIRONMENT") != "github-hosted"
-                or os.getenv("GITHUB_ACTIONS") != "true" or os.getenv("CI") != "true"):
-            parser.error("a driver run requires a GitHub-hosted Windows job")
-        if args.qwen and (not os.getenv("DASHSCOPE_API_KEY") or os.getenv("GITHUB_REF") != "refs/heads/main"
-                          or os.getenv("GITHUB_WORKFLOW") != "Groundfly model comparison"):
-            parser.error("the Qwen test requires the opted-in comparison workflow on main")
-        if not args.qwen and any(os.getenv(k) for k in ("DASHSCOPE_API_KEY", "MOSS_API_KEY")):
-            parser.error("an offline driver run must not inherit model credentials")
-        if args.driver.name != "Groundfly.Windows.Tests.dll" or not args.driver.is_file():
-            parser.error("expected the built Windows test driver DLL")
-    return args
+DEFAULT_CHANNEL = "msedge" if sys.platform == "win32" else "chromium"
 
 
 def child_environment():
@@ -68,7 +21,7 @@ def child_environment():
         "CI", "GITHUB_ACTIONS", "GITHUB_WORKFLOW", "RUNNER_ENVIRONMENT", "RUNNER_OS",
         "PATH", "PATHEXT", "COMSPEC", "SYSTEMROOT", "WINDIR", "PROGRAMFILES", "PROGRAMFILES(X86)",
         "PROGRAMW6432", "PROGRAMDATA", "TEMP", "TMP", "TMPDIR", "HOME", "HOMEDRIVE", "HOMEPATH",
-        "USERPROFILE", "APPDATA", "LOCALAPPDATA", "DOTNET_ROOT", "DOTNET_ROOT_X64",
+        "USERPROFILE", "APPDATA", "LOCALAPPDATA", "PLAYWRIGHT_BROWSERS_PATH",
         "LANG", "LC_ALL", "DISPLAY", "XAUTHORITY", "XDG_RUNTIME_DIR",
     }
     return {k: v for k, v in os.environ.items() if k.upper() in allowed}
@@ -76,6 +29,8 @@ def child_environment():
 
 class Board:
     def __init__(self, page):
+        from playwright.sync_api import expect
+
         self.page = page
         page.set_default_timeout(10_000)
         response = page.goto(URL, wait_until="load", timeout=40_000)
@@ -89,6 +44,8 @@ class Board:
         self.mode.select_option(label="与朋友对战")
         expect(page.get_by_text("执子颜色", exact=True)).to_have_count(0)
         self.size.select_option(label="15×15")
+        self.renju = page.get_by_role("checkbox", name="禁手规则（连珠）", exact=True)
+        expect(self.renju).not_to_be_checked()
         self.moves = []
 
         # Wheel over a page margin, outside the scrollable move log. Only
@@ -111,13 +68,18 @@ class Board:
         box = self.canvas.bounding_box()
         print(f"Viewport {width}x{height}, visible canvas {box['width']}x{box['height']}", flush=True)
 
-    def verify(self, added=None):
-        if self.page.url != URL or len(self.page.context.pages) != 1:
+    def check_session(self):
+        if self.page.url != URL or self.page.context.pages != [self.page]:
             raise RuntimeError("the browser left the single approved page")
+        if self.mode.input_value() != "local" or self.size.input_value() != "15" or self.renju.is_checked():
+            raise RuntimeError("the public page configuration changed")
+
+    def verify(self, added=None):
+        from playwright.sync_api import expect
+
+        self.check_session()
         if added:
             self.moves.append(added)
-        expect(self.mode).to_have_value("local")
-        expect(self.size).to_have_value("15")
         turn = "白方回合" if len(self.moves) % 2 else "黑方回合"
         expect(self.page.get_by_text(turn, exact=True)).to_be_in_viewport(ratio=1)
         expect(self.canvas).to_be_in_viewport(ratio=1)
@@ -131,16 +93,12 @@ class Board:
             raise RuntimeError(f"move log mismatch after {len(self.moves)} expected stones")
         print(f"Verified {len(self.moves)} stones, last {self.moves[-1] if self.moves else 'none'}", flush=True)
 
-    def snapshot(self, output):
-        # Only the web viewport, never a screenshot of the operating system.
-        output.mkdir(parents=True, exist_ok=True)
-        self.page.screenshot(path=output / f"history-{len(self.moves):02}.png")
-
 
 def probe(board, moves):
     # Independent site check only. No driver process or product coordinates.
     print("SITE PROBE ONLY / Playwright mouse, no Groundfly actions", flush=True)
     for cell in moves:
+        board.check_session()
         box = board.canvas.bounding_box()
         span = int(board.size.input_value()) + 1
         board.page.mouse.click(box["x"] + box["width"] * (ord(cell[0]) - ord("A") + 1) / span,
@@ -148,112 +106,17 @@ def probe(board, moves):
         board.verify(cell)
 
 
-def has_five(moves):
-    points = {(ord(cell[0]), int(cell[1:])) for cell in moves}
-    return any(all((x + k * dx, y + k * dy) in points for k in range(5))
-               for x, y in points for dx, dy in ((1, 0), (0, 1), (1, -1), (1, 1)))
+@contextmanager
+def open_board(channel, *, headless=False):
+    from playwright.sync_api import sync_playwright
 
-
-def exercise(board, args, moves, model_settings):
-    replies = queue.Queue()
-
-    def read_output(stream):
-        for line in stream:
-            if line.startswith(b"GF:"):
-                replies.put(line.rstrip(b"\r\n"))
-            else:
-                sys.stderr.buffer.write(line)
-                sys.stderr.buffer.flush()
-        replies.put(None)
-
-    def exchange(request, expected=None):
-        if request:
-            process.stdin.write((request + "\n").encode("ascii"))
-            process.stdin.flush()
-        try:
-            answer = replies.get(timeout=TIMEOUT)
-        except queue.Empty as exc:
-            raise RuntimeError(f"driver timed out during {request or 'startup'}") from exc
-        if answer != ("GF:" + (expected or request)).encode("ascii"):
-            raise RuntimeError(f"unexpected driver response during {request or 'startup'}")
-        print(answer.decode("ascii"), flush=True)
-
-    board.page.bring_to_front()
-    mode = "--browser" + ("-typed-fixture" if args.typed_fixture else "-handoff" if args.handoff else "-conversation" if args.conversation else "") + ("-qwen" if args.qwen else "")
-    driver_env = child_environment() | model_settings
-    if args.handoff or args.typed_fixture:
-        for name in ("GITHUB_REPOSITORY", "GITHUB_REF"):
-            if name in os.environ:
-                driver_env[name] = os.environ[name]
-    if args.handoff and "GROUNDFLY_RECORD_HANDOFF" in os.environ:
-        driver_env["GROUNDFLY_RECORD_HANDOFF"] = os.environ["GROUNDFLY_RECORD_HANDOFF"]
-    with subprocess.Popen(["dotnet", str(args.driver.resolve()), mode],
-                          stdin=subprocess.PIPE, stdout=subprocess.PIPE, env=driver_env,
-                          creationflags=subprocess.CREATE_NO_WINDOW) as process:
-        reader = threading.Thread(target=read_output, args=(process.stdout,), daemon=True)
-        reader.start()
-        try:
-            if args.typed_fixture:
-                # No browser input after setup. The app must stay idle for
-                # both an invitation without a key and an unconfirmed preview.
-                exchange(None, "FIXTURE EMPTY")
-                board.verify()
-                exchange("PREVIEW H8")
-                board.verify()
-                exchange("CONFIRM H8", "PLAYED H8")
-                board.verify("H8")
-                board.snapshot(args.artifacts)
-            else:
-                exchange(None, "READY")
-                hints = ("POINT H8",) if args.qwen or args.conversation else (
-                    "POINT A1", "POINT O8", "POINT G7", "POINT H8", "REVISE G7", "WRONG H8")
-                for request in hints:
-                    exchange(request)
-                    board.verify()
-                for cell in moves:
-                    exchange(f"PLAY {cell}", f"PLAYED {cell}")
-                    board.verify(cell)
-                    if cell == moves[0] and not args.conversation:
-                        exchange(f"REFUSE {cell}", f"REFUSED {cell}")
-                        board.verify()
-                    if cell in (moves[0], moves[-1]):
-                        board.snapshot(args.artifacts)
-                if args.handoff:
-                    exchange("SWITCH", "NOTED")
-                    board.verify()
-            exchange("QUIT", "DONE")
-            process.stdin.close()
-            if process.wait(timeout=TIMEOUT):
-                raise RuntimeError("driver exited unsuccessfully")
-            reader.join(timeout=2)
-            if reader.is_alive() or replies.get_nowait() is not None:
-                raise RuntimeError("driver protocol continued after DONE")
-            board.verify()
-            if args.typed_fixture:
-                print("PASS / typed fixture, empty board until approval, only H8 after Escape and exit", flush=True)
-        finally:
-            if process.poll() is None:
-                process.kill()
-
-
-def main():
-    args = options()
-    # Remove the key before starting Playwright, including its Node transport.
-    # The optional real model process receives just one explicitly selected credential.
-    model_settings = {name: os.environ.pop(name) for name in (
-        "DASHSCOPE_API_KEY", "DASHSCOPE_BASE_URL", "GROUNDFLY_REGION", "GROUNDFLY_MODEL"
-    ) if name in os.environ} if args.qwen else {}
-    # Do not pass a developer's shell credentials to the probe's Playwright process.
-    for key in list(os.environ):
-        if SECRET.search(key):
-            del os.environ[key]
-    moves = MOVES[:1] if args.short or args.qwen or args.conversation else MOVES
-    headless = args.probe and sys.platform == "linux" and not os.getenv("DISPLAY")
-    launch = {"channel": args.channel}
-    if args.probe and args.channel == "chromium" and sys.platform == "linux" and shutil.which("chromium"):
+    launch = {"channel": channel}
+    if channel == "chromium" and sys.platform == "linux" and shutil.which("chromium"):
         launch = {"executable_path": shutil.which("chromium")}
-    with sync_playwright() as pw:
-        browser = pw.chromium.launch(**launch, headless=headless, env=child_environment(),
+    env = child_environment()
+    # Keep both browser and Playwright helper independent of provider keys.
+    with patch.dict(os.environ, env, clear=True), sync_playwright() as pw:
+        browser = pw.chromium.launch(**launch, headless=headless, env=env,
                                      args=["--start-maximized", "--force-renderer-accessibility",
                                            "--lang=zh-CN", "--disable-features=msEdgeTranslate,Translate"])
         try:
@@ -261,14 +124,21 @@ def main():
             context = browser.new_context(**viewport, locale="zh-CN", service_workers="block")
             context.route("**/*", lambda route: route.continue_() if route.request.url.startswith(
                 "https://playgomokuonline.com/") else route.abort())
-            board = Board(context.new_page())
-            if args.probe:
-                probe(board, moves)
-            else:
-                exercise(board, args, moves, model_settings)
-            print("PASS / site probe only" if args.probe else "PASS / Groundfly browser driver", flush=True)
+            yield Board(context.new_page())
         finally:
             browser.close()
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--probe", action="store_true", required=True, help="contact the public site and click test moves")
+    parser.add_argument("--channel", choices=("msedge", "chromium"), default=DEFAULT_CHANNEL)
+    parser.add_argument("--short", action="store_true", help="stop after verifying the first move")
+    args = parser.parse_args()
+    headless = sys.platform == "linux" and not os.getenv("DISPLAY")
+    with open_board(args.channel, headless=headless) as board:
+        probe(board, MOVES[:1] if args.short else MOVES)
+        print("PASS / site probe only", flush=True)
 
 
 if __name__ == "__main__":

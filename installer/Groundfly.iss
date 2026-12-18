@@ -17,7 +17,8 @@ VersionInfoVersion={#AppVersion}
 VersionInfoProductVersion={#AppVersion}
 VersionInfoDescription=Groundfly Setup
 VersionInfoProductName=Groundfly
-MinVersion=10.0
+; Screen capture must exclude the floating assistant (WDA_EXCLUDEFROMCAPTURE).
+MinVersion=10.0.19041
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 PrivilegesRequired=lowest

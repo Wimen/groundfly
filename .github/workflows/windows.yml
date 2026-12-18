@@ -14,15 +14,7 @@ on:
   workflow_dispatch:
     inputs:
       browser:
-        description: Also verify the public Gomoku site with Edge (local play, no model).
-        type: boolean
-        default: false
-      match_only:
-        description: Rehearse ongoing tasks in Edge and Notepad without a provider.
-        type: boolean
-        default: false
-      handoff_only:
-        description: Run only the offline Edge to Notepad voice scenario and record the two test windows.
+        description: Rehearse spoken launch, native Edge tabs and waiting for a Notepad edit without a provider.
         type: boolean
         default: false
       installer_only:
@@ -38,7 +30,7 @@ on:
         type: boolean
         default: false
       source_run:
-        description: For match_only or installer_only, check downloads from a successful main push. For draft_id, select the build to attach.
+        description: For browser or installer_only, check downloads from a successful main push. For draft_id, select the build to attach.
         type: string
         default: ''
       draft_id:
@@ -48,11 +40,11 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: windows-${{ github.ref }}-${{ inputs.draft_id || inputs.installer_only && 'installer' || inputs.desktop_checks && 'desktop' || inputs.match_only && 'match' || inputs.handoff_only && 'handoff' || 'build' }}
+  group: windows-${{ github.ref }}-${{ inputs.draft_id || inputs.installer_only && 'installer' || inputs.desktop_checks && 'desktop' || inputs.browser && 'browser' || 'build' }}
   cancel-in-progress: true
 jobs:
   windows:
-    if: github.event_name == 'push' || (!inputs.installer_only && !inputs.desktop_checks && !inputs.match_only && !inputs.handoff_only && inputs.source_run == '' && inputs.draft_id == '')
+    if: github.event_name == 'push' || (!inputs.installer_only && !inputs.desktop_checks && !inputs.browser && inputs.source_run == '' && inputs.draft_id == '')
     runs-on: windows-latest
     timeout-minutes: 20
     steps:
@@ -97,7 +89,7 @@ jobs:
           if-no-files-found: error
           retention-days: 30
   installer-smoke:
-    if: github.event_name == 'workflow_dispatch' && inputs.installer_only && !inputs.match_only && inputs.draft_id == ''
+    if: github.event_name == 'workflow_dispatch' && inputs.installer_only && !inputs.browser && inputs.draft_id == ''
     runs-on: windows-latest
     timeout-minutes: 8
     permissions:
@@ -144,7 +136,7 @@ jobs:
           path: artifacts/smoke/fixture-text-size*.png
           retention-days: 3
   browser:
-    if: github.event_name == 'workflow_dispatch' && (inputs.browser || inputs.handoff_only || inputs.match_only) && (inputs.source_run == '' || inputs.match_only) && inputs.draft_id == ''
+    if: github.event_name == 'workflow_dispatch' && inputs.browser && !inputs.installer_only && inputs.draft_id == ''
     runs-on: windows-latest
     timeout-minutes: 8
     permissions:
@@ -157,74 +149,30 @@ jobs:
       - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
         with:
           dotnet-version: '10.0.x'
-      - name: Prepare the independent browser observer
+      - name: Build the offline Edge and Notepad checks
         run: ./scripts/browser-test.ps1 -Build
       - name: Verify the selected successful main-branch Windows package
-        if: inputs.match_only && inputs.source_run != ''
+        if: inputs.source_run != ''
         env:
           GH_TOKEN: ${{ github.token }}
           RUN_ID: ${{ inputs.source_run }}
         run: python scripts/fetch_windows_build.py
       - name: Check the downloaded voice wing and microphone setup
-        if: inputs.match_only && inputs.source_run != ''
+        if: inputs.source_run != ''
         run: |
           $app = (Resolve-Path artifacts/app/Groundfly.exe).Path
           dotnet tests/Groundfly.Windows.Tests/bin/Release/net10.0-windows/Groundfly.Windows.Tests.dll --wing-smoke $app
-      - name: Approve a single move with the typed test host
-        if: inputs.match_only && inputs.source_run != ''
-        run: ./scripts/browser-test.ps1 -Match -TypedFixture
       - name: Enlarge and restore Windows text with the typed test host
-        if: inputs.match_only && inputs.source_run != ''
+        if: inputs.source_run != ''
         run: dotnet tests/Groundfly.Windows.Tests/bin/Release/net10.0-windows/Groundfly.Windows.Tests.dll --fixture-text-size
-      - name: Play ten local moves with the real Windows client and verify the website history
-        if: inputs.handoff_only == false && inputs.match_only == false
+      - name: Follow a spoken launch, preserve the first tab and wait for a Notepad edit
         run: ./scripts/browser-test.ps1
-      - name: Verify two spoken requests on one connection with offline events
-        if: inputs.handoff_only == false && inputs.match_only == false
-        run: ./scripts/browser-test.ps1 -Conversation
-      - name: Follow four spoken requests across Edge and Notepad with offline events
-        if: inputs.match_only == false
-        env:
-          GROUNDFLY_RECORD_HANDOFF: ${{ inputs.handoff_only && 'true' || 'false' }}
-        run: ./scripts/browser-test.ps1 -Handoff
-      - name: Play on a second public board that the user already opened
-        if: inputs.source_run == '' && inputs.match_only
-        run: ./scripts/browser-test.ps1 -Match -Existing
-      - name: Rehearse waiting, observing and writing in a fresh Notepad
-        if: inputs.source_run == '' && inputs.match_only
-        run: dotnet tests/Groundfly.Windows.Tests/bin/Release/net10.0-windows/Groundfly.Windows.Tests.dll --collaboration-notepad
-      - name: Rehearse one task from desktop to final score and Escape during preview
-        if: inputs.source_run == '' && (inputs.match_only || (inputs.browser && !inputs.handoff_only))
-        run: ./scripts/browser-test.ps1 -Match
-      - name: Keep voice active during the game and rehearse a spoken pause, resume and stop
-        if: inputs.source_run == '' && inputs.match_only
-        run: ./scripts/browser-test.ps1 -Match -TaskVoice
-      - name: Keep an existing Edge tab intact
-        if: inputs.source_run == '' && inputs.match_only
-        run: dotnet tests/Groundfly.Windows.Tests/bin/Release/net10.0-windows/Groundfly.Windows.Tests.dll --new-tab
-      - name: Save the verified Edge and Notepad windows and audio offsets
-        if: inputs.handoff_only
+      - name: Retain the typed text-size test evidence
+        if: always() && inputs.source_run != ''
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: verified-handoff
-          path: artifacts/verified-meeting/handoff/
-          if-no-files-found: error
-          compression-level: 1
-          retention-days: 3
-      - name: Retain the browser-only recording and move history views
-        if: always()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: browser-board
-          path: |
-            artifacts/browser/
-            artifacts/browser-match/
-            artifacts/replay-board/
-            artifacts/replay-existing-board/
-            artifacts/replay-voice-board/
-            artifacts/cancel-board/
-            artifacts/browser-handoff/history-01.png
-            artifacts/smoke/fixture-text-size*.png
+          name: browser-text-size
+          path: artifacts/smoke/fixture-text-size*.png
           retention-days: 5
   desktop-checks:
     if: github.event_name == 'workflow_dispatch' && inputs.desktop_checks && inputs.source_run == '' && inputs.draft_id == ''
@@ -264,7 +212,7 @@ jobs:
         if: "!cancelled() && steps.build.outcome == 'success'"
         run: dotnet tests/Groundfly.Windows.Tests/bin/Release/net10.0-windows/Groundfly.Windows.Tests.dll --launch
   capture-probe:
-    if: github.event_name == 'workflow_dispatch' && inputs.capture_probe && !inputs.handoff_only && inputs.source_run == '' && inputs.draft_id == ''
+    if: github.event_name == 'workflow_dispatch' && inputs.capture_probe && !inputs.browser && inputs.source_run == '' && inputs.draft_id == ''
     runs-on: windows-latest
     timeout-minutes: 8
     steps:

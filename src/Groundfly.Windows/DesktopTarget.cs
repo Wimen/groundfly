@@ -59,7 +59,7 @@ internal static class Native
     [DllImport("user32.dll", EntryPoint = "SetWindowLongPtrW")] internal static extern nint SetStyle(nint hwnd, int index, nint style);
 }
 
-internal enum Mechanism { Highlight, Fill, StandardEdit, Toggle, Invoke, Select, Expand, Scroll, Navigate, BoardMove, Switch }
+internal enum Mechanism { Highlight, Fill, StandardEdit, Toggle, Invoke, Select, Expand, Scroll, Navigate, Switch }
 
 internal sealed record DesktopMatch(DesktopCommand Command, Rect Frame, Rect Bounds, int[] Id,
     Mechanism Method, ToggleState? Checked = null, double? ScrollPercent = null, bool IsCheckbox = false)
@@ -69,7 +69,6 @@ internal sealed record DesktopMatch(DesktopCommand Command, Rect Frame, Rect Bou
     internal int? WindowTitleAtLookup { get; init; }
     internal ControlReference? Origin { get; init; }
     internal ControlScope? Scope { get; init; }
-    internal BoardPage? Board { get; init; }
     internal WindowChoice? Destination { get; init; }
     internal IAppLaunch? Application { get; init; }
     internal bool RequireUniqueDestination { get; init; }
@@ -81,13 +80,12 @@ internal sealed record DesktopMatch(DesktopCommand Command, Rect Frame, Rect Bou
     internal bool ReadOnly => Method == Mechanism.Highlight;
     internal bool AlreadySet => Edit is { } edit && edit.Before == edit.After || Method == Mechanism.Toggle && (Command.Action, Checked) is
         (DesktopAction.Check, ToggleState.On) or (DesktopAction.Uncheck, ToggleState.Off);
-    internal bool CanRunWithConsent => Method is Mechanism.Fill or Mechanism.StandardEdit or Mechanism.Scroll or Mechanism.BoardMove ||
+    internal bool CanRunWithConsent => Method is Mechanism.Fill or Mechanism.StandardEdit or Mechanism.Scroll ||
         Method == Mechanism.Toggle && (Command.Action != DesktopAction.Click || Checked == ToggleState.Off);
     internal string Label => Method switch
     {
         Mechanism.Toggle => Checked == ToggleState.Off ? $"勾选「{Command.Value}」" : $"取消勾选「{Command.Value}」",
-        Mechanism.BoardMove => $"落子 {BoardPoint.Parse(Command.Value)?.MoveLabel}",
-        Mechanism.Highlight when Id.Length == 0 && Board == null => $"大致位置 · {Command.Value}",
+        Mechanism.Highlight when Id.Length == 0 => $"大致位置 · {Command.Value}",
         Mechanism.Scroll => Command.Value == "up" ? "向上翻一页" : "向下翻一页",
         Mechanism.Navigate when Command.Action == DesktopAction.Scroll => Command.Value == "up" ? "按 Page Up 翻页" : "按 Page Down 翻页",
         _ => Command.Label
@@ -220,10 +218,6 @@ internal sealed partial class DesktopTarget
                 return (new(command,frame,DesktopScreen.Mark(at),[],Mechanism.Highlight),null);
             throw new InvalidOperationException("Bring an application to the foreground first");
         }
-        if (command.Action is DesktopAction.Point or DesktopAction.Click &&
-            BoardPoint.Parse(command.Value) is { } cell &&
-            (command.Value.StartsWith("棋盘",StringComparison.Ordinal) || BrowserWindow.IsBrowser(this,true)))
-            return (BoardPage.Read(this,ct).Locate(cell,command),null);
         if (command.Action == DesktopAction.Point)
         {
             // An exact read-only query doesn't compete with unrelated names
@@ -324,8 +318,6 @@ internal sealed partial class DesktopTarget
     {
         var ct = dispatch.Token;
         if (expected.ReadOnly || expected.AlreadySet) throw new InvalidOperationException();
-        if (expected.Method == Mechanism.BoardMove)
-            return BoardMove.Play(this,expected,bar,providerTick,dispatch);
         var (current, element) = Find(expected.Command, ct, prior:expected.Edit?.Prior);
         if (!current.Id.SequenceEqual(expected.Id)) throw new InvalidOperationException("Control identity changed");
         if (current.Bounds != expected.Bounds || current.Frame != expected.Frame)

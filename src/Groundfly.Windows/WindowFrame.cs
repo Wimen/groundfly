@@ -21,7 +21,6 @@ internal sealed record WindowFrame(byte[] Jpeg, BitmapSource Preview, Rect Bound
     // Bounds identifies the outer window. The pixels in a client capture
     // start at Scope.Client.TopLeft, even when the JPEG has been scaled.
     internal ControlScope? Scope { get; init; }
-    internal IntersectionGrid? Grid { get; private init; }
 
     internal bool Matches(ControlScope scope) =>
         Screen == null && Scope == scope && Bounds == scope.Frame;
@@ -54,16 +53,6 @@ internal sealed record WindowFrame(byte[] Jpeg, BitmapSource Preview, Rect Bound
     // The caller only receives the derived result, never handles to a live frame.
     internal static T ReadPixels<T>(DesktopTarget target, Func<byte[],int,int,T> inspect) =>
         ReadClient(target, (bmp,_) => ReadPixels(bmp,inspect));
-
-    // The grid and the JPEG must describe the very same bitmap, even if a
-    // stone is being animated or the user plays during encoding.
-    internal static WindowFrame CaptureBoard(DesktopTarget target,CancellationToken ct) =>
-        ReadClient(target,(bmp,scope)=>
-        {
-            var grid=ReadPixels(bmp,(data,w,h)=>IntersectionGrid.Detect(data,w,h,w*4,ct));
-            ct.ThrowIfCancellationRequested();
-            return Encode(bmp,scope.Frame) with { Scope=scope,Grid=grid };
-        });
 
     static T ReadPixels<T>(nint bmp, Func<byte[],int,int,T> inspect)
     {

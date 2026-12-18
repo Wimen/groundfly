@@ -33,11 +33,11 @@ static class WindowTaskTests
             """{"steps":[{"action":"annotation","value":"clear"}]}""",
             """{"steps":[{"action":"annotation","value":"text","text":"Hello","mark":1}]}""",
             """{"steps":[{"action":"key","value":"tab"}]}""",
-            """{"steps":[{"action":"click","value":"棋盘 H8"}]}""",
+            """{"steps":[{"action":"click","value":"OK","x":5,"y":7}]}""",
             """{"steps":[{"action":"check","value":"Save","x":5,"y":7}]}""",
             """{"steps":[{"action":"click","value":"OK","value":"Next"}]}""",
             """{"steps":[{"action":"finish","value":"done","target":"A"}]}""",
-            mirror.Replace("check","scroll"), mirror.Replace("Show details","棋盘 H8").Replace("check","click"),
+            mirror.Replace("check","scroll"), mirror.Replace("Show details","").Replace("check","click"),
             mirror.Replace("Show details",new string('a',81)), mirror.Replace("\"target\"", "\"target\":null,\"target\""),
             Finish.Replace("done","yes"), Finish.Replace("done","done "),"[\"done\"]"
         })

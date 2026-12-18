@@ -81,8 +81,6 @@ Check(await guide.RunAsync(guide.Interrupt(), new Goal(Mode.Apply, [Target.Line,
     demo.Clicks == 2, "never apply conflicting edits or point at duplicate targets");
 InstantCommandTests.Run(Check);
 BrowserCommandTests.Run(Check);
-IntersectionGridTests.Run(Check);
-BoardPointTests.Run(Check);
 await CollaborationTests.Run(Check);
 await RtcConnectionTests.Run(Check);
 await ConversationTests.TaskVoiceChecks(Check);

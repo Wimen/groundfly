@@ -121,7 +121,7 @@ public partial class DesktopBar
             if (current && previous.Marks.Length != 0)
             {
                 // Never resurrect a coordinate without a verifiable identity.
-                current = previous.Marks.All(m => m.Board != null || m.Origin != null);
+                current = previous.Marks.All(m => m.Origin != null);
                 if (current)
                 {
                     using var limit = CancellationTokenSource.CreateLinkedTokenSource(ct);
@@ -131,7 +131,7 @@ public partial class DesktopBar
                         .WaitAsync(token);
                     if (current && !previous.Guide && (command.Value == "text" ||
                         scene?.Items[0].Placement is not (null or MarkPlacement.Auto)))
-                        occupied = previous.Marks[0].Board?.Stones() ?? await FreeSpaceAsync(token);
+                        occupied = await FreeSpaceAsync(token);
                 }
             }
             if (ct.IsCancellationRequested || ticket != version || !ReferenceEquals(previous,drawing)) return Outcome.Stopped;

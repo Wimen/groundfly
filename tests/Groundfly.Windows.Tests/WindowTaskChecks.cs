@@ -44,7 +44,7 @@ internal static class WindowTaskChecks
         Reject(() => guard.Bind(click with { Method=Mechanism.Navigate }));
         Reject(() => guard.Bind(click with { Method=Mechanism.Switch,
             Command=new DesktopCommand(DesktopAction.OpenApp,"notepad") }));
-        Reject(() => guard.Bind(click with { Method=Mechanism.BoardMove }));
+        Reject(() => guard.Bind(click with { Method=Mechanism.Highlight }));
         Reject(() => new DesktopBar.WindowStepGuard(image,[edit with { SearchInput=true }],stamp).Bind(click));
         Reject(() => new DesktopBar.WindowStepGuard(desktop,[],stamp).Bind(click));
         foreach (var stale in new[] { scope with { ProcessStart=1000 }, scope with { Dpi=96 },

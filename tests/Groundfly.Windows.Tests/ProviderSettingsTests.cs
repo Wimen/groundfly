@@ -34,6 +34,28 @@ static class ProviderSettingsTests
         throw new InvalidOperationException(description);
     }
 
+    static void DesktopStartup()
+    {
+        var rtc = new DashScopeOptions(baseUrl: Beijing);
+        var saved = new CloudProfile(DashScope, rtc, playback:true);
+        var old = new CloudProfile(DashScope, new DashScopeOptions());
+        CloudProfile? Choose(CloudProfile? profile, string? legacy=Moss) =>
+            DesktopHost.SavedProfile(name => name == "MOSS_API_KEY" ? legacy : null, () => profile);
+        Check(ReferenceEquals(Choose(saved),saved) && saved.MossKey == null && saved.Playback,
+            "a lone legacy key preserves the saved desktop account without importing a key");
+        Check(Choose(null) == null && Choose(old) == null && Choose(new CloudProfile(Moss,rtc,true)) == null &&
+            Choose(new CloudProfile("masked***",rtc)) == null && Choose(saved," "+DashScope+" ") == null,
+            "a legacy environment cannot activate a missing, incompatible or ambiguous profile");
+        Check(ReferenceEquals(Choose(old,null),old), "normal startup preserves the older profile for migration");
+        foreach (var explicitName in new[] { "GROUNDFLY_PROVIDER", "DASHSCOPE_API_KEY", "DASHSCOPE_BASE_URL",
+            "GROUNDFLY_REGION", "GROUNDFLY_MODEL" })
+        {
+            string? Read(string name) => name == explicitName ? "supplied" : name == "MOSS_API_KEY" ? Moss : null;
+            Check(DesktopHost.SavedProfile(Read, () => throw new InvalidOperationException("Unexpected profile access")) == null,
+                "explicit connection settings never fall back to a stored desktop account");
+        }
+    }
+
     static void Defaults()
     {
         Check(Settings().IsMoss == false && Settings().Resolve(out _) == null, "default setup");
@@ -81,6 +103,7 @@ static class ProviderSettingsTests
 
     public static async Task Run(MainWindow owner)
     {
+        DesktopStartup();
         Defaults();
         using var storage = ProfileStore.UseTemporaryDirectoryForTests();
         var saved = CloudProfile.Override;

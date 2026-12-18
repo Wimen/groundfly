@@ -11,26 +11,13 @@ public static partial class Collaboration
 {
     public const int MaxFrames=36, MaxActions=16, Seconds=180;
     public enum Stop { Finished, Blocked, Invalid, Unverified, Limit, Unchanged }
-    public readonly record struct Report(Stop Reason, int Frames, int Actions, int Waits)
-    {
-        // Count model-delegated waits separately. They have no extra tool
-        // call or receipt and must never inflate the number of observations.
-        public int Handoffs { get; init; }
-    }
-    // Optional capability evidence must come from the observed surface.
-    // It may veto a proposal or certify a handoff. It cannot make a plan.
-    public interface IEvidence
-    {
-        string? Conflict(Decision step);
-        bool ConfirmsHandoff(IEvidence previous,Decision step);
-    }
+    public readonly record struct Report(Stop Reason, int Frames, int Actions, int Waits);
     // A checkpoint is only valid where a fresh read contains the complete
     // task state. In particular, a cleared text editor is not a checkpoint.
     public sealed record View(byte[] Image,string Facts,bool CompleteState=false,bool UserResumed=false)
     {
         // A read-only check can veto a contradiction, never replace the proposal.
         public Func<Decision,string?>? Conflict { get; init; }
-        public IEvidence? Evidence { get; init; }
         // The host can compare the bound surface while inference is in
         // flight. A changed sample permanently retires the old observation,
         // even if A → B → A would look identical at the end.
@@ -68,7 +55,8 @@ public static partial class Collaboration
         public bool Reconsidering => Receipt=="Rejected";
         internal bool CompleteState { get; }
         internal bool AfterVerifiedAction => CompleteState && Receipt=="Done" && last?.Command!=null;
-        internal TaskTools Tools => TaskTools.For(goal);
+        internal TaskTools Tools => TaskTools.Desktop;
+        internal bool HasGoal(string requested) => goal==requested;
         internal string Text { get; }
         internal string Receipt { get; }
         internal bool CanCheck { get; init; }
@@ -82,7 +70,7 @@ public static partial class Collaboration
         readonly object session;
         readonly string goal;
         readonly Decision? last;
-        internal Turn(object session,int number,string goal,string facts,Decision? last,string receipt,bool completeState=false,string? userUpdate=null,bool waited=false,object? progress=null)
+        internal Turn(object session,int number,string goal,string facts,Decision? last,string receipt,bool completeState=false,string? userUpdate=null,object? progress=null)
         {
             this.session=session;
             this.goal=goal;
@@ -101,7 +89,6 @@ public static partial class Collaboration
                 data["lastAction"]=new { action=last.Action,value=last.Value };
             if (progress!=null) data["progress"]=progress;
             if (userUpdate!=null) data["user_update"]=userUpdate;
-            if (waited) data["waited"]=true;
             Text=JsonSerializer.Serialize(data,Json);
         }
 
@@ -135,21 +122,21 @@ public static partial class Collaboration
         Func<CancellationToken,Task<View>> observe,
         Func<Turn,byte[],CancellationToken,Task<Decision?>> propose,
         Func<Decision,CancellationToken,Task<Outcome>> execute,
-        Action<Decision> display,CancellationToken ct,TaskIntervention? control=null,Action<Decision>? handoff=null,
+        Action<Decision> display,CancellationToken ct,TaskIntervention? control=null,
         Action<Transition>? trace=null)
     {
         if (!DesktopCommand.Literal(goal,256)) throw new ArgumentException("Missing task goal",nameof(goal));
         using var budget=CancellationTokenSource.CreateLinkedTokenSource(ct);
         budget.CancelAfter(TimeSpan.FromSeconds(Seconds));
         var token=budget.Token;
-        int frames=0,actions=0,waits=0,handoffs=0;
+        int frames=0,actions=0,waits=0;
         var progress=new Progress();
         long observedAt=0;
         void Stage(Phase stage) => trace?.Invoke(new(frames,stage,observedAt,Stopwatch.GetTimestamp(),actions));
         Report End(Stop reason)
         {
             Stage(Phase.Ended);
-            return new(reason,frames,actions,waits) { Handoffs=handoffs };
+            return new(reason,frames,actions,waits);
         }
         object session=new();
         Decision? last=null;
@@ -158,7 +145,7 @@ public static partial class Collaboration
         string? conflict=null;
         int objections=0;
         long? lastRevision=null;
-        bool handedOff=false,refreshView=false;
+        bool refreshView=false;
         while (frames<MaxFrames)
         {
             token.ThrowIfCancellationRequested();
@@ -180,37 +167,21 @@ public static partial class Collaboration
             // changed. Never replay a confirmed or uncertain input.
             bool resume=current.UserResumed && receipt=="Stale";
             if (interrupted && last?.Waiting==true && receipt=="Changed") receipt="Resumed";
-            resume|=interrupted && (receipt=="Stale" || receipt=="Resumed" || handedOff);
-            if (!resume && !refreshView && conflict==null && prior!=null && Equals(prior.Evidence,current.Evidence) &&
+            resume|=interrupted && (receipt=="Stale" || receipt=="Resumed");
+            if (!resume && !refreshView && conflict==null && prior!=null &&
                 current.Facts==prior.Facts && current.Image.AsSpan().SequenceEqual(prior.Image))
             {
-                if (!handedOff && last?.Waiting!=true) return End(Stop.Unchanged);
+                if (last?.Waiting!=true) return End(Stop.Unchanged);
                 await Task.Delay(180,token);
-                continue;
-            }
-            // The wait belongs to the model's *original* call. Keep its
-            // Done receipt and identity until another observation is needed.
-            // Do not fabricate a second wait proposal or consume a frame.
-            if (!handedOff && !interrupted && receipt=="Done" && last?.WaitAfter==true &&
-                prior is { CompleteState:true,Evidence:{ } before } &&
-                current is { CompleteState:true,Evidence:{ } after } && after.ConfirmsHandoff(before,last))
-            {
-                prior=current;
-                handedOff=true;
-                waits++;
-                handoffs++;
-                Stage(Phase.Waiting);
-                handoff?.Invoke(last);
                 continue;
             }
             var facts=conflict==null ? current.Facts : current.Facts+" 上次建议没有执行。核对结果："+conflict;
             observedAt=captureStart;
             frames++;
-            var turn=new Turn(session,frames,goal,facts,last,receipt,current.CompleteState,update,handedOff,
+            var turn=new Turn(session,frames,goal,facts,last,receipt,current.CompleteState,update,
                 progress.Snapshot(frames,waits))
-                { Intervention=revision,CanCheck=current.Conflict!=null || current.Evidence!=null || current.StillCurrent!=null };
+                { Intervention=revision,CanCheck=current.Conflict!=null || current.StillCurrent!=null };
             Stage(Phase.Observed);
-            handedOff=false;
             refreshView=false;
             Decision? step;
             bool fresh;
@@ -272,10 +243,9 @@ public static partial class Collaboration
                 continue;
             }
             control?.Consume(revision);
-            if (step.WaitAfter && (!current.CompleteState || current.Evidence==null)) return End(Stop.Invalid);
             // Only unissued proposals can be reconsidered on an unchanged
             // screen. The new frame still spends budget and gets a new ID.
-            conflict=step.Action=="blocked" ? null : current.Conflict?.Invoke(step) ?? current.Evidence?.Conflict(step);
+            conflict=step.Action=="blocked" ? null : current.Conflict?.Invoke(step);
             if (conflict!=null)
             {
                 if (++objections>2 || !DesktopCommand.Literal(conflict,160) || !turn.Reject(step)) return End(Stop.Invalid);
@@ -285,7 +255,10 @@ public static partial class Collaboration
             }
             objections=0;
             if (!step.Terminal && (frames>=MaxFrames || !step.Waiting && actions>=MaxActions)) return End(Stop.Limit);
-            if (step.RequiresResume && control==null) return End(Stop.Invalid);
+            // A point on a picture can be shown to the user, but has no
+            // independent control identity or automatic write receipt.
+            bool visual=step.Command?.Point!=null;
+            if ((step.RequiresResume || visual) && control==null) return End(Stop.Invalid);
             if (step.Waiting && current.WaitStillCurrent!=null)
             {
                 bool relevant;
@@ -332,7 +305,7 @@ public static partial class Collaboration
             if (outcome==Outcome.Stale) { receipt="Stale"; Stage(Phase.Withheld); continue; }
             // A human action never counts as our own verified write. Wait
             // for explicit handback, then let a fresh view settle the step.
-            if (outcome==Outcome.Pointed && step.Action=="click" && !Decision.IsBoardTarget(step.Value) &&
+            if (outcome==Outcome.Pointed && step.Action=="click" &&
                 control!=null && control.Revision!=revision)
             {
                 receipt="HandedBack";
@@ -352,7 +325,7 @@ public static partial class Collaboration
                 Stage(Phase.Withheld);
                 continue;
             }
-            if (outcome!=Outcome.Done)
+            if (visual || outcome!=Outcome.Done)
             {
                 Stage(outcome==Outcome.Unverified ? Phase.Uncertain : Phase.Withheld);
                 return End(Stop.Unverified);

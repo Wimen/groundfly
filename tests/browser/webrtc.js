@@ -1,6 +1,6 @@
 // Replace only the WebView2 boundary. peer.js itself is loaded unchanged.
 // Native tasks can edit only the isolated test form. No desktop or microphone is opened.
-({live, wav, followup, relay, test}) => {
+({live, wav, followup, relay, test, secondSpeech = false, refreshTools = false, vad = 'semantic_vad'}) => {
     const start = performance.now();
     const now = () => Math.round(performance.now() - start);
     const out = {peer: live ? 'qwen' : 'local', test};
@@ -92,20 +92,34 @@
 
     // Match the 16 kHz mono PCM16 sender. Keep sending silence so VAD can
     // close the spoken request without a manual commit on the data channel.
+    let replayRequested = false;
     const fresh = test.startsWith('continuation') && window.freshVideo({
         now, out, stop, send: event, stats: () => sender.getStats(), quiet: () => quiet, live,
-        barrier: () => send({type: 'encoded'})
+        barrier: () => send({type: 'encoded'}), vad, refreshTools,
+        replay: secondSpeech ? () => { replayRequested = true; } : null
     });
     async function stream() {
         const offset = 320;
         const boundary = offset + pcm.length / 32;
         clipAt = now() + boundary;
+        let origin = offset;
         for (let ms = 0; !stopped && !final; ms += 40) {
             await wait(clipAt - boundary + ms - now());
             if (stopped || final) return;
-            const i = (ms - offset) * 32;
+            // The positive control replays the checksum-verified recording
+            // over the same Opus track. No manual audio commit or new offer.
+            if (replayRequested) {
+                if (!quiet || out.secondAudioStartMs != null) return stop('unexpected_speech');
+                replayRequested = quiet = false;
+                origin = ms;
+                out.secondAudioStartMs = now();
+            }
+            const i = (ms - origin) * 32;
             await microphone(i < 0 || i >= pcm.length ? silence : btoa(pcm.slice(i, i + 1280).padEnd(1280, '\0')));
-            if (i >= pcm.length) quiet = true;
+            if (i >= pcm.length && !quiet) {
+                quiet = true;
+                if (out.secondAudioStartMs != null) out.secondAudioEndMs = now();
+            }
         }
     }
     async function frames() {
@@ -271,7 +285,8 @@
     async function localAnswer(offer) {
         const txt = remote.createDataChannel('txt');
         emit = event => txt.send(JSON.stringify(event));
-        const reader = fresh && window.freshReader({test, stop, viewer, emit});
+        const reader = fresh && window.freshReader({test, stop, viewer, emit, secondSpeech, refreshTools});
+        let firstRead = false;
         txt.onopen = () => emit({type: 'session.created'});
         remote.ontrack = ({track}) => {
             const stream = new MediaStream([track]);
@@ -287,7 +302,7 @@
         };
         txt.onmessage = async ({data}) => {
             const packet = JSON.parse(data);
-            if (reader && packet.type !== 'session.update') return reader.control(packet);
+            if (reader && (firstRead || packet.type !== 'session.update')) return reader.control(packet);
             if (duplex && out.readyMs != null) return;
             if (task && phase !== 'speech' && phase !== 'ordinary') return taskEvent(packet);
             if (native && packet.type === 'conversation.item.create') {
@@ -312,7 +327,7 @@
             }
             if (packet.type === 'response.cancel') { cancelled = true; return; }
             if (packet.type !== 'session.update' ||
-                packet.session?.turn_detection?.type !== (native || fresh ? 'semantic_vad' : 'server_vad') ||
+                packet.session?.turn_detection?.type !== (fresh ? vad : native ? 'semantic_vad' : 'server_vad') ||
                 sender.getSenders().some(s => s.track)) return stop('unexpected_media');
             if (test === 'early' || test === 'early_pixels' || test === 'missing') return;
             if (native && (packet.session.audio || packet.session.tools?.[0]?.function?.name !== 'propose_steps'))
@@ -327,15 +342,17 @@
             const ctx = document.createElement('canvas').getContext('2d', {willReadFrequently: true});
             sampler = setInterval(async () => {
                 analyser.getFloatTimeDomainData(samples);
-                heard ||= samples.some(v => Math.abs(v) > 0.02);
+                const loud = samples.some(v => Math.abs(v) > 0.02);
+                heard ||= loud;
                 if (native && heard && !out.vadStartMs) {
                     out.vadStartMs = now();
                     emit({type: 'input_audio_buffer.speech_started', item_id: 'utterance'});
                 }
                 if (viewer.readyState < 2) return;
                 if (reader) {
-                    if (!heard || !quiet) return;
-                    clearInterval(sampler);
+                    if (firstRead) return reader.audio(loud, quiet);
+                    if (!heard || loud || !quiet) return;
+                    firstRead = true;
                     return reader.start();
                 }
                 ctx.drawImage(viewer, 0, 0, 32, 24);
@@ -531,7 +548,10 @@
     }
 
     async function receive(e) {
-        if (fresh && e.type !== 'session.updated') return fresh.receive(e);
+        // An invalid response can arrive as three back-to-back events.
+        // Preserve the first failure instead of replacing its diagnosis.
+        if (fresh && (stopped || out.error)) return;
+        if (fresh && (e.type !== 'session.updated' || out.readyMs != null)) return fresh.receive(e);
         if (duplex && out.readyMs != null) {
             if (e.type === 'test.barrier') delivered = e.event_id;
             return;
@@ -689,6 +709,11 @@
         clearInterval(sampler);
         if (fresh) fresh.close();
         if ((fresh || ['media', 'vp8', 'pixels'].includes(test)) && sender && !out.error) await outboundStats();
+        if (live && fresh && sender && out.error) {
+            const prior = out.error;
+            try { await outboundStats(); } catch { /* peer already retired */ }
+            out.error = prior;
+        }
         if (fresh && remote) await inboundStats();
         if (!native || out.error) post({type: 'stop'});
         if (raw) {

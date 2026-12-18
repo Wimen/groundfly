@@ -165,18 +165,17 @@ internal static class MarkStyleTests
             throw new InvalidOperationException("Removing neighbors renumbered the last guide");
 
         var target = new Rect(350, 194, 96, 34);
-        var board = marks[2] with
+        var anchor = marks[2] with
         {
             Bounds = Pixels(target),
-            Command = new(DesktopAction.Point, "H8", Shape: MarkerShape.Arrow),
-            Board = new(new(1, 1, 1, false, Frame, Frame, 144), "fixture", Frame, new(15, 0, 0, 420, 420, new('.', 225)))
+            Command = new(DesktopAction.Point, "Save", Shape: MarkerShape.Arrow)
         };
-        var single = new GuideLayer([board], [board.Bounds]);
+        var single = new GuideLayer([anchor], [anchor.Bounds]);
         single.Update([new(72, 0, "Next", new(MarkColor.Red, 1), MarkPlacement.Left)]);
         Paint(single);
-        if (single.Captions is not [{ Id: 72, Number: 0, Text: "H8  ·  Next" }] ||
+        if (single.Captions is not [{ Id: 72, Number: 0, Text: "Next" }] ||
             single.Captions[0].Bounds.Right >= target.Left)
-            throw new InvalidOperationException("A board annotation lost its location or cell prefix");
+            throw new InvalidOperationException("A single annotation lost its placement or acquired a prefix");
         var obstruction = new Rect(0, 0, 344, Size.Height);
         single.Avoid(Pixels(obstruction));
         Paint(single);

@@ -10,7 +10,6 @@ public partial class DesktopBar
 {
     internal TaskCue? ActiveTaskCue => ring?.Tag as TaskCue;
     internal event Action<TaskCue>? CuePainted;
-    internal const int MoveNoticeMs=1050;
     internal bool CollaborationOpen => TaskStrip.Visibility == Visibility.Visible;
     internal event Action<Collaboration.Decision>? CollaborationStep;
     internal event Action<Collaboration.Decision>? CollaborationHandoff;
@@ -46,7 +45,10 @@ public partial class DesktopBar
             handled=true;
             // F8 vetoes even a resume currently being decoded. Advance
             // the generation on every non-repeated manual intervention.
-            taskControl?.Pause();
+            if (taskControl is { } active) active.Pause();
+            // Between the last receipt and the acknowledged tool reset,
+            // the reader must still be able to veto returning to listening.
+            else skipRequests?.Writer.TryWrite(true);
         }
         if (message==0x0312 && id==LeaveTaskKey && CollaborationOpen)
         {
@@ -162,7 +164,7 @@ public partial class DesktopBar
             StepFailed?.Invoke(ex);
             var reason=ex switch
             {
-                BoardException or DesktopDispatch.InputChanged or LocalMiss => ex.Message,
+                DesktopDispatch.InputChanged or LocalMiss => ex.Message,
                 OperationCanceledException => "已停止，未执行后续操作。",
                 _ => "暂时无法继续，请检查当前窗口和连接。"
             };
@@ -187,34 +189,22 @@ public partial class DesktopBar
         var ct=source.Token;
         var host=taskHandle=new WindowInteropHelper(this).Handle;
         CollaborationView? seen=null;
-        BrowserControls.Settings? page=null;
-        bool visited=false, opened=false, rechecking=false, waitingForUser=false;
+        bool waitingForUser=false;
         bool spoken=control!=null;
         control??=new TaskIntervention();
         string? explicitWait=null;
         EditorDraft? draft=null;
         bool mayRebase=false;
-        // A pixel receipt confirms one move. A fresh observation on the same
-        // page must still confirm a human turn before we offer the handoff.
-        Collaboration.Decision? verifiedMove=null;
-        string? closingLabel=null;
-        char? playing=Collaboration.AssistantSide(goal);
-        bool here=Collaboration.CurrentBoard(goal);
-        var subject=Rect.Empty;
+        bool desktopVideo=control.TrackPlanner!=null && restrict==null;
         bool leaveResult=false;
         long observed=control.Revision;
         bool Interrupted()=>!control.Current(observed);
         string StopHint()=>!spoken ? "按 Esc 随时结束" : "随时说「暂停」 · Esc 结束";
-        string Sides()=>playing=='W' ? "你执黑，我执白" : "我执黑，你执白";
-        BoardTurn? BoardAt(CollaborationView? view) =>
-            playing is { } side && view?.Page is { } current && (view.Board!=null || current.Result!=null)
-            ? new(side,current.Turn,current.Result,view.Board?.Grid) : null;
-        // Only an approved full-desktop conversation can cross surfaces.
-        // A window-bound fixture, board or unresolved dispatch stays scoped.
+        // A window-bound fixture or unresolved dispatch stays scoped.
         bool AdoptUserWindow(nint owner)
         {
             if (owner==host || !IsVisible || request!=source || ct.IsCancellationRequested ||
-                !voiceInTask || control.TrackPlanner==null || playing!=null || restrict!=null ||
+                !voiceInTask || !desktopVideo ||
                 !target.Desktop || dispatch.Busy || RequireFreshReview || !DesktopScreen.CanInteract()) return false;
             // Alt+Tab can briefly leave no foreground HWND. Win+D can
             // transfer focus to the shell. Neither is a desktop write target.
@@ -234,7 +224,6 @@ public partial class DesktopBar
             draft=null;
             mayRebase=false;
             waitingForUser=false;
-            opened=false;
             guideBounds=null;
             AdoptForeground(next);
             return true;
@@ -254,9 +243,9 @@ public partial class DesktopBar
                 // Re-arm the manual control for this hold only.
                 TaskResume.IsEnabled=false;
                 resumeStamp=control.Revision;
+                CloseOverlay();
                 if (paused)
                 {
-                    CloseOverlay();
                     TaskStatus(explicitWait??"协作已暂停",spoken ? "说「继续」或直接改口 · Esc 结束" : "点「继续」后重新查看 · Esc 结束");
                     TaskResume.IsEnabled=true;
                 }
@@ -283,6 +272,7 @@ public partial class DesktopBar
             Check();
             control.CheckObservation(observed);
             if (seen==null || seen.Target!=target || dispatch.Busy || seen.Stamp!=TaskStamp() ||
+                seen.Layout is { } layout && !layout.SameAs(DesktopScreen.Current()) ||
                 !target.Background && seen.Frame?.IsClientCurrent(target)!=true)
                 throw new LocalMiss("窗口发生变化，已停止本次协作。");
         }
@@ -297,19 +287,10 @@ public partial class DesktopBar
                 control.CheckObservation(observed);
                 try
                 {
-                    // Accessibility can take longer to initialize on the
-                    // first cold browser tab. Never retry a timed-out input.
-                    int seconds=opened && !visited ? 12 : 5;
                     var frame=await Task.Run(()=>CollaborationView.Read(selected,dispatch.ScreenRevision,
-                        visited,restrict!=null,cancel,offerExisting:playing!=null && !opened && !visited,
-                        boundExisting:page?.Existing==true,inspectBoard:playing!=null),cancel).WaitAsync(TimeSpan.FromSeconds(seconds),cancel);
+                        restrict!=null,desktopVideo,cancel),cancel).WaitAsync(TimeSpan.FromSeconds(5),cancel);
                     Check();
                     control.CheckObservation(observed);
-                    if (here && frame.Board==null && frame.Page?.Result==null)
-                        throw new LocalMiss("请在当前页选择本机双人模式，完整显示 15×15 木色棋盘。");
-                    if (page!=null && (frame.Page?.DocumentId!=page.DocumentId || frame.Page.Existing!=page.Existing ||
-                        frame.Page.Scope!=page.Scope ||
-                        frame.Page.Viewport!=page.Viewport)) throw new LocalMiss("当前标签页发生变化。");
                     return frame;
                 }
                 catch (CollaborationView.Moving ex) when (ex.InputChanged && waitingForUser)
@@ -319,7 +300,7 @@ public partial class DesktopBar
                     retry=0;
                     await Task.Delay(120,cancel);
                 }
-                catch (Exception ex) when (retry<7 && ex is BoardException or CollaborationView.Moving)
+                catch (CollaborationView.Moving) when (retry<7)
                 {
                     retry++;
                     await Task.Delay(120,cancel);
@@ -348,7 +329,7 @@ public partial class DesktopBar
             try
             {
                 var sample=await Task.Run(()=>CollaborationView.Read(original.Target,dispatch.ScreenRevision,
-                    false,false,cancel,inspectBoard:false),cancel).WaitAsync(TimeSpan.FromSeconds(5),cancel);
+                    false,desktopVideo,cancel),cancel).WaitAsync(TimeSpan.FromSeconds(5),cancel);
                 Check();
                 return !Interrupted() && original.Equivalent(sample);
             }
@@ -366,25 +347,18 @@ public partial class DesktopBar
                 if (!target.Background && GetForegroundWindow()==host && !SetForegroundWindow(target.Handle))
                     throw new LocalMiss("请切回原窗口再继续。");
                 seen=null;
-                verifiedMove=null;
             }
             var next=await Read(cancel);
-            // BoardMove has already seen the exact visual change twice.
-            // A third, independently scoped read with the new turn is enough
-            // to let the user act. Other changes still need to settle.
-            bool confirmed=verifiedMove!=null && BoardAt(seen) is { } before &&
-                BoardAt(next)?.ConfirmsHandoff(before,verifiedMove)==true;
-            if (!confirmed && seen!=null && !next.Equivalent(seen))
+            if (seen!=null && !next.Equivalent(seen))
             {
                 if (waitingForUser && !Interrupted())
                 {
                     CloseOverlay();
-                    TaskStatus(next.Page?.Result!=null ? "正在核对结果" :
-                        next.Board!=null ? "正在看棋盘" : "正在看你的修改",StopHint());
+                    TaskStatus("正在看你的修改",StopHint());
                 }
                 // Do not interrupt a long edit just because it crossed an
                 // animation timeout. Wait for both pixels and input to settle.
-                bool editing=waitingForUser && next.Page==null;
+                bool editing=waitingForUser;
                 for (int retry=0;;retry++)
                 {
                     await Task.Delay(editing ? 350 : 115,cancel);
@@ -394,80 +368,36 @@ public partial class DesktopBar
                     if (!editing && retry==9) throw new LocalMiss("画面仍在变化，请稍后再试。");
                 }
             }
-            if (!confirmed) verifiedMove=null;
-            // Deduplicate while waiting. A rejected proposal must get the
-            // newly sampled image and input timestamp even on the same board.
-            if (!rechecking && seen!=null && next.Equivalent(seen)) next=seen with { Tick=next.Tick };
-            rechecking=false;
+            // A caret blink must not wake a waiting model. A rejected
+            // proposal or explicit handback always gets a fresh observation.
+            if (waitingForUser && seen!=null && next.Equivalent(seen)) next=seen with { Tick=next.Tick };
             seen=next;
             Current();
-            if (seen.Page!=null) { visited=true; page=seen.Page; }
-            if (closingLabel!=null && BoardTurn.ResultLabel(seen.Page?.Result)!=closingLabel)
-                throw new LocalMiss("结束提示已变化，请核对结果。");
-            if (seen.Board!=null)
+            var image=restrict!=null ? restrict(seen) : seen.Frame!.Jpeg;
+            bool monitored=restrict==null && !seen.Target.Background;
+            var scene=seen;
+            string? Conflict(Collaboration.Decision step)
             {
-                var area=new Rect(seen.Board.Position(new(0,0)),seen.Board.Position(new(14,14)));
-                double border=area.Width/14;
-                area.Inflate(border,border);
-                subject=area;
-                guideBounds=[area];
-                anchor=new Point(area.X+area.Width/2,WorkArea(target.Handle).Top+3);
-                SchedulePosition();
+                if (step.Command?.Point is not { } point) return null;
+                if (!desktopVideo || scene.Frame?.Scope is not { } scope)
+                    return "当前画面无法标注。请使用控件名称，或等待用户操作。";
+                return CollaborationView.Project(scope,scene.Layout,scene.Stamp.Revision,point)==null
+                    ? "所选位置不在前台应用的可见区域。请重新查看完整画面，或等待用户操作。" : null;
             }
-            var image=restrict!=null ? restrict(seen) : seen.PlanningImage();
-            // The board adapter can reconstruct all occupied points and
-            // the current turn without retaining previous screenshots.
-            var role=playing switch { 'W'=>"助手执白，用户执黑。", 'B'=>"助手执黑，用户执白。", _=>"" };
-            if (BoardAt(seen) is { } evidence)
+            return new(image,seen.Facts)
             {
-                return new(image,seen.Facts+role,true) { Evidence=evidence,WaitStillCurrent=WaitStillCurrent,Conflict=step=>
-                {
-                    string? conflict=evidence.Conflict(step);
-                    rechecking=conflict!=null;
-                    return conflict;
-                }};
-            }
-            bool monitored=playing==null && restrict==null && !seen.Target.Background;
-            return new(image,seen.Facts+role)
-            {
+                Conflict=Conflict,
                 StillCurrent=monitored ? StillCurrent : null,
                 WaitStillCurrent=monitored ? null : WaitStillCurrent
             };
         }
 
-        void Comment(string text,DesktopMatch? move=null,bool waiting=false)
+        void Comment(string text,DesktopMatch? guide=null)
         {
             if (seen?.Frame is not { Scope:{ } scope } frame) return;
-            var available=seen.Page?.Viewport ?? scope.Client;
-            var caption=new TaskCue(text,frame,available,subject,move);
-            caption.Painted+=cue=>
-            {
-                CuePainted?.Invoke(cue);
-                // Keep the complete instruction in the bar if the page has
-                // no clear margin. Once it is actually legible on the page,
-                // the bar only needs to show whose turn it is and how to stop.
-                if (waiting && seen.Board!=null)
-                    Dispatcher.BeginInvoke(()=>
-                    {
-                        if (request==source && IsVisible && !Interrupted() && ActiveTaskCue==cue && !cue.ScreenBounds.IsEmpty)
-                            TaskStatus("轮到你了",!spoken ? "按 Esc 结束对局" : "语音协作中 · Esc 结束");
-                    });
-            };
-            DrawOverlay(frame.Bounds,caption,move==null ? null : [move]);
-        }
-
-        void Handoff(Collaboration.Decision move)
-        {
-            Check();
-            if (Interrupted()) return;
-            Current();
-            if (!ReferenceEquals(move,verifiedMove) || seen?.Board==null)
-                throw new LocalMiss("棋盘已变化，请核对当前回合。");
-            verifiedMove=null;
-            waitingForUser=true;
-            TaskStatus("轮到你了",StopHint());
-            Comment("轮到你了。",waiting:true);
-            CollaborationHandoff?.Invoke(move);
+            var caption=new TaskCue(text,frame,scope.Client,guide?.Bounds ?? Rect.Empty,guide);
+            caption.Painted+=cue=>CuePainted?.Invoke(cue);
+            DrawOverlay(frame.Bounds,caption,guide==null ? null : [guide]);
         }
 
         void Display(Collaboration.Decision step)
@@ -475,7 +405,6 @@ public partial class DesktopBar
             Check();
             if (Interrupted()) return;
             Current();
-            verifiedMove=null;
             waitingForUser=step.Waiting;
             if (step.Waiting) mayRebase=true;
             switch (step.Action)
@@ -486,7 +415,7 @@ public partial class DesktopBar
                     break;
                 case "wait":
                     TaskStatus("等你操作",step.Value);
-                    Comment(step.Value,waiting:true);
+                    Comment(step.Value);
                     break;
                 case "finish":
                     TaskStatus("协作完成",step.Value);
@@ -494,9 +423,7 @@ public partial class DesktopBar
                     leaveResult=true;
                     break;
                 case "blocked": TaskStatus("协作已停止",step.Value+" · 调整后请重新开始"); break;
-                case "open_app" when playing!=null: TaskStatus("正在打开浏览器",Sides()+" · Esc 结束"); break;
-                case "visit": TaskStatus("正在打开棋盘",step.Value); break;
-                case "select": TaskStatus(step.Value=="与朋友对战" ? "切换到双人模式" : "正在设置棋盘",step.Value); break;
+                case "click" when step.Command?.Point!=null: TaskStatus("正在定位",step.Value); break;
                 default: TaskStatus(step.Command!.Label,"按 Esc 可随时结束"); break;
             }
             CollaborationStep?.Invoke(step);
@@ -507,7 +434,7 @@ public partial class DesktopBar
             cancel.ThrowIfCancellationRequested();
             CloseOverlay();
             Current();
-            if (!Interrupted()) control.Pause();
+            control.Hold(observed);
             CollaborationReceipt?.Invoke(step,new(Outcome.Stale,""));
             return Outcome.Stale;
         }
@@ -521,38 +448,25 @@ public partial class DesktopBar
             var command=step.Command;
             if (view.Tick is not { } tick) return Outcome.Stale;
             if (tick!=LastInputTick()) return PauseAction(step,cancel);
-            DesktopMatch? match=null;
-            bool launch=command?.ChangesForeground==true;
+            if (command==null || command.Point!=null && (command.Action!=DesktopAction.Click || !spoken || !desktopVideo))
+                return Outcome.Rejected;
+            DesktopMatch match;
+            bool launch=command.ChangesForeground;
             if (launch)
             {
-                if (here || !selected.Desktop || playing!=null && (opened || visited)) return Outcome.Rejected;
-                var (choices,application)=await Task.Run(()=>ResolveSwitch(command!,cancel),cancel).WaitAsync(cancel);
-                if (command!.Action==DesktopAction.Switch)
+                if (!selected.Desktop) return Outcome.Rejected;
+                var (choices,application)=await Task.Run(()=>ResolveSwitch(command,cancel),cancel).WaitAsync(cancel);
+                if (command.Action==DesktopAction.Switch)
                 {
-                    if (playing!=null || choices.Length!=1 || choices[0].Handle==selected.Handle) return Outcome.Rejected;
+                    if (choices.Length!=1 || choices[0].Handle==selected.Handle) return Outcome.Rejected;
                 }
                 else if (application?.CanPreview!=true || choices.Length>1) return Outcome.Rejected;
-                match=new(command!,target.Frame,target.Frame,[],Mechanism.Switch)
+                match=new(command,selected.Frame,selected.Frame,[],Mechanism.Switch)
                     { Application=application,Destination=choices.SingleOrDefault(),RequireUniqueDestination=true };
-            }
-            else if (step.Action is "select" or "visit")
-            {
-                if (here || view.Page?.Existing==true || !BrowserWindow.IsBrowser(selected,true) || step.Action=="visit" && visited ||
-                    step.Action=="select" && (view.Page==null || view.Board!=null || view.Page.Result!=null))
-                    return Outcome.Rejected;
-            }
-            else if (view.Page!=null)
-            {
-                if (view.Board is not { } board || command?.Action!=DesktopAction.Click ||
-                    BoardPoint.Parse(command.Value) is not { Color:{ } color } cell ||
-                    playing!=null && playing!=color || (color=='W' ? "白方回合" : "黑方回合")!=view.Page.Turn)
-                    return Outcome.Rejected;
-                playing=color;
-                match=board.Locate(cell,command);
             }
             else
             {
-                if (selected.Background || command==null || view.Frame==null) return Outcome.Rejected;
+                if (selected.Background || view.Frame==null) return Outcome.Rejected;
                 EditorDraft? verified=null;
                 if (command.ContinuesText)
                 {
@@ -568,49 +482,49 @@ public partial class DesktopBar
                     }
                     draft=verified;
                 }
-                var native=await Task.Run(()=>selected.Locate(command,cancel,verified),cancel).WaitAsync(TimeSpan.FromSeconds(5),cancel);
+                var native=await Task.Run(()=>command.Point!=null ? view.Guide(command) :
+                    selected.Locate(command,cancel,verified),cancel).WaitAsync(TimeSpan.FromSeconds(5),cancel);
                 Current();
                 if (tick!=LastInputTick()) return PauseAction(step,cancel);
-                if (native.ReadOnly || native.Board!=null) return Outcome.Rejected;
+                if (native==null) return PauseAction(step,cancel);
+                if (native.ReadOnly!=(command.Point!=null)) return Outcome.Rejected;
                 if (native.AlreadySet) return Outcome.Duplicate;
-                if (!native.CanRunWithConsent)
+                bool guide=native.ReadOnly || !native.CanRunWithConsent;
+                if (guide && (command.Action!=DesktopAction.Click || !spoken || control.TrackPlanner==null))
+                    return Outcome.Rejected;
+                match=native.ReadOnly ? native : new WindowStepGuard(view.Frame,[],view.Stamp).Bind(native);
+                if (guide)
                 {
-                    if (command.Action!=DesktopAction.Click || playing!=null || !spoken || control.TrackPlanner==null)
-                        return Outcome.Rejected;
-                    // A button with arbitrary effects belongs to the user.
-                    // Avoid a generic invocation or a fabricated success.
-                    explicitWait=$"请你点击「{command.Value}」";
+                    // The user owns the click. An unlabelled location or a
+                    // button with arbitrary effects is never a dispatch ticket.
+                    var fresh=await Read(cancel);
+                    Current();
+                    if (tick!=LastInputTick()) return PauseAction(step,cancel);
+                    if (!view.Equivalent(fresh) || GetForegroundWindow()!=selected.Handle) return Outcome.Stale;
+                    var prompt=command.Value.Length<=20 ? $"请点击「{command.Value}」" : "请点击圈出的位置";
+                    explicitWait=prompt;
+                    if (!control.Hold(observed))
+                    {
+                        explicitWait=null;
+                        return Outcome.Stale;
+                    }
                     draft=null;
-                    CloseOverlay();
-                    control.Pause();
+                    if (control.Paused && control.Revision==observed+1 && request==source && IsVisible &&
+                        selected==target && GetForegroundWindow()==selected.Handle && !cancel.IsCancellationRequested)
+                    {
+                        Comment(prompt,match);
+                        CollaborationHandoff?.Invoke(step);
+                    }
                     return Outcome.Pointed;
                 }
-                match=new WindowStepGuard(view.Frame,[],view.Stamp).Bind(native);
             }
             Current();
             if (tick!=LastInputTick()) return PauseAction(step,cancel);
             if (Interrupted()) return Outcome.Stale;
             var expected=observed;
             var evidence=new DesktopDispatch.PreviewInput(tick,()=>!control.Current(expected) ? null : LastInputTick());
-            int preview=PreviewMs;
-            if (match?.Board!=null && BoardPoint.Parse(match.Command.Value) is { } move)
-            {
-                // The preview and the input use the very same model point.
-                // Give the message a full reading interval after layout.
-                var line=$"我下 {move.Cell}。";
-                string stopHint=!spoken ? "移动鼠标暂停 · Esc 结束" : "说「暂停」 · Esc 结束";
-                TaskStatus(line,stopHint);
-                Comment(line,match);
-                await System.Windows.Threading.Dispatcher.Yield(System.Windows.Threading.DispatcherPriority.ApplicationIdle);
-                Current();
-                if (ActiveTaskCue?.FirstPaint>0) TaskStatus("准备落子",stopHint);
-                preview=Math.Max(MoveNoticeMs,preview);
-            }
-            else
-            {
-                if (match!=null && !launch)
-                    DrawOverlay(match.Frame,new DesktopMarker(MarkerShape.Box,match),[match]);
-            }
+            int preview=PreviewTiming.For(command.Action,PreviewMs);
+            if (!launch) DrawOverlay(match.Frame,new DesktopMarker(MarkerShape.Box,match),[match]);
             long until=Environment.TickCount64+preview;
             while (until>Environment.TickCount64)
             {
@@ -623,35 +537,25 @@ public partial class DesktopBar
             if (Interrupted()) return Outcome.Stale;
             if (!launch && GetForegroundWindow()!=selected.Handle) return Outcome.Stale;
             using var limit=CancellationTokenSource.CreateLinkedTokenSource(cancel);
-            limit.CancelAfter(TimeSpan.FromSeconds(step.Action=="visit" ? 22 : 8));
+            limit.CancelAfter(TimeSpan.FromSeconds(8));
             Applied receipt;
             try
             {
                 if (launch)
                 {
                     if (GetForegroundWindow()!=host && (!TaskForeground() || !SetForegroundWindow(host))) return Outcome.Stale;
-                    receipt=await ActivateWindow(match!,null,evidence,cancel);
-                    opened=receipt.Outcome==Outcome.Done;
+                    receipt=await ActivateWindow(match,null,evidence,cancel);
                 }
                 else
                 {
-                    if (match?.Board==null)
-                    {
-                        var fresh=await Read(cancel);
-                        if (!evidence.Current) return PauseAction(step,cancel);
-                        if (!view.Equivalent(fresh)) return Outcome.Stale;
-                    }
+                    var fresh=await Read(cancel);
+                    if (!evidence.Current) return PauseAction(step,cancel);
+                    if (!view.Equivalent(fresh)) return Outcome.Stale;
                     Current();
                     if (Interrupted()) return Outcome.Stale;
-                    receipt=await dispatch.RunAsync(ticket=>step.Action switch
-                    {
-                        "visit" => BrowserControls.Visit(selected,ticket),
-                        "select" => BrowserControls.Select(selected,step.Value,ticket),
-                        _ when match!.Board!=null => BoardMove.Play(selected,match,selected.Handle,tick,ticket,true),
-                        _ => selected.Commit(match!,selected.Handle,tick,ticket)
-                    },limit.Token,dispatchSession,match!=null && DispatchStarted is { } started ? ()=>started(match) : null,
+                    receipt=await dispatch.RunAsync(ticket=>selected.Commit(match,selected.Handle,tick,ticket),
+                        limit.Token,dispatchSession,DispatchStarted is { } started ? ()=>started(match) : null,
                         view.Stamp.Revision,evidence);
-                    if (step.Action=="visit" && receipt.Outcome==Outcome.Done) visited=true;
                 }
             }
             catch (DesktopDispatch.InputChanged)
@@ -665,26 +569,9 @@ public partial class DesktopBar
             if (receipt.Outcome==Outcome.Unverified) RequireFreshReview=true;
             Check();
             mayRebase=false;
-            draft=receipt.Outcome==Outcome.Done && match!=null ? match.Edit?.Verified(match) : null;
-            if (receipt.Outcome==Outcome.Done && match?.Board!=null &&
-                BoardPoint.Parse(step.Value) is { Color:{ } colorPlayed } placed)
-            {
-                if (receipt.BoardEvidence is BoardEvidence.ResultOnly or BoardEvidence.MoveList)
-                {
-                    // A banner on a covered board authorizes a final read
-                    // only. Never let it lead to another mouse gesture.
-                    closingLabel=colorPlayed=='W' ? "白方获胜！" : "黑方获胜！";
-                    if (!Interrupted()) TaskStatus("正在核对结果","按 Esc 结束对局");
-                }
-                else if (receipt.BoardEvidence==BoardEvidence.Pixels)
-                {
-                    waitingForUser=true;
-                    verifiedMove=step;
-                    if (!Interrupted()) TaskStatus($"已下 {placed.Cell}",!spoken ? "按 Esc 结束对局" : "语音协作中 · Esc 结束");
-                }
-            }
+            draft=receipt.Outcome==Outcome.Done ? match.Edit?.Verified(match) : null;
             CollaborationReceipt?.Invoke(step,receipt);
-            if (receipt.Outcome==Outcome.Done && receipt.BoardEvidence==BoardEvidence.None) await Task.Delay(160,cancel);
+            if (receipt.Outcome==Outcome.Done) await Task.Delay(160,cancel);
             return receipt.Outcome;
         }
 
@@ -692,10 +579,9 @@ public partial class DesktopBar
         {
             Check();
             BeginTaskStrip(host);
-            if (playing!=null) TaskStatus("准备和你下五子棋",Sides()+" · Esc 结束");
-            else TaskStatus("正在查看当前窗口",StopHint());
+            TaskStatus("正在查看当前窗口",StopHint());
             taskControl=control;
-            if (control.TrackPlanner!=null && playing==null && restrict==null) adoptDuringTask=AdoptUserWindow;
+            if (desktopVideo) adoptDuringTask=AdoptUserWindow;
             control.Changed+=OnControl;
             if (control.Paused) OnControl();
             if (!target.Background && GetForegroundWindow()!=target.Handle && !SetForegroundWindow(target.Handle))
@@ -704,18 +590,9 @@ public partial class DesktopBar
             {
                 Current();
                 CloseOverlay();
-                if (turn.Reconsidering) TaskStatus(playing==null ? "正在重新核对" : "正在重新核对棋盘",StopHint());
-                else if (seen?.Page?.Result!=null) TaskStatus("正在核对结果",StopHint());
-                // Legacy proposals omit wait_after. Let the player move as
-                // soon as the page confirms their turn, even while the model
-                // considers its next wait. A late wait is revalidated above.
-                else if (verifiedMove!=null) TaskStatus("轮到你了",StopHint());
-                else if (seen?.Board!=null) TaskStatus("正在看棋盘",Sides()+" · Esc 结束");
-                else if (playing!=null) TaskStatus(seen?.Page!=null ? "正在检查对局设置" :
-                    opened ? "浏览器已打开" : "准备和你下五子棋",Sides()+" · Esc 结束");
-                else TaskStatus("正在查看当前窗口",StopHint());
+                TaskStatus(turn.Reconsidering ? "正在重新核对" : "正在查看当前窗口",StopHint());
                 return propose(turn,jpeg,Current,cancel);
-            },Act,Display,ct,control,Handoff);
+            },Act,Display,ct,control);
             if (report.Reason is not (Collaboration.Stop.Finished or Collaboration.Stop.Blocked))
                 TaskStatus("协作已停止",report.Reason switch
                 {
@@ -731,9 +608,9 @@ public partial class DesktopBar
             adoptDuringTask=null;
             control.Changed-=OnControl;
             taskControl=null;
-            // A result strip still owns Escape, but no task can consume F8.
-            // Normal listening reclaims that key only after a successful reset.
-            EndTaskSkip();
+            // F8 remains live while a spoken task hands the peer back.
+            // ResumeListening or EndSharing releases it at the boundary.
+            if (!voiceEntry || !voiceInTask || !sharing) EndTaskSkip();
             TaskResume.IsEnabled=false;
             draft=null;
             if (!leaveResult) CloseOverlay();

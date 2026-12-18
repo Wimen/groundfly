@@ -6,11 +6,11 @@ using Groundfly.Windows;
 
 static partial class Program
 {
-    enum Trial { Board, Handoff, Draft, Launch }
+    enum Trial { Draft, Launch }
 
     // The same media source and guards wrap both transports. Offline VAD and
     // tool events are triggered by the actual PCM packets, never a timer.
-    sealed class VerifiedExchange(IRealtimeWire? live, byte[] initial, Trial trial = Trial.Board,
+    sealed class VerifiedExchange(IRealtimeWire? live, byte[] initial, Trial trial,
         Action<VerifiedExchange>? clipStarted = null) : IRealtimeWire
     {
         public string? QwenModel => live?.QwenModel;
@@ -23,10 +23,7 @@ static partial class Program
                 LoadFixture("note-newline.wav","DA49C62B01B59895E67410802402AAEC5943200A267B2419D182743117242534"),
                 LoadFixture("note-revise.wav","C561C7745F27762B6415BC806FF49486B87C83816F6F6DCE9776E90BCD016120"),
                 LoadFixture("note-append.wav","2417F3426A988D10844D3C01289F44DC72D13601B80143B836EE44B53DC29C27")]
-            : trial == Trial.Handoff ? [BoardSpeech(true),BoardSpeech(false),
-            LoadFixture("switch-notepad.wav","AC8F1B9B574A71C4023B135D6A785A7410ACA1BCB344A92C6F9876EBF9960C19"),
-            LoadFixture("board-title.wav","ADE9BE825D8A25C484B6DABB0733424FAE8E377C513356703C180B40EF330BEC")]
-            : [BoardSpeech(true),BoardSpeech(false)];
+            : throw new ArgumentOutOfRangeException(nameof(trial));
         readonly int[] start = [5,-1,-1,-1];
         byte[] image = initial;
         volatile int current;
@@ -36,31 +33,23 @@ static partial class Program
         int utterances, images;
         bool created;
         string? pending;
-        Task upload = Task.CompletedTask;
         internal readonly long[] End = new long[4];
 
         // Advance only after the actual result, its receipt and a fresh
         // independently checked surface. The audio producer observes current last.
-        internal void Advance(byte[]? next = null)
+        internal void Advance(byte[] next)
         {
-            if (Calls != current+1 || pending != null || current+1 >= clips.Length ||
-                (trial is Trial.Draft or Trial.Launch || trial == Trial.Handoff && current > 0) != (next != null))
-                throw new BoardException("unexpected turn boundary");
-            if (next != null) image = next;
+            if (Calls != current+1 || pending != null || current+1 >= clips.Length || next.Length == 0)
+                throw new PracticeFailure("unexpected turn boundary");
+            image = next;
             current = current+1;
         }
         internal int Calls { get; private set; }
-        internal long Revision { get; private set; }
 
-        internal async Task FreezeAsync(CancellationToken ct)
+        internal Task<byte[]> Snapshot(CancellationToken ct)
         {
-            Revision++; // Retire queued frames and drain any earlier socket write before input.
-            await upload.WaitAsync(ct);
-        }
-        internal async Task<byte[]> Snapshot(CancellationToken ct)
-        {
-            if (Revision != 0) await Task.Delay(Timeout.Infinite,ct);
-            return image;
+            ct.ThrowIfCancellationRequested();
+            return Task.FromResult(image);
         }
 
         readonly long[] clipOrigin = new long[4];
@@ -97,11 +86,10 @@ static partial class Program
             if (gaps > 0)
                 Mark($"turn {i+1}, {gaps} intervals after peak, mean between permission checks " +
                     $"{Stopwatch.GetElapsedTime(peak.Checked,last.Checked).TotalMilliseconds / gaps:F2} ms");
-            if (trial == Trial.Board) return;
             if (Math.Abs(drift) > 120 || captureSlip[i] > 240)
-                throw new BoardException("synthetic speech timing outside the replay tolerance");
+                throw new PracticeFailure("synthetic speech timing outside the replay tolerance");
             if (Math.Abs(lag) > 120 || sendSlip > 240)
-                throw new BoardException("audio sender outside the replay tolerance");
+                throw new PracticeFailure("audio sender outside the replay tolerance");
         }
 
         // Exercise the same capture queue, interruption clock, backlog limit
@@ -197,7 +185,7 @@ static partial class Program
             {
                 case "input_audio_buffer.speech_started":
                     if (utterances >= clips.Length || start[utterances] < 0 || blocks <= start[utterances])
-                        throw new BoardException("unexpected speech onset");
+                        throw new PracticeFailure("unexpected speech onset");
                     utterances++;
                     Interlocked.Exchange(ref images,0);
                     break;
@@ -205,28 +193,21 @@ static partial class Program
                     if (Calls >= clips.Length || Calls != current || Calls+1 != utterances || pending != null || Volatile.Read(ref images) == 0 ||
                         End[Calls] == 0 || blocks < start[Calls]+Length(Calls) ||
                         e.GetProperty("name").GetString() != "propose_steps")
-                        throw new BoardException("unexpected proposal or incomplete media");
-                    if (trial != Trial.Board)
+                        throw new PracticeFailure("unexpected proposal or incomplete media");
+                    // Only the requested proposals may reach a real
+                    // desktop. A mismatch fails before execution.
+                    var json = e.GetProperty("arguments").GetString();
+                    var plan = json == null ? null : DesktopPlan.Decode(json);
+                    if (trial == Trial.Launch)
                     {
-                        // Only the requested proposals may reach a real
-                        // desktop. A mismatch fails before execution.
-                        var json = e.GetProperty("arguments").GetString();
-                        var plan = json == null ? null : DesktopPlan.Decode(json);
-                        if (trial == Trial.Launch)
-                        {
-                            if (plan?.Steps is not [var step] || !ExpectedLaunch(Calls,step))
-                                throw new BoardException($"turn {Calls+1} unexpected launch proposal, " +
-                                    (plan?.Steps is [var other] ? other.Action.ToString() : "missing or extra steps"));
-                        }
-                        else if (trial == Trial.Draft)
-                        {
-                            if (plan?.Steps is not [var edit] || !ExpectedEdit(Calls,edit))
-                                throw new BoardException($"turn {Calls+1} unexpected edit, {DraftIssue(Calls,json,plan)}");
-                        }
-                        else if (Calls < 2) CheckBoardPlan(plan,Calls==0,strict:true);
-                        else if (Calls == 2 ? plan?.Steps is not [{ Action:DesktopAction.Switch, Value:"记事本" or "Notepad" or "notepad" }]
-                            : plan?.Steps is not [{ Action:DesktopAction.Fill, Value:GameTitle, Target:null }])
-                            throw new BoardException("unexpected application or note");
+                        if (plan?.Steps is not [var step] || !ExpectedLaunch(Calls,step))
+                            throw new PracticeFailure($"turn {Calls+1} unexpected launch proposal, " +
+                                (plan?.Steps is [var other] ? other.Action.ToString() : "missing or extra steps"));
+                    }
+                    else if (trial == Trial.Draft)
+                    {
+                        if (plan?.Steps is not [var edit] || !ExpectedEdit(Calls,edit))
+                            throw new PracticeFailure($"turn {Calls+1} unexpected edit, {DraftIssue(Calls,json,plan)}");
                     }
                     pending = e.GetProperty("call_id").GetString();
                     Mark($"turn {Calls+1}, speech end to proposal {Clock.ElapsedMilliseconds-End[Calls]} ms");
@@ -244,16 +225,16 @@ static partial class Program
             var type = e.GetProperty("type").GetString();
             if (type == "input_image_buffer.append")
             {
-                if (Revision != 0 || !e.GetProperty("image").GetBytesFromBase64().AsSpan().SequenceEqual(image))
-                    throw new BoardException("unexpected or stale image");
-                if (live != null) await (upload = live.SendAsync(json,ct)).ConfigureAwait(false);
+                if (!e.GetProperty("image").GetBytesFromBase64().AsSpan().SequenceEqual(image))
+                    throw new PracticeFailure("unexpected or stale image");
+                if (live != null) await live.SendAsync(json,ct).ConfigureAwait(false);
                 Interlocked.Increment(ref images);
                 return;
             }
             if (type == "conversation.item.create")
             {
                 if (pending == null || e.GetProperty("item").GetProperty("call_id").GetString() != pending)
-                    throw new BoardException("unmatched receipt");
+                    throw new PracticeFailure("unmatched receipt");
                 pending = null;
             }
             int i = current;
@@ -269,7 +250,7 @@ static partial class Program
                 int n = offset < 0 ? 0 : Math.Clamp(clips[i].Length-offset,0,FrameSize);
                 if (audio.Length != FrameSize || audio.AsSpan(n).ContainsAnyExcept((byte)0) ||
                     n > 0 && !audio.AsSpan(0,n).SequenceEqual(clips[i].AsSpan(offset,n)))
-                    throw new BoardException("unexpected audio");
+                    throw new PracticeFailure("unexpected audio");
                 if (n > 0)
                 {
                     if (offset == 0) sendSlip = 0;
@@ -290,33 +271,18 @@ static partial class Program
             if (type == "session.update") Emit(new { type="session.updated" });
             if (type == "response.create")
             {
-                // Exercise the visible explanation that used to wrap under
-                // the new waveform between a local onset and remote VAD.
-                object[] explanation = trial==Trial.Handoff && Calls==1
-                    ? [new { type="message", content=new[] { new { type="text", text="已标出棋盘中心，先不下子。" } } }]
-                    : [];
-                var summary = new { id="summary"+Calls,status="completed",output=explanation };
+                var summary = new { id="summary"+Calls,status="completed",output=Array.Empty<object>() };
                 Emit(new { type="response.created",response=summary });
                 Emit(new { type="response.done",response=summary });
             }
             if (type != "input_audio_buffer.append" || Volatile.Read(ref start[i]) < 0) return;
             string item_id = "speech"+i, id = "answer"+i, call_id = "call"+i, name = "propose_steps";
-            // Delay just the simulated second start so the real local
-            // detector must remove the guide before the server speaks.
-            var onset = trial==Trial.Handoff && i==1 ? Math.Min(25,Length(i)) : 5;
-            if (blocks == start[i]+onset) Emit(new { type="input_audio_buffer.speech_started",item_id });
+            if (blocks == start[i]+5) Emit(new { type="input_audio_buffer.speech_started",item_id });
             if (blocks != start[i]+Length(i)+4) return;
             Emit(new { type="input_audio_buffer.speech_stopped",item_id });
             Emit(new { type="input_audio_buffer.committed",item_id });
             Emit(new { type="response.created",response=new { id } });
-            var arguments = trial == Trial.Launch ? LaunchProposal(i) : trial == Trial.Draft ? EditProposal(i) : i switch
-            {
-                0 => """{"steps":[{"action":"point","value":"棋盘 H8","shape":"arrow"}]}""",
-                1 => """{"steps":[{"action":"click","value":"棋盘 H8 黑子"}]}""",
-                2 => """{"steps":[{"action":"switch","value":"记事本"}]}""",
-                3 => """{"steps":[{"action":"type","value":"开局记录"}]}""",
-                _ => throw new BoardException("unexpected speech index")
-            };
+            var arguments = trial == Trial.Launch ? LaunchProposal(i) : EditProposal(i);
             Emit(new { type="response.function_call_arguments.done",response_id=id,call_id,name,arguments });
             var output = new { type="function_call",status="completed",call_id,name,arguments };
             Emit(new { type="response.done",response=new { id,status="completed",output=new[] { output } } });

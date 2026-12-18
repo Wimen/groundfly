@@ -1,4 +1,6 @@
 using System.IO;
+using System.Runtime.InteropServices;
+using Microsoft.Win32.SafeHandles;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -27,7 +29,10 @@ internal sealed class RtcHost : QwenRtcConnection.IRawPeer
     readonly TaskCompletionSource<bool> started = new(TaskCreationOptions.RunContinuationsAsynchronously);
     readonly TaskCompletionSource closing = new(TaskCreationOptions.RunContinuationsAsynchronously);
     readonly TaskCompletionSource exited = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    readonly TaskCompletionSource stopped = new(TaskCreationOptions.RunContinuationsAsynchronously);
     readonly bool playback;
+    volatile string cleanup = "not-started";
+    internal string CleanupStatus => cleanup;
     volatile bool missingRuntime;
     int outboundCount, outboundChars, inboundChars;
     int pendingPixels;
@@ -46,10 +51,18 @@ internal sealed class RtcHost : QwenRtcConnection.IRawPeer
         thread.Start();
         try
         {
-            if (!await host.started.Task.WaitAsync(TimeSpan.FromSeconds(12),ct).ConfigureAwait(false))
+            // A new WebView2 profile may take more than ten seconds on
+            // first launch. Use one cancellable deadline for all callers.
+            if (!await host.started.Task.WaitAsync(TimeSpan.FromSeconds(25),ct).ConfigureAwait(false))
                 throw new MediaStartupException(host.missingRuntime);
             ct.ThrowIfCancellationRequested();
             return host;
+        }
+        catch (TimeoutException)
+        {
+            host.Retire();
+            ct.ThrowIfCancellationRequested();
+            throw new MediaStartupException();
         }
         catch
         {
@@ -184,6 +197,8 @@ internal sealed class RtcHost : QwenRtcConnection.IRawPeer
     {
         HwndSource? window = null;
         CoreWebView2Controller? controller = null;
+        CoreWebView2Environment? env = null;
+        SafeFileHandle? owner = null;
         DirectoryInfo? folder = null;
         var released = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         try
@@ -198,7 +213,10 @@ internal sealed class RtcHost : QwenRtcConnection.IRawPeer
                 PositionX = -32000, PositionY = -32000
             });
             folder = Directory.CreateTempSubdirectory("groundfly-peer-");
-            var env = await CoreWebView2Environment.CreateAsync(null,folder.FullName,new CoreWebView2EnvironmentOptions
+            // Keep this exact temporary directory pinned against a rename or
+            // replacement until its contents have been removed.
+            owner = PinDirectory(folder.FullName);
+            env = await CoreWebView2Environment.CreateAsync(null,folder.FullName,new CoreWebView2EnvironmentOptions
             {
                 AllowSingleSignOnUsingOSPrimaryAccount = false,
                 ReleaseChannels = CoreWebView2ReleaseChannels.Stable,
@@ -228,34 +246,132 @@ internal sealed class RtcHost : QwenRtcConnection.IRawPeer
         finally
         {
             Retire();
+            // The transport can retire on an error before the caller posts
+            // stop. Release the tracks, AudioContext and RTCPeerConnection on
+            // the owning STA without reopening either public message queue.
+            cleanup = "stopping";
+            if (page != null && !stopped.Task.IsCompleted)
+            {
+                try
+                {
+                    page.IsMuted = true;
+                    if (page.Source == Page)
+                    {
+                        page.PostWebMessageAsJson("""{"type":"stop"}""");
+                        await stopped.Task.WaitAsync(TimeSpan.FromMilliseconds(350));
+                    }
+                }
+                catch (Exception) { /* A failed renderer may no longer answer. */ }
+            }
             page = null;
             try { controller?.Close(); } catch (Exception) { }
-            try { window?.Dispose(); } catch (Exception) { }
             try
             {
+                // BrowserProcessExited releases the user data folder. Keep the
+                // environment and STA alive for this notification, even if the
+                // public five-second disposal deadline has already elapsed.
                 if (controller != null)
                 {
-                    try { await released.Task.WaitAsync(TimeSpan.FromSeconds(3)); }
-                    catch (TimeoutException) { }
+                    cleanup = "waiting-for-browser";
+                    try { await released.Task.WaitAsync(TimeSpan.FromSeconds(8)); }
+                    catch (TimeoutException) { cleanup = "browser-timeout"; }
                 }
-                if (folder != null) await RemovePrivateFolder(folder);
+                if (folder != null && owner != null && (controller == null || released.Task.IsCompleted))
+                    await RemovePrivateFolder(folder,owner);
             }
-            finally { dispatcher.BeginInvokeShutdown(DispatcherPriority.Send); }
+            finally
+            {
+                GC.KeepAlive(env);
+                owner?.Dispose();
+                try { window?.Dispose(); } catch (Exception) { }
+                dispatcher.BeginInvokeShutdown(DispatcherPriority.Send);
+            }
         }
     }
 
-    static async Task RemovePrivateFolder(DirectoryInfo folder)
+    [DllImport("kernel32.dll", CharSet=CharSet.Unicode, SetLastError=true)]
+    static extern SafeFileHandle CreateFile(string path,uint access,FileShare share,nint security,
+        FileMode disposition,uint flags,nint template);
+    [DllImport("kernel32.dll", SetLastError=true)]
+    static extern bool SetFileInformationByHandle(SafeFileHandle file,int type,in uint info,uint length);
+
+    // Open the directory itself for listing, without delete sharing. Its
+    // name cannot be swapped while we descend. Never follow a junction.
+    static SafeFileHandle PinDirectory(string path)
     {
-        for (var i = 0; i < 8; i++)
+        const uint list = 1, directory = 0x02000000, openReparsePoint = 0x00200000;
+        var pin = CreateFile(path,list,FileShare.ReadWrite,0,FileMode.Open,directory | openReparsePoint,0);
+        try
         {
+            if (pin.IsInvalid)
+                throw new IOException("Private profile could not be pinned.",Marshal.GetLastWin32Error());
+            if ((File.GetAttributes(path) & (FileAttributes.ReparsePoint | FileAttributes.Directory)) != FileAttributes.Directory)
+                throw new InvalidDataException();
+            return pin;
+        }
+        catch { pin.Dispose(); throw; }
+    }
+
+    static void ClearPrivateTree(DirectoryInfo folder,int depth,ref int remaining)
+    {
+        if (depth > 32 || (File.GetAttributes(folder.FullName) & FileAttributes.ReparsePoint) != 0)
+            throw new InvalidDataException();
+        foreach (var item in folder.EnumerateFileSystemInfos())
+        {
+            if (--remaining < 0 || (item.Attributes & FileAttributes.ReparsePoint) != 0)
+                throw new InvalidDataException();
+            if (item is DirectoryInfo child)
+            {
+                using (PinDirectory(child.FullName)) ClearPrivateTree(child,depth+1,ref remaining);
+                child.Delete(); // Never recurse through a replacement.
+            }
+            else if ((item.Attributes & FileAttributes.ReadOnly) == 0) item.Delete();
+            else
+            {
+                // Unlink only this entry. Clearing read-only attributes by
+                // path would alter other names of a hard-linked file.
+                using var file = CreateFile(item.FullName,0x10000,FileShare.ReadWrite,0,FileMode.Open,0x00200000,0);
+                uint disposition = 0x01 | 0x10; // DELETE | IGNORE_READONLY_ATTRIBUTE
+                if (file.IsInvalid || !SetFileInformationByHandle(file,21,in disposition,sizeof(uint)))
+                    throw new IOException("Private file could not be removed.",Marshal.GetLastWin32Error());
+            }
+        }
+    }
+
+    async Task RemovePrivateFolder(DirectoryInfo folder,SafeFileHandle owner)
+    {
+        // Retry only the profile created by this peer. Antivirus and the OS
+        // can briefly retain a file even after WebView2 signals shutdown.
+        int attempt = 0;
+        foreach (int delay in new[] { 0,50,100,200,400,600,800,1000 })
+        {
+            if (delay != 0) await Task.Delay(delay);
+            attempt++;
             try
             {
-                folder.Delete(recursive:true);
+                if (!owner.IsClosed)
+                {
+                    int remaining = 8192;
+                    ClearPrivateTree(folder,0,ref remaining);
+                    owner.Dispose();
+                }
+                // Empty only. Never traverse an unpinned path, even on retry.
+                if ((File.GetAttributes(folder.FullName) & FileAttributes.ReparsePoint) != 0)
+                    throw new InvalidDataException();
+                folder.Delete();
+                cleanup = "removed";
                 return;
             }
-            catch (DirectoryNotFoundException) { return; }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
-            await Task.Delay(100);
+            catch (InvalidDataException) { cleanup = "unsafe-entry-or-limit"; return; }
+            catch (DirectoryNotFoundException) when (!Directory.Exists(folder.FullName))
+            {
+                cleanup = "removed";
+                return;
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                cleanup = $"delete-attempt={attempt} code={ex.HResult & 0xffff} stop-ack={stopped.Task.IsCompleted}";
+            }
         }
     }
 
@@ -372,9 +488,16 @@ internal sealed class RtcHost : QwenRtcConnection.IRawPeer
         };
         web.WebMessageReceived += (_,e) =>
         {
-            if (closing.Task.IsCompleted) return;
             if (!served || e.Source != Page || web.Source != Page) { Retire(); return; }
             var json = e.WebMessageAsJson;
+            if (json is { Length: > 0 and <= 128 } && !stopped.Task.IsCompleted &&
+                (json.Contains("\"stopped\"",StringComparison.Ordinal) || json.Contains("\"failed\"",StringComparison.Ordinal)))
+            {
+                using var notice = JsonDocument.Parse(json);
+                if (notice.RootElement.TryGetProperty("type",out var type) &&
+                    (type.ValueEquals("stopped") || type.ValueEquals("failed"))) stopped.TrySetResult();
+            }
+            if (closing.Task.IsCompleted) return;
             ReleasePixelTicket(json);
             if (json is not { Length: > 0 and <= MaxEnvelope } ||
                 Interlocked.Add(ref inboundChars,json.Length) > MaxQueuedChars || !received.Writer.TryWrite(json))

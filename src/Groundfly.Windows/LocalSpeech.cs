@@ -64,7 +64,7 @@ public partial class DesktopBar
         Command.Text = words;
         Command.CaretIndex = words.Length;
         if (TextSizeRequest.Parse(words) != null || Collaboration.Goal(words) != null || MarkStyle.Parse(words) != null || MarkStyle.Note(words) != null ||
-            InstantCommand.Parse(words) != null || BoardPoint.Local(words) != null)
+            InstantCommand.Parse(words) != null)
             await PreviewAsync(direct:target.Desktop);
         else
         {

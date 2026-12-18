@@ -51,13 +51,25 @@ internal sealed class DesktopHost
         };
     }
 
+    // A legacy MOSS key alone does not select an account for the RTC-only
+    // desktop. Never merge it into a stored profile, reuse it as a Qwen key,
+    // or override an explicitly selected provider or connection.
+    internal static CloudProfile? SavedProfile(Func<string,string?> read, Func<CloudProfile?> load)
+    {
+        bool Has(string name) => !string.IsNullOrWhiteSpace(read(name));
+        if (Has("GROUNDFLY_PROVIDER") || Has("DASHSCOPE_API_KEY")) return null;
+        var legacy = read("MOSS_API_KEY");
+        if (string.IsNullOrWhiteSpace(legacy)) return load();
+        if (Has("DASHSCOPE_BASE_URL") || Has("GROUNDFLY_REGION") || Has("GROUNDFLY_MODEL")) return null;
+        var saved = load();
+        return saved is { UseRtc:true, ConflictingKeys:false } && CloudProfile.ValidDashScopeKey(saved.Key) &&
+            !CloudProfile.SameKey(saved.Key,legacy.Trim())
+            ? saved : null;
+    }
+
     internal bool Start()
     {
-        // A process launched with a selected provider or a supplied credential
-        // never silently falls back to a different, saved account.
-        if (!new[] { "GROUNDFLY_PROVIDER", "DASHSCOPE_API_KEY", "MOSS_API_KEY" }
-            .Any(k => !string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable(k))))
-            CloudProfile.Override = ProfileStore.Load();
+        CloudProfile.Override = SavedProfile(Environment.GetEnvironmentVariable,ProfileStore.Load);
         Application.Current.MainWindow = dock;
         ShowDock();
         seenQuickStart = QuickStartWindow.Seen;

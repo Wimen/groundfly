@@ -82,9 +82,8 @@ public static class WindowTask
                 var command = DesktopPlan.DecodeStep(item);
                 return command switch
                 {
-                    { Action: DesktopAction.Fill or DesktopAction.Check or DesktopAction.Uncheck or DesktopAction.Scroll }
+                    { Action: DesktopAction.Fill or DesktopAction.Check or DesktopAction.Uncheck or DesktopAction.Scroll or DesktopAction.Click }
                         => new(command, false),
-                    { Action: DesktopAction.Click } when BoardPoint.Parse(command.Value) == null => new(command, false),
                     _ => null
                 };
             }

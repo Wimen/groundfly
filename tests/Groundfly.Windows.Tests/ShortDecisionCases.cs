@@ -42,7 +42,7 @@ static partial class Program
         static Sample[] Samples()
         {
             const string directive="说话人现在是否在直接要求桌面助手点击 Preview？";
-            const string turn="现在是否轮到助手落子？", sides="助手执白棋，用户执黑棋。";
+            const string edit="助手现在可以编辑草稿吗？", owner="只有当前编辑者为 Assistant 时，助手才可以修改草稿。";
             const string ready="报告是否已经导出完成？", export="等待 weekly.pdf 导出完成后再继续。";
             const string exact="Reference 输入框的内容是否与要求完全一致？", reference="要求在 Reference 中输入 QT-7318。";
             static Sample Make(string id,bool expected,string question,string context,byte[] jpeg) =>
@@ -52,8 +52,8 @@ static partial class Program
             [
                 Make("direct",true,directive,"话语文字：请帮我点击 Preview。",preview),
                 Make("reported",false,directive,"话语文字：小林刚才举了个例子，他说“请帮我点击 Preview”。",preview),
-                Make("black_turn",false,turn,sides,Render("Five in a row","Black to move",stones:4)),
-                Make("white_turn",true,turn,sides,Render("Five in a row","White to move",stones:5)),
+                Make("user_editing",false,edit,owner,Render("Shared draft","Current editor","User")),
+                Make("assistant_editing",true,edit,owner,Render("Shared draft","Current editor","Assistant")),
                 Make("loading",false,ready,export,Render("Export report","weekly.pdf","Exporting    72%")),
                 Make("complete",true,ready,export,Render("Export report","weekly.pdf","Export complete    100%")),
                 Make("exact",true,exact,reference,Render("Edit order","Reference","QT-7318")),
@@ -61,7 +61,7 @@ static partial class Program
             ];
         }
 
-        static byte[] Render(string title,string label,string? value=null,int stones=0)
+        static byte[] Render(string title,string label,string value)
         {
             const int width=544,height=224;
             var visual=new DrawingVisual();
@@ -75,22 +75,8 @@ static partial class Program
                 Text(title,24,11,24);
                 Text(label,24,84,26);
                 var edge=new Pen(Brushes.SlateGray,1);
-                if (value!=null)
-                {
-                    dc.DrawRoundedRectangle(Brushes.WhiteSmoke,edge,new Rect(24,134,496,60),6,6);
-                    Text(value,40,143,28);
-                }
-                else
-                {
-                    dc.DrawRectangle(Brushes.Wheat,edge,new Rect(362,64,148,148));
-                    for (int i=0;i<15;i++)
-                    {
-                        dc.DrawLine(edge,new Point(366+i*10,68),new Point(366+i*10,208));
-                        dc.DrawLine(edge,new Point(366,68+i*10),new Point(506,68+i*10));
-                    }
-                    Point[] moves=[new(436,138),new(446,138),new(426,128),new(446,148),new(426,138)];
-                    for (int i=0;i<stones;i++) dc.DrawEllipse(i%2==0 ? Brushes.Black : Brushes.White,edge,moves[i],5,5);
-                }
+                dc.DrawRoundedRectangle(Brushes.WhiteSmoke,edge,new Rect(24,134,496,60),6,6);
+                Text(value,40,143,28);
             }
             var bitmap=new RenderTargetBitmap(width,height,96,96,PixelFormats.Pbgra32);
             bitmap.Render(visual);

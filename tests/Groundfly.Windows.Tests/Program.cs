@@ -52,6 +52,8 @@ static partial class Program
     {
         using var profileIsolation = ProfileStore.UseTemporaryDirectoryForTests();
         if (args is ["--verify-grant"]) return VoiceGrantTests.VerifyInChild(profileIsolation.Folder);
+        if (args is ["--rtc-window-live"]) return RtcAcceptance.Run();
+        if (args is ["--rtc-window-live","--fixture"]) return RtcAcceptance.Fixture();
         if (args is ["--rtc-host"]) return RtcHostTests.Run().GetAwaiter().GetResult();
         if (args is ["--accessibility-fixture"]) return ChromiumAccessibilityTests.Fixture();
         if (args is ["--accessibility-checks"]) return ChromiumAccessibilityTests.Run();
@@ -92,21 +94,10 @@ static partial class Program
             test.Shutdown();
             return 0;
         }
-        if (args is ["--browser"] or ["--browser-qwen"]) return Browser(args[0] == "--browser-qwen");
-        if (args is ["--browser-typed-fixture"]) return Browser(false,match:true);
-        if (args is ["--collaboration-board"] or ["--collaboration-board-qwen"] or ["--collaboration-board-cancel"])
-            return CollaborationBoard(args[0]=="--collaboration-board-qwen",args[0]=="--collaboration-board-cancel");
-        if (args is ["--collaboration-board-existing"] or ["--collaboration-board-existing-qwen"])
-            return CollaborationBoard(args[0].EndsWith("-qwen",StringComparison.Ordinal),false,existing:true);
-        if (args is ["--collaboration-board-vision-qwen"]) return CollaborationBoard(true,false,vision:true);
-        if (args is ["--collaboration-board-voice"] or ["--collaboration-board-voice-qwen"])
-            return CollaborationBoard(args[0]=="--collaboration-board-voice-qwen",false,true);
         if (args is ["--short-checks"] or ["--short-checks-qwen"])
             return ShortDecisionCases(args[0]=="--short-checks-qwen");
         if (args is ["--collaboration-notepad"] or ["--collaboration-notepad-qwen"])
             return CollaborationNotepad(args[0]=="--collaboration-notepad-qwen");
-        if (args is ["--browser-handoff"] or ["--browser-handoff-qwen"]) return Browser(args[0] == "--browser-handoff-qwen", handoff:true);
-        if (args is ["--browser-conversation"] or ["--browser-conversation-qwen"]) return Browser(args[0] == "--browser-conversation-qwen", conversation:true);
         if (args is ["--autocomplete-fixture"]) return AutocompleteTests.Fixture();
         if (args is ["--focus-fixture"]) return DesktopFollowTests.PageFixture();
         if (args is ["--controls-fixture"]) return ControlSnapshotTests.Fixture();

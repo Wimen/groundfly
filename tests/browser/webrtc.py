@@ -10,6 +10,9 @@ of reading a new button code after a tool receipt without further speech.
 Only --qwen or --qwen-continuation submits one billable 30-second test with
 DASHSCOPE_API_KEY and a dedicated Beijing DASHSCOPE_BASE_URL. The latter
 checks fresh pixels (freshVideo) and flags a second tool (desktopFollowUp).
+The silent condition sends response.create. Add --second-speech to replay
+the same synthetic utterance instead, or --refresh-tools to update the
+task instructions first. Each condition runs in a separate invocation.
 When direct host candidates are disabled, --relay-port PORT takes a local
 TCP TURN service on 127.0.0.1 (user groundfly, password RTC_TEST_RELAY).
 That option cannot be combined with live probes. No live clicks or retries.
@@ -155,18 +158,44 @@ def task_window(browser, peer, child, commands):
         app.close()
 
 
-def continuation_report(test, result, live):
+def continuation_report(test, result, live, *, second_speech=False, refresh_tools=False, vad="semantic_vad"):
     """Report only known outcomes and counters. Never echo model or browser strings."""
-    report = {"peer": "qwen" if live else "local", "test": test}
-    for name in ("firstToolMs", "requestMs", "followUpMs", "readyMs", "vadStartMs", "vadStopMs",
+    report = {"peer": "qwen" if live else "local", "test": test, "vad": vad,
+              "trigger": "second_speech" if second_speech else "response.create", "refreshTools": refresh_tools}
+    classification = result.get("classification")
+    kinds = {"old_only", "new_included", "old_and_new", "no_code", "almost_exact", "wrong_code",
+             "exact_tool", "exact_text"}
+    report["classification"] = classification if isinstance(classification, str) and classification in kinds else "unknown"
+    for name in ("lettersOff", "firstToolMs", "requestMs", "followUpMs", "readyMs", "vadStartMs", "vadStopMs",
+                 "changedMs", "encodedMs", "receiptMs", "refreshRequestedMs", "toolsUpdatedMs",
+                 "secondAudioStartMs", "secondAudioEndMs", "secondVadStartMs", "secondVadStopMs", "secondCommitMs",
                  "refreshEncoded", "encoderWaitMs", "encodedFrames", "decodedFrames", "sentAudioPackets", "receivedAudioPackets"):
         value = result.get(name)
-        if type(value) is int and 0 <= value <= 1_000_000:
+        if type(value) is int and 0 <= value <= (7 if name == "lettersOff" else 1_000_000):
             report[name] = value
-    for name in ("closed", "receipt", "freshVideo", "desktopFollowUp"):
+    for name in ("secondCall", "closed", "receipt", "freshVideo", "desktopFollowUp", "responseCreate", "secondSpeech"):
         report[name] = result.get(name) is True
+
+    def ordered(*keys):
+        return all(key in report for key in keys) and all(report[a] <= report[b] for a, b in zip(keys, keys[1:]))
+
+    refresh = ("refreshRequestedMs", "toolsUpdatedMs") if refresh_tools else ()
+    order = ordered("firstToolMs", *refresh, "changedMs", "encodedMs", "receiptMs", "requestMs")
+    if not refresh_tools:
+        order &= "refreshRequestedMs" not in report and "toolsUpdatedMs" not in report
+    order &= result.get("responseCreate") is (not second_speech) and result.get("secondSpeech") is second_speech
+    if second_speech:
+        order &= ordered("requestMs", "secondAudioStartMs", "secondVadStartMs", "secondVadStopMs", "secondCommitMs")
+        order &= ordered("secondAudioStartMs", "secondAudioEndMs")
+        if order:
+            order &= report["secondAudioEndMs"] - report["secondAudioStartMs"] >= 3500
+            order &= max(report["secondCommitMs"], report["secondAudioEndMs"]) <= report["requestMs"] + report.get("followUpMs", 0)
+    else:
+        order &= not any(k.startswith("second") and k.endswith("Ms") for k in report)
+    report["causalOrder"] = order
     error = result.get("error")
-    known = {"unexpected_speech", "provider_error", "unbound_response", "unbound_call",
+    known = {"unexpected_format", "unexpected_speech", "missing_second_vad", "unexpected_update", "refresh_timeout",
+             "provider_error", "unbound_response", "unbound_call",
              "unconfirmed_response", "unconfirmed_call", "first_tool_missing", "invalid_text",
              "wrong_first_code", "stale_code", "wrong_fresh_code", "continuation_timeout",
              "timeout", "connection_timeout", "configuration_timeout", "no_ice_candidates", "encoder_stalled",
@@ -176,17 +205,21 @@ def continuation_report(test, result, live):
         safe = isinstance(error, str) and (error in known or re.fullmatch(r"http_[0-9]{3}", error))
         report["error"] = error if safe else "probe_failed"
     expected = {"continuation-no-tool": "first_tool_missing", "continuation-stale": "stale_code",
+                "continuation-no-second-vad": "missing_second_vad", "continuation-refresh-missing": "refresh_timeout",
                 "continuation-silent": "continuation_timeout", "continuation-speech": "unexpected_speech"}.get(test)
     if expected and not live:
         report["pass"] = report["closed"] and not result.get("pass") and report.get("error") == expected
         if report["pass"]:
             report["rejected"] = report.pop("error")
     else:
+        tool = report["desktopFollowUp"]
         report["pass"] = bool(not error and result.get("pass") is True and report["closed"] and report["receipt"]
                               and report["freshVideo"] and report.get("refreshEncoded", 0) >= 1
-                              and "encoderWaitMs" in report
+                              and "encoderWaitMs" in report and order
                               and "firstToolMs" in report and "followUpMs" in report
-                              and (live or report["desktopFollowUp"] == (test == "continuation")))
+                              and result.get("secondCall") is tool and result.get("desktopFollowUp") is tool
+                              and report["classification"] == ("exact_tool" if tool else "exact_text")
+                              and (live or tool == (test != "continuation-text")))
     return report
 
 
@@ -209,12 +242,19 @@ def main():
     probe.add_argument("--native-task", action="store_true", help="rehearse RTC collaboration on a local page")
     probe.add_argument("--native-return", action="store_true", help="rehearse a new voice turn after an RTC task")
     probe.add_argument("--continuation", action="store_true", help="offline fresh-video and rejection checks")
+    arm = parser.add_mutually_exclusive_group()
+    arm.add_argument("--second-speech", action="store_true", help="replay the fixture on the same audio track instead of response.create")
+    arm.add_argument("--refresh-tools", action="store_true", help="wait for an in-band task tool update before the new frame")
+    parser.add_argument("--vad", choices=("semantic_vad", "server_vad"), help="continuation detector (default semantic_vad)")
     args = parser.parse_args()
     live = args.qwen or args.qwen_continuation
     task = args.native_task or args.native_return
     native = args.native or task
     if (native or args.continuation) and live:
         parser.error("Local probes require offline loopback")
+    if (args.second_speech or args.refresh_tools or args.vad) and not (args.continuation or args.qwen_continuation):
+        parser.error("Select --continuation or --qwen-continuation for these controls")
+    vad = args.vad or "semantic_vad"
     wav, digest = WAV, DIGEST
     if task:
         wav = WAV.with_name("note-title.wav")
@@ -259,10 +299,16 @@ def main():
             if native:
                 tests = ["native-return" if args.native_return else "native-task" if task else "native"]
             if args.qwen_continuation or args.continuation:
-                tests = ["continuation"]
-                if not live:
+                if args.second_speech:
+                    tests = ["continuation-voice", "continuation-no-second-vad"]
+                elif args.refresh_tools:
+                    tests = ["continuation-refresh", "continuation-refresh-missing"]
+                else:
+                    tests = ["continuation"]
                     tests.extend(["continuation-text", "continuation-stale", "continuation-no-tool",
                                   "continuation-silent", "continuation-speech"])
+                if live:
+                    tests = tests[:1]
             for test in tests:
                 page = browser.new_page()
                 page.route("**/*", lambda route: route.abort())
@@ -276,7 +322,8 @@ def main():
                 window = SimpleQueue() if task else None
                 with native_bridge(page, window) if native else nullcontext() as child:
                     page.evaluate(HERE.joinpath("webrtc.js").read_text(encoding="utf-8"),
-                                  {"live": live, "wav": encoded, "followup": followup, "relay": relay, "test": test})
+                                  {"live": live, "wav": encoded, "followup": followup, "relay": relay, "test": test,
+                                   "secondSpeech": args.second_speech, "refreshTools": args.refresh_tools, "vad": vad})
                     page.add_script_tag(content=script)
                     result = (task_window(browser, page, child, window) if task
                               else page.evaluate("() => window.probeResult"))
@@ -287,7 +334,8 @@ def main():
                             result.update({"pass": False, "error": "native_shutdown"})
                 page.close()
                 if test.startswith("continuation"):
-                    result = continuation_report(test, result, live)
+                    result = continuation_report(test, result, live, second_speech=args.second_speech,
+                                                 refresh_tools=args.refresh_tools, vad=vad)
                 print(json.dumps(result, sort_keys=True), flush=True)
                 if not result.get("pass"):
                     return 1

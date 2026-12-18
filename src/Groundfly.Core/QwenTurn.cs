@@ -186,7 +186,8 @@ public sealed partial class QwenTurn(IRealtimeWire wire)
         {
             // A one-utterance request is bound to the single approved still.
             // It must not start the continuous desktop capture loop.
-            var still=tracks.SendVideoAsync(new(jpeg,System.Diagnostics.Stopwatch.GetTimestamp(),0),ct);
+            var captured=System.Diagnostics.Stopwatch.GetTimestamp();
+            Task still=Task.CompletedTask;
             long offset=0;
             try
             {
@@ -196,6 +197,13 @@ public sealed partial class QwenTurn(IRealtimeWire wire)
                     CheckAudio(pcm);
                     if (still.IsFaulted || still.IsCanceled) await still;
                     await tracks.SendAudioAsync(new(pcm,offset),recording);
+                    // Start the still only after the first PCM write succeeds.
+                    // Subsequent microphone blocks never wait on the image.
+                    if (offset==0)
+                    {
+                        recording.ThrowIfCancellationRequested();
+                        still=tracks.SendVideoAsync(new(jpeg,captured,0),ct);
+                    }
                     offset+=pcm.Length/2;
                 }
             }

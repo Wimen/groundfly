@@ -13,6 +13,7 @@ static partial class ConversationTests
         internal readonly ConcurrentQueue<QwenAudioBlock> Audio = new();
         internal readonly ConcurrentQueue<QwenVideoFrame> Video = new();
         internal readonly TaskCompletionSource Held = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        internal readonly TaskCompletionSource ReleaseVideo = new(TaskCreationOptions.RunContinuationsAsynchronously);
         internal int Detaches, Aborted, Attempts, Silences;
         public bool Playback => playback;
         internal bool RequestsPlayback;
@@ -49,21 +50,26 @@ static partial class ConversationTests
             return Events.SendAsync(json,ct);
         }
 
-        public Task SendAudioAsync(QwenAudioBlock block, CancellationToken ct)
+        public async Task SendAudioAsync(QwenAudioBlock block, CancellationToken ct)
         {
+            if (Events.BlockAudio is { } gate && block.FirstSample == 0)
+            {
+                Events.Blocked.TrySetResult();
+                await gate.Task.WaitAsync(ct);
+            }
             ct.ThrowIfCancellationRequested();
             Audio.Enqueue(block with { Pcm16 = block.Pcm16.ToArray() });
-            return Task.CompletedTask;
         }
 
         public async Task SendVideoAsync(QwenVideoFrame frame, CancellationToken ct)
         {
+            if (Audio.IsEmpty) throw new InvalidOperationException("Video arrived before the first accepted PCM block");
             if (Interlocked.Increment(ref Attempts) == holdFrame)
             {
                 pendingVideo = ct;
                 Held.TrySetResult();
-                try { await Task.Delay(Timeout.Infinite,ct); }
-                finally { Interlocked.Increment(ref Aborted); }
+                try { await ReleaseVideo.Task.WaitAsync(ct); }
+                catch (OperationCanceledException) { Interlocked.Increment(ref Aborted); throw; }
             }
             ct.ThrowIfCancellationRequested();
             if (Volatile.Read(ref Detaches) != 0) throw new InvalidOperationException("Video republished after detach");
@@ -104,6 +110,7 @@ static partial class ConversationTests
             check(rejected && peer.Events.Sent.IsEmpty, $"independent tracks reject unsupported {vad} before session initialization");
         }
         await TrackPlayback(check,ct);
+        await CancelTrackWarmup(check,ct);
         await TrackSingle(check,ct);
         await TrackWarmup(check,ct);
         await IndependentTracks(check,ct);
@@ -112,10 +119,46 @@ static partial class ConversationTests
         await LateSocketImage(check,ct);
     }
 
+    static async Task CancelTrackWarmup(Action<bool,string> check, CancellationToken ct)
+    {
+        foreach (var once in new[] { false, true })
+        {
+            using var stop = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            var peer = new TrackPeer();
+            var events = peer.Events;
+            events.BlockAudio = new(TaskCreationOptions.RunContinuationsAsynchronously);
+            int captures = 0;
+            var input = Source(events,_=>{}) with
+            {
+                Timeline = new(),
+                Snapshot = _ =>
+                {
+                    Interlocked.Increment(ref captures);
+                    return Task.FromResult<byte[]>([255,216,255,217]);
+                }
+            };
+            var turn = new QwenTurn(peer);
+            Task run = once ? turn.ListenPlanAsync(input.Audio,[255,216,255,217],input.Status,stop.Token)
+                : turn.ConverseDesktopAsync(input,(_,_)=>throw new InvalidOperationException(),stop.Token);
+            events.Open();
+            events.Pcm.Writer.TryWrite(Quiet);
+            await events.Blocked.Task.WaitAsync(ct);
+            stop.Cancel();
+            bool cancelled = false;
+            try { await run.WaitAsync(ct); }
+            catch (OperationCanceledException) when (!ct.IsCancellationRequested) { cancelled = true; }
+            check(cancelled && events.MicClosed && peer.Audio.IsEmpty && captures == 0 &&
+                peer.Attempts == 0 && peer.Video.IsEmpty && input.Timeline!.Latest == null &&
+                peer.Detaches == (once ? 0 : 1) && events.Sent.SequenceEqual(["session.update"]),
+                $"cancelling a stalled first PCM write closes the microphone with no capture or video (one-off={once})");
+        }
+    }
+
     static async Task TrackSingle(Action<bool,string> check,CancellationToken ct)
     {
-        var peer=new TrackPeer();
+        var peer=new TrackPeer(holdFrame:1);
         var events=peer.Events;
+        events.BlockAudio=new(TaskCreationOptions.RunContinuationsAsynchronously);
         var input=Source(events,_=>{});
         byte[] image=[255,216,255,217];
         var request=new QwenTurn(peer).ListenPlanAsync(input.Audio,image,input.Status,ct);
@@ -125,10 +168,17 @@ static partial class ConversationTests
         check(peer.Audio.IsEmpty && peer.Video.IsEmpty && events.Detector=="semantic_vad",
             "one-off speech waits for RTC session readiness without manual configuration");
         events.Reply("""{"type":"session.updated"}""");
-        await events.WaitUntil(()=>peer.Video.Count==1 && peer.Audio.Count==1,ct);
+        await events.Blocked.Task.WaitAsync(ct);
+        check(peer.Audio.IsEmpty && peer.Attempts==0, "one-off RTC holds the still until the first PCM write succeeds");
+        events.BlockAudio.TrySetResult();
+        await peer.Held.Task.WaitAsync(ct);
         events.Begin("one");
         events.Pcm.Writer.TryWrite(Sound);
         await events.WaitUntil(()=>peer.Audio.Count==2,ct);
+        check(peer.Video.IsEmpty && peer.Attempts==1 && peer.Audio.First().Pcm16.Span.SequenceEqual(Quiet),
+            "a blocked one-off still cannot stall the next microphone block");
+        peer.ReleaseVideo.TrySetResult();
+        await events.WaitUntil(()=>peer.Video.Count==1,ct);
         events.End("one");
         Proposal(events,"one");
         var result=await request.WaitAsync(ct);
@@ -142,6 +192,7 @@ static partial class ConversationTests
         using var stop = CancellationTokenSource.CreateLinkedTokenSource(ct);
         var peer = new TrackPeer();
         var events = peer.Events;
+        events.BlockAudio = new(TaskCreationOptions.RunContinuationsAsynchronously);
         int revokedAtCapture = 0;
         long revision = 0;
         var input = Source(events,_=>{}) with
@@ -152,6 +203,7 @@ static partial class ConversationTests
             Observed = sent => { if (sent && peer.Video.Count == 2) revision++; },
             Snapshot = _ =>
             {
+                if (peer.Audio.IsEmpty) throw new InvalidOperationException("Captured before the first PCM write");
                 // Same static pixels with a new source generation. Simulate
                 // a permission loss during a subsequent fresh capture.
                 if (peer.Video.Count == 4) Interlocked.Exchange(ref revokedAtCapture,1);
@@ -160,15 +212,20 @@ static partial class ConversationTests
         };
         var run = new QwenTurn(peer).ConverseDesktopAsync(input,(_,_)=>throw new InvalidOperationException(),stop.Token);
         events.Open();
+        events.Pcm.Writer.TryWrite(Quiet);
+        await events.Blocked.Task.WaitAsync(ct);
+        check(peer.Audio.IsEmpty && peer.Attempts == 0 && input.Timeline!.Latest == null,
+            "desktop capture waits for PCM acceptance, not just the first microphone sample");
+        events.BlockAudio.TrySetResult();
         bool revoked = false;
         try { await run.WaitAsync(ct); }
         catch (InvalidOperationException error) when (error.Message == "Capture permission ended") { revoked = true; }
         finally { stop.Cancel(); }
         var frames = peer.Video.ToArray();
-        check(peer.Audio.IsEmpty && frames.Select(f => f.Revision).SequenceEqual([0L,0,1,1]) &&
+        check(peer.Audio.Single().Pcm16.Span.SequenceEqual(Quiet) && frames.Select(f => f.Revision).SequenceEqual([0L,0,1,1]) &&
             frames.Zip(frames.Skip(1)).All(pair => pair.First.Jpeg.Span.SequenceEqual(pair.Second.Jpeg.Span) &&
                 Stopwatch.GetElapsedTime(pair.First.CaptureStarted,pair.Second.CaptureStarted).TotalMilliseconds >= 500),
-            "a fresh second static frame follows the initial and replacement capture source even before any audio");
+            "one quiet PCM block unlocks both initial and replacement video frames without waiting for speech");
         check(revoked && peer.Detaches == 1 && peer.Attempts == 4 && input.Timeline!.Latest?.Sequence == 4 &&
             events.MicClosed, "a permission loss during capture cannot publish or bind another static track frame");
     }
@@ -281,7 +338,7 @@ static partial class ConversationTests
             await peer.Held.Task.WaitAsync(ct);
             events.Begin("invite");
             events.End("invite");
-            Proposal(events,"invite",args:"""{"steps":[{"action":"collaborate","value":"陪我下五子棋"}]}""");
+            Proposal(events,"invite",args:"""{"steps":[{"action":"collaborate","value":"陪我整理报告"}]}""");
             await events.WaitFor("session.update",2,ct);
             events.Reply("""{"type":"session.updated"}""");
             await entered.Task.WaitAsync(ct);

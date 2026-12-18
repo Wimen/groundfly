@@ -232,7 +232,7 @@ public sealed record DesktopPlan(IReadOnlyList<DesktopCommand> Steps)
         return action switch
         {
             "text_size" when TextSizeRequest.Normalize(v) is { } size => new(DesktopAction.TextSize,size),
-            "collaborate" when v is not ("black" or "white") => new(DesktopAction.Collaborate, v),
+            "collaborate" => new(DesktopAction.Collaborate, v),
             "screen_note" when v.Length <= 80 => new(DesktopAction.ScreenNote, v),
             "annotation" when (v == "text" ? replacement != null : replacement == null && MarkStyle.Valid(v)) =>
                 new(DesktopAction.Annotation, v) { MarkNumber = mark, Replacement = replacement },

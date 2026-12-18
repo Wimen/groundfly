@@ -199,11 +199,8 @@ internal sealed class GuideLayer(IReadOnlyList<DesktopMatch> marks, IReadOnlyLis
             area.Inflate(-8, -8);
             bool arrow = cmd.Shape == MarkerShape.Arrow;
             var target = arrow ? DesktopMarker.Focus(Local(mark.Bounds), mark.IsCheckbox) : targets[i];
-            var cell = mark.Board == null ? null : BoardPoint.Parse(cmd.Value)?.Cell;
             var note = edit?.Text ?? cmd.Note;
-            var copy = cell != null
-                ? note == null ? cell : $"{cell}  ·  {note}"
-                : (mark.Id.Length == 0 ? "约在这里 · " : "") + (note ?? cmd.Value);
+            var copy = (mark.Id.Length == 0 ? "约在这里 · " : "") + (note ?? cmd.Value);
             int ordinal = edit?.Number ?? (marks.Count > 1 ? i + 1 : 0);
             // Preserve the caption before falling back to a number. A large
             // label in a narrow row can grow only as far as the row permits.

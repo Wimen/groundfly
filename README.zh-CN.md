@@ -1,55 +1,56 @@
 <p align="center"><img src="docs/icon.png" width="62" alt=""></p>
 <h1 align="center">Groundfly</h1>
-<p align="center"><strong>看得到屏幕，听得懂你正在说什么。你可以随时接手。</strong></p>
+<p align="center"><strong>说出想做的事，在 Windows 桌面上看下一步。</strong></p>
 <p align="center">
-  <a href="#第一次使用">第一次使用</a> ·
+  <a href="https://github.com/Wimen/groundfly/releases">下载 Windows 版</a> ·
   <a href="README.md">English</a> ·
-  <a href="docs/windows-flow.zh-CN.png">技术架构图</a> ·
+  <a href="docs/review.zh-CN.md">技术说明</a> ·
   <a href="docs/validation.md">验证记录</a>
 </p>
 
-**0.1.0 · Windows x64 体验候选版**。桌面顶部只留一个翼标。点开后直接说话，可以在不同应用之间切换，也可以让 Groundfly 只画箭头，把操作留给你。
+**Groundfly 0.1.0** 在桌面顶部保留一个翼标。点开后直接说话，让它指出按钮、打开应用或编辑便签。可以先看预览，随时改口或接手。
 
 ## 第一次使用
 
-1. 退出旧版，在 [Releases](https://github.com/Wimen/groundfly/releases) 中找到 **0.1.0** 的 Windows 安装包。解压后双击 `Groundfly-Setup.exe`，用普通用户安装。安装包内置 .NET，尚未做代码签名。语音需要 [Microsoft Edge WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/)。
-2. 点翼标或按 **Ctrl+Alt+G**。在[百炼北京控制台](https://bailian.console.aliyun.com/cn-beijing/)复制 **API Key**。点开页面顶部的业务空间，复制同一空间的 **API Host**。第二栏也接受业务空间 ID 或兼容模式的 Base URL，三者填一个即可。
-3. 想下次直接用，勾选「在本机加密保存」。点「完成配置」，再点翼标。如果 Windows 禁用了麦克风，请按引导允许桌面应用访问麦克风。
-4. 首次使用时，选择操作方式，点「允许并开始」。看到「正在听」，试着说「打开记事本」。等空白页出现再说「输入项目复盘」，看预览和实际输入是否一致。
+准备好 64 位 Windows 10（内部版本 19041 及以上）或 Windows 11 电脑、麦克风、[Microsoft Edge WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/) 和能调用 Qwen 3.8 Omni 实时模型的百炼北京业务空间。
+
+1. 从 [Releases](https://github.com/Wimen/groundfly/releases) 下载 `Groundfly-Setup-0.1.0-win-x64.zip`，核对发布页上的 SHA-256。先退出旧版，解压后双击 `Groundfly-Setup.exe`，用普通用户安装。安装包内置 .NET，尚未做代码签名。
+2. 点翼标或按 **Ctrl+Alt+G**。从[百炼北京控制台](https://bailian.console.aliyun.com/cn-beijing/)复制同一业务空间的 **API Key** 和 **API Host**。第二栏也可以填业务空间 ID 或兼容模式的 Base URL，三选一即可。
+3. 想下次直接使用，勾选「在本机加密保存」。点「完成配置」，再点翼标。首次使用时选择操作方式，点「允许并开始」。如果 Windows 禁用了麦克风，按引导允许桌面应用访问麦克风。
+4. 看到「正在听」，说「打开记事本」。等空白文档出现，再说「输入项目复盘」，核对预览和实际输入。
 
 <p align="center">
-  <img src="docs/voice/welcome.png" alt="首次使用的简短说明" width="350">
-  <img src="docs/voice/setup.png" alt="填写 API Key 和业务空间地址" width="365">
+  <img src="docs/voice/welcome.png" alt="翼标和首次使用说明" width="350">
+  <img src="docs/voice/setup.png" alt="填写密钥和业务空间地址" width="365">
 </p>
-<p align="center"><sub>界面来自兼容环境中运行的 Groundfly Windows 程序。</sub></p>
+<p align="center"><sub>截图来自 Wine 环境中运行的 Windows 程序。</sub></p>
 
-## 试着和它一起做一件事
+## 可以试试
 
-| 你可以这样说 | 观察什么 |
+| 你说 | 看看效果 |
 | --- | --- |
-| 「用箭头指出搜索框，先别点。」 | 只显示标注。可以继续要求改文字、移动标注或清掉它。 |
-| 「打开浏览器。」接着说「切回记事本。」 | 检查前台是不是你要的应用。切换窗口会使旧预览失效。 |
-| 「帮我写个标题，等我说好了再继续。」 | 进入持续任务并明确交接后，暂停看屏，保留麦克风。说「继续」时重新看当前画面。 |
-| 「等我勾选这项以后，再看下一步。」 | 持续观察画面。发现变化后重新判断，不能把一次光标闪烁当作完成。 |
-| 「把 Windows 系统文字放大一点。」 | 在应用前核对设置，试完可点「还原」。 |
+| 「用箭头指出搜索框，先别点。」 | 在应用上显示标注。可以继续要求移动或清除标注。 |
+| 「打开浏览器。」接着说「切回记事本。」 | 核对前台应用，切换窗口后旧预览会失效。 |
+| 「帮我写个标题，等我说继续。」 | 持续任务交给你时，麦克风保持开启。说「继续」后重新查看当前画面。 |
+| 「把 Windows 系统文字放大一点。」 | 应用前先核对设置，试完点「还原」。 |
 
-这些是可以尝试的说法。模型能否一次理解、目标能否定位，取决于当前画面和应用的无障碍支持。需要连续做多步时，选「预览后自动点击或输入」。也可以选「点击或输入前先问我」或「只做指引，不操作」。遇到需要你亲自点击的按钮，按提示接手。
+你可以选「只做指引，不操作」「点击或输入前先问我」或「预览后自动点击或输入」。要让它连续做多步，请选第三项。模型理解和应用的无障碍支持都会影响结果。有些自绘按钮需要你亲自点。
+
+## 打断、设置和退出
 
 | 操作 | 作用 |
 | --- | --- |
-| 点翼标或按 **Ctrl+Alt+G** | 已配置并授权时直接开始 |
-| **F8** | 跳过当前请求，持续任务中暂停并等待交接 |
+| 点翼标或按 **Ctrl+Alt+G** | 配置并授权后直接开始 |
+| **F8** | 跳过当前请求，持续任务中暂停 |
 | **Esc** | 结束本次协作。已经发出的操作可能仍然生效 |
-| 右键翼标 | 进入设置、重看快速上手或彻底退出 |
+| 右键翼标 | 打开设置、重看快速上手或选择「退出 Groundfly」 |
 
-设置中可选慢、正常、快三档，默认正常。戴耳机时可以开启「语音回答」。持续执行任务时用屏幕提示反馈，仍可说话打断。
+设置里可以调整预览速度，默认「正常」。想多留一点反应时间就选「慢」。开启「语音回答」时建议戴耳机。
 
-授权后，麦克风声音、桌面画面和任务上下文会发往你配置的 Qwen 服务。其他显示器和通知也可能入画，建议先关掉敏感内容。可在设置里撤销授权。闲置时会自动停止，新会话不会自动重放结果不明的操作。
+授权后，麦克风声音、桌面画面和任务上下文会发往配置的 Qwen 服务。其他显示器和通知也可能入画，建议开始前关掉敏感内容。可以在设置里撤销授权。
 
 ## 技术与验证
 
-这版使用 Qwen 3.8 Omni。声音和桌面视频走 WebRTC 的两条媒体轨道，动作指令与回执走数据通道。Windows 无障碍接口补充控件名称、状态和位置。操作前核对焦点，操作后回读结果。
+声音和桌面视频通过 WebRTC 分轨传输，指令与回执走数据通道。Qwen 理解任务，Windows 客户端核对焦点、定位控件、绘制标注并回读操作结果。
 
-[中文验收说明](docs/review.zh-CN.md) · [中文架构图](docs/windows-flow.zh-CN.png) · [Mermaid 源码](docs/windows-flow.zh-CN.mmd) · [实现对照](docs/architecture-review.md) · [Windows 验证边界](docs/validation.md#current-windows-build) · [Office 验收](docs/office-validation.md)
-
-[跨应用操作](docs/v0.1.0/Edge-Notepad-Native.mp4)、[编辑便签](docs/v0.1.0/Notepad-Native.mp4) 和 [五子棋](docs/Gomoku-Match.mp4) 是旧版录像。棋局由模型选择落点，对手由测试程序模拟，落子核验依赖受支持的棋盘。这些录像不能用来判断新版实时链路的速度或成功率。
+[中文技术说明](docs/review.zh-CN.md) · [架构图](docs/windows-flow.zh-CN.png) · [Mermaid 源码](docs/windows-flow.zh-CN.mmd) · [验证范围](docs/validation.md#current-windows-build) · [Office 验收](docs/office-validation.md)

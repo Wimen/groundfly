@@ -49,12 +49,6 @@ public static partial class InstantCommand
             return new(new(DesktopAction.Point,string.Empty),
                 Adjacent:adjacent.Groups["direction"].Value == "上" ? AdjacentPoint.Above : AdjacentPoint.Below);
 
-        // “标注” after a leading arrow describes its target, not a note.
-        const string arrow = "用箭头标注";
-        if (phrase.StartsWith(arrow, StringComparison.Ordinal) && BoardPoint.Qualified(phrase[arrow.Length..].TrimStart()))
-            phrase = "指一下" + phrase[arrow.Length..];
-        if (phrase.StartsWith('在') && BoardPoint.Qualified(phrase[1..]))
-            phrase = "给" + phrase[1..];
         string? note = null;
         var caption = Caption().Match(phrase);
         if (caption.Success)
@@ -82,12 +76,6 @@ public static partial class InstantCommand
             label = label[(end+1)..].TrimStart();
         }
         if (label.StartsWith('第') || !SafeLabel(label,64)) return null;
-        if (BoardPoint.Qualified(label))
-        {
-            if (popup || ordinal != null || (BoardPoint.Landmark(label) ?? BoardPoint.Parse(label)) is not { } cell)
-                return null;
-            label = cell.Label;
-        }
         var shape = point.Groups["arrow"].Success ? MarkerShape.Arrow :
             point.Groups["circle"].Success ? MarkerShape.Circle : MarkerShape.Box;
         return new(new(DesktopAction.Point,label,Shape:shape,Note:note),Ordinal:ordinal,PopupOnly:popup);

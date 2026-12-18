@@ -14,7 +14,7 @@ static partial class Program
         0 => """{"steps":[{"action":"open_app","value":"default"}]}""",
         1 => """{"steps":[{"action":"open_app","value":"记事本"}]}""",
         2 => EditProposal(0),
-        _ => throw new BoardException("unexpected launch index")
+        _ => throw new PracticeFailure("unexpected launch index")
     };
 
     static bool ExpectedLaunch(int i, DesktopCommand command) => i switch
@@ -60,7 +60,7 @@ static partial class Program
             }
             catch (Exception ex)
             {
-                var reason = ex is PracticeFailure or BoardException ? ex.Message : MossTrial.Category(ex);
+                var reason = ex is PracticeFailure ? ex.Message : MossTrial.Category(ex);
                 Console.Error.WriteLine($"FAIL / spoken launch, {reason}, stage {phase}");
                 app.Shutdown(1);
             }

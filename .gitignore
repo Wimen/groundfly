@@ -9,7 +9,6 @@ TestResults/
 .env.*
 *.pfx
 *.wav
-!tests/Groundfly.Windows.Tests/board-match.wav
 !tests/Groundfly.Windows.Tests/task-pause.wav
 !tests/Groundfly.Windows.Tests/task-continue.wav
 !tests/Groundfly.Windows.Tests/task-stop.wav

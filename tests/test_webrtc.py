@@ -49,17 +49,71 @@ class WebRtcSignaling(TestCase):
 
 
 class WebRtcContinuation(TestCase):
+    @staticmethod
+    def proof(tool=True):
+        return {"pass": True, "closed": True, "receipt": True, "firstToolMs": 100,
+                "changedMs": 250, "encodedMs": 290, "receiptMs": 300, "requestMs": 320,
+                "responseCreate": True, "secondSpeech": False, "secondCall": tool, "desktopFollowUp": tool,
+                "classification": "exact_tool" if tool else "exact_text",
+                "freshVideo": True, "refreshEncoded": 1, "encoderWaitMs": 40, "followUpMs": 90}
+
     def test_only_reports_verified_follow_up(self):
-        proof = {"pass": True, "closed": True, "receipt": True, "firstToolMs": 100,
-                 "freshVideo": True, "refreshEncoded": 1, "encoderWaitMs": 40, "followUpMs": 90}
         for tool in (False, True):
-            result = webrtc.continuation_report("continuation", dict(proof, desktopFollowUp=tool), True)
+            proof = self.proof(tool)
+            result = webrtc.continuation_report("continuation", proof, True)
             self.assertTrue(result["pass"])
             self.assertEqual(result["desktopFollowUp"], tool)
+            for field in proof:
+                partial = proof.copy()
+                partial.pop(field)
+                self.assertFalse(webrtc.continuation_report("continuation", partial, True)["pass"], field)
+
+    def test_silent_arm_requires_encoder_receipt_then_request_without_second_speech(self):
+        for changes in ({"changedMs": 99}, {"encodedMs": 100}, {"receiptMs": 230}, {"requestMs": 250},
+                        {"secondVadStartMs": 350}, {"secondAudioStartMs": 350}, {"secondSpeech": True},
+                        {"refreshRequestedMs": 200}, {"responseCreate": False}):
+            result = webrtc.continuation_report("continuation", self.proof() | changes, True)
+            self.assertFalse(result["pass"], changes)
+
+    def test_second_speech_control_requires_new_recording_and_vad_not_response_create(self):
+        proof = self.proof() | {"responseCreate": False, "secondSpeech": True,
+                                "secondAudioStartMs": 340, "secondAudioEndMs": 4200,
+                                "secondVadStartMs": 530, "secondVadStopMs": 4400, "secondCommitMs": 4450,
+                                "followUpMs": 4300}
+        def report(values):
+            return webrtc.continuation_report("continuation-voice", values, True, second_speech=True, vad="server_vad")
+
+        self.assertTrue(report(proof)["pass"])
+        self.assertEqual(report(proof)["trigger"], "second_speech")
         for field in proof:
             partial = proof.copy()
             partial.pop(field)
-            self.assertFalse(webrtc.continuation_report("continuation", partial, True)["pass"])
+            self.assertFalse(report(partial)["pass"], field)
+        for changes in ({"responseCreate": True}, {"secondAudioStartMs": 303}, {"secondAudioEndMs": 350},
+                        {"secondVadStartMs": 120}, {"secondCommitMs": 4300}, {"followUpMs": 30}):
+            self.assertFalse(report(proof | changes)["pass"], changes)
+
+    def test_task_update_requires_ack_before_fresh_frame(self):
+        def report(**times):
+            return webrtc.continuation_report("continuation-refresh", self.proof() | times, True, refresh_tools=True)
+        self.assertTrue(report(refreshRequestedMs=120, toolsUpdatedMs=200)["pass"])
+        self.assertFalse(report(refreshRequestedMs=120)["pass"])
+        self.assertFalse(report(refreshRequestedMs=120, toolsUpdatedMs=260)["pass"])
+        self.assertFalse(report(refreshRequestedMs=120, toolsUpdatedMs=115)["pass"])
+
+    def test_nonexact_diagnostics_never_pass_or_echo_provider_output(self):
+        for label in ("old_only", "new_included", "old_and_new", "no_code", "almost_exact", "wrong_code", "unknown"):
+            result = webrtc.continuation_report("continuation", self.proof() | {"classification": label}, True)
+            self.assertFalse(result["pass"])
+            self.assertEqual(result["classification"], label)
+        for value in (KEY, OFFER, [KEY], {"headers": KEY}):
+            result = webrtc.continuation_report("continuation", self.proof() | {
+                "classification": value, "text": value, "arguments": value, "lettersOff": 777777}, True)
+            self.assertFalse(result["pass"])
+            self.assertEqual(result["classification"], "unknown")
+            self.assertNotIn("lettersOff", result)
+            self.assertNotIn(KEY, repr(result))
+            self.assertNotIn("v=0", repr(result))
 
     def test_live_results_never_accept_negative_controls_or_echo_untrusted_fields(self):
         stale = {"closed": True, "error": "stale_code"}
@@ -76,4 +130,8 @@ class WebRtcContinuation(TestCase):
     def test_paid_mode_must_be_explicit_and_separate(self, _):
         for flag in ("--native", "--native-task", "--continuation", "--qwen", "--relay-port=5000"):
             with mock.patch("sys.argv", ["webrtc.py", "--qwen-continuation", flag]), self.assertRaises(SystemExit):
+                webrtc.main()
+        for flags in (["--second-speech"], ["--qwen", "--refresh-tools"], ["--native", "--vad", "server_vad"],
+                      ["--qwen-continuation", "--second-speech", "--refresh-tools"]):
+            with mock.patch("sys.argv", ["webrtc.py", *flags]), self.assertRaises(SystemExit):
                 webrtc.main()

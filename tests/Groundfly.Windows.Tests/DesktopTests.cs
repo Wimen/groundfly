@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.IO;
 using System.Windows;
+using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
@@ -359,9 +360,10 @@ static class DesktopTests
             dock.SetConfigured(true);
             dock.ShortcutUnavailable();
             var tip = dock.InputButton.ToolTip;
-            var help = System.Windows.Automation.AutomationProperties.GetHelpText(dock.InputButton);
-            // Place away from the cursor. Hover deliberately exposes the
-            // microphone and transfers the message to accessible help text.
+            var help = AutomationProperties.GetHelpText(dock.InputButton);
+            var micTip = dock.Voice.ToolTip;
+            var micHelp = AutomationProperties.GetHelpText(dock.Voice);
+            // Exercise expansion directly without moving the machine's cursor.
             if (WindowNavigation.GetCursorPos(out var cursor) && cursor.Y < 160)
                 dock.Top = SystemParameters.WorkArea.Bottom - dock.Height - 10;
             dock.Show();
@@ -392,25 +394,36 @@ static class DesktopTests
                 !dock.FirstHint.IsVisible || dock.Voice.IsVisible || dock.ConfigDock.IsVisible || dock.DockRunning.IsVisible ||
                 dock.Wing.PointToScreen(new Point()) != wing || dock.FirstHint.Text != notice ||
                 dock.FirstHint.ActualHeight is < 31 or > 34 ||
-                !System.Windows.Automation.AutomationProperties.GetHelpText(dock.InputButton).Contains("麦克风"))
+                !AutomationProperties.GetHelpText(dock.InputButton).Contains("麦克风"))
                 throw new InvalidOperationException($"Passive dock notice was not available, previous app still active={Native.GetForegroundWindow()==app}");
             await SaveWindow(dock,"dock-microphone");
             dock.Hide();
             dock.Show();
             await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
             if (dock.FirstHint.IsVisible || !Equals(dock.InputButton.ToolTip,tip) ||
-                System.Windows.Automation.AutomationProperties.GetHelpText(dock.InputButton) != help)
+                AutomationProperties.GetHelpText(dock.InputButton) != help ||
+                !Equals(dock.Voice.ToolTip,micTip) || AutomationProperties.GetHelpText(dock.Voice) != micHelp)
                 throw new InvalidOperationException("Stale dock notice survived the next use");
             Console.WriteLine("PASS / microphone failure returns to the wing without activation, movement or stale help");
+            // Leave the launcher expanded as if the pointer stayed over the
+            // microphone while an immediate provider failure closed the bar.
+            dock.Expand(true);
             dock.ShowNotice(DesktopBar.RestartNotice);
+            await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+            if (!dock.Voice.IsVisible || dock.FirstHint.IsVisible || dock.IsActive ||
+                new Control[] { dock.InputButton, dock.Voice }.Any(control =>
+                    control.ToolTip is not string label || !label.Contains("重试") ||
+                    !AutomationProperties.GetHelpText(control).Contains("重试")))
+                throw new InvalidOperationException("A returned failure hid the controls or omitted launcher help");
+            dock.Expand(false);
             await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
             if (dock.IsActive || !dock.FirstHint.IsVisible || dock.Voice.IsVisible ||
                 dock.FirstHint.Text != DesktopBar.RestartNotice || dock.Wing.PointToScreen(new Point()) != wing ||
                 dock.FirstHint.ActualHeight is < 31 or > 34 ||
-                !System.Windows.Automation.AutomationProperties.GetHelpText(dock.InputButton).Contains("重试"))
+                !AutomationProperties.GetHelpText(dock.InputButton).Contains("重试"))
                 throw new InvalidOperationException("Passive overlap hint was missing, clipped or stole focus");
             await SaveWindow(dock,"dock-retry");
-            Console.WriteLine("PASS / the overlap hint fits the idle wing and explains how to retry");
+            Console.WriteLine("PASS / both launch controls explain the failure and retraction reveals the retry hint");
         }
         finally { dock.Close(); }
     }

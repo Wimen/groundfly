@@ -40,7 +40,7 @@ static partial class ConversationTests
         var stale=new ListeningWindow(5_000);
         check(stale.OnSpeech(4_999)==TimeSpan.Zero && stale.OnSpeech(5_001)==TimeSpan.Zero,
             "a reversed local clock cannot revive an expired deadline");
-        foreach (var scenario in new[]{"complete","vad","duplicate","revision"})
+        foreach (var scenario in new[]{"complete","vad","duplicate","revision","visual"})
             await ContinueOnTracks(scenario,check);
         await TaskReturnChecks(check);
     }
@@ -48,6 +48,7 @@ static partial class ConversationTests
     static async Task ContinueOnTracks(string scenario,Action<bool,string> check)
     {
         const string secret="LOCAL-DRAFT-792";
+        var request=scenario=="visual" ? "陪我下五子棋，我先下，你执白" : "Review the title";
         const string click="""{"steps":[{"action":"click","value":"Edit"}]}""";
         const string finish="""{"steps":[{"action":"finish","value":"Done"}]}""";
         using var stop=new CancellationTokenSource(TimeSpan.FromSeconds(14));
@@ -55,7 +56,7 @@ static partial class ConversationTests
         var peer=new TaskPeer();
         var tracks=peer.Tracks;
         var wire=tracks.Events;
-        int screen=0, polls=0, invites=0, writes=0;
+        int screen=0, polls=0, invites=0, writes=0, guides=0;
         var windows=new List<TimeSpan>();
         var shown=new ConcurrentQueue<string>();
         var turns=new ConcurrentQueue<(long Started,JsonElement Data)>();
@@ -75,6 +76,13 @@ static partial class ConversationTests
                 return planner.ProposeAsync(turn,image,()=>cancel.ThrowIfCancellationRequested(),cancel);
             },(step,_)=>
             {
+                if (scenario=="visual")
+                {
+                    if (step.Command!=new DesktopCommand(DesktopAction.Click,"右上方",Point:new(815,125)) ||
+                        Interlocked.Increment(ref guides)!=1 || !control.Hold(control.Revision))
+                        throw new Exception("RTC changed the model's visual point or failed to pause");
+                    return Task.FromResult(Outcome.Pointed);
+                }
                 if (scenario!="complete" || step.Action!="type" || step.Value!=secret ||
                     Interlocked.Increment(ref writes)!=1) throw new Exception("Stale or unexpected task write");
                 Volatile.Write(ref screen,4);
@@ -128,10 +136,17 @@ static partial class ConversationTests
             if (!turns.TryDequeue(out var turn) || !JsonElement.DeepEquals(observation,turn.Data) ||
                 output.EnumerateObject().Count()!=2 || last.CaptureStarted<turn.Started ||
                 !last.Jpeg.Span.SequenceEqual(Image(100+frame)) ||
-                observation.GetProperty("frame").GetInt32()!=frame || observation.GetProperty("goal").GetString()!="Review the title" ||
+                observation.GetProperty("frame").GetInt32()!=frame || observation.GetProperty("goal").GetString()!=request ||
                 observation.GetProperty("facts").GetString()!="surface-"+frame ||
                 observation.GetProperty("previous").GetString()!=previous)
                 throw new Exception("Wrong task frame or observation for "+id);
+            if (previous=="HandedBack")
+            {
+                var progress=observation.GetProperty("progress");
+                check(progress.GetProperty("verified").GetArrayLength()==0 &&
+                    progress.GetProperty("handed_back").GetInt32()==1,
+                    "RTC handback gets a fresh observation without claiming a verified assistant action");
+            }
             await Next("response.create");
         }
         void Reply(string id,string name,string args,string? call=null)
@@ -149,9 +164,13 @@ static partial class ConversationTests
             await wire.WaitUntil(()=>!tracks.Video.IsEmpty && !tracks.Audio.IsEmpty,ct);
             wire.Begin("invite");
             wire.End("invite");
-            Proposal(wire,"invite",args:"""{"steps":[{"action":"collaborate","value":"Review the title"}]}""");
+            Proposal(wire,"invite",args:JsonSerializer.Serialize(new {steps=new[]{new { action="collaborate",value=request }}}));
             var update=(await Next("session.update")).Packet.GetProperty("session");
-            if (setup.GetProperty("turn_detection").GetProperty("type").GetString()!="server_vad" ||
+            var generic=JsonSerializer.SerializeToElement(TaskTools.Desktop.Configuration);
+            if (!JsonElement.DeepEquals(update.GetProperty("tools")[0],generic.GetProperty("tools")[0]) ||
+                !update.GetProperty("instructions").GetString()!.EndsWith(generic.GetProperty("instructions").GetString()!,StringComparison.Ordinal) ||
+                setup.GetProperty("instructions").GetString()!.Contains("棋") ||
+                setup.GetProperty("turn_detection").GetProperty("type").GetString()!="server_vad" ||
                 !update.EnumerateObject().Select(p=>p.Name).Order().SequenceEqual(["instructions","modalities","tools"]) ||
                 !update.GetProperty("modalities").EnumerateArray().Select(m=>m.GetString()).SequenceEqual(["text"]) ||
                 !update.GetProperty("tools").EnumerateArray().Select(t=>t.GetProperty("function").GetProperty("name").GetString())
@@ -171,6 +190,25 @@ static partial class ConversationTests
             }
             else if (scenario=="duplicate")
                 Reply("duplicate","propose_steps",click,"call-invite");
+            else if (scenario=="visual")
+            {
+                Proposal(wire,"wait",args:"""{"steps":[{"action":"wait","value":"请先操作"}]}""");
+                await wire.WaitUntil(()=>shown.Count==1,ct);
+                Volatile.Write(ref screen,2);
+                await Receipt("wait",2,"Changed");
+                Proposal(wire,"guide",args:"""{"steps":[{"action":"click","value":"右上方","x":815,"y":125}]}""");
+                await wire.WaitUntil(()=>voice.Control.Paused,ct);
+                check(guides==1 && writes==0 && peer.Outgoing.IsEmpty && !wire.MicClosed,
+                    "RTC visual guidance waits for explicit handback on the original microphone");
+                Volatile.Write(ref screen,3);
+                wire.Begin("go");
+                wire.End("go");
+                Reply("go","control_task","""{"action":"resume"}""");
+                await Receipt("go");
+                await Receipt("guide",3,"HandedBack");
+                Proposal(wire,"finished",args:finish);
+                await Receipt("finished");
+            }
             else if (scenario=="revision")
             {
                 long hold=voice.Control.Pause();
@@ -215,6 +253,7 @@ static partial class ConversationTests
             bool correct=scenario switch
             {
                 "complete"=>result==new Report(Stop.Finished,4,1,2) && writes==1 && shown.SequenceEqual(["wait","await_user","type","finish"]),
+                "visual"=>result==new Report(Stop.Finished,3,0,2) && guides==1 && writes==0 && shown.SequenceEqual(["wait","click","finish"]),
                 "revision"=>result==new Report(Stop.Finished,2,0,0) && shown.SequenceEqual(["finish"]),
                 "duplicate"=>result?.Reason==Stop.Invalid && shown.IsEmpty,
                 _=>result==null && shown.IsEmpty

@@ -43,6 +43,12 @@ static partial class ConversationTests
         for (int i=0;i<cases.Length;i++) check(results[i],"same-peer return to desktop listening: "+cases[i]);
         await InterruptedInvitation(false,check);
         await InterruptedInvitation(true,check);
+
+        string[] recovery=["text","text-only","unsupported","after-edit","overlap","pause","revised","bad-ack",
+            "partial","mixed","wrong-text","wrong-id","duplicate-id","duplicate-text","bad-role","cancelled","empty",
+            "malformed","duplicate-key","duplicate-call","mismatched-call","unverified","provider-error"];
+        var outcomes=await Task.WhenAll(recovery.Select(DiscardOnTracks));
+        for (int i=0;i<recovery.Length;i++) check(outcomes[i],"non-action on an RTC continuation: "+recovery[i]);
     }
 
     static async Task InterruptedInvitation(bool local,Action<bool,string> check)
@@ -117,7 +123,7 @@ static partial class ConversationTests
             NextSkip=token=>skip.Reader.ReadAsync(token).AsTask(),
             ReturnToListening=()=>
             {
-                if (!voice.Active || windows!=3*invites-1 || ++callbacks!=invites)
+                if (!voice.Active || voice.Control.TrackPlanner?.NeedsNewRequest!=false || windows!=3*invites-1 || ++callbacks!=invites)
                     throw new Exception("Return did not precede the new listening window");
                 return scenario!="decline";
             }
@@ -229,6 +235,173 @@ static partial class ConversationTests
         {
             stop.Cancel();
             try { await run; } catch (OperationCanceledException) when (ct.IsCancellationRequested) { }
+        }
+    }
+
+    // A final text message is deliberately shaped like a valid operation.
+    // No sentence, JSON snippet or stale receipt can enter desktop execution.
+    static async Task<bool> DiscardOnTracks(string scenario)
+    {
+        const string text="""{"steps":[{"action":"type","value":"NEVER-TYPE-THIS"}]}""";
+        const string rejected="""{"steps":[{"action":"scroll","value":"sideways"}]}""";
+        using var stop=new CancellationTokenSource(TimeSpan.FromSeconds(9));
+        var ct=stop.Token;
+        var peer=new TaskPeer();
+        var wire=peer.Tracks.Events;
+        bool rearm=scenario is "text" or "text-only" or "unsupported" or "after-edit";
+        int resets=0,writes=0,ordinary=0,invites=0;
+        var voice=new TaskVoice(async (goal,control,token)=>
+        {
+            var planner=control.TrackPlanner!;
+            var result=await RunAsync(goal,_=>Task.FromResult(new View([255,216,(byte)writes,255,217],"editor")),
+                (turn,image,cancel)=>planner.ProposeAsync(turn,image,cancel.ThrowIfCancellationRequested,cancel),
+                (step,_)=>
+                {
+                    if (scenario is not ("after-edit" or "unverified") || ++writes!=1 || step.Value!="Title")
+                        throw new Exception("Unexpected task write");
+                    return Task.FromResult(scenario=="unverified" ? Outcome.Unverified : Outcome.Done);
+                },_=>{},token,control);
+            if (result.Reason!=(scenario=="unverified" ? Stop.Unverified : Stop.Invalid))
+                throw new Exception("A non-action cannot complete the task");
+            await planner.CompleteAsync(result,token);
+        });
+        var input=Source(wire,message=>
+        {
+            if (message.Contains("NEVER-TYPE-THIS")) throw new Exception("Untrusted continuation displayed");
+        }) with
+        {
+            TaskOnTracks=true, TaskVoice=voice, CompleteEditsLocally=true,
+            ReturnToListening=()=>
+            {
+                if (!rearm || voice.Control.TrackPlanner?.NeedsNewRequest!=true) throw new Exception("Unsafe return: "+scenario);
+                ++resets;
+                return true;
+            }
+        };
+        var run=new QwenTurn(peer).ConverseDesktopAsync(input,(plan,_)=>
+        {
+            if (plan.Steps is [{Action:DesktopAction.Collaborate} invite])
+            {
+                if (++invites!=1) throw new Exception("Task replayed");
+                voice.Begin(invite.Value);
+            }
+            else if (++ordinary!=1 || plan.Steps is not [{Action:DesktopAction.Point,Value:"New request"}])
+                throw new Exception("Unprompted desktop action");
+            return Task.FromResult(Outcome.Done);
+        },ct);
+        async Task<JsonElement> Next(string type)
+        {
+            await wire.WaitUntil(()=>!peer.Outgoing.IsEmpty || run.IsCompleted,ct);
+            if (!peer.Outgoing.TryDequeue(out var sent) || sent.Packet.GetProperty("type").GetString()!=type ||
+                sent.Packet.GetRawText().Contains("NEVER-TYPE-THIS")) throw new Exception("Unexpected "+type+" in "+scenario);
+            return sent.Packet;
+        }
+        async Task Receipt(string id,string outcome)
+        {
+            var item=(await Next("conversation.item.create")).GetProperty("item");
+            var report=JsonSerializer.Deserialize<JsonElement>(item.GetProperty("output").GetString()!);
+            if (item.GetProperty("call_id").GetString()!="call-"+id || report.GetProperty("outcome").GetString()!=outcome)
+                throw new Exception("Incorrect or repeated receipt: "+scenario);
+        }
+        void Emit(object packet) => wire.Reply(JsonSerializer.Serialize(packet));
+        const string ack="""{"type":"session.updated"}""";
+        try
+        {
+            wire.Open();
+            wire.Pcm.Writer.TryWrite(Quiet);
+            var setup=(await Next("session.update")).GetProperty("session");
+            await wire.WaitUntil(()=>!peer.Tracks.Video.IsEmpty && !peer.Tracks.Audio.IsEmpty,ct);
+            wire.Begin("start");
+            wire.End("start");
+            Proposal(wire,"start",args:"""{"steps":[{"action":"collaborate","value":"Review the title"}]}""");
+            await Next("session.update");
+            wire.Reply(ack);
+            await Receipt("start","Done");
+            await Next("response.create");
+            if (scenario=="after-edit")
+            {
+                Proposal(wire,"edit",args:"""{"steps":[{"action":"type","value":"Title"}]}""");
+                await Receipt("edit","Done");
+                await Next("response.create");
+            }
+            const string id="unexpected";
+            wire.Created(id);
+            if (scenario=="provider-error")
+            {
+                wire.Reply("""{"type":"error","error":{"code":"insufficient_quota"}}""");
+                try { await run.WaitAsync(ct); return false; }
+                catch (InvalidDataException error) when (error.Data[nameof(FailureKind)] is FailureKind.BillingOrLimit)
+                {
+                    return resets==0 && ordinary==0 && writes==0 && peer.Outgoing.IsEmpty && wire.MicClosed;
+                }
+            }
+            if (scenario is "unsupported" or "malformed" or "duplicate-key" or "duplicate-call" or "unverified")
+            {
+                var args=scenario switch
+                {
+                    "malformed"=>"{",
+                    "duplicate-key"=>"""{"steps":[{"action":"scroll","value":"a","value":"b"}]}""",
+                    "unverified"=>"""{"steps":[{"action":"type","value":"Title"}]}""",
+                    _=>rejected
+                };
+                wire.Reply(Fragment(args,id,"call-"+id).GetRawText());
+                if (scenario=="duplicate-call") wire.Reply(Arguments(args,id,"call-"+id).GetRawText());
+                Proposal(wire,id,created:true,args:args);
+                if (scenario!="duplicate-call") await Receipt(id,scenario=="unverified" ? "Unverified" : "Rejected");
+            }
+            else
+            {
+                if (scenario=="overlap") wire.Begin("correction");
+                if (scenario=="pause") voice.Control.Pause();
+                if (scenario=="revised") voice.Control.Resume(voice.Control.Pause(),"换个位置");
+                if (scenario=="partial") wire.Reply(Fragment("{",id,"call-partial").GetRawText());
+                if (scenario=="mixed") wire.Reply(Arguments(rejected,id,"call-partial").GetRawText());
+                if (scenario=="duplicate-id") wire.Created(id);
+                if (scenario=="mismatched-call") wire.Reply(Arguments(rejected,"other","call-other").GetRawText());
+                if (scenario!="text-only")
+                {
+                    Emit(new { type="response.text.delta",response_id=id,delta=text });
+                    Emit(new { type="response.text.done",response_id=scenario=="wrong-id" ? "other" : id,
+                        text=scenario=="wrong-text" ? "different" : text });
+                    if (scenario=="duplicate-text") Emit(new { type="response.text.done",response_id=id,text });
+                }
+                var message=new {type="message",role=scenario=="bad-role" ? "user" : "assistant",status="completed",
+                    content=new[]{new {type="text",text=scenario=="empty" ? "" : text}}};
+                Emit(new {type="response.done",response=new {id,status=scenario=="cancelled" ? "cancelled" : "completed",
+                    output=new[]{message}}});
+            }
+            if (rearm || scenario=="bad-ack")
+            {
+                var update=(await Next("session.update")).GetProperty("session");
+                if (update.EnumerateObject().Count()!=3 ||
+                    update.EnumerateObject().Any(p=>!JsonElement.DeepEquals(p.Value,setup.GetProperty(p.Name)))) return false;
+                wire.Reply(scenario=="bad-ack" ? """{"type":"session.updated","session":{"instructions":"other"}}""" : ack);
+            }
+            if (!rearm)
+            {
+                await run.WaitAsync(ct);
+                return resets==0 && ordinary==0 && writes==(scenario=="unverified" ? 1 : 0) &&
+                    peer.Outgoing.IsEmpty && wire.MicClosed && peer.Tracks.Detaches==1 &&
+                    (scenario!="pause" || voice.Control.Paused);
+            }
+            await wire.WaitUntil(()=>!voice.Active || run.IsCompleted,ct);
+            if (run.IsCompleted || !peer.Outgoing.IsEmpty || ordinary!=0 || resets!=1 || voice.Control.TrackPlanner!=null) return false;
+            int videos=peer.Tracks.Video.Count;
+            wire.Pcm.Writer.TryWrite(Sound);
+            wire.Pcm.Writer.TryWrite(Sound);
+            await wire.WaitUntil(()=>peer.Tracks.Audio.Count==3 && peer.Tracks.Video.Count>videos,ct);
+            wire.Begin("fresh");
+            wire.End("fresh");
+            Proposal(wire,"fresh",args:"""{"steps":[{"action":"point","value":"New request"}]}""");
+            await Receipt("fresh","Done");
+            return invites==1 && resets==1 && ordinary==1 && writes==(scenario=="after-edit" ? 1 : 0) &&
+                !wire.MicClosed && peer.Tracks.Detaches==0 && peer.Outgoing.IsEmpty;
+        }
+        finally
+        {
+            stop.Cancel();
+            if (!run.IsCompleted)
+                try { await run; } catch (OperationCanceledException) when (ct.IsCancellationRequested) { }
         }
     }
 }

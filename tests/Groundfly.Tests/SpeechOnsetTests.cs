@@ -53,9 +53,19 @@ internal static class SpeechOnsetTests
 
     internal static void Run(Action<bool, string> check)
     {
-        var fixtures = Directory.GetFiles(Path.Combine(AppContext.BaseDirectory, "TestAudio"), "*.wav")
-            .Order().Select(Fixture).ToArray();
-        check(fixtures.Length >= 22, $"interrupt tests include all {fixtures.Length} shipped Mandarin voice clips");
+        // A count alone lets any extra or stale clip hide a missing command.
+        string[] required = [
+            "blue-bar", "orange-bar", "meeting", "speech-vision", "text-size",
+            "launch-browser", "launch-notepad", "initial-title", "revised-title", "final-title",
+            "note-title", "note-append", "note-newline", "note-revise",
+            "switch-notepad", "task-pause", "task-continue", "task-stop"
+        ];
+        var files = Directory.GetFiles(Path.Combine(AppContext.BaseDirectory, "TestAudio"), "*.wav").Order().ToArray();
+        var missing = required.Except(files.Select(Path.GetFileNameWithoutExtension)).ToArray();
+        check(missing.Length == 0, missing.Length == 0
+            ? $"interrupt tests include all {files.Length} Mandarin voice clips"
+            : "missing Mandarin voice fixtures: " + string.Join(", ",missing));
+        var fixtures = files.Select(Fixture).ToArray();
         foreach (var action in Enum.GetValues<DesktopAction>())
         {
             bool guide = action is DesktopAction.Point or DesktopAction.Annotation or DesktopAction.ScreenNote or DesktopAction.Explain;

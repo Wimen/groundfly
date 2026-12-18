@@ -708,11 +708,8 @@ internal sealed class LiveMedia : IDisposable
 
     public async Task ScreensAsync(CancellationToken ct)
     {
-        // Qwen WSS needs PCM before any image. An independent track may
-        // publish immediately after session.updated, even before speech.
         if (peer == null)
         {
-            await firstAudio.Task.WaitAsync(ct);
             await CaptureScreensAsync(ct);
             return;
         }
@@ -730,6 +727,10 @@ internal sealed class LiveMedia : IDisposable
 
     async Task CaptureScreensAsync(CancellationToken ct)
     {
+        // Both Qwen transports require audio first. Wait once for acceptance
+        // of a real microphone block (even quiet PCM), not speech or remote
+        // delivery. The RTC video lane is independent after this point.
+        await firstAudio.Task.WaitAsync(ct);
         var reports = new FrameReports(input.FrameSent);
         var interval = TimeSpan.FromMilliseconds(output.SeparateTracks ? 500 : 1000);
         var sampleMs = input.Observed != null ? 250 : (int)interval.TotalMilliseconds;

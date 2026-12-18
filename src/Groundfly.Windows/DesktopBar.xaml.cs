@@ -460,7 +460,7 @@ public partial class DesktopBar : Window
                 DrawOverlay(visible.Frame, new DesktopMarker(visible.Command.Shape,visible), [visible]);
             }
         }
-        if (match.Board != null || match.ReadOnly && manual) WatchMarks([match]);
+        if (match.ReadOnly && manual) WatchMarks([match]);
         Confirm.IsEnabled = manual && !match.ReadOnly;
         if (Confirm.IsEnabled && !demoRunning) ConfirmationAvailable?.Invoke(match);
     }
@@ -592,7 +592,7 @@ public partial class DesktopBar : Window
         if (goal!=text.Trim() && InstantCommand.UnsupportedLaunch(goal ?? text))
             Cancel("只支持按名称打开应用，不能附带网址、文件路径或参数。试试「打开浏览器」。");
         else if (!sendScreen && (MarkStyle.Parse(text) != null || MarkStyle.NoteRequest(text) || DayCommand(text) || DesktopPlan.GuideRequest(text) || InstantCommand.Parse(text) != null ||
-            TextSizeRequest.Parse(text) != null || goal != null || BoardPoint.Local(text) != null || DesktopCommand.Parse(text) != null))
+            TextSizeRequest.Parse(text) != null || goal != null || DesktopCommand.Parse(text) != null))
             await PreviewAsync(direct:target.Desktop && !manual);
         else if (manual) Hint.Text = "无法在本机预览。按 Enter 选择是否发送给模型。";
         else await ShareAsync(TypedMode(text,target.Desktop,sendScreen));
@@ -639,7 +639,7 @@ public partial class DesktopBar : Window
             return;
         }
         var day = DayCommand(literal);
-        var command = intent?.Requested ?? BoardPoint.Local(Command.Text) ?? DesktopCommand.Parse(Command.Text);
+        var command = intent?.Requested ?? DesktopCommand.Parse(Command.Text);
         if (dispatch.Busy && guide == null && command?.Action != DesktopAction.Point)
         {
             Hint.Text = ProviderBusy;
@@ -691,10 +691,6 @@ public partial class DesktopBar : Window
             if (Ready && inline)
                 InlineApproval(true);
         }
-        catch (BoardException ex)
-        {
-            if (request == source) Cancel(ex.Message);
-        }
         catch (EditorIssue ex)
         {
             if (request == source) Cancel(ex.Message);
@@ -729,7 +725,6 @@ public partial class DesktopBar : Window
             if (result.Outcome == Outcome.Done) ReadyForText(result.Message + "，继续输入…");
             else Hint.Text = result.Message;
         }
-        catch (BoardException) { throw; }
         catch (Exception)
         {
             if (request == source) Cancel("操作已停止，请核对窗口。不会自动重试。");
@@ -782,10 +777,6 @@ public partial class DesktopBar : Window
                 else Hint.Text = result.Message;
             }
         }
-        catch (BoardException ex)
-        {
-            if (request == source) Hint.Text = ex.Message;
-        }
         catch (Exception)
         {
             if (request == source) Hint.Text = "目标发生变化或应用未响应，请检查窗口。不会自动重试。";
@@ -830,19 +821,12 @@ public partial class DesktopBar : Window
             input?.Check();
             var inherited = GetForegroundWindow() == target.Handle ? retained ?? providerTick : null;
             var before = LastInputTick();
-            if (match.Board != null)
-            {
-                StopWatchingMarks();
-                CloseOverlay();
-                inherited = before;
-            }
             CheckEvidence(match,automatic);
             var selected = target;
-            var source = retained != null && match.Board != null ? selected.Handle : hwnd;
             // A cancelled worker may finish after the bar has moved on. Only
             // publish a new text context from an accepted, verified receipt.
             lastWrite = null;
-            var result = await dispatch.RunAsync(step => selected.Commit(match, source, inherited, step),
+            var result = await dispatch.RunAsync(step => selected.Commit(match, hwnd, inherited, step),
                 token, dispatchSession, DispatchStarted is { } started ? () => started(match) : null,
                 match.Evidence?.LocalRevision ?? match.TaskStamp?.Revision, input);
             RequireFreshReview = result.Outcome != Outcome.Done;

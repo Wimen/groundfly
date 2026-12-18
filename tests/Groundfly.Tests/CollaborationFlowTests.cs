@@ -7,7 +7,6 @@ static partial class CollaborationTests
     static async Task SharedEditing(Action<bool,string> check)
     {
         var manual=TaskTools.Desktop;
-        var board=TaskTools.Board;
         CheckScope();
         await WaitSemantics(check);
         await UserWindowChange(check);
@@ -16,22 +15,30 @@ static partial class CollaborationTests
         {
             var setup=JsonSerializer.SerializeToElement(manual.Configuration);
             var config=setup.GetProperty("instructions").GetString()!;
+            var fields=StepSchema(setup).GetProperty("items").GetProperty("properties");
             check(!config.Contains("棋") && !config.Contains("playgomoku") &&
-                !StepSchema(setup).GetProperty("items").GetProperty("properties").TryGetProperty("wait_after",out _),
-                "editing and review expose no site workflow or conditional board arguments");
+                !fields.TryGetProperty("wait_after",out _),
+                "the planner has no site workflow or special conditional handoff");
+            foreach (var name in new[]{"x","y"})
+            {
+                var axis=fields.GetProperty(name);
+                check(axis.GetProperty("type").GetString()=="integer" && axis.GetProperty("minimum").GetInt32()==0 &&
+                    axis.GetProperty("maximum").GetInt32()==1000,"the visual "+name+" axis uses the desktop range");
+            }
             foreach (var token in new[]{Step("open_app","notepad"),Step("open_app","Word"),Step("open_app","Excel"),
                 Step("open_app","文件资源管理器"),Step("open_app","PowerPoint"),Step("append","下一句"),Step("new_line","标题"),
                 Step("replace_last","正文"),Fill})
-                check(manual.Decode(token)!=null && board.Decode(token)==null,"editing capability only: "+token);
+                check(manual.Decode(token)!=null,"editing capabilities remain available: "+token);
             var hold=Step("await_user","等你确认");
-            check(manual.Decode(hold)?.RequiresResume==true && board.Decode(hold)?.RequiresResume==true &&
-                new BoardTurn('W',"白方回合",null,null).Conflict(board.Decode(hold)!)==null,
-                "explicit user control belongs to every surface and cannot issue a board move");
-            foreach (var token in new[]{Step("select","与朋友对战"),Step("visit","playgomokuonline.com"),Conditional})
-                check(manual.Decode(token)==null && board.Decode(token)!=null,"board capability only: "+token);
-            check(manual.Decode(Step("click","D5"))!=null && manual.Decode(Step("click","棋盘 D5 白子"))==null &&
-                board.Decode(Step("open_app","calc"))==null && board.Decode(Step("click","任意按钮"))==null,
-                "an editor cell label never switches tools and a generic action cannot become a board command");
+            check(manual.Decode(hold) is {RequiresResume:true,Command:null},
+                "explicit user control is available on every surface and cannot issue an action");
+            foreach (var token in new[]{Step("select","与朋友对战"),Step("visit","playgomokuonline.com"),
+                """{"steps":[{"action":"click","value":"棋盘 G7 白子","wait_after":true}]}""",
+                """{"steps":[{"action":"click","value":"G7 白子","target":"棋盘"}]}"""})
+                check(manual.Decode(token)==null && Decision.Decode(token)==null,"no site-specific action: "+token);
+            foreach (var label in new[]{"D5","棋盘 D5 白子","任意按钮"})
+                check(manual.Decode(Step("click",label))?.Command==new DesktopCommand(DesktopAction.Click,label),
+                    "a plain label cannot inject a coordinate or switch the action vocabulary");
         }
 
         using var budget=new CancellationTokenSource(TimeSpan.FromSeconds(7));
@@ -227,8 +234,8 @@ static partial class CollaborationTests
         var ct=limit.Token;
         var tools=TaskTools.Desktop;
         var swap=Step("switch","Edge");
-        check(tools.Decode(swap)?.Command?.Action==DesktopAction.Switch && TaskTools.Board.Decode(swap)==null,
-            "only a general desktop task may request a named switch to a running window");
+        check(tools.Decode(swap)?.Command?.Action==DesktopAction.Switch,
+            "a sustained task may request a named switch to a running window");
 
         foreach (var moment in new[]{"capture","before-send","waiting-for-model","preview"})
         {

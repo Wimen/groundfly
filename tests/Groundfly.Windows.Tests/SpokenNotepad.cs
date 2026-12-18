@@ -58,7 +58,7 @@ static partial class Program
             }
             catch (Exception ex)
             {
-                var reason = ex is PracticeFailure or BoardException ? ex.Message : MossTrial.Category(ex);
+                var reason = ex is PracticeFailure ? ex.Message : MossTrial.Category(ex);
                 Console.Error.WriteLine($"FAIL / spoken Notepad, {reason}, stage {phase}");
                 app.Shutdown(1);
             }

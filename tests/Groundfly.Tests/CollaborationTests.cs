@@ -14,7 +14,6 @@ static partial class CollaborationTests
     {
         Routing(check);
         TextSize(check);
-        History(check);
         await Conversation(check);
         await Checkpoints(check);
         await Binding(check);
@@ -27,61 +26,25 @@ static partial class CollaborationTests
 
     static async Task ScreenEvidence(Action<bool,string> check)
     {
-        check(new[]{"就在这个棋盘上陪我下一局五子棋，我先手","在当前页面，陪我下五子棋",
-            "就用这张棋盘跟我下一盘五子棋","在这里下五子棋","play gomoku here"}
-                .All(s=>CurrentBoard(s) && AssistantSide(s)=='W' && Collaboration.Goal(s)==s),
-            "asking to play here preserves the user's current page and the original goal");
-        check(!CurrentBoard("打开浏览器，陪我下五子棋") && !CurrentBoard("指一下这个棋盘")
-            && !CurrentBoard("不要在这里下五子棋") && !CurrentBoard("play gomoku here then open a browser"),
-            "a new browser request or an unrelated sentence cannot opt into the current board");
-        check(AssistantSide("打开浏览器，陪我下一盘五子棋，我先手。")=='W' &&
-            AssistantSide("我想和你下一盘五子棋，我执白棋")=='B' &&
-            AssistantSide("跟我玩一局五子棋，你先手")=='B' && AssistantSide("陪我下五子棋")=='W' &&
-            AssistantSide("play gomoku as white")=='W' && AssistantSide("Play Gomoku as black")=='B' &&
-            AssistantSide("打开五子棋网站")==null && AssistantSide("帮我看一眼棋盘")==null,
-            "an invitation binds the requested side without making a website visit consent to play");
-        var cells=new string('.',225).ToCharArray();
-        foreach (string p in new[]{"D11","F11","F10","G3","J1","N6","C10"}) cells[BoardPoint.Parse(p)!.Value.Index]='B';
-        foreach (string p in new[]{"E10","E11","G10","H10","I10","J10"}) cells[BoardPoint.Parse(p)!.Value.Index]='W';
-        var board=new BoardTurn('W',"白方回合",null,new(15,0,0,420,420,new(cells)));
-        var result=new BoardTurn('W',"","白方获胜！",null);
-        var win=Step("finish","白方获胜");
-        var move=Step("click","棋盘 K10 白子");
-        var taken=Step("click","棋盘 F10 白子");
-        foreach (string invalid in new[]{Wait,win,taken,Step("click","棋盘 K10 黑子"),Fill})
-            check(board.Conflict(Decision.Decode(invalid)!)!=null,
-                "no false finish, wrong turn, occupied point or unrelated input during play: "+invalid);
-        check(board.Conflict(Decision.Decode(move)!)==null &&
-            board.Conflict(Decision.Decode(Step("click","棋盘 B5 白子"))!)==null &&
-            (board with {Assistant='B'}).Conflict(Decision.Decode(Wait)!)==null &&
-            (board with {Assistant='B'}).Conflict(Decision.Decode(move)!)!=null,
-            "the check accepts any legal model choice and preserves the human turn");
-        check(result.Conflict(Decision.Decode(move)!)!=null && result.Conflict(Decision.Decode(win)!)==null &&
-            result.Conflict(Decision.Decode(Step("finish","黑方获胜"))!)!=null &&
-            (result with {Result="平局！"}).Conflict(Decision.Decode(Step("finish","平局"))!)==null,
-            "only the page result can confirm a declared winner or draw");
-        foreach (var (page,spoken) in new[]{("白方获胜！","白棋胜利"),("白棋胜利","白方获胜！"),
-            ("黑方获胜！","黑棋胜利。"),("black wins","黑方胜利"),("平局","Draw!")})
-            check((result with { Result=page }).Conflict(Decision.Decode(Step("finish",spoken))!)==null,
-                $"equivalent confirmed result {page} and {spoken}");
-        foreach (var text in new[]{"黑棋胜利","白棋即将胜利","白方获胜？","黑棋胜利或白棋胜利","白方获胜后再来一局","draw"})
-            check(result.Conflict(Decision.Decode(Step("finish",text))!)!=null,
-                $"rejected contradictory or ambiguous winner {text}");
-        check((result with {Result="游戏结束"}).Conflict(Decision.Decode(Step("finish","游戏结束"))!)!=null &&
-            board.Conflict(Decision.Decode(Step("finish","白棋胜利"))!)!=null,
-            "an unknown label or absent result cannot end a game");
-        Queue<string> replies=new([win,taken,move,win]);
+        const string goal="打开第二页，核对结果";
+        static string? FirstPage(Decision d) => d.Action switch
+        {
+            "finish" => "仍然在第一页",
+            "click" when d.Value!="下一页" => "目标不可用",
+            _ => null
+        };
+        Queue<string> replies=new([Finish,Step("click","上一页"),Step("click","下一页"),Finish]);
         var wire=new WindowTaskWire(_=>replies.Dequeue());
         var peer=new Peer(wire);
         using var timeout=new CancellationTokenSource(TimeSpan.FromSeconds(5));
         await using var planner=new QwenCollaboration(peer,wire.ConnectAsync,timeout.Token);
         int reads=0,issued=0;
         List<string> shown=[];
-        var report=await RunAsync("陪我下五子棋",_=>
+        var report=await RunAsync(goal,_=>
         {
             reads++;
-            var state=issued==0 ? board : result;
-            return Task.FromResult(new View(Image(issued),state.Result ?? state.Turn,true) { Conflict=state.Conflict });
+            return Task.FromResult(issued==0 ? new View(Image(1),"第一页",true) { Conflict=FirstPage } :
+                new View(Image(2),"第二页",true));
         },(turn,image,ct)=>
         {
             if (turn.Receipt=="Rejected")
@@ -89,23 +52,23 @@ static partial class CollaborationTests
                     "a local contradiction carries fresh evidence without repeating the rejected proposal");
             return planner.ProposeAsync(turn,image,()=>{},ct);
         },(step,_)=>{
-            if (step.Value!="棋盘 K10 白子") throw new Exception("issued an invalid move");
+            if (step.Value!="下一页") throw new Exception("issued a rejected command");
             issued++;
             return Task.FromResult(Outcome.Done);
         },step=>shown.Add(step.Value),planner.Token);
         check(report==new Report(Stop.Finished,4,1,0) && reads==4 && issued==1 &&
-            shown.SequenceEqual(["棋盘 K10 白子","白方获胜"]) && peer.Outcomes.SequenceEqual(["Rejected","Rejected","Done"]),
-            "a false win and occupied intersection get fresh decisions on the same image, one click and one real finish");
-        var same=new View(Image(1),"白方回合",true) { Conflict=board.Conflict };
-        var stopped=await RunAsync("陪我下五子棋",_=>Task.FromResult(same),(_,_,_)=>Task.FromResult(Decision.Decode(win)),
+            shown.SequenceEqual(["下一页","已核对"]) && peer.Outcomes.SequenceEqual(["Rejected","Rejected","Done"]),
+            "premature completion and an unavailable button get fresh decisions, one click and a checked finish");
+        var same=new View(Image(1),"第一页",true) { Conflict=FirstPage };
+        var stopped=await RunAsync(goal,_=>Task.FromResult(same),(_,_,_)=>Task.FromResult(Decision.Decode(Finish)),
             (_,_)=>throw new Exception("unexpected input"),_=>throw new Exception("false preview"),timeout.Token);
         check(stopped==new Report(Stop.Invalid,3,0,0),"repeated contradictions stop after two corrections without showing a false result");
         var owner=new object();
         var first=new Turn(owner,1,"goal","",null,"Start"){CanCheck=true};
-        var step=Decision.Decode(win)!;
+        var step=Decision.Decode(Finish)!;
         var next=new Turn(owner,2,"goal","",step,"Rejected");
         check(!next.Follows(first,step) && first.Reject(step) && next.Follows(first,step) &&
-            !next.Follows(first,Decision.Decode(win)!) && !new Turn(owner,2,"goal","",step,"Done").Follows(first,step),
+            !next.Follows(first,Decision.Decode(Finish)!) && !new Turn(owner,2,"goal","",step,"Done").Follows(first,step),
             "a rejection receipt requires the original checked proposal and cannot turn into success");
     }
 
@@ -146,40 +109,22 @@ static partial class CollaborationTests
 
     static void Routing(Action<bool,string> check)
     {
-        check(new[]{"陪我下五子棋","跟我玩一盘五子棋","我们来一局五子棋吧","我想和你下一盘五子棋，我先手",
-            "打开浏览器，然后陪我下五子棋，你先手","陪我下五子棋，我执白","play gomoku as black"}
-            .All(x=>Collaboration.Goal(x)==x),"route the invitation verbatim, including requested side or opening order");
-        const string paired="打开浏览器，和我下一局五子棋，我先下，你执白";
-        check(AssistantSide(paired)=='W' && !CurrentBoard(paired) && Collaboration.Goal(paired)==paired &&
-            AssistantSide("和我下一局五子棋，我执黑，你执白。")=='W' &&
-            AssistantSide("陪我下五子棋，你先手 我下白棋！")=='B',
-            "paired roles keep the original invitation and respect who plays first");
-        var roles=new (string Clause,char Side)[]{
-            ("我先下",'W'),("我执黑棋",'W'),("你下白子",'W'),
-            ("你先手",'B'),("你执黑",'B'),("我下白",'B')
-        };
-        check(roles.All(a=>roles.All(b=>
+        foreach (var words in new[]{"陪我下五子棋","在这里下五子棋，我执黑，你执白","play gomoku here",
+            "打开浏览器，和我下一局五子棋，我先下，你执白","等我写好再补一行","Check the next page after I finish"})
         {
-            var text=$"在这里下五子棋，{a.Clause},{b.Clause}。";
-            return a.Side==b.Side
-                ? CurrentBoard(text) && AssistantSide(text)==a.Side && Collaboration.Goal(text)==text
-                : !CurrentBoard(text) && AssistantSide(text)==null && Collaboration.Goal(text)==null;
-        })),"both clauses must imply the same assistant side, including same-player and reverse-order pairs");
-        check(AssistantSide("和我下五子棋，我先，你先")==null &&
-            AssistantSide("和我下五子棋，我先，你执白，你执黑")==null &&
-            AssistantSide("和我下五子棋，我先，你执白，然后打开记事本")==null,
-            "reject contradictory, extra and unrelated clauses instead of matching a prefix");
-        check(new string?[]{null,"持续协作：","不要陪我下五子棋","指一下五子棋","五子棋下在H8","怎么玩五子棋？",
-            "输入 跟我玩一盘五子棋","play gomoku then type","collaborate "+new string('a',256)}
-            .All(x=>Collaboration.Goal(x)==null),"negations, quotes, questions and single moves do not start a session");
+            check(Collaboration.Goal(words)==null && Collaboration.Goal("持续协作："+words)==words &&
+                DesktopPlan.Decode(Step("collaborate",words))?.Steps.Single().Value==words,
+                "natural task requests stay model-owned, with no local role or route: "+words);
+        }
+        check(new string?[]{null,"持续协作：","指一下这个选项","collaborate "+new string('a',256)}
+            .All(x=>Collaboration.Goal(x)==null),"an empty, unprefixed or oversized local task never starts a session");
         const string goal="等我输入，再核对结果";
         check(new[]{"持续协作 ","持续协作：","collaborate "}.All(x=>Collaboration.Goal(x+goal)==goal),
-            "an explicit ongoing goal works outside a game");
+            "explicit ongoing goals preserve the user wording");
         var json=Step("collaborate",goal);
         check(DesktopPlan.Decode(json)?.Steps is [{Action:DesktopAction.Collaborate,Value:goal}] &&
             DesktopPlan.DecodeForSession(json,true)==null && WindowTask.Step.Decode(json)==null &&
             Decision.Decode(json)==null && DesktopPlan.Decode(Step("play_gomoku","white"))==null &&
-            DesktopPlan.Decode(Step("collaborate","black"))==null &&
             DesktopPlan.Decode(json.Replace("}]","},{\"action\":\"click\",\"value\":\"OK\"}]"))==null &&
             DesktopPlan.Decode(json.Replace("}]",",\"target\":\"Other\"}]"))==null &&
             DesktopPlan.Decode(json.Replace("}]",",\"x\":20,\"y\":30}]"))==null,
@@ -199,27 +144,16 @@ static partial class CollaborationTests
             DesktopPlan.Decode(Wait)==null && DesktopPlan.Decode(Finish)==null,
             "waiting, finishing and reporting blocked have no desktop command");
         check(Decision.Decode(Step("open_app","edge"))?.Command is {Action:DesktopAction.OpenApp,Value:"edge"} &&
-            Decision.Decode(Step("visit","playgomokuonline.com")) is {Action:"visit",Command:null} &&
-            Decision.Decode(Step("select","与朋友对战")) is {Action:"select",Command:null} &&
             Decision.Decode("""{"steps":[{"action":"type","target":"Subject","value":"Friday"}]}""")?.Command
                 == new DesktopCommand(DesktopAction.Fill,"Friday","Subject"),
-            "navigation, menu selection and named editors preserve the model's specific decision");
-        const string named="""{"steps":[{"action":"select","value":"与朋友对战","target":"游戏模式"}]}""";
-        const string cell="""{"steps":[{"action":"click","value":"K11 白子","target":"棋盘"}]}""";
-        check(Decision.Decode(named) is { Action:"select",Value:"与朋友对战" } &&
-            Decision.Decode(named.Replace("游戏模式","棋盘大小"))==null &&
-            Decision.Decode(named.Replace("与朋友对战","对战AI"))==null &&
-            Decision.Decode(Step("select","对战AI"))==null,"accept a redundant exact menu label but reject a different option or menu");
-        check(Decision.Decode(cell)?.Command==new DesktopCommand(DesktopAction.Click,"棋盘 K11 白子") &&
-            Decision.Decode(cell.Replace("棋盘","确定"))==null && Decision.Decode(cell.Replace(" 白子",""))==null,
-            "only a board-qualified colored click can carry a redundant board target");
+            "application opening and named editors preserve the exact model decision");
         string?[] invalid=[null,"{}",Wait+Wait,PlanTests.Good,Wait.Replace("请先输入",@"\ud800"),
             """{"steps":[{"action":"type","value":"a","value":"b"}]}""",
             """{"steps":[{"action":"wait","value":"text","target":"Title"}]}""",
-            """{"steps":[{"action":"click","value":"Entry","x":0,"y":0}]}""",
+            """{"steps":[{"action":"click","value":"Entry","target":"Entry"}]}""",
             """{"steps":[{"action":"finish","value":"ok"}],"reason":true}""",
             Step("finish"," "),Step("blocked",new string('a',81)),Step("select",new string('x',65)),
-            Step("type",new string('x',257)),Step("open_app","powershell"),Step("visit","playgomokuonline.com.evil"),
+            Step("type",new string('x',257)),Step("open_app","powershell"),Step("visit","example.com"),
             Step("scroll","left"),Step("key","enter"),Step("switch","https://invalid.example"),Step("type","a\nb")];
         foreach (var (index,sample) in invalid.Index())
             check(Decision.Decode(sample)==null,$"reject malformed or out-of-scope collaboration decision {index+1}");
@@ -227,22 +161,6 @@ static partial class CollaborationTests
 
     static JsonElement StepSchema(JsonElement config) => config.GetProperty("tools")[0].GetProperty("function")
         .GetProperty("parameters").GetProperty("properties").GetProperty("steps");
-
-    static void History(Action<bool,string> check)
-    {
-        const string log="落子记录 1. H8 (Black) 2. I8 (White) 3. G8 (Black) 4. I9 (White) 5. F8 (Black) 6. H9 (White) 7. E8 (Black) 8. J9 (White) 9. D8 (Black)";
-        var cells=new string('.',225).ToCharArray();
-        foreach (var point in new[]{"H8","G8","F8","E8"}) cells[BoardPoint.Parse(point)!.Value.Index]='B';
-        foreach (var point in new[]{"I8","I9","H9","J9"}) cells[BoardPoint.Parse(point)!.Value.Index]='W';
-        var prior=new IntersectionGrid(15,0,0,560,560,new string(cells));
-        check(BoardHistory.ClosingMove(prior,log,'B')?.Cell=="D8" &&
-            BoardHistory.ClosingMove(prior,log.Replace("D8","D9"),'B')?.Cell=="D9",
-            "verify the recorded coordinate against its visible prefix without requiring or inferring five in a row");
-        check(new string?[]{null,log.Replace("9.","8."),log.Replace("I9","C9"),log.Replace("I9","H8"),
-            log.Replace("(Black)","(White)"),log.Replace("D8","F8"),log[..^14],log+" 10. D9 (White)"}
-            .All(text=>BoardHistory.ClosingMove(prior,text,'B')==null) && BoardHistory.ClosingMove(prior,log,'W')==null,
-            "a stale log, wrong color, duplicate or extra move never confirms a final cell");
-    }
 
     // The window-task peer accepts only Done. Handle all collaboration receipts
     // here, preserving the raw outcome and checking the exact outstanding call.
@@ -339,8 +257,8 @@ static partial class CollaborationTests
                 if (closes!=connections.Count) throw new Exception("Overlapping task transports");
                 var wire=new WindowTaskWire(frame=>frame[2] switch
                 {
-                    5 when mode=="after-click" => Step("click","棋盘 D5 白子"),
-                    6 when mode!="after-click" => Step("click","棋盘 D5 白子"), 14 => Finish, _=>Wait
+                    5 when mode=="after-click" => Step("click","展开列表"),
+                    6 when mode!="after-click" => Step("click","展开列表"), 14 => Finish, _=>Wait
                 });
                 connections.Add(wire);
                 wire.Observe=e=>
@@ -349,11 +267,11 @@ static partial class CollaborationTests
                     using var text=JsonDocument.Parse(e.GetProperty("item").GetProperty("content")[0]
                         .GetProperty("text").GetString()!);
                     var root=text.RootElement;
-                    if (root.GetProperty("frame").GetInt32()!=views || root.GetProperty("goal").GetString()!="陪我下五子棋" ||
+                    if (root.GetProperty("frame").GetInt32()!=views || root.GetProperty("goal").GetString()!="帮我检查选项" ||
                         root.GetProperty("facts").GetString()!="view "+views ||
                         views==(mode=="after-click" ? 6 : 7) && (root.GetProperty("previous").GetString()!="Done" ||
                             (mode=="history" ? root.TryGetProperty("lastAction",out _) :
-                            root.GetProperty("lastAction").GetProperty("value").GetString()!="棋盘 D5 白子")))
+                            root.GetProperty("lastAction").GetProperty("value").GetString()!="展开列表")))
                         throw new Exception("Lost task boundary or repeated old observation");
                 };
                 var peer=new Peer(wire)
@@ -374,7 +292,7 @@ static partial class CollaborationTests
             {
                 try
                 {
-                    report=await RunAsync("陪我下五子棋",_=>Task.FromResult(new View(Image(++views),"view "+views,mode!="history")),
+                    report=await RunAsync("帮我检查选项",_=>Task.FromResult(new View(Image(++views),"view "+views,mode!="history")),
                         (turn,image,ct)=>session.ProposeAsync(turn,image,()=>{},ct),
                         (_,_)=>{ writes++; return Task.FromResult(Outcome.Done); },_=>{},session.Token);
                 }
@@ -395,21 +313,21 @@ static partial class CollaborationTests
     {
         // Two click proposals at different positions. The stale first proposal
         // has no effect. Only the model may replace it on the next observation.
-        Queue<string> replies=new([Step("click","棋盘 B6 白子"),Step("click","棋盘 N4 白子"),Wait,Finish]);
+        Queue<string> replies=new([Step("click","页面设置"),Step("click","打印布局"),Wait,Finish]);
         var wire=new WindowTaskWire(_=>replies.Dequeue());
         var peer=new Peer(wire);
         using var timeout=new CancellationTokenSource(TimeSpan.FromSeconds(5));
         await using var planner=new QwenCollaboration(peer,wire.ConnectAsync,timeout.Token);
         List<string> attempts=[];
         int reads=0;
-        var report=await RunAsync("陪我下五子棋",_=>Task.FromResult(new View(Image(1),$"observed {++reads}")),
+        var report=await RunAsync("帮我检查选项",_=>Task.FromResult(new View(Image(1),$"observed {++reads}")),
             (turn,image,ct)=>planner.ProposeAsync(turn,image,()=>{},ct),(step,_)=>{
                 attempts.Add(step.Command!.Value);
                 return Task.FromResult(attempts.Count==1 ? Outcome.Stale : Outcome.Done);
             },_=>{},planner.Token);
-        check(report==new Report(Stop.Finished,4,1,1) && attempts.SequenceEqual(["棋盘 B6 白子","棋盘 N4 白子"]) &&
+        check(report==new Report(Stop.Finished,4,1,1) && attempts.SequenceEqual(["页面设置","打印布局"]) &&
             peer.Outcomes.SequenceEqual(["Stale","Done","Changed"]) && wire is {Connections:1,Images:4,Requests:4},
-            "changed facts trigger new decisions, and a stale proposal cannot claim a verified move");
+            "changed facts trigger new decisions, and a stale proposal cannot claim a verified action");
 
         foreach (var fault in new[]{"session","goal","copy","skip","receipt","forged wait"})
         {
@@ -437,10 +355,10 @@ static partial class CollaborationTests
     {
         foreach (var (first,result,resumed,expect) in new[]
         {
-            (Step("click","棋盘 D8 白子"),Outcome.Stale,true,Stop.Finished),
-            (Step("click","棋盘 D8 白子"),Outcome.Stale,false,Stop.Unchanged),
-            (Step("click","棋盘 D8 白子"),Outcome.Done,true,Stop.Unchanged),
-            (Step("click","棋盘 D8 白子"),Outcome.Unverified,true,Stop.Unverified),
+            (Step("click","详细信息"),Outcome.Stale,true,Stop.Finished),
+            (Step("click","详细信息"),Outcome.Stale,false,Stop.Unchanged),
+            (Step("click","详细信息"),Outcome.Done,true,Stop.Unchanged),
+            (Step("click","详细信息"),Outcome.Unverified,true,Stop.Unverified),
             (Fill,Outcome.Stale,true,Stop.Finished)
         })
         {

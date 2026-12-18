@@ -14,7 +14,7 @@ using Microsoft.Win32.SafeHandles;
 // Optional, test-only recording. Read the approved windows via PrintWindow,
 // never a screen DC. Add only this test's WPF bar and current marker, using
 // their measured screen positions. Raw service events are never persisted.
-sealed partial class MeetingFilm : IAsyncDisposable
+sealed class MeetingFilm : IAsyncDisposable
 {
     [DllImport("user32.dll")] static extern bool ClientToScreen(nint hwnd, ref WindowNavigation.Point position);
     [DllImport("user32.dll")] static extern bool GetClientRect(nint hwnd, out Native.Box rect);
@@ -73,47 +73,16 @@ sealed partial class MeetingFilm : IAsyncDisposable
         return notepad ? "notepad" : moss ? "moss" : "qwen";
     }
 
-    // Optional hosted Qwen proof. Read the verified browser through
-    // PrintWindow, plus this process's measured WPF bar and marker only.
-    // The desktop and the provider's wire never enter the recording.
-    readonly BoardPage? game;
-
-    internal static MeetingFilm? StartMatch(DesktopTarget browser, BoardPage board, DesktopBar bar, Stopwatch clock)
-    {
-        if (Environment.GetEnvironmentVariable("GROUNDFLY_RECORD_MATCH") != "true") return null;
-        if (Environment.GetEnvironmentVariable("GITHUB_ACTIONS") != "true" ||
-            Environment.GetEnvironmentVariable("RUNNER_ENVIRONMENT") != "github-hosted" ||
-            Environment.GetEnvironmentVariable("GITHUB_WORKFLOW") != "Groundfly model comparison" ||
-            Environment.GetEnvironmentVariable("GITHUB_REPOSITORY") != "Wimen/groundfly" ||
-            Environment.GetEnvironmentVariable("GITHUB_REF") != "refs/heads/main" ||
-            !browser.Desktop || !BrowserWindow.IsBrowser(browser,true) || !bar.IsVisible || !bar.CollaborationOpen ||
-            Native.GetForegroundWindow()!=browser.Handle ||
-            bar.CurrentTarget!=browser || board.Scope!=ControlScope.Read(browser) ||
-            board.Grid.Cells.Any(c=>c!='.') || string.IsNullOrEmpty(board.DocumentId))
-            throw new PracticeFailure("match recording requires the hosted empty board");
-        using var edge=Process.GetProcessById(browser.Pid);
-        if (!string.Equals(edge.ProcessName,"msedge",StringComparison.OrdinalIgnoreCase))
-            throw new PracticeFailure("match recording requires Edge");
-        return new MeetingFilm(browser,bar,clock,"match",null,board:board);
-    }
-
-
     internal MeetingFilm(DesktopTarget target, DesktopBar bar, Process child, Stopwatch clock, bool moss, bool notepad = false, bool draft = false)
-        : this(target, bar, clock, PracticeFolder(target, child, moss, notepad || draft), null, draft) { }
-
-    MeetingFilm(DesktopTarget target, DesktopBar bar, Stopwatch clock, string name, Handoff? handoff, bool draft = false, BoardPage? board=null)
     {
+        var name = PracticeFolder(target, child, moss, notepad || draft);
         this.target = target;
         this.bar = bar;
         this.clock = clock;
-        this.handoff = handoff;
         this.draft = draft;
-        game = board;
         expected = target.Frame;
         client = ClientArea(target);
         folder = Path.Combine("artifacts", "recording-in-progress", name);
-        if ((handoff != null || game != null) && Directory.Exists(folder))
-            throw new PracticeFailure("browser recording requires an empty destination");
         // The timing loop blocks on a private timer and the dispatcher.
         // Keep it out of the pool serving speech, networking and encoding.
         frames = Task.Factory.StartNew(() => Collect(done.Token), CancellationToken.None,
@@ -161,9 +130,6 @@ sealed partial class MeetingFilm : IAsyncDisposable
         if (!bar.IsVisible || target.Frame != expected || ClientArea(target) != client)
             throw new PracticeFailure("recording subject changed");
         var timestamp = clock.ElapsedMilliseconds;
-        // An in-flight read may straddle the foreground switch. Wait for the
-        // correct native layer rather than compositing a stale foreground.
-        if (handoff != null && !handoff.Current(frame.Note != null)) return (timestamp, null);
         // The dedicated blank Notepad process may contribute its native
         // frame to a verified movie. Model input remains client-only.
         var origin = draft ? expected.TopLeft : new Point(client.X,client.Y);
@@ -172,8 +138,6 @@ sealed partial class MeetingFilm : IAsyncDisposable
         using (var context = scene.RenderOpen())
         {
             context.DrawImage(frame.Pixels, new Rect(0, 0, width, height));
-            if (handoff != null && frame.Note != null)
-                handoff.DrawNote(context, frame.Note);
             foreach (Window overlay in Application.Current.Windows)
                 if (overlay.Tag is DesktopMarker or GuideLayer or TaskCue) Include(overlay);
             if (!Include(bar)) throw new PracticeFailure("floating bar unavailable");
@@ -227,16 +191,14 @@ sealed partial class MeetingFilm : IAsyncDisposable
         }
     }
 
-    readonly record struct ClientFrame(BitmapSource Pixels, BitmapSource? Note, long Ready, long ReadMs);
+    readonly record struct ClientFrame(BitmapSource Pixels, long Ready, long ReadMs);
 
     ClientFrame Capture()
     {
         var before = clock.ElapsedMilliseconds;
-        if (game != null && game.Scope!=ControlScope.Read(target))
-            throw new PracticeFailure("match recording changed browser scope");
-        var (pixels, note) = handoff == null ? (ReadPixels(target, expected, client, wholeWindow:draft), null) : handoff.Capture(client);
+        var pixels = ReadPixels(target, expected, client, wholeWindow:draft);
         var ready = clock.ElapsedMilliseconds;
-        return new(pixels, note, ready, ready - before);
+        return new(pixels, ready, ready - before);
     }
 
     async Task Collect(CancellationToken ct)
@@ -250,8 +212,7 @@ sealed partial class MeetingFilm : IAsyncDisposable
         var ages = new List<long>();
         Task<ClientFrame>? pending = null;
         long next = clock.Elapsed.Ticks * FramesPerSecond;
-        var deadline = game!=null ? clock.ElapsedMilliseconds + (Collaboration.Seconds+5)*1000L :
-            handoff == null && !draft ? 30_000 : clock.ElapsedMilliseconds + 60_000;
+        var deadline = draft ? clock.ElapsedMilliseconds + 60_000 : 30_000;
         try
         {
             while (!ct.IsCancellationRequested && clock.ElapsedMilliseconds < deadline)
@@ -283,7 +244,6 @@ sealed partial class MeetingFilm : IAsyncDisposable
                 {
                     if (count++ == 0) first = sample.Time;
                     last = sample.Time;
-                    if (handoff != null && current.Note != null) handoff.Recorded(current.Ready);
                 }
                 // Never fabricate frames to make up for a missed deadline.
                 // Leave time for audio, focus checks and real application input
@@ -312,16 +272,11 @@ sealed partial class MeetingFilm : IAsyncDisposable
 
     internal async Task Complete()
     {
-        var checkedAt = clock.ElapsedMilliseconds;
         await Task.Delay(1100);
         done.Cancel();
         try { await frames; } catch (OperationCanceledException) when (done.IsCancellationRequested) { }
-        if (game != null && (speech.Count!=0 || last<=checkedAt || !bar.CollaborationOpen || bar.CurrentTarget!=target ||
-            await Task.Run(()=>game.Result(target,CancellationToken.None,false)).WaitAsync(TimeSpan.FromSeconds(4))==null))
-            throw new PracticeFailure("recording ended without the same browser's result dialog");
-        if (count < 10 || game==null && ((handoff != null ? !handoff.Verified(speech, checkedAt) :
-                draft ? speech.Count != 4 : speech.Count is < 1 or > 2) ||
-            first >= speech[0] || last <= speech[^1]))
+        if (count < 10 || (draft ? speech.Count != 4 : speech.Count is < 1 or > 2) ||
+            first >= speech[0] || last <= speech[^1])
             throw new PracticeFailure("incomplete synthetic recording");
         var timing = new { firstFrameMs = first, lastFrameMs = last, frameCount = count, audioOffsetsMs = speech.Select(t => t - first).ToArray() };
         File.WriteAllText(Path.Combine(folder, "timing.json"), JsonSerializer.Serialize(timing));

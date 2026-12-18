@@ -13,11 +13,15 @@ static class RtcHostTests
         {
             using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(45));
             var token = deadline.Token;
+            var original = PeerDirectories().ToHashSet(StringComparer.OrdinalIgnoreCase);
+            var accounted = new HashSet<string>(original,StringComparer.OrdinalIgnoreCase);
+            string[] NewFolders() => PeerDirectories().Where(accounted.Add).ToArray();
             var canceled = new CancellationToken(true);
             await Reject<OperationCanceledException>(RtcHost.CreateAsync(canceled));
-            var original = PeerDirectories().ToHashSet(StringComparer.OrdinalIgnoreCase);
+            var cancelledCleanup = ObserveCleanup("pre-cancelled",NewFolders());
             stage = "isolated startup";
             var host = await RtcHost.CreateAsync(token);
+            var sendOnly = NewFolders();
             Task<string> pending;
             await using (host)
             {
@@ -32,13 +36,17 @@ static class RtcHostTests
                 await Expect(host,"stopped",token);
                 pending = host.ReceiveAsync(token);
             }
+            var sendCleanup = ObserveCleanup("send-only",sendOnly,host);
             stage = "pending read and duplicate disposal";
             await Reject<IOException>(pending);
             await host.DisposeAsync();
             await Reject<IOException>(host.SendAsync("""{"type":"start"}""",token));
             stage = "isolated playback startup";
-            await using (var next = await RtcHost.CreateAsync(token,playback:true))
+            string[] duplex;
+            var next = await RtcHost.CreateAsync(token,playback:true);
+            await using (next)
             {
+                duplex = NewFolders();
                 await Expect(next,"ready",token);
                 stage = "duplex audio and send-only video offer";
                 await Offer(next,true,token);
@@ -47,10 +55,16 @@ static class RtcHostTests
                 await Reject<IOException>(next.SendAsync(new string(' ',2_097_153),token));
                 await Reject<IOException>(read);
             }
+            var duplexCleanup = ObserveCleanup("duplex-oversize",duplex,next);
             stage = "bounded shared pixels";
             await RtcPixelsTests.Run(token);
             stage = "private profile cleanup";
-            if (PeerDirectories().Any(path => !original.Contains(path))) throw new IOException();
+            // The pixel fixture owns and disposes its peer internally. Snapshot
+            // the original acceptance condition before any diagnostic grace.
+            var pixelCleanup = ObserveCleanup("shared-pixels",NewFolders());
+            var failed = PeerDirectories().Any(path => !original.Contains(path));
+            await Task.WhenAll(cancelledCleanup,sendCleanup,duplexCleanup,pixelCleanup);
+            if (failed || PeerDirectories().Any(path => !original.Contains(path))) throw new IOException();
             Console.WriteLine("PASS WebView2 peer: local send-only and duplex offers, stop, shared pixels, cancellation, limits and cleanup");
             return 0;
         }
@@ -64,6 +78,35 @@ static class RtcHostTests
 
     static IEnumerable<string> PeerDirectories() =>
         Directory.EnumerateDirectories(Path.GetTempPath(),"groundfly-peer-*");
+
+    // Independent of the operation token. A delayed deletion remains visible
+    // in diagnostics and cannot turn the original acceptance failure into a pass.
+    static async Task ObserveCleanup(string peer,string[] owned,RtcHost? host=null)
+    {
+        bool substituted = false;
+        int Remaining() => owned.Count(path =>
+        {
+            try
+            {
+                var attributes = File.GetAttributes(path);
+                if ((attributes & (FileAttributes.ReparsePoint | FileAttributes.Directory)) != FileAttributes.Directory)
+                    substituted = true;
+                return true;
+            }
+            catch (FileNotFoundException) { return false; }
+            catch (DirectoryNotFoundException) { return false; }
+        });
+        int initial = Remaining();
+        string? status = host?.CleanupStatus;
+        await Task.Delay(1000).ConfigureAwait(false);
+        int second = Remaining();
+        await Task.Delay(2000).ConfigureAwait(false);
+        int final = Remaining();
+        Console.WriteLine($"WebView2 profile cleanup peer={peer} remaining at disposal={initial} +1s={second} +3s={final} substituted={substituted}");
+        if (initial + second + final > 0 && host != null)
+            Console.Error.WriteLine($"WebView2 cleanup peer={peer} at-disposal={status} final={host.CleanupStatus}");
+        if (substituted || final != 0) throw new IOException();
+    }
 
     static async Task Offer(RtcHost host,bool playback,CancellationToken token)
     {

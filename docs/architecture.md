@@ -2,7 +2,7 @@
 
 **Groundfly 0.1.0** uses one WebRTC connection for a spoken desktop session. Qwen interprets the microphone and screen, proposes actions and chooses when to wait. The foreground Windows process owns consent, overlays, targeting and the last check before input. Each side has different evidence about what happened.
 
-[English Mermaid source](flow.mmd) · [中文架构图](windows-flow.zh-CN.png) · [中文 Mermaid](windows-flow.zh-CN.mmd) · [Implementation review](architecture-review.md) · [Validation](validation.md)
+[English Mermaid source](flow.mmd) · [中文架构图](windows-flow.zh-CN.png) · [中文 Mermaid](windows-flow.zh-CN.mmd) · [Code index](architecture-review.md) · [Validation](validation.md)
 
 ## From speech to a Windows action
 
@@ -55,12 +55,12 @@ sequenceDiagram
 | Signaling | POST `https://{workspace}.cn-beijing.maas.aliyuncs.com/api/v1/webrtc/realtime?model=qwen3.8-omni-flash-realtime`. Use a bearer key and `application/sdp`. The native host checks the endpoint, answer and negotiated media sections. |
 | Audio | Native mono 16 kHz PCM enters the [peer](../src/Groundfly.Windows/Media/peer.js). WebRTC prefers Opus. Optional downlink audio is gated on the current reply and silenced at interruption. The external audio source lacks browser microphone echo cancellation. |
 | Video | [GDI capture](../src/Groundfly.Windows/DesktopScreen.cs) and [monitor composition](../src/Groundfly.Windows/LiveDisplayView.cs) produce desktop pixels for a shared buffer. The sender prefers H.264 with VP8 fallback and a 2 fps target. Actual throughput depends on negotiation and congestion. The active display is enlarged and the other displays stay visible as thumbnails. |
-| Control | One selected DataChannel carries Qwen events. The first `session.updated` unlocks the tracks. The desktop defaults to semantic VAD. Further tool updates keep the negotiated media and VAD unchanged. |
+| Control | One selected DataChannel carries Qwen events. The first `session.updated` unlocks the tracks. The first local PCM submission completes before desktop video starts. The desktop defaults to semantic VAD. Further tool updates keep the negotiated media and VAD unchanged. |
 | Timing | Local capture times, screen revisions and sender statistics constrain stale decisions. The application has no server acknowledgment of which frame the model selected, custom H.264 SEI, forced keyframe or hardware encoder guarantee. |
 
-The production voice path never sends `input_audio_buffer.append`, `input_image_buffer.append` or a manual audio commit. A failed WebRTC session closes. The older WebSocket clients, MOSS comparison and typed test entry points live in the source tree for development.
+The production voice path never sends `input_audio_buffer.append`, `input_image_buffer.append` or a manual audio commit. A failed WebRTC session closes. Separate development fixtures exercise typed commands and other transports.
 
-The [Qwen WebRTC guide](https://help.aliyun.com/zh/model-studio/omni-realtime-webrtc-access) describes the dedicated workspace host, signaling and DataChannel. The [WebRTC example](https://help.aliyun.com/zh/model-studio/best-practice-webrtc-omni-realtime) covers media order and video cadence. [Client events](https://help.aliyun.com/zh/model-studio/client-events) and [server events](https://help.aliyun.com/zh/model-studio/server-events) define tool output and continuation. [AOQ](https://help.aliyun.com/zh/model-studio/omni-realtime-aoq-access) has its own SDK and token exchange. Its encoder metadata and transport controls do not carry over to the browser peer.
+The [Qwen WebRTC guide](https://help.aliyun.com/zh/model-studio/omni-realtime-webrtc-access) describes the dedicated workspace host, signaling and DataChannel. The [WebRTC example](https://help.aliyun.com/zh/model-studio/best-practice-webrtc-omni-realtime) covers media order and video cadence. [Client events](https://help.aliyun.com/zh/model-studio/client-events) and [server events](https://help.aliyun.com/zh/model-studio/server-events) define tool output and continuation.
 
 ## Accessibility and pixels
 
@@ -80,7 +80,7 @@ The [comparison test](../tests/browser/accessibility.py) uses CDP in a separate 
 | Waiting and checking | `wait` looks for a meaningful change. `await_user` suspends observation until explicit handback. The host can veto a stale or unsupported action. |
 | Overlays | A click-through [WPF layer](../src/Groundfly.Windows/GuideLayer.cs) draws outlines, circles, arrows and editable notes. No freehand ink or modification of document pixels. |
 
-Groundfly uses JSON function calls. [Intent tracking](../src/Groundfly.Core/LiveIntent.cs) represents provisional, incremental, complete and cancelled states locally. The protocol does not supply Skydive's inferred short-command syntax. Incremental write-through could alter autosave or trigger suggestions, so a partial draft has no write authority.
+Groundfly uses JSON function calls. [Intent tracking](../src/Groundfly.Core/LiveIntent.cs) represents provisional, incremental, complete and cancelled states locally. Incremental write-through could alter autosave or trigger suggestions, so a partial draft has no write authority.
 
 ### What streams before a write
 
@@ -94,16 +94,16 @@ A [text draft](../src/Groundfly.Core/DraftPreview.cs) has its own begin, delta a
 
 [Task tools](../src/Groundfly.Core/TaskTools.cs) constrain the current goal. The [track planner](../src/Groundfly.Core/QwenTrackPlanner.cs) switches the tool vocabulary on the original connection. Spoken interventions use `control_task`. Visual decisions use `propose_steps`. A valid response must have one owner. An ambiguous response cannot release a pending edit.
 
-A task records verified action kinds, explicit handbacks, already satisfied states, waits and the current revision in memory. The host can decline an unsafe operation or require a human to click. A manual handback never increments the count of verified writes. A new foreground application during a generic task invalidates the old draft and requires explicit resumption. A board or tightly scoped test remains bound to its own surface.
+A task records verified action kinds, explicit handbacks, already satisfied states, waits and the current revision in memory. The host can decline an unsafe operation or require a human to click. A manual handback never increments the count of verified writes. A new foreground application during a task invalidates the old draft and requires explicit resumption.
 
-The listening window expires after 60 seconds without accepted speech. Its five-minute ceiling does not restart on return from a task. A separately approved task has up to 180 seconds, 36 planning turns and 16 verified actions. The next ordinary turn requires an acknowledged tool reset, quiet audio and a still valid grant. A disconnect or uncertain operation requires a fresh review. No durable notebook, background task queue or automatic replay survives a disconnected session.
+The listening window expires after 60 seconds without accepted speech. Its five-minute ceiling does not restart on return from a task. A separately approved task has up to 180 seconds, 36 planning turns and 16 verified actions. The next ordinary turn requires an acknowledged tool reset, quiet audio and a still valid grant. A clean text-only continuation can return to listening with a request to speak again. An ambiguous reply, disconnect or uncertain operation cannot silently resume the task. No durable notebook, background task queue or automatic replay survives a disconnected session.
 
-A specialized [board adapter](../src/Groundfly.Core/BoardTask.cs) limits the permitted site interactions and the assigned side. The model selects moves. Pixel and page evidence check what was actually played. A site result alone cannot establish the final cell. [Earlier trials](validation.md#one-invitation-on-the-public-board) document the tested surfaces.
+Every ongoing task uses the same action schema. When Qwen provides only a visual position, [the client](../src/Groundfly.Windows/CollaborationView.cs) projects the cue onto the current foreground surface, rejects gutters and secondary thumbnails, and waits for the user to click and hand back control. There is no site-specific game player. An explicit handback triggers a new observation and does not certify what changed.
 
 ## Optional decision review
 
 The Qwen realtime model owns planning and action selection. An explicitly enabled [decision review](../src/Groundfly.Windows/DesktopReview.cs) can add a short check on eligible ordinary actions. This separate HTTPS service has no input authority. A reviewed session cannot silently transfer into automatic multi-step control.
 
-## Window tasks
+## Testing
 
-The [Windows validation harness](validation.md#reproduce-the-window-task-tests) also has window-bound fixtures, synthetic voices and older comparison transports. Their results establish only the paths they exercise. Use the [fresh-video gate](../tests/browser/continuation.js) and a clean Windows desktop before claiming a live-provider result.
+The [Windows test harness](validation.md#reproduce-the-window-task-tests) exercises local input and focus. The [fresh-video probe](validation.md#optional-live-checks) checks whether the provider can identify a target that appeared after a tool receipt. Each check covers a different part of the session.

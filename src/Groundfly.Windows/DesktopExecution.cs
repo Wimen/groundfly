@@ -60,7 +60,7 @@ public partial class DesktopBar
         if (intent == null) return match;
         // An approximate point has no local UIA identity to check against
         // changed pixels. Ask again instead of marking a stale coordinate.
-        if (match.ReadOnly && match.Board == null && match.Id.Length == 0 &&
+        if (match.ReadOnly && match.Id.Length == 0 &&
             intent.Check(dispatch.ScreenRevision) != FrameCheck.Current) throw new StaleView();
         return match with
         {
@@ -152,7 +152,7 @@ public partial class DesktopBar
             {
                 var points = plan.Steps.Where(s=>s.Action == DesktopAction.Point).ToArray();
                 if (!selected.Background && review == null && points.Length > 1 &&
-                    points.All(s => s.Point == null && BoardPoint.Parse(s.Value) == null))
+                    points.All(s => s.Point == null))
                 {
                     var scene = await ReadGuideAsync(selected,points,Check,ct);
                     Check();
@@ -162,9 +162,7 @@ public partial class DesktopBar
                     foreach (var mark in scene.Marks) preview?.Invoke(mark);
                     return Outcome.Pointed;
                 }
-                var space = points
-                    .All(s => s.Value.StartsWith("棋盘",StringComparison.Ordinal) && BoardPoint.Parse(s.Value) != null)
-                    ? null : FreeSpaceAsync(ct);
+                var space = FreeSpaceAsync(ct);
                 var marks = new List<DesktopMatch>();
                 foreach (var point in points)
                 {
@@ -175,7 +173,7 @@ public partial class DesktopBar
                         throw new InvalidOperationException("Guide targets must be distinct");
                     marks.Add(WithEvidence(match,intent,marks.Count+1));
                 }
-                var occupied = space == null ? marks[0].Board?.Stones() ?? [] : await space;
+                var occupied = await space;
                 Check();
                 ShowGuide(marks, plan.Steps.LastOrDefault(s => s.Action == DesktopAction.Explain)?.Value, occupied);
                 foreach (var mark in marks) preview?.Invoke(mark);
@@ -219,8 +217,6 @@ public partial class DesktopBar
                 match = WithEvidence(match,intent,i+1);
                 if (windowTask != null) match = windowTask.Bind(match);
                 if (!match.ReadOnly) resultGate?.Verify(match);
-                if (match.Board != null && !match.ReadOnly && plan.Steps.Count(s => s.Action != DesktopAction.Explain) != 1)
-                    throw new BoardException("请每次只指定一手棋。");
                 bool keepMarker = carry && !match.AlreadySet && HandOffCue(match);
                 if (carry && !keepMarker) RetireCue();
                 carry = false;
@@ -414,8 +410,7 @@ public partial class DesktopBar
                 Hint.Text = failure is StaleView ? "画面已变化，旧操作已撤下。请重新指示。" :
                     failure is ResultGate.Unchanged
                     ? (issued ? "已输入，未能确认新结果。请核对列表，尚未点击。" : "未能核对候选列表，请重新指示。")
-                    : failure is BoardException board ? board.Message :
-                    failure is EditorIssue edit ? edit.Message :
+                    : failure is EditorIssue edit ? edit.Message :
                     failure is LookupTimeout slow ? (issued ? "定位超时，后续已停止。请核对已完成的操作。" : slow.Message) :
                     failure is LocalMiss absent ? absent.Message :
                     "窗口或控件已变化，或找不到唯一目标。已停止后续操作，请核对结果。";

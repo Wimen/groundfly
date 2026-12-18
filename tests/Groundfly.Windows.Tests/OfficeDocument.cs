@@ -51,7 +51,12 @@ internal sealed class OfficeDocument(string folder, bool spreadsheet)
 
     internal bool Matches(bool bold)
     {
-        using var archive = ZipFile.OpenRead(FileName);
+        // LibreOffice keeps its own write handle for the lifetime of the
+        // document and may replace the file on Save. Inspect only the file
+        // opened for this attempt, without taking a lock against its owner.
+        using var snapshot = new FileStream(FileName,FileMode.Open,FileAccess.Read,
+            FileShare.ReadWrite | FileShare.Delete);
+        using var archive = new ZipArchive(snapshot,ZipArchiveMode.Read);
         var entry = archive.GetEntry("content.xml");
         if (entry==null || entry.Length is <=0 or >2_000_000) return false;
         using var xml = entry.Open();

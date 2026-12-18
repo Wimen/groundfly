@@ -13,7 +13,7 @@ static partial class ConversationTests
         bool stopped=false;
         var voice=new TaskVoice(async (goal,state,token)=>
         {
-            if (goal!="陪我下五子棋") throw new Exception("Lost goal");
+            if (goal!="陪我校对报告") throw new Exception("Lost goal");
             Interlocked.Increment(ref started);
             try { await Task.Delay(Timeout.Infinite,token); }
             finally { stopped=true; }
@@ -51,7 +51,7 @@ static partial class ConversationTests
         wire.Pcm.Writer.TryWrite(Quiet);
         await wire.WaitFor("input_image_buffer.append",1,ct);
         Begin("invite");
-        Tool("invite","propose_steps","""{"steps":[{"action":"collaborate","value":"陪我下五子棋"}]}""");
+        Tool("invite","propose_steps","""{"steps":[{"action":"collaborate","value":"陪我校对报告"}]}""");
         await wire.WaitFor("session.update",2,ct);
         check(started==0 && voice.Active && !wire.MicClosed && wire.Instructions!.Contains("control_task"),
             "the original microphone stays open while the task control configuration is acknowledged");
@@ -104,7 +104,7 @@ static partial class ConversationTests
         var ct=limit.Token;
         var wire=new Script();
         var voice=new TaskVoice((_,_,_)=>Task.CompletedTask);
-        voice.Begin("陪我下一局五子棋");
+        voice.Begin("陪我检查清单");
         var mic=new PcmStream(Source(wire,_=>{}),voice.Capture);
         var listen=mic.ListenAsync(ct);
         await using var read=mic.ReadAll(ct).GetAsyncEnumerator(ct);
@@ -160,9 +160,9 @@ static partial class ConversationTests
                 long first=control.Pause(),second=control.Pause();
                 if (control.Resume(first) || !control.Resume(second,"换一处")) throw new Exception("Invalid hold");
             }
-            var result=await RunAsync("陪我下棋",_=>{
+            var result=await RunAsync("陪我检查选项",_=>{
                 if (++captures==1 && at=="capture") Change();
-                return Task.FromResult(new View([255,216,(byte)(writes+1),255,217],"same board",true));
+                return Task.FromResult(new View([255,216,(byte)(writes+1),255,217],"same menu",true));
             },(turn,_,_)=>
             {
                 proposals++;
@@ -173,13 +173,13 @@ static partial class ConversationTests
                     throw new Exception("Lost user guidance");
                 if (captures>2 && info.RootElement.TryGetProperty("user_update",out _)) throw new Exception("Replayed guidance");
                 return Task.FromResult(Decision.Decode(writes!=0 ? """{"steps":[{"action":"finish","value":"完成"}]}""" :
-                    outdated ? at=="wait" ? """{"steps":[{"action":"wait","value":"你先下"}]}""" :
-                    """{"steps":[{"action":"click","value":"棋盘 H8 白子"}]}""" :
-                    """{"steps":[{"action":"click","value":"棋盘 G7 白子"}]}"""));
+                    outdated ? at=="wait" ? """{"steps":[{"action":"wait","value":"请先选择"}]}""" :
+                    """{"steps":[{"action":"click","value":"高级设置"}]}""" :
+                    """{"steps":[{"action":"click","value":"显示设置"}]}"""));
             },(step,_)=>
             {
                 if (at=="preview" && captures==1) { Change(); return Task.FromResult(Outcome.Stale); }
-                if (step.Value!="棋盘 G7 白子") throw new Exception("Stale input");
+                if (step.Value!="显示设置") throw new Exception("Stale input");
                 writes++;
                 return Task.FromResult(Outcome.Done);
             },step=>
@@ -188,7 +188,7 @@ static partial class ConversationTests
                 shown.Add(step.Value);
             },ct,control);
             check(captures==3 && proposals==(at=="capture"?2:3) && writes==1 &&
-                result.Reason==Stop.Finished && (at=="preview" || !shown.Contains("棋盘 H8 白子")),
+                result.Reason==Stop.Finished && (at=="preview" || !shown.Contains("高级设置")),
                 "pause plus immediate resume takes a new observation even with identical pixels during "+at);
         }
     }

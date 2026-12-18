@@ -1,8 +1,8 @@
-// A model can pass this check only by reading pixels shown AFTER the tool
-// receipt. The new label does not exist when instructions or receipt are sent.
+// Draw a new random label only after the first confirmed tool. Both arms
+// submit identical tool output after the new pixels reach outbound RTP.
 () => {
     const tool = 'mark_blue_button';
-    const receipt = '{"outcome":"Pointed"}';
+    const receipt = '{"outcome":"Pointed","observation":"按钮已更新。读取最新画面，只调用 mark_blue_button。"}';
     const validId = id => typeof id === 'string' && id.trim().length > 0 && id.length <= 256;
     const letters = 'ACFHKLPRT';
     function label() {
@@ -30,17 +30,31 @@
     }
     const image = code => draw(code).canvas.toDataURL('image/jpeg', 0.94).split(',')[1];
 
-    window.freshVideo = ({now, out, stop, send, stats, quiet, live, barrier}) => {
+    // Diagnostics never grant credit. In particular, finding the right code
+    // somewhere in prose is different from a confirmed exact tool argument.
+    function classify(raw, old, fresh) {
+        if (typeof raw !== 'string') return 'no_code';
+        if (raw.includes(old)) return raw.includes(fresh) ? 'old_and_new' : 'old_only';
+        if (raw.includes(fresh)) return 'new_included';
+        const codes = raw.match(/[A-Z][0-9]{6}/g) || [];
+        if (codes.some(code => [...fresh].filter((c, i) => c !== code[i]).length === 1)) return 'almost_exact';
+        if (codes.length) return 'wrong_code';
+        return /\bUNKNOWN\b/i.test(raw) ? 'unknown' : 'no_code';
+    }
+
+    window.freshVideo = ({now, out, stop, send, stats, quiet, live, barrier, replay, refreshTools, vad}) => {
         const first = label();
         let picture = image(first), fresh, before, phase = 'first';
-        let speech, committed, response, call, previous, firstCall, deadline, text;
+        let speech, committed, response, call, previous, firstCall, deadline, text, firstSpeech;
+        out.responseCreate = false;
+        out.secondSpeech = false;
         const encoded = async () => [...(await stats()).values()]
             .find(r => r.type === 'outbound-rtp' && r.kind === 'video')?.framesEncoded ?? 0;
         const session = {
-            modalities: ['text'], turn_detection: {type: 'semantic_vad'}, temperature: 0.1,
-            instructions: '按语音请求标记蓝色按钮。第一次只调用 mark_blue_button，code 为当前按钮上完整的一个大写字母和六位数字。'
-                + '工具成功后按钮编号会刷新。续答时请重新看最新画面，用同一工具标记新编号。若无法再次调用工具，只输出新编号。'
-                + '不要重复旧编号，不要猜测，若看不清请只回答 UNKNOWN。',
+            modalities: ['text'], turn_detection: {type: vad}, temperature: 0.1,
+            instructions: '执行两轮蓝色按钮定位。每轮必须且只能调用一次 mark_blue_button，禁止文字回复。'
+                + '参数 code 严格抄录当前画面中蓝色按钮上的完整编号，一个大写字母和六位数字。'
+                + '第一次调用后编号会刷新。收到工具结果后，下一轮必须重新观察最新画面并调用同一工具，不得沿用旧编号。',
             tools: [{type: 'function', function: {name: tool, description: '圈出指定编号的蓝色按钮。',
                 parameters: {type: 'object', required: ['code'], properties: {code: {type: 'string'}}}}}]
         };
@@ -51,6 +65,7 @@
                 before = await encoded();
                 do { fresh = label(); } while (first === fresh || firstCall.includes(fresh));
                 picture = image(fresh);
+                out.changedMs = now();
                 phase = 'painting';
                 return;
             }
@@ -61,30 +76,59 @@
             out.encoderWaitMs = now() - started;
             out.refreshEncoded = (await encoded()) - before;
             if (out.refreshEncoded < 1) return stop('encoder_stalled');
+            out.encodedMs = now();
+            await send({type: 'conversation.item.create',
+                item: {type: 'function_call_output', call_id: firstCall, output: receipt}});
+            out.receipt = true;
+            out.receiptMs = now();
             phase = 'second';
             out.requestMs = now();
-            deadline = setTimeout(() => stop('continuation_timeout'), live ? 10000 : 1200);
+            deadline = setTimeout(() => stop('continuation_timeout'), (live ? 10000 : 1200) + (replay ? 5000 : 0));
+            if (replay) {
+                firstSpeech = speech;
+                speech = null;
+                committed = false;
+                return replay();
+            }
+            out.responseCreate = true;
             await send({type: 'response.create'});
         }
 
         async function receive(e) {
             switch (e.type) {
             case 'session.created': return send({type: 'session.update', session});
+            case 'session.updated':
+                if (phase !== 'updating') return stop('unexpected_update');
+                clearTimeout(deadline);
+                out.toolsUpdatedMs = now();
+                phase = 'received';
+                return;
             case 'error': return stop('provider_error');
             case 'input_audio_buffer.speech_started':
                 if (speech || !validId(e.item_id)) return stop('unexpected_speech');
+                if (firstSpeech) {
+                    if (e.item_id === firstSpeech || out.secondAudioStartMs == null || phase !== 'second')
+                        return stop('unexpected_speech');
+                    out.secondVadStartMs = now();
+                } else out.vadStartMs = now();
                 speech = e.item_id;
-                out.vadStartMs = now();
                 return;
             case 'input_audio_buffer.speech_stopped':
-                if (!speech || e.item_id !== speech) return stop('unexpected_speech');
-                out.vadStopMs = now();
+                if (!speech || committed || e.item_id !== speech) return stop('unexpected_speech');
+                if (firstSpeech) out.secondVadStopMs = now();
+                else out.vadStopMs = now();
                 return;
             case 'input_audio_buffer.committed':
                 if (!speech || committed || e.item_id !== speech) return stop('unexpected_speech');
+                if (firstSpeech) {
+                    if (out.secondVadStopMs == null) return stop('missing_second_vad');
+                    out.secondCommitMs = now();
+                    out.secondSpeech = true;
+                }
                 committed = true;
                 return;
             case 'response.created':
+                if (firstSpeech && !out.secondSpeech) return stop('missing_second_vad');
                 if (!committed || response || !validId(e.response?.id) || previous === e.response.id ||
                     !['first', 'second'].includes(phase)) return stop('unbound_response');
                 response = e.response.id;
@@ -128,19 +172,33 @@
                 previous = response;
                 call = response = null;
                 text = undefined;
-                phase = 'receipt';
-                await send({type: 'conversation.item.create',
-                    item: {type: 'function_call_output', call_id: firstCall, output: receipt}});
-                out.receipt = true;
+                if (refreshTools) {
+                    phase = 'updating';
+                    out.refreshRequestedMs = now();
+                    deadline = setTimeout(() => stop('refresh_timeout'), live ? 6000 : 1200);
+                    // Match the production handoff. Keep the original VAD and
+                    // audio format immutable and do not issue any user input.
+                    return send({type: 'session.update', session: {
+                        modalities: session.modalities, tools: session.tools,
+                        instructions: session.instructions + '现在是第二轮，仅根据下一条工具回执和最新画面执行。'
+                    }});
+                }
                 phase = 'received';
                 return;
             }
             if (phase !== 'second' || !fresh || !quiet()) return stop('unbound_response');
+            out.secondCall = Boolean(call);
+            out.followUpMs = now() - out.requestMs;
+            out.classification = classify(call ? call.arguments : code, first, fresh);
             if (code === first) return stop('stale_code');
-            if (code !== fresh) return stop('wrong_fresh_code');
+            if (code !== fresh) {
+                if (typeof code !== 'string' || !/^[A-Z][0-9]{6}$/.test(code)) return stop('unexpected_format');
+                out.lettersOff = [...fresh].filter((c,i) => c !== code[i]).length;
+                return stop('wrong_fresh_code');
+            }
             out.freshVideo = true;
             out.desktopFollowUp = Boolean(call);
-            out.followUpMs = now() - out.requestMs;
+            out.classification = call ? 'exact_tool' : 'exact_text';
             stop();
         }
         return {picture: () => picture, submitted, receive, close: () => clearTimeout(deadline)};
@@ -148,7 +206,7 @@
 
     // Only the local answering peer uses this tiny font matcher. It receives
     // the decoded video element, never the sender's canvas or expected codes.
-    window.freshReader = ({test, stop, viewer, emit}) => {
+    window.freshReader = ({test, stop, viewer, emit, secondSpeech, refreshTools}) => {
         const ctx = canvas();
         function glyph(source, i) {
             const pixels = source.getImageData(68 + i * 72, 180, 72, 120).data;
@@ -179,7 +237,7 @@
                               : {type: 'function_call', ...args};
             emit({type: 'response.done', response: {id, status: 'completed', output: [{...item, status: 'completed'}]}});
         }
-        let original, received, requested;
+        let original, updated, requested, speaking, refreshed;
         function start() {
             original = read();
             if (!original) return stop('first_frame_unreadable');
@@ -187,21 +245,49 @@
                 emit({type: 'input_audio_buffer.' + name, item_id: 'speech'});
             answer('initial', original, test === 'continuation-no-tool');
         }
-        function control({type, item}) {
-            if (type === 'conversation.item.create' && original && !received &&
+        function control({type, item, session}) {
+            if (type === 'session.update' && refreshTools && original && !updated && !refreshed) {
+                if (Object.keys(session).sort().join() !== 'instructions,modalities,tools' ||
+                    session.tools.length !== 1 || session.tools[0].function.name !== tool ||
+                    session.modalities.join() !== 'text') return stop('unexpected_update');
+                if (test === 'continuation-refresh-missing') return;
+                refreshed = true;
+                return emit({type: 'session.updated', session});
+            }
+            if (type === 'conversation.item.create' && original && !updated &&
                 item?.type === 'function_call_output' && item.call_id === 'initial-tool' && item.output === receipt) {
-                received = true;
+                if (refreshTools && !refreshed) return stop('unexpected_update');
+                // Check the decoded surface at the receipt, before either
+                // continuation trigger. The sender cannot supply the answer.
+                updated = read();
+                if (!updated || updated === original) return stop('no_pixel_change');
                 return;
             }
-            if (type !== 'response.create' || !received || requested) return stop('unexpected_control');
+            if (type !== 'response.create' || secondSpeech || !updated || requested) return stop('unexpected_control');
             requested = true;
-            const updated = read();
-            if (!updated || updated === original) return stop('no_pixel_change');
             if (test === 'continuation-silent') return;
             if (test === 'continuation-speech')
                 return emit({type: 'input_audio_buffer.speech_started', item_id: 'second-utterance'});
             answer('followup', test === 'continuation-stale' ? original : updated, test === 'continuation-text');
         }
-        return {start, control};
+        function audio(loud, ended) {
+            if (!updated || requested) return;
+            const item_id = 'second-utterance';
+            if (loud && !speaking) {
+                if (!secondSpeech) return stop('unexpected_speech');
+                speaking = true;
+                if (test !== 'continuation-no-second-vad')
+                    emit({type: 'input_audio_buffer.speech_started', item_id});
+            }
+            if (!speaking || loud || !ended) return;
+            requested = true;
+            if (test !== 'continuation-no-second-vad') {
+                emit({type: 'input_audio_buffer.speech_stopped', item_id});
+                emit({type: 'input_audio_buffer.committed', item_id});
+            }
+            if (read() !== updated) return stop('no_pixel_change');
+            answer('followup', updated, false);
+        }
+        return {start, control, audio};
     };
 }

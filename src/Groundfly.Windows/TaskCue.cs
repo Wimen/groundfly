@@ -16,22 +16,22 @@ internal sealed class TaskCue : MarkLayer
     static readonly Brush Light = new SolidColorBrush(Color.FromRgb(250,252,255));
     readonly WindowFrame frame;
     readonly Rect client, viewport, subject;
-    readonly DesktopMatch? move;
+    readonly DesktopMatch? guide;
     readonly int width,height;
     readonly byte[] pixels;
     internal string Text { get; }
-    internal bool Preview => move!=null;
+    internal bool Preview => guide!=null;
     internal Rect ScreenBounds { get; private set; } = Rect.Empty;
     internal long FirstPaint { get; private set; }
     internal event Action<TaskCue>? Painted;
 
-    internal TaskCue(string text,WindowFrame frame,Rect viewport,Rect subject,DesktopMatch? move=null)
+    internal TaskCue(string text,WindowFrame frame,Rect viewport,Rect subject,DesktopMatch? guide=null)
         : base(default)
     {
         this.frame=frame;
         this.viewport=viewport;
         this.subject=subject;
-        this.move=move;
+        this.guide=guide;
         Text=text;
         client=frame.Scope!.Value.Client;
         var bitmap=new FormatConvertedBitmap(frame.Preview,PixelFormats.Gray8,null,0);
@@ -107,9 +107,9 @@ internal sealed class TaskCue : MarkLayer
         if (available.IsEmpty || available.Width<32 || available.Height<40) return;
         var excluded=BarArea.IsEmpty ? Rect.Empty : Local(BarArea);
         var focus=subject.IsEmpty ? Rect.Empty : Local(subject);
-        if (move!=null)
+        if (guide!=null)
         {
-            var outline=DesktopMarker.Outline(Local(move.Bounds),MarkerShape.Circle,available,1);
+            var outline=DesktopMarker.Outline(Local(guide.Bounds),MarkerShape.Circle,available,1);
             DesktopMarker.Draw(context,outline,MarkerShape.Circle,Ink,1);
         }
 

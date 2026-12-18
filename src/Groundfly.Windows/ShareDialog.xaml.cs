@@ -66,7 +66,7 @@ public partial class ShareDialog : Window
         Summary.Text = mode switch
         {
             ShareMode.Steps => "每一步都等你确认。完成后，Groundfly 会查看更新后的窗口，再提出下一步。",
-            ShareMode.Continuous => "Groundfly 会根据画面变化继续任务，轮到你时会停下等待。麦克风关闭。",
+            ShareMode.Continuous => "Groundfly 会根据画面变化继续任务，需要你操作时会等待。麦克风关闭。",
             ShareMode.Text => "发送这张截图和文字。麦克风保持关闭。",
             ShareMode.Once => "发送这张截图和你接下来的一句语音。",
             _ => "使用麦克风并共享屏幕。按 Esc 随时结束。"
@@ -167,7 +167,7 @@ public partial class ShareDialog : Window
         Permission.Guide => "只标注和解释，不会点击、输入、滚动或按键。",
         Permission.Preview when MayContinue => "操作前会先预览，随后自动执行。停止后保留已完成的修改。",
         Permission.Preview when desktop => "可打开常用应用和编辑内容。其他操作先问你。",
-        Permission.Preview => "可在这个窗口里填空、改稿、勾选、滚动或落子。其余先问你。",
+        Permission.Preview => "可在这个窗口里填空、改稿、勾选或滚动。其余先问你。",
         _ => "可以直接标注。每次操作前都等你确认。"
     };
 

@@ -8,45 +8,41 @@ internal sealed class IsolatedEdge : IAsyncDisposable
 {
     readonly DirectoryInfo folder;
     readonly bool observe;
-    readonly string? publicBoard;
+    readonly int page;
     Process? browser;
 
-    internal IsolatedEdge(bool observe=false,string? publicBoard=null)
+    internal IsolatedEdge(bool observe=false,int page=0)
     {
         if (Environment.GetEnvironmentVariable("GITHUB_ACTIONS") != "true" ||
             Environment.GetEnvironmentVariable("RUNNER_ENVIRONMENT") != "github-hosted" ||
             Environment.GetEnvironmentVariable("GITHUB_WORKFLOW") is not ("Windows validation" or "Groundfly model comparison") ||
             BrowserLaunch.FixtureStart != null || WindowCatalog.Find("Edge",CancellationToken.None).Length != 0)
             throw new InvalidOperationException("The test requires an isolated Windows desktop without an Edge window");
-        if(publicBoard!=null && (observe || publicBoard is not (BrowserSearchTests.First or BrowserSearchTests.Second)))
-            throw new InvalidOperationException();
-        this.publicBoard=publicBoard;
+        if (page is <0 or >2 || page!=0 && observe) throw new InvalidOperationException();
+        this.page=page;
         this.observe = observe;
         folder = Directory.CreateTempSubdirectory("Groundfly-Edge-");
         BrowserLaunch.FixtureStart = Start;
     }
 
-    void Start(ProcessStartInfo info)
+    Process Start(ProcessStartInfo info)
     {
         if (browser != null || info.UseShellExecute || !Path.IsPathFullyQualified(info.FileName) ||
             !Path.GetFileName(info.FileName).Equals("msedge.exe",StringComparison.OrdinalIgnoreCase) ||
             info.WorkingDirectory != Path.GetDirectoryName(info.FileName) || !info.ArgumentList.SequenceEqual(["about:blank"]) ||
             info.Environment.ContainsKey("DASHSCOPE_API_KEY") || info.Environment.ContainsKey("MOSS_API_KEY"))
             throw new InvalidOperationException("Unexpected browser process request");
-        if(publicBoard!=null)info.ArgumentList[0]=publicBoard;
+        if (page!=0)
+        {
+            info.ArgumentList[0]=page==1 ? NativePageProof.Landing : NativePageProof.Play;
+            foreach (var flag in new[] { "--start-maximized", "--lang=zh-CN", "--disable-features=msEdgeTranslate,Translate" })
+                info.ArgumentList.Insert(0,flag);
+        }
         info.ArgumentList.Insert(0,"--user-data-dir=" + folder.FullName);
         info.ArgumentList.Insert(0,"--no-first-run");
         info.ArgumentList.Insert(0,"--no-default-browser-check");
         info.ArgumentList.Insert(0,"--disable-background-networking");
         info.ArgumentList.Insert(0,"--disable-sync");
-        if(Environment.GetEnvironmentVariable("SEARCH_PROFILE")=="1")
-        {
-            // Exclude Edge's fresh-profile settings wizard. No preloaded
-            // content, debugging port, remote driver or search shortcut.
-            info.ArgumentList.Insert(0,"--start-maximized");
-            info.ArgumentList.Insert(0,"--lang=zh-CN");
-            info.ArgumentList.Insert(0,"--disable-features=msEdgeTranslate,Translate");
-        }
         if (observe)
         {
             // Only this disposable profile can publish a localhost observation
@@ -57,6 +53,7 @@ internal sealed class IsolatedEdge : IAsyncDisposable
                 info.ArgumentList.Insert(0,flag);
         }
         browser = Process.Start(info) ?? throw new InvalidOperationException("Could not start isolated Edge");
+        return browser;
     }
 
     internal async Task<int> ObserverPortAsync(CancellationToken ct)

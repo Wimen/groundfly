@@ -1,10 +1,10 @@
 name: Windows validation
-run-name: Measure native Edge page identity on an offline document
+run-name: Read native foreground links and options without input
 on:
   workflow_dispatch:
     inputs:
       browser:
-        description: Exercise the offline task handoff and exact link in a disposable browser
+        description: Read visible controls on the board and its landing page in a new profile
         type: boolean
         default: false
 permissions:
@@ -22,44 +22,29 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           path: snapshot
-          ref: 92273413226b263ff3c29997c67c6c76dbf92b79
+          ref: 5574ef36fdd8d569b06d718d0e38cf2c1b0fa7c0
           persist-credentials: false
       - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73
         with:
           dotnet-version: '10.0.x'
-      - name: Run the isolated page approval checks without credentials
+      - name: Read only the visible control types without credentials or interaction
         shell: pwsh
         run: |
           if ($env:DASHSCOPE_API_KEY -or $env:MOSS_API_KEY) { throw 'No provider credentials allowed' }
           $tests="snapshot/tests/Groundfly.Windows.Tests"
-          Copy-Item diagnostic/tests/Groundfly.Windows.Tests/BrowserPageTests.cs "$tests/BrowserPageTests.cs"
-          Copy-Item diagnostic/src/Groundfly.Windows/BrowserPage.cs snapshot/src/Groundfly.Windows/BrowserPage.cs
-          Copy-Item diagnostic/src/Groundfly.Windows/BrowserOption.cs snapshot/src/Groundfly.Windows/BrowserOption.cs
-          $page="snapshot/src/Groundfly.Windows/BrowserPage.cs"
-          $raw=Get-Content $page -Raw -Encoding utf8
-          $raw=$raw.Replace('        var title=Caption(doc);','        var title=Caption(doc); ProveTab(tab,doc);')
-          $raw=$raw.Replace('    static string Caption(AutomationElement doc)','    static string? priorTab,priorTitle; static void ProveTab(AutomationElement tab, AutomationElement doc) { if (priorTab!=tab.Current.Name || priorTitle!=doc.Current.Name) Console.WriteLine($"CHANGED chrome={priorTab!=tab.Current.Name} document={priorTitle!=doc.Current.Name}"); priorTab=tab.Current.Name;priorTitle=doc.Current.Name; }'+[Environment]::NewLine+'    static string Caption(AutomationElement doc)')
-          $mark='internal bool SameTitle(string digest)'
-          if (-not $raw.Contains($mark)) { throw 'Missing diagnostic hook' }
-          $raw=$raw.Replace($mark,'internal string Comparison(Catalog b) => $"stamp={Stamp==b.Stamp} title={caption==b.caption} viewport={Bounds==b.Bounds} owner={owner==b.owner} aligned={ScrollPosition.Aligned(Scroll,b.Scroll)} roles={entries.Length}:{b.entries.Length} items={string.Join(''|'',entries.Zip(b.entries,(x,y)=>x.Matches(y)))}";'+[Environment]::NewLine+'        '+$mark)
-          $begin=$raw.IndexOf('        if (!PageCurrent(browser,tab,doc,stamp) || title!=')
-          $end=$raw.IndexOf('        browser.Check();',$begin)
-          if ($begin -lt 0 -or $end -le $begin) { throw 'Missing sample' }
-          $raw=$raw.Substring(0,$begin)+'        if (!PageCurrent(browser,tab,doc,stamp)) return MissingCatalog("changed-document");
-                  if (title!=Caption(doc)) return MissingCatalog("changed-title");
-                  if (doc.Current.BoundingRectangle!=bounds) return MissingCatalog("changed-bounds");
-                  if (!ScrollPosition.Aligned(position,Position(doc))) return MissingCatalog("changed-scroll");'+[Environment]::NewLine+$raw.Substring($end)
-          Set-Content $page -Value $raw -Encoding utf8
+          Copy-Item diagnostic/tests/Groundfly.Windows.Tests/NativePageProof.cs "$tests/NativePageProof.cs"
+          Copy-Item diagnostic/tests/Groundfly.Windows.Tests/IsolatedEdge.cs "$tests/IsolatedEdge.cs"
+          Copy-Item diagnostic/src/Groundfly.Windows/NativePageRead.cs snapshot/src/Groundfly.Windows/NativePageRead.cs
           $source=Get-Content "$tests/Program.cs" -Raw -Encoding utf8
-          $marker='BrowserResultFixture.Run().GetAwaiter().GetResult();'
-          if (-not $source.Contains($marker)) { throw "Missing offline entry" }
-          Set-Content -LiteralPath "$tests/Program.cs" -Value $source.Replace($marker,'') -Encoding utf8
+          $marker='if (args is ["--search-results"])'
+          if (-not $source.Contains($marker)) { throw "Missing test entry" }
+          Set-Content -LiteralPath "$tests/Program.cs" -Value $source.Replace($marker,'if (args is ["--read-page"]) return NativePageProof.Run().GetAwaiter().GetResult();'+[Environment]::NewLine+'        '+$marker) -Encoding utf8
           dotnet build $tests -c Release
           if ($LASTEXITCODE) { throw 'Could not build fixture' }
-          $results=@()
-          for ($n=1;$n -le 3;$n++) {
-            Write-Host "Attempt $n"
-            dotnet "$tests/bin/Release/net10.0-windows/Groundfly.Windows.Tests.dll" --search-results
-            $results+=$LASTEXITCODE
+          $env:SEARCH_REPORT=Join-Path $env:RUNNER_TEMP 'page-control-check.log'
+          dotnet "$tests/bin/Release/net10.0-windows/Groundfly.Windows.Tests.dll" --read-page *> $null
+          $code=$LASTEXITCODE
+          if (Test-Path -LiteralPath $env:SEARCH_REPORT) {
+            Get-Content -LiteralPath $env:SEARCH_REPORT -Encoding utf8 | Where-Object { $_ -match '^OBS ' } | Write-Output
           }
-          if (@($results | Where-Object { $_ -ne 0 }).Count) { throw 'One or more page cases failed' }
+          exit $code

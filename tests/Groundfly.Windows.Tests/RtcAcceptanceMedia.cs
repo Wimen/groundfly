@@ -273,6 +273,7 @@ internal sealed partial class RtcAcceptance
                 "media","stream","stopped","silence","timeout","wait","detect","black","white","frozen","freeze","static",
                 "duplicate","same","repeat","quality","channel","codec","h264","vp8","decode","encode","format","base64",
                 "input","output","content","filter","safety","policy","request","service","model","internal","invalid",
+                "append","before","after","expected","started","end","commit","buffered","clear","order","precede","require",
                 "cancel","unsupported","busy","limit","quota","billing","balance","permission","forbidden","auth",
                 "画面","视频","图像","帧","时长","超时","分辨率","大小","长宽","黑屏","不足","无效","限流","欠费","配额"];
             string[] codes=["400","401","402","403","408","409","413","415","422","429","500","502","503","504"];
@@ -300,7 +301,9 @@ internal sealed partial class RtcAcceptance
                     break;
                 }
             }
-            return (nested ? "nested_" : "envelope_")+category+" fixed_status="+code+" fixed_flags="+probe+limits;
+            bool imageFirst=Has("append image before append audio","append image before audio");
+            return (nested ? "nested_" : "envelope_")+category+" fixed_status="+code+" fixed_flags="+probe+
+                " image_before_audio="+imageFirst+limits;
         }
 
         static string Rejection(JsonElement packet)

@@ -109,7 +109,7 @@ internal sealed partial class RtcAcceptance
                 var steps=doc.RootElement.GetProperty("steps");
                 string tag=steps.GetArrayLength()==1 ? S(steps[0],"action") switch {
                     "open_result"=>"row","web_search"=>"search","click"=>"click","open_app"=>"open",
-                    "wait"=>"wait","await_user"=>"hold","blocked"=>"blocked","finish"=>"done",_=>"other"
+                    "wait"=>"wait","await_user"=>"hold","blocked"=>"blocked","finish"=>"done","scroll"=>"scroll",_=>"other"
                 } : "multiple";
                 Log($"web_step={tag} valid={Collaboration.TaskTools.Live.Decode(raw)!=null}");
             }
@@ -367,7 +367,10 @@ internal static class WebScope
         "https://theworldatplay.com/zh-CN/gomoku",
         "https://gomoku.plyyard.com/zh/board/",
         "https://gomoku.plyyard.com/board/",
-        "https://wuziqi.xuecan.net/"
+        "https://wuziqi.xuecan.net/",
+        "https://gomoku.com/zh-cn/",
+        "https://playgomokuonline.com/zh-hans/",
+        "https://cn.piliapp.com/game/gomoku/"
     ];
     static readonly Regex PublicWords=new(
         @"\A(?:五子棋|双人|两人|同屏|在线玩|在线|本地|同机|对战|对弈|对局|游戏|联网|网页|版|网站|免费|中文|无登录|玩|gomoku|two|2|player|players|local|same|screen|online|play|free|game|browser| )+\z",

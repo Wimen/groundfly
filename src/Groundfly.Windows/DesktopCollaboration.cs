@@ -485,7 +485,9 @@ public partial class DesktopBar
             {
                 current();
                 if (browser?.HasResults==true)
-                    return new(Collaboration.EvidenceSource.Control,"已读取本轮网页的可见搜索结果标题。仅从 facts 获取最新编号。");
+                    return new(Collaboration.EvidenceSource.Control,
+                        "搜索结果页，尚未打开任何网站。任务未完成。现在调用 propose_steps 一次。"+
+                        "有合适页面就用 open_result 和本轮 facts 中的编号。没有合适页面就 scroll 向下翻，或 await_user 请用户选择。不要只回复文字。");
                 long version=observed;
                 try
                 {

@@ -1,5 +1,5 @@
 name: Windows validation
-run-name: Offline canvas change and overlay checks on Windows
+run-name: Read-only passive refresh checks in a temporary Edge window
 on:
   workflow_dispatch:
 permissions:
@@ -27,5 +27,5 @@ jobs:
       - name: Simulate dispatch locally with a mock input sink
         run: |
           & 'tests/Groundfly.Windows.Tests/bin/Release/net10.0-windows/Groundfly.Windows.Tests.exe' --dispatch-checks
-      - name: Check a single native click in each isolated offline Edge canvas
-        run: python -B tests/browser/visual_native.py
+      - name: Inspect passive updates in temporary Edge windows without injecting input
+        run: python -B tests/browser/web_motion.py

@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Security.Cryptography;
 using Groundfly.Core;
 using Groundfly.Windows;
 
@@ -140,7 +141,116 @@ static class LiveIntentTests
                 $"a fresh request can use the newly observed screen after an excursion (uploaded={sent})");
             current.Complete();
         }
+        WorkArea(check);
         await Dispatch(check);
+    }
+
+    static void WorkArea(Action<bool,string> check)
+    {
+        const long revision=12;
+        long now=Stopwatch.Frequency;
+        var timeline=new ScreenTimeline(()=>now);
+        var plan=new DesktopPlan([new(DesktopAction.Fill,"Draft")]);
+        var total=SHA256.HashData("Total 87"u8);
+        var changed=SHA256.HashData("Total 88"u8);
+        // Two pixels stand for a digit in the working area and a clock
+        // elsewhere on the display. The timestamps are deterministic.
+        ScreenTimeline.Observation Sample(byte clock,byte[]? proof,byte digit=7,long owner=revision) =>
+            timeline.Observe(owner,++now,[digit,0,0,255,clock,0,0,255],2,1,workArea:proof)!;
+        void Send(byte clock,byte[]? proof) => Sample(clock,proof).Publish(++now,true);
+        LiveIntent Begin() => new(timeline,revision,null,()=>now);
+        LiveIntent Seal()
+        {
+            var intent=Begin();
+            intent.Seal();
+            return intent;
+        }
+
+        var pending=Sample(1,total);
+        var early=Seal();
+        pending.Publish(++now,true);
+        check(!early.WorkAreaCurrent(revision) && early.Progress.Frame==null,
+            "a write completing after speech cannot supply its missing work-area proof");
+        var first=timeline.Latest!;
+        var stable=Begin();
+        check(!stable.WorkAreaCurrent(revision),"work-area evidence requires a sealed utterance");
+        var clockChange=Sample(2,total.ToArray());
+        stable.Seal();
+        check(stable.Ready(plan,revision)==FrameCheck.Review && stable.WorkAreaCurrent(revision) &&
+            stable.Progress.Frame?.Sequence==first.Sequence && !stable.WorkAreaCurrent(revision+1),
+            "a clock change at speech end preserves only the original frame's work area");
+        clockChange.Publish(++now,true);
+        check(stable.Check(revision)==FrameCheck.Review && stable.WorkAreaCurrent(revision) &&
+            stable.Progress.Frame?.Sequence==first.Sequence,
+            "a new desktop upload cannot upgrade the sealed full-screen review");
+        stable.Cancel();
+        check(!stable.WorkAreaCurrent(revision),"cancellation retires a matching work area");
+
+        foreach(bool upload in new[]{false,true})
+        {
+            Send(3,total);
+            var intent=Seal();
+            check(intent.Ready(plan,revision)==FrameCheck.Current && intent.WorkAreaCurrent(revision),
+                "a current display can also have an independent work-area proof");
+            var edit=Sample(3,changed,8);
+            check(!intent.WorkAreaCurrent(revision),"one changed digit revokes the work area before upload");
+            if(upload) edit.Publish(++now,true);
+            var restored=Sample(3,total);
+            if(upload) restored.Publish(++now,true);
+            check(!intent.WorkAreaCurrent(revision) && intent.Check(revision)==FrameCheck.Review &&
+                Seal().WorkAreaCurrent(revision)==upload,
+                $"a restored digit needs a new emitted frame and a new utterance (uploaded={upload})");
+        }
+
+        foreach(var invalid in new byte[]?[]{null,new byte[31],new byte[33]})
+        {
+            Send(4,invalid);
+            Sample(4,total);
+            var unbound=Seal();
+            check(unbound.Check(revision)==FrameCheck.Current && !unbound.WorkAreaCurrent(revision),
+                "an emitted frame without a SHA-256 work-area digest cannot borrow a local proof");
+            Send(4,total);
+            var during=Seal();
+            Sample(4,invalid);
+            var missing=Seal();
+            check(!during.WorkAreaCurrent(revision) && !missing.WorkAreaCurrent(revision),
+                "both the speech boundary and the current observation need a valid digest");
+            Send(4,total);
+            missing.Seal();
+            check(!missing.WorkAreaCurrent(revision),"a missing boundary digest cannot be backfilled");
+        }
+
+        Send(5,total);
+        var stale=Seal();
+        now+=3*Stopwatch.Frequency;
+        var staleBoundary=Seal();
+        check(!stale.WorkAreaCurrent(revision),"a stale local sample cannot authorize the current work area");
+        Send(5,total);
+        check(!staleBoundary.WorkAreaCurrent(revision),"a late upload cannot refresh stale speech evidence");
+        var expired=Seal();
+        now+=13*Stopwatch.Frequency;
+        Send(5,total);
+        check(!expired.WorkAreaCurrent(revision),"a fresh digest cannot extend the utterance deadline");
+
+        var delayed=Sample(6,changed,8);
+        Send(6,total);
+        var current=Seal();
+        delayed.Publish(++now,true);
+        check(timeline.Observe(revision,delayed.Started,[8],workArea:changed)==null &&
+            current.WorkAreaCurrent(revision),"out-of-order captures and completions cannot replace a fresh proof");
+        Sample(6,total).Publish(++now,false);
+        check(!Seal().WorkAreaCurrent(revision),"a revoked upload cannot supply a matching work area");
+        Send(6,total);
+        var equalTick=Seal();
+        long same=timeline.Latest!.CaptureStarted;
+        timeline.Observe(revision,same,[8],workArea:changed);
+        timeline.Observe(revision,same,[7,0,0,255,6,0,0,255],2,1,workArea:total);
+        check(!equalTick.WorkAreaCurrent(revision),"a clock tick shared by multiple captures cannot hide an excursion");
+        Send(6,total);
+        var oldOwner=Seal();
+        Sample(6,total,owner:revision+1).Publish(++now,true);
+        check(!oldOwner.WorkAreaCurrent(revision) && !oldOwner.WorkAreaCurrent(revision+1),
+            "identical pixels cannot move work-area authority across a screen revision");
     }
 
     static async Task Dispatch(Action<bool,string> check)

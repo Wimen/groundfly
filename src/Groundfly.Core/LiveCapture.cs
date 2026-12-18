@@ -104,6 +104,8 @@ public sealed record LiveCapture(
     public Func<long>? ScreenRevision { get; init; }
     // Synchronous evidence for this connection, independent of diagnostics.
     public ScreenTimeline? Timeline { get; init; }
+    // Taken synchronously once per capture. This is local evidence only.
+    public Func<byte[]?>? TakeWorkAreaDigest { get; init; }
     // Optional diagnostics run in order on a background thread. A slow
     // subscriber may receive the last measurements after the session ends.
     public Action<FrameTiming>? FrameSent { get; init; }
@@ -758,9 +760,10 @@ internal sealed class LiveMedia : IDisposable
                 var captured = Stopwatch.GetTimestamp();
                 ct.ThrowIfCancellationRequested();
                 if (!input.CanShare()) throw new InvalidOperationException("Capture permission ended");
+                var workArea = input.TakeWorkAreaDigest?.Invoke();
                 var observation = pixels is { } raw
-                    ? input.Timeline?.Observe(revision,started,raw.Bgrx.Span,raw.Width,raw.Height)
-                    : input.Timeline?.Observe(revision,started,jpeg);
+                    ? input.Timeline?.Observe(revision,started,raw.Bgrx.Span,raw.Width,raw.Height,workArea)
+                    : input.Timeline?.Observe(revision,started,jpeg,workArea:workArea);
                 var uploaded = false;
                 if (ReadyForImage(version) && !output.DeferFrame && (lastSent == null ||
                     Stopwatch.GetElapsedTime(lastSent.Value) >= interval) &&

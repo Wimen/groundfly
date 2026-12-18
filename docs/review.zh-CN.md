@@ -47,6 +47,8 @@
 
 **从语音到实际操作。** [打开浏览器](https://github.com/Wimen/groundfly/actions/runs/50228821602)时，合成语音结束后 1.86 秒显示预览，4.02 秒确认新开的 Edge 窗口在前台。操作只执行一次，连接继续传输音频。[放大系统文字](https://github.com/Wimen/groundfly/actions/runs/50228825424)时，Qwen 给出调大指令后，语音连接关闭，由 Windows 客户端接手。预览没有改动设置，模拟点击一次「应用」后，滑块和保存值均为 110%，最后核实已还原至 100%。这两次实测向模型发送了合成语音和无提示背景图，未发送真实设置页面。
 
+**真实记事本输入。** [语音听写](https://github.com/Wimen/groundfly/actions/runs/50230220553)只发送空白文档的固定画面和合成语音，1.79 秒显示预览，2.76 秒核实「项目复盘」和光标位置。用户接手时，[十次离线复验](https://github.com/Wimen/groundfly/actions/runs/50229394547)均保留了用户输入。单屏下，如果只有系统任务栏画面变化，客户端会额外核对整个工作区、前台编辑器和输入记录。只有向空白原生编辑器直接输入的一步指令可以使用这份证据。
+
 **离线应用验证。** [Edge 和记事本](https://github.com/Wimen/groundfly/actions/runs/50223571548)、[系统文字从 100% 调到 110%、120% 再逐步还原](https://github.com/Wimen/groundfly/actions/runs/50227200215)和 [LibreOffice 文档、表格的格式保存](https://github.com/Wimen/groundfly/actions/runs/50223981438)在 Windows 上通过。这里使用回放或测试指令，未验证真人对这些应用发出语音时的模型表现。
 
 ## 如何解释演示结果

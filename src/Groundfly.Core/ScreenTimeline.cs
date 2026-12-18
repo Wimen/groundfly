@@ -16,30 +16,36 @@ public sealed class ScreenTimeline
     readonly Func<long> clock;
     readonly List<Write> writes = [];
     Observation? observed;
-    long changedAt;
+    long changedAt, workGeneration;
 
     public ScreenTimeline() : this(Stopwatch.GetTimestamp) { }
     internal ScreenTimeline(Func<long> clock) => this.clock = clock;
 
-    internal sealed class Observation(ScreenTimeline owner, long revision, long started, byte[] digest,int width,int height)
+    internal sealed class Observation(ScreenTimeline owner, long revision, long started, byte[] digest,int width,int height,byte[]? area)
     {
         internal long Revision => revision;
         internal long Started => started;
+        internal long WorkGeneration { get; set; }
         ReadOnlySpan<byte> Digest => digest;
         (int,int) Size => (width,height);
         internal bool Matches(Observation other) => revision == other.Revision && Size == other.Size && Digest.SequenceEqual(other.Digest);
+        readonly byte[]? workArea = area is { Length:32 } ? (byte[])area.Clone() : null;
+        internal bool SameWork(Observation other) => workArea!=null && other.workArea!=null &&
+            revision==other.Revision && Size==other.Size && workArea.AsSpan().SequenceEqual(other.workArea);
         internal void Publish(long sent, bool current) => owner.Publish(this, sent, current);
     }
 
     sealed record Write(ScreenStamp Stamp, Observation Sample, bool Valid);
 
-    internal Observation? Observe(long revision, long started, ReadOnlySpan<byte> data,int width=0,int height=0)
+    internal Observation? Observe(long revision, long started, ReadOnlySpan<byte> data,int width=0,int height=0,byte[]? workArea=null)
     {
-        var sample = new Observation(this, revision, started, SHA256.HashData(data),width,height);
+        var sample = new Observation(this, revision, started, SHA256.HashData(data),width,height,workArea);
         lock (gate)
         {
             if (observed != null && (revision < observed.Revision || started < observed.Started)) return null;
             if (observed == null || !observed.Matches(sample)) changedAt = started;
+            if (observed == null || !observed.SameWork(sample)) workGeneration++;
+            sample.WorkGeneration=workGeneration;
             return observed = sample;
         }
     }
@@ -101,6 +107,27 @@ public sealed class ScreenTimeline
         // Keep the earlier digest for comparison and manual review.
         lock (gate) return Fresh(revision,clock()) && Matches(stamp, revision) &&
             stamp.VerifiedAt >= changedAt && stamp.VerifiedAt <= observed!.Started;
+    }
+
+    // Supplementary evidence for a single focused native edit. Never
+    // reclassify the complete frame. Each sample since the original write
+    // must carry the same work area and editor identity, even on A → B → A.
+    internal bool WorkAreaCurrent(ScreenStamp stamp,long revision,long? boundary=null)
+    {
+        lock (gate)
+        {
+            long now=boundary ?? clock();
+            if (observed==null || observed.Revision!=revision || stamp.Revision!=revision ||
+                stamp.Sequence<1 || stamp.Sequence>writes.Count || !writes[^1].Valid ||
+                stamp.Sent>now || writes[^1].Stamp.Sent>now ||
+                observed.Started>now || Stopwatch.GetElapsedTime(observed.Started,now)>Freshness)
+                return false;
+            var bound=writes[stamp.Sequence-1];
+            return bound.Valid && bound.Stamp.Revision==revision &&
+                bound.Stamp.CaptureStarted==stamp.CaptureStarted && bound.Stamp.Sent==stamp.Sent &&
+                bound.Sample.WorkGeneration==workGeneration && writes[^1].Sample.WorkGeneration==workGeneration &&
+                bound.Sample.SameWork(observed) && writes[^1].Sample.SameWork(observed);
+        }
     }
 
     // A caller may compare an earlier write after further frames or a long

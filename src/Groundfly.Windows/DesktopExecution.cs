@@ -69,6 +69,26 @@ public partial class DesktopBar
         };
     }
 
+    // A changing shell taskbar can leave every application pixel intact.
+    // Never extend this proof to points, other controls, multi-step plans,
+    // search fields or a previously populated document.
+    bool SameEditor(LiveIntent intent,DesktopMatch match)
+    {
+        if (editBinding is not { } bound || bound.Intent!=intent ||
+            match is not { Method:Mechanism.StandardEdit, SearchInput:false, ReadOnly:false,
+                Command: { Action:DesktopAction.Fill, Target:null, Point:null },
+                Edit:{ Before:"", Start:0, Prior:null } edit, Evidence:{ Step:1 } } ||
+            match.Id.Length==0 || match.Scope!=bound.Surface.Scope || match.Bounds!=bound.Surface.Editor ||
+            edit.Handle!=bound.Surface.Focus || !intent.WorkAreaCurrent(dispatch.ScreenRevision)) return false;
+        return EditorSurface.TryBind(target,bound.Layout)==bound.Surface;
+    }
+
+    bool ReviewNeeded(LiveIntent intent,DesktopMatch match)
+    {
+        var state=intent.Check(dispatch.ScreenRevision);
+        return state==FrameCheck.Stale || state==FrameCheck.Review && !SameEditor(intent,match);
+    }
+
     void CheckEvidence(DesktopMatch match, bool automatic)
     {
         if (match.TaskStamp is { } task && task != TaskStamp())
@@ -87,7 +107,7 @@ public partial class DesktopBar
         // Keep the turn, input epoch, source and expiry checks. Browser
         // animations while counting down cannot redirect the launch. The
         // dispatch worker revalidates the installation and window list.
-        if (state == FrameCheck.Review && match is not { Method:Mechanism.Switch, Command.Action:DesktopAction.OpenApp,
+        if (state == FrameCheck.Review && !SameEditor(intent,match) && match is not { Method:Mechanism.Switch, Command.Action:DesktopAction.OpenApp,
             Application.CanPreview:true, RequireUniqueDestination:true }) throw new StaleView("pixels");
     }
 
@@ -227,7 +247,7 @@ public partial class DesktopBar
                     Hint.Text = prefix + match.SatisfiedLabel;
                     continue;
                 }
-                bool changed = !issued && intent != null && intent.Check(dispatch.ScreenRevision) != FrameCheck.Current;
+                bool changed = !issued && intent != null && ReviewNeeded(intent,match);
                 var automatic = allowSimple && !changed && !mismatch && refreshed != i && match.CanRunWithConsent && ArmPreview();
                 ShowMatch(match, prefix, manual: false, keepMarker: keepMarker);
                 preview?.Invoke(match);
@@ -292,7 +312,7 @@ public partial class DesktopBar
                 }
                 Check();
                 if (automatic && !issued && intent != null &&
-                    intent.Check(dispatch.ScreenRevision) == FrameCheck.Review)
+                    ReviewNeeded(intent,match))
                 {
                     // A visual change during the short countdown must not
                     // inherit automatic approval. Resolve once for review.

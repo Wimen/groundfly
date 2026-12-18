@@ -4,6 +4,7 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
+using System.Windows.Media.Imaging;
 using Groundfly.Core;
 using static Groundfly.Windows.Native;
 
@@ -29,6 +30,7 @@ public partial class DesktopBar
     CancellationTokenSource? livePlan;
     LiveIntent? utterance;
     ScreenTimeline? screens;
+    (LiveIntent Intent, EditorSurface Surface, DesktopScreen.Layout Layout)? editBinding;
     internal bool CurrentViewSent => screens?.Latest?.Revision == dispatch.ScreenRevision;
     internal event Action<IntentProgress>? IntentChanged;
 
@@ -779,13 +781,35 @@ public partial class DesktopBar
             IsWindowVisible(owner) && !IsIconic(owner) && DesktopScreen.IsCurrent(frame) &&
             ReferenceEquals(desktopFrame,frame) && !ct.IsCancellationRequested;
         var displays = scopedSource == null && frame.Screen is { Count: > 1 } multi ? new LiveDisplays(multi) : null;
+        // Compute optional local evidence on the detached, unscaled desktop
+        // bitmap. The encoder still receives the entire original image.
+        EditorSurface? observedEditor=null;
+        (EditorSurface Surface,byte[] Digest)? sampledEditor=null;
+        T CaptureDesktop<T>(DesktopTarget selected, LiveDisplayView? view,
+            Func<Func<BitmapSource,BitmapSource>?,T> capture)
+        {
+            sampledEditor=null;
+            if (view!=null) return capture(view.Compose);
+            if (!automatic || guidance || decider!=null || frame.Screen is not { Count:1 } layout ||
+                EditorSurface.TryBind(selected,layout) is not { } before) return capture(null);
+            byte[]? hash=null;
+            var result=capture(original=>
+            {
+                hash=before.Fingerprint(original);
+                return original;
+            });
+            if (hash!=null && before==EditorSurface.TryBind(selected,layout))
+                sampledEditor=(before,hash);
+            return result;
+        }
         async Task<QwenPixels> VideoPixels(CancellationToken token)
         {
             if (!FrameCurrent(frame) || scopedSource!=null || frame.Screen==null)
                 throw new InvalidOperationException("Source changed");
             var view = displays?.Prepare(target, dispatch.ScreenRevision, InvalidateView);
-            return await Task.Run(() => DesktopScreen.CaptureVideo(frame,
-                view == null ? null : view.Compose), token).WaitAsync(token);
+            var selected=target;
+            return await Task.Run(() => CaptureDesktop(selected,view,
+                compose=>DesktopScreen.CaptureVideo(frame,compose)), token).WaitAsync(token);
         }
         async Task<byte[]> Snapshot(CancellationToken token)
         {
@@ -794,9 +818,10 @@ public partial class DesktopBar
             // Never fall back to a desktop image if its capture fails.
             if (scopedSource != null) return await scopedSource(token);
             var view = displays?.Prepare(target, dispatch.ScreenRevision, InvalidateView);
+            var selected=target;
             var changed = await Task.Run(() => frame.Screen != null ?
-                DesktopScreen.Capture(frame, view == null ? null : view.Compose) :
-                WindowFrame.Capture(target), token).WaitAsync(token);
+                CaptureDesktop(selected,view,compose=>DesktopScreen.Capture(frame,compose)) :
+                WindowFrame.Capture(selected), token).WaitAsync(token);
             if (!frame.SameSource(changed)) throw new InvalidOperationException();
             return changed.Jpeg;
         }
@@ -845,7 +870,15 @@ public partial class DesktopBar
                 // behind it. The stale turn check above still applies, and
                 // OfferSwitch requires a local identity and a unique choice.
                 bool namedLaunch = plan.Steps is [{ Action: DesktopAction.OpenApp }];
-                bool canPreview = automatic && wire is not IMossWire && (view == FrameCheck.Current || namedLaunch);
+                // Only one literal, untargeted fill can use a second proof.
+                // Resolution must still find the same focused native editor.
+                var editor=observedEditor;
+                bool bindEditor=automatic && wire is not IMossWire && !guidance && review==null &&
+                    plan.Steps is [{ Action:DesktopAction.Fill, Target:null, Point:null }] &&
+                    editor!=null && frame.Screen is { Count:1 } && intent.WorkAreaCurrent(dispatch.ScreenRevision);
+                if (bindEditor) editBinding=(intent,editor!,frame.Screen!);
+                bool canPreview = automatic && wire is not IMossWire &&
+                    (view == FrameCheck.Current || namedLaunch || bindEditor);
                 if (plan.Steps is [{ Action:DesktopAction.Collaborate or DesktopAction.TextSize } task])
                 {
                     current.Token.ThrowIfCancellationRequested();
@@ -900,6 +933,7 @@ public partial class DesktopBar
             }
             finally
             {
+                if (editBinding?.Intent==intent) editBinding=null;
                 intent.Cancel();
                 livePlan = null;
             }
@@ -1024,6 +1058,15 @@ public partial class DesktopBar
                 ? VideoPixels : null,
             ScreenRevision = () => dispatch.ScreenRevision,
             Timeline = timeline,
+            TakeWorkAreaDigest = () =>
+            {
+                // The sequential capture loop consumes exactly this sample.
+                // Never let a capture in progress clear the last published identity.
+                var sampled=sampledEditor;
+                sampledEditor=null;
+                observedEditor=sampled?.Surface;
+                return sampled?.Digest;
+            },
             InputCommitted = () => utterance?.Seal(),
             CurrentIntent = () => utterance,
             CompleteEditsLocally = true,

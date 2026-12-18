@@ -92,6 +92,10 @@ A [text draft](../src/Groundfly.Core/DraftPreview.cs) has its own begin, delta a
 
 A WebRTC utterance normally receives `input_audio_buffer.committed`. The client also accepts a matching `conversation.item.created` for a single user audio part after speech stops. Repeated acknowledgements cannot dispatch twice. If a reply arrives with neither acknowledgement, the client drops it and asks for a fresh utterance. See [input event ordering](../tests/Groundfly.Tests/TrackInputTests.cs).
 
+### Native text fields and the Windows taskbar
+
+A [Windows replay](https://github.com/Wimen/groundfly/actions/runs/50231080685) reproduced an extra confirmation when the only changed pixels were below the desktop work area. Groundfly still sends the complete desktop. The [local check](../src/Groundfly.Windows/EditorSurface.cs) can also bind a single untargeted text insertion to an empty, focused native editor. It requires a single display with a verified Windows taskbar and an exact hash of all unscaled work area pixels, the editor identity, input timestamp and window geometry. Every observation since the bound frame must agree. A lost focus, a changed pixel inside the work area, a missing observation digest or a changed input timestamp invalidates this evidence. Coordinates, search fields, multiple steps and other displays keep their full-screen checks.
+
 ## Ongoing tasks
 
 [Task tools](../src/Groundfly.Core/TaskTools.cs) constrain the current goal. The [track planner](../src/Groundfly.Core/QwenTrackPlanner.cs) switches the tool vocabulary on the original connection. Spoken interventions use `control_task`. Visual decisions use `propose_steps`. A valid response must have one owner. An ambiguous response cannot release a pending edit.

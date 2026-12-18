@@ -37,7 +37,7 @@ public sealed class LiveIntent
     ScreenStamp? frame;
     DesktopProgress? progress;
     long? sealedAt, readyAt;
-    bool exact;
+    bool exact, workBound;
     int updates, steps;
     public IntentStage Stage { get; private set; }
     public bool Open => Stage is IntentStage.Begin or IntentStage.Delta;
@@ -74,6 +74,7 @@ public sealed class LiveIntent
         if (!Open || sealedAt != null) return;
         var boundary = clock();
         (frame,exact) = timeline.AtBoundary(revision,boundary);
+        workBound = frame!=null && timeline.WorkAreaCurrent(frame,revision,boundary);
         sealedAt = boundary;
     }
 
@@ -86,6 +87,10 @@ public sealed class LiveIntent
             return FrameCheck.Stale;
         return exact && timeline.IsCurrent(frame,current) ? FrameCheck.Current : FrameCheck.Review;
     }
+
+    // Does not grant input or override a stale, absent or cancelled turn.
+    public bool WorkAreaCurrent(long current) => workBound && frame!=null &&
+        Check(current)!=FrameCheck.Stale && timeline.WorkAreaCurrent(frame,current);
 
     internal DesktopProgress? Track(DesktopPlan plan)
     {

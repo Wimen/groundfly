@@ -30,6 +30,36 @@ internal static class ScreenCaptureTests
         Console.WriteLine("PASS / native caret shape rejects text, adjacent ink, failed reads and oversized regions");
     }
 
+    static void WorkArea()
+    {
+        var screen=new Rect(-100,0,100,80);
+        var work=new Rect(-100,0,100,72);
+        var tray=new Rect(-100,72,100,8);
+        if (!EditorSurface.FullEdge(screen,work,tray,3) ||
+            !EditorSurface.FullEdge(screen,new(-90,0,90,80),new(-100,0,10,80),0) ||
+            !EditorSurface.FullEdge(screen,new(-100,8,100,72),new(-100,0,100,8),1) ||
+            !EditorSurface.FullEdge(screen,new(-100,0,90,80),new(-10,0,10,80),2) ||
+            EditorSurface.FullEdge(screen,work,new(-100,72,99,8),3) ||
+            EditorSurface.FullEdge(screen,new(-99,0,99,72),tray,3) ||
+            EditorSurface.FullEdge(screen,screen,tray,3) || EditorSurface.FullEdge(screen,work,tray,4))
+            throw new InvalidOperationException("Ambiguous work area geometry");
+        var scope=new ControlScope(1,2,3,true,work,work,96);
+        var editor=new EditorSurface(scope,4,5,work,6,7,8,screen,work,9,10,11);
+        var pixels=new byte[100*80*3];
+        BitmapSource Frame()=>BitmapSource.Create(100,80,96,96,PixelFormats.Bgr24,null,pixels,300);
+        var initial=editor.Fingerprint(Frame()) ?? throw new InvalidOperationException("Missing work area hash");
+        pixels[72*300]=55;
+        if (!initial.AsSpan().SequenceEqual(editor.Fingerprint(Frame())) ||
+            initial.AsSpan().SequenceEqual((editor with { Input=8 }).Fingerprint(Frame())) ||
+            initial.AsSpan().SequenceEqual((editor with { Focus=4 }).Fingerprint(Frame())) ||
+            initial.AsSpan().SequenceEqual((editor with { Title=5 }).Fingerprint(Frame())))
+            throw new InvalidOperationException("Window, editor or input identity lost");
+        pixels[72*300-1]=55;
+        if (initial.AsSpan().SequenceEqual(editor.Fingerprint(Frame())))
+            throw new InvalidOperationException("A single application pixel was ignored");
+        Console.WriteLine("PASS / taskbar geometry, exact work area pixels, title, focus and user input");
+    }
+
     static void Geometry()
     {
         var bounds = new Rect(-1600, -200, 3520, 1280);
@@ -86,6 +116,7 @@ internal static class ScreenCaptureTests
     internal static async Task Run()
     {
         Geometry();
+        WorkArea();
         await Task.Run(DisplayCompositionTests.Run);
         Caret();
         // Local offline tests never sample a user's screen. The hosted test

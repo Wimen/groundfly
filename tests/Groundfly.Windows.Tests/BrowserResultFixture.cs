@@ -159,6 +159,19 @@ internal sealed class BrowserResultFixture(CancellationToken ct) : IDisposable
             BrowserSearch.Results(target,ct,"other terms").Length!=0)
             throw new InvalidOperationException("Unexpected headings or search context");
 
+        var lookup=new TaskBrowser("weekly report");
+        var view=CollaborationView.Read(target,1,false,true,ct);
+        lookup.Complete(new(DesktopAction.WebSearch,"weekly report"),view.Frame!.Scope!.Value);
+        await lookup.ReadAsync(view,ct);
+        var current=CollaborationView.Read(target,1,false,true,ct);
+        if (!await lookup.SameResults(view,current,ct) ||
+            await lookup.SameResults(view,current with {Tick=current.Tick+1},ct) ||
+            await lookup.SameResults(view,current with {Stamp=new(2,current.Stamp.Title)},ct))
+            throw new InvalidOperationException("Search result history must remain in the same browser observation");
+        lookup.Resume(null);
+        if (await lookup.SameResults(view,current,ct)) throw new InvalidOperationException("Old IDs survived handback");
+        Console.WriteLine("PASS / stable result identity and invalidation on input, revision or handback");
+
         var dispatch=new DesktopDispatch();
         var control=new TaskIntervention();
         BrowserSearch.InputPermit Permit() => new(control,control.Revision,dispatch,dispatch.ScreenRevision);

@@ -114,6 +114,29 @@ internal sealed class TaskBrowser(string goal)
             rows[index].Current(scope,tick) ? rows[index] : null;
     }
 
+    // Videos, ads and live counters may repaint while the heading links
+    // stay identical. This proof is valid for result selection only.
+    internal async Task<bool> SameResults(CollaborationView before,CollaborationView after,CancellationToken ct)
+    {
+        if (query is not { } words || rows.Length==0 || before.Target!=after.Target ||
+            before.Tick==null || before.Tick!=after.Tick || before.Stamp!=after.Stamp ||
+            before.Layout?.SameAs(after.Layout)!=true || before.Frame?.Scope is not { } scope ||
+            scope!=searched || after.Frame?.Scope!=scope || rows.Any(r=>!r.Current(scope,after.Tick)))
+            return false;
+        var expected=rows;
+        using var limit=CancellationTokenSource.CreateLinkedTokenSource(ct);
+        limit.CancelAfter(1400);
+        var token=limit.Token;
+        try
+        {
+            var observed=await Task.Run(()=>BrowserSearch.Results(after.Target,token,words),token).WaitAsync(token);
+            return rows==expected && query==words && observed.Length==expected.Length &&
+                observed.Select((r,i)=>r.Current(scope,after.Tick) && r.Matches(expected[i])).All(ok=>ok);
+        }
+        catch (Exception ex) when (!ct.IsCancellationRequested && ex is OperationCanceledException or
+            InvalidOperationException or ElementNotAvailableException or COMException) { return false; }
+    }
+
     internal string? Conflict(DesktopCommand command,CollaborationView view)
     {
         if (view.Frame?.Scope is not { } scope || !view.Target.Desktop || view.Tick==null ||

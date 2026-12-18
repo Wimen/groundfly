@@ -32,6 +32,10 @@ function Test-FirstVoice([Diagnostics.Process]$App) {
         throw 'Expected Quick Start with spoken examples and a single setup action.'
     }
     Invoke-VoiceControl 'QuickVoice'
+    $test = Wait-ProbeControl $App 'TestConnection'
+    if ($test.Current.Name -cne '测试连接' -or !$test.Current.IsEnabled -or $test.Current.IsOffscreen -or
+        $test.Current.BoundingRectangle.Height -le 0) { throw 'The upgraded app is missing the test button.' }
+    Write-ProbeResult 'PASS / visible and enabled Test Connection button on the upgraded installed app'
     $key = Wait-ProbeControl $App 'Key'
     $address = Wait-ProbeControl $App 'Base'
     $remember = Wait-ProbeControl $App 'Remember'

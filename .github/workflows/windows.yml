@@ -1,20 +1,40 @@
 name: Windows validation
-run-name: Read a changed visible control with no network or model
-on: workflow_dispatch
+run-name: Verify the installed 034f432 to ce09609 update as a standard user
+on:
+  workflow_dispatch:
+    inputs:
+      source_run:
+        description: The exact main build under review
+        type: string
+        required: true
 permissions:
   contents: read
+  actions: read
 jobs:
-  layout:
-    if: github.repository == 'Wimen/groundfly' && github.ref == 'refs/heads/test/check-transport'
+  reinstall:
+    if: github.repository == 'Wimen/groundfly' && github.ref == 'refs/heads/test/check-transport' && github.run_attempt == 1 && inputs.source_run == '50246524122'
     runs-on: windows-latest
-    timeout-minutes: 6
+    timeout-minutes: 7
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73
-        with:
-          dotnet-version: '10.0.x'
-      - run: dotnet build tests/Groundfly.Windows.Tests -c Release
-      - name: Validate local control
-        run: dotnet tests/Groundfly.Windows.Tests/bin/Release/net10.0-windows/Groundfly.Windows.Tests.dll --changed-control
+      - name: Verify the release currently in use and the new successful main build
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: '50246524122'
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(gh api repos/Wimen/groundfly/actions/runs/$RUN_ID --jq .head_sha)" = ce0960978e4990ef5ece3cb1b53072b02271e2ee
+          python scripts/fetch_windows_build.py --installer
+          gh api -H "Accept: application/octet-stream" repos/Wimen/groundfly/releases/assets/899591869 > old.zip
+          echo '50564536c7fde74e09284c72ac447a6ff9278095a6aef7c944f333fa9ecbe084  old.zip' | sha256sum -c -
+          mkdir -p artifacts/original
+          unzip -p old.zip Groundfly-Setup.exe > artifacts/original/Groundfly-Setup.exe
+          echo '87f822aea9a24a00bff5f6decd2113bcffc9753a2f6949af5cba15c38394ba3a  artifacts/original/Groundfly-Setup.exe' | sha256sum -c -
+      - name: Update existing 0.1.0 and verify the new settings button and preserved profile marker
+        env:
+          GROUNDFLY_FIRST_VOICE: '1'
+          GROUNDFLY_TEST_WIZARD: '1'
+        run: ./installer/test.ps1

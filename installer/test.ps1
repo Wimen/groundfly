@@ -100,7 +100,7 @@ function Test-ProbeDock([string]$File, [switch]$AlreadyOpened) {
     try {
         $null = Wait-ProbeControl $app 'OpenBar'
         $null = Wait-ProbeControl $app 'ConfigDock'
-        if ($AlreadyOpened -and $firstVoice) {
+        if ($firstVoice -and !$guideHash) {
             if ([GroundflyInstallerProbe]::FileSha256($File) -ne
                 [GroundflyInstallerProbe]::FileSha256((Join-Path $source 'Groundfly.exe'))) {
                 throw 'The installed application differs from the requested build.'
@@ -315,16 +315,24 @@ try {
     [IO.File]::WriteAllText($sentinel, $ProbeId)
     $verifiedInstall = $false
     try {
-        if ($env:GROUNDFLY_TEST_WIZARD -eq '1') {
-            Add-Type -Path (Join-Path $PSScriptRoot 'WizardProbe.cs') -ReferencedAssemblies System.Drawing
-            $start = Start-ProbeProcess $setup '/NORESTART'
-            try { [GroundflyWizardProbe]::Complete($start, (Join-Path $repo 'artifacts\wizard')) }
-            finally { $start.Dispose() }
-            Write-ProbeResult 'PASS / Chinese wizard, Install and Finish with the original default choices'
-            Test-ProbeDock $exe -AlreadyOpened
-            $guideHash = [GroundflyInstallerProbe]::FileSha256($guide)
-            Write-ProbeResult 'PASS / Finish opened exactly one installed Groundfly'
-        } else { Invoke-ProbeSetup $setup }
+        $previous = Join-Path $repo 'artifacts\original\Groundfly-Setup.exe'
+        if ($version -ne '0.1.0' -or [GroundflyInstallerProbe]::FileSha256($previous) -ne
+            '87f822aea9a24a00bff5f6decd2113bcffc9753a2f6949af5cba15c38394ba3a') { throw 'Unverified original installer.' }
+        Invoke-ProbeSetup $previous
+        Assert-ProbeIdle
+        Assert-ProbeScope
+        Assert-ProbeShortcut $menu
+        if ((Get-ItemProperty -LiteralPath $registration).DisplayVersion -cne '0.1.0' -or
+            [GroundflyInstallerProbe]::FileSha256($exe) -ne
+            '0af71222a46775267619ed618f2e94ff366b3e2b2a0412fc2968cc3d9a15fbf3') {
+            throw 'Unexpected original Groundfly installation.'
+        }
+        $verifiedInstall = $true
+        Write-ProbeResult 'PASS / original published 034f432 installer and installed binary verified'
+        Invoke-ProbeUpdate
+        Write-ProbeResult 'PASS / same-version upgrade replaced the app and preserved the profile marker'
+        Test-ProbeDock $exe
+        $guideHash = [GroundflyInstallerProbe]::FileSha256($guide)
         Assert-ProbeInstallation
         $verifiedInstall = $true
         if (Test-Path -LiteralPath $desktop) { throw 'The desktop shortcut must be opt-in.' }

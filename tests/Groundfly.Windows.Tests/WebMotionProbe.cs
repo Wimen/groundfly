@@ -43,14 +43,19 @@ internal static class WebMotionProbe
             if(changed && frozen) steady++;
             if(changed && elsewhere) protectedCount++;
             if(changed && (guarded || known || title || i==0 && (same || repeat))) negatives++;
-            if(changed && (i<2 || !same)) Diagnose(last,next);
+            if(changed && (i<2 || !same))
+            {
+                try { Diagnose(last,next); }
+                catch (ElementNotAvailableException) { Console.WriteLine("DIFF node replaced during diagnostic"); }
+                catch (System.Runtime.InteropServices.COMException) { Console.WriteLine("DIFF node busy during diagnostic"); }
+            }
             last=next;
         }
         motion.Reset();
         bool reset=await motion.SameAsync(initial,last,ct);
         Console.WriteLine($"RESULT {mode} accepted={accepted} frozen={steady} protected={protectedCount} unsafe={negatives} reset={reset}");
         if(negatives>0 || reset && !initial.Equivalent(last)) return 5;
-        return mode=="negative" ? accepted==0 && steady==0 && protectedCount==0 ? 0 : 6 :
+        return mode is "negative" or "mixed" ? accepted==0 && steady==0 && protectedCount==0 ? 0 : 6 :
             accepted>=2 && steady>=2 && protectedCount>=2 ? 0 : 7;
     }
 

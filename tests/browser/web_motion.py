@@ -28,6 +28,12 @@ def test(pw, mode):
                 (url,"https://cdn.tailwindcss.com/","https://cdnjs.cloudflare.com/ajax/libs/font-awesome/")) else r.abort())
         else:
             if mode=="negative": html=html.replace("span","button")
+            if mode=="mixed": html=html.replace('</script>',"""
+                setInterval(()=> {
+                    const ctx = document.querySelector('canvas').getContext('2d')
+                    ctx.fillStyle=n%2?'#fff':'#000'
+                    ctx.fillRect(190,144,20,20)
+                },1000)</script>""")
             url="https://groundfly-motion.invalid/"
             context.route("**/*",lambda r:r.fulfill(status=200,content_type="text/html",body=html))
         page=context.new_page()
@@ -56,6 +62,6 @@ def test(pw, mode):
 
 if __name__=="__main__":
     with patch.dict(os.environ,child_environment(),clear=True),sync_playwright() as pw:
-        checks=[test(pw,m) for m in ("passive","negative","live")]
+        checks=[test(pw,m) for m in ("passive","negative","mixed","live")]
     if not all(checks):
         raise SystemExit("Read-only passive text probe did not confirm its expected state")

@@ -68,6 +68,7 @@ static partial class Program
             KeyDeliveryTests.Run().GetAwaiter().GetResult();
             VisualPointerTests.Run().GetAwaiter().GetResult();
             VisualChangeTests.Run();
+            WebMotionTests.Run();
             return 0;
         }
         if (args is ["--text-size"] or ["--text-size-live"]) return TextSizeTrial(args[0]=="--text-size-live");

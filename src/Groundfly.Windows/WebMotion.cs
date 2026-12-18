@@ -113,7 +113,7 @@ internal sealed class WebMotion
             !Current(next) || !BrowserWindow.IsBrowser(next.Target,chromiumOnly:true)) return null;
         var client=scope.Client;
         double sx=client.Width/right.PixelWidth,sy=client.Height/right.PixelHeight,dpi=scope.Dpi/96d;
-        if (area!=null && !Pixels(left,area.Value).AsSpan().SequenceEqual(Pixels(right,area.Value))) return null;
+        if (area!=null && !Fingerprint(left,area.Value).AsSpan().SequenceEqual(Fingerprint(right,area.Value))) return null;
         if (same) return new Match(null);
         if (!CollaborationView.TryDifference(left,right,(int)Math.Ceiling(128*dpi/sx),
                 (int)Math.Ceiling(44*dpi/sy),out var diff) || diff.IsEmpty) return null;
@@ -125,15 +125,22 @@ internal sealed class WebMotion
             area!=null && slot.Label.IntersectsWith(area.Value) || !Current(next)) return null;
         return new(new Change(slot,Hash(left),Hash(right)));
 
-        byte[] Pixels(BitmapSource image,Rect r)
+        byte[] Fingerprint(BitmapSource image,Rect r)
         {
             int x=(int)Math.Floor((r.Left-client.Left)/sx),y=(int)Math.Floor((r.Top-client.Top)/sy);
             int w=(int)Math.Ceiling((r.Right-client.Left)/sx)-x,h=(int)Math.Ceiling((r.Bottom-client.Top)/sy)-y;
-            var pixels=new byte[checked(w*h*3)];
-            new FormatConvertedBitmap(image,PixelFormats.Bgr24,null,0).CopyPixels(new Int32Rect(x,y,w,h),pixels,w*3,0);
-            return pixels;
+            int length=checked(w*h*3);
+            var pool=System.Buffers.ArrayPool<byte>.Shared;
+            var pixels=pool.Rent(length);
+            try
+            {
+                var bgr=new FormatConvertedBitmap(image,PixelFormats.Bgr24,null,0);
+                bgr.CopyPixels(new Int32Rect(x,y,w,h),pixels,w*3,0);
+                return SHA256.HashData(pixels.AsSpan(0,length));
+            }
+            finally { pool.Return(pixels,clearArray:true); }
         }
-        ulong Hash(BitmapSource image) => BitConverter.ToUInt64(SHA256.HashData(Pixels(image,slot.Label)));
+        ulong Hash(BitmapSource image) => BitConverter.ToUInt64(Fingerprint(image,slot.Label));
     }
 
     static string? Id(AutomationElement? element) =>

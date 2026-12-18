@@ -244,11 +244,10 @@ public partial class DesktopBar : Window
         var owner = GetForegroundWindow();
         if (RequireFreshReview || !OwnsFocus(owner) || !WindowNavigation.GetCursorPos(out var cursor)) return false;
         var input = LastInputTick();
-        if (InputSinceSpeech(owner,input))
-        {
-            if (switchingWindow) throw new OperationCanceledException();
-            return false; // Even a small pointer movement may accompany a tab change. Ask instead of losing the request.
-        }
+        // A gesture before the preview may be a deliberate intervention or
+        // just pointer movement. Keep the choice on the bar, never auto-run
+        // it. A change of owner still retires the original voice turn.
+        if (InputSinceSpeech(owner,input)) return false;
         if (owner != new WindowInteropHelper(this).Handle)
         {
             if (target.Background && !fromDesktop || !TargetIsFront(owner) || input is not { } stamp) return false;

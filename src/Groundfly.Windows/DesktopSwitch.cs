@@ -33,6 +33,10 @@ public partial class DesktopBar
         ? hwnd == window.Handle && GetWindowThreadProcessId(hwnd,out var pid) != 0 && pid == window.Pid
         : opening?.Activating(hwnd) == true;
 
+    internal static bool IndependentLaunch(DesktopMatch match) =>
+        match is { Method:Mechanism.Switch, RequireUniqueDestination:true, Application.CanPreview:true } &&
+        match.Command == new DesktopCommand(DesktopAction.OpenApp,match.Command.Value);
+
     static (WindowChoice[] Windows, IAppLaunch? App) ResolveSwitch(DesktopCommand command, CancellationToken ct)
     {
         if (command.Action == DesktopAction.Switch) return (WindowCatalog.Find(command.Value,ct),null);
@@ -60,7 +64,18 @@ public partial class DesktopBar
         using var limit = CancellationTokenSource.CreateLinkedTokenSource(ct);
         limit.CancelAfter(2600);
         var token = limit.Token;
-        var (choices,application) = await Task.Run(() => ResolveSwitch(command,token),token).WaitAsync(token);
+        WindowChoice[] choices;
+        IAppLaunch? application;
+        try
+        {
+            (choices,application) = await Task.Run(() => ResolveSwitch(command,token),token).WaitAsync(token);
+        }
+        catch (OperationCanceledException) when (limit.IsCancellationRequested && !ct.IsCancellationRequested)
+        {
+            if (generation != version || target != selected || !OwnsFocus()) throw;
+            Hint.Text = "查找应用超时，请再试一次。";
+            return false;
+        }
         ct.ThrowIfCancellationRequested();
         if (generation != version || target != selected || !OwnsFocus()) throw new OperationCanceledException();
         if (choices.Length == 0 && application == null)
@@ -81,7 +96,7 @@ public partial class DesktopBar
             ActionLabel.Text = "切到哪个窗口？";
             Hint.Text = "";
             Chooser.Visibility = Visibility.Visible;
-            Choices.ItemsSource = choices.Select((w,i) => new Destination(w,w.Title,
+            Choices.ItemsSource = choices.Select((w,i) => new Destination(w,w.Title.Length==0 ? application!.Name : w.Title,
                 $"{i+1}   ·   {WindowCatalog.DisplayName(w.Handle,w.App)}" + (w.Minimized ? "   ·   已最小化" : ""))).ToArray();
             Position();
         }
@@ -113,7 +128,8 @@ public partial class DesktopBar
             match = pending = WithEvidence(match,turn,1);
         ActionLabel.Text = choice == null ? $"打开 {application!.Name}" :
             $"切换到 {application?.Name ?? WindowCatalog.DisplayName(choice.Handle,choice.App)}";
-        Hint.Text = choice?.Title ?? (automatic ? "即将打开" : "确认后打开应用");
+        Hint.Text = choice is { Title.Length:>0 } ? choice.Title :
+            choice!=null ? (automatic ? "即将切换" : "确认后切换窗口") : (automatic ? "即将打开" : "确认后打开应用");
         Position();
         Confirm.IsEnabled = !automatic;
         notify?.Invoke(match);
@@ -146,7 +162,12 @@ public partial class DesktopBar
         }
         catch (OperationCanceledException)
         {
-            if (approval==gate) InterruptPlan();
+            if (approval==gate)
+            {
+                InterruptPlan();
+                if (IsVisible && !ct.IsCancellationRequested)
+                    Hint.Text = "未能确认应用状态，请检查前台窗口。";
+            }
             return Outcome.Stopped;
         }
         catch (DesktopDispatch.InputChanged changed)

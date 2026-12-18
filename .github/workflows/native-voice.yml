@@ -3,7 +3,7 @@ on:
   workflow_dispatch:
     inputs:
       allow_billing:
-        description: Use one billable Qwen session with two or three synthetic utterances and one isolated test window (55 seconds maximum)
+        description: Use one short RTC session with no microphone or desktop input
         type: boolean
         required: true
         default: false
@@ -19,7 +19,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   voice:
-    if: github.repository == 'Wimen/groundfly' && github.ref == 'refs/heads/main' && github.run_attempt == 1 && inputs.allow_billing
+    if: github.repository == 'Wimen/groundfly' && github.ref == 'refs/heads/test/check-transport' && github.run_attempt == 1 && inputs.allow_billing
     runs-on: windows-latest
     timeout-minutes: 7
     steps:
@@ -31,7 +31,7 @@ jobs:
           dotnet-version: '10.0.x'
       - name: Build the isolated test driver
         run: dotnet build tests/Groundfly.Windows.Tests -c Release
-      - name: Verify spoken collaboration on the same native peer
+      - name: Check one authenticated native session on the data channel
         timeout-minutes: 2
         env:
           DASHSCOPE_API_KEY: ${{ secrets.DASHSCOPE_API_KEY }}
@@ -45,9 +45,9 @@ jobs:
           $driver = 'tests/Groundfly.Windows.Tests/bin/Release/net10.0-windows/Groundfly.Windows.Tests.exe'
           if (!(Test-Path -LiteralPath $driver -PathType Leaf)) { throw 'Missing test driver' }
           try {
-            & $driver --rtc-window-live
+            & $driver --check-path
             $result = $LASTEXITCODE
           } finally {
             Remove-Item Env:DASHSCOPE_API_KEY,Env:DASHSCOPE_BASE_URL -ErrorAction SilentlyContinue
           }
-          if ($result -ne 0) { throw 'Native voice verification failed' }
+          if ($result -ne 0) { throw 'No verified model response' }

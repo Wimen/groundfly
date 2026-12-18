@@ -52,6 +52,7 @@ static partial class Program
     {
         using var profileIsolation = ProfileStore.UseTemporaryDirectoryForTests();
         if (args is ["--verify-grant"]) return VoiceGrantTests.VerifyInChild(profileIsolation.Folder);
+        if (args is ["--check-path"]) return CheckConnection.RunAsync().GetAwaiter().GetResult();
         if (args is ["--rtc-window-live"]) return RtcAcceptance.Run();
         if (args is ["--rtc-window-live","--fixture"]) return RtcAcceptance.Fixture();
         if (args is ["--rtc-host"]) return RtcHostTests.Run().GetAwaiter().GetResult();

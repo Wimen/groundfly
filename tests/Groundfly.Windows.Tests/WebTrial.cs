@@ -286,7 +286,16 @@ internal sealed partial class RtcAcceptance
                 using var data=JsonDocument.Parse(turn.Text);
                 bool listed=data.RootElement.TryGetProperty("search_results",out var rows);
                 if(listed) Log("visible_rows="+rows.GetArrayLength());
-                if(turn.Reconsidering) Log("previous_proposal_withheld=true");
+                if(turn.Reconsidering)
+                {
+                    // These categories contain no model text or page content.
+                    var facts=data.RootElement.GetProperty("facts").GetString() ?? "";
+                    var reason=facts.Contains("你已点击过") ? "same_coordinate"
+                        : facts.Contains("上一次点击已经发出") ? "no_participant"
+                        : facts.Contains("所选位置不在前台") ? "outside"
+                        : facts.Contains("当前画面无法标注") ? "no_frame" : "other";
+                    Log("previous_proposal_withheld=true category="+reason);
+                }
                 if(webTurn==3) Require(delegated && !listed && Exists("ready") && !Exists("failed"));
                 var answer=await planner.ProposeAsync(turn,jpeg,current,cancel);
                 current();
@@ -306,6 +315,8 @@ internal sealed partial class RtcAcceptance
                         await Task.Run(()=>IsBoard(edge!),cancel));
                     current();
                     VerifyEdge();
+                    var pt=answer!.Command!.Point!.Value;
+                    Log($"candidate_x={pt.X} candidate_y={pt.Y} ordinal={whites+1}");
                     ++claims;
                 }
                 return answer;

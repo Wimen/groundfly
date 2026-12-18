@@ -71,7 +71,7 @@ static partial class ConversationTests
         var outcomes=await Task.WhenAll(recovery.Select(DiscardOnTracks));
         for (int i=0;i<recovery.Length;i++) check(outcomes[i],"non-action on an RTC continuation: "+recovery[i]);
         string[] choiceCases=["revise","resume","twice","end","partial","overlap","moved","wrong-id","duplicate",
-            "missed","reshuffle","reject","empty-viewport","empty-end"];
+            "missed","misrouted","bad-final","bad-revision","reused-call","reshuffle","reject","empty-viewport","empty-end"];
         var choices=await Task.WhenAll(choiceCases.Select(SpokenChoice));
         for (int i=0;i<choiceCases.Length;i++) check(choices[i],"RTC visible selection after text: "+choiceCases[i]);
     }

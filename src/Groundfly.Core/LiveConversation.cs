@@ -25,6 +25,9 @@ internal sealed class LiveConversation<T>(
     int unbound;
     Task? drainDeadline;
     RealtimeResponse? response;
+    // The two tools share one provider session. A proposed action on a
+    // speech turn can only earn a rejection, never a desktop dispatch.
+    RealtimeResponse? misroutedPlan;
     ProposalHint? hint;
     DraftStream? draft;
     readonly HashSet<string> draftCalls = [];
@@ -318,6 +321,7 @@ internal sealed class LiveConversation<T>(
         hasPreview = false;
         if (response != null && !summary) interruptedResponse = response.Id;
         response = null;
+        misroutedPlan = null;
         // Only a response.created supplies the server's response ID. If it is
         // still in flight we must consume it before binding a later response.
         if (awaiting != Awaiting.Nothing) awaiting = Awaiting.Obsolete;
@@ -664,6 +668,8 @@ internal sealed class LiveConversation<T>(
                 if (awaiting is Awaiting.Proposal or Awaiting.Summary)
                 {
                     response = new RealtimeResponse(id, voice!=null ? TaskVoice.Tool : tool);
+                    misroutedPlan = trackTask!=null && voice!=null && awaiting==Awaiting.Proposal
+                        ? new RealtimeResponse(id,QwenTurn.PlanTool) : null;
                     draft?.Clear();
                     draft = null;
                     summary = awaiting == Awaiting.Summary;
@@ -695,6 +701,7 @@ internal sealed class LiveConversation<T>(
                 if (trackTask?.Record(e)==true) break;
                 if (response != null && !summary && Str(e, "response_id") == response.Id)
                 {
+                    misroutedPlan?.Record(e);
                     if (response.Record(e))
                     {
                         hint?.Complete(e);
@@ -728,6 +735,8 @@ internal sealed class LiveConversation<T>(
                 }
                 ReportUsage(end);
                 var completed = response;
+                var wrongTool = misroutedPlan;
+                misroutedPlan = null;
                 // The real proposal, caption and execution paths own the
                 // display from now on. No draft grants action authority.
                 draft?.Clear();
@@ -754,8 +763,13 @@ internal sealed class LiveConversation<T>(
                         await media.SendAsync(QwenTurn.Receipt(idForTask,
                             state=="ignored" ? Outcome.Rejected : Outcome.Done,true),ct);
                     }
-                    else if (completed.CallId==null && IsTextOnly(end) && voice.Control.NeedsSpokenChoice)
-                        voice.ChoiceWithoutControl();
+                    else if (trackTask!=null && voice.MissingDirective() &&
+                        wrongTool?.Finish(end)!=null && wrongTool.CallId is { } rejected && calls.Add(rejected))
+                    {
+                        // Match both the argument packet and final output. A
+                        // rejection supplies no observation or response.create.
+                        await media.SendAsync(QwenTurn.Receipt(rejected,Outcome.Rejected,true),ct);
+                    }
                     break;
                 }
                 if (summary || IsTextOnly(end))

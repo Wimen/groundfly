@@ -159,13 +159,34 @@ static partial class ConversationTests
                         await Receipt("end","Stopped");
                         break;
                     }
-                    if (scenario=="missed")
+                    if (scenario is "missed" or "misrouted" or "bad-final" or "bad-revision" or "reused-call")
                     {
-                        wire.Begin("ambiguous");
-                        wire.End("ambiguous");
-                        Text("ambiguous");
+                        const string id="ambiguous";
+                        if (scenario=="bad-revision") Speak(id,"""{"action":"revise"}""");
+                        else
+                        {
+                            wire.Begin(id);
+                            wire.End(id);
+                            if (scenario=="missed") Text(id);
+                            else
+                            {
+                                // Real providers can emit both prose and an action
+                                // on a voice turn. Neither is a fresh observation.
+                                wire.Created(id);
+                                const string args="""{"steps":[{"action":"open_result","value":"r1"}]}""";
+                                var call=scenario=="reused-call" ? "call-lookup" : "call-"+id;
+                                wire.Reply(Arguments(args,id,call).GetRawText());
+                                var item=new {type="function_call",status="completed",name=PlanTool,call_id=call,
+                                    arguments=scenario=="bad-final" ? "{}" : args};
+                                var message=new {type="message",role="assistant",status="completed",
+                                    content=new[]{new {type="text",text=untrusted}}};
+                                Emit(new {type="response.done",response=new {id,status="completed",output=new object[]{message,item}}});
+                            }
+                        }
+                        if (scenario is "misrouted" or "bad-revision") await Receipt(id,"Rejected");
                         await wire.WaitUntil(()=>control.RepeatSpokenChoice || run.IsCompleted,ct);
-                        if (!control.RepeatSpokenChoice || control.CanResume || !peer.Outgoing.IsEmpty || actions!=1)
+                        if (!control.RepeatSpokenChoice || !control.Paused || control.CanResume ||
+                            !peer.Outgoing.IsEmpty || actions!=1 || reads!=2)
                             return false;
                     }
                     bool revise=i==1 && scenario!="resume";
@@ -179,6 +200,7 @@ static partial class ConversationTests
                         Speak("again","""{"action":"revise","instruction":"Open Arts"}""");
                     }
                     var fresh=await Receipt(changed ? "again" : "choose"+i,"Resumed",2+i+(scenario=="reject"?1:0));
+                    if (control.RepeatControl || control.RepeatSpokenChoice) return false;
                     if (fresh.TryGetProperty("user_update",out var update)!=(scenario!="resume") ||
                         scenario!="resume" && update.GetString()!=(changed?"Open Arts":"Open the second") ||
                         fresh.GetProperty("previous").GetString()!=(scenario=="reject"?"Rejected":"Done") ||

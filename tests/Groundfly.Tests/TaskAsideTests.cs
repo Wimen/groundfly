@@ -30,13 +30,18 @@ static partial class ConversationTests
         })
         {
             voice.SpeechStarted(null);
-            check(voice.Apply(bad,"invalid")=="ignored" && control.Paused && !control.CanResume &&
+            check(voice.Apply(bad,"invalid")=="ignored" && control.Paused && !control.CanResume && control.RepeatControl &&
                 answers.Count==0 && control.Ending==null,"reject an ambiguous side question or task end: "+bad);
         }
         voice.SpeechStarted(null);
         control.Pause();
-        check(voice.Apply("""{"action":"end_task"}""","old")=="ignored" && control.Paused && control.Ending==null,
+        check(voice.Apply("""{"action":"end_task"}""","old")=="ignored" && control.Paused && control.Ending==null &&
+            !control.RepeatControl,
             "a newer F8 vetoes a late soft end");
+        voice.SpeechStarted(null);
+        control.Pause();
+        check(!voice.MissingDirective() && !control.RepeatControl && control.Paused,
+            "a missing spoken control cannot replace a newer F8 hold");
         const string literal="""{"action":"click","value":"Open"}""";
         voice.SpeechStarted(null);
         check(voice.Apply(JsonSerializer.Serialize(new {action="query",reply=literal}),"reply")=="answered" &&

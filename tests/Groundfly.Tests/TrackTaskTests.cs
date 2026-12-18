@@ -219,8 +219,12 @@ static partial class ConversationTests
             Proposal(wire,"invite",args:JsonSerializer.Serialize(new {steps=new[]{new { action="collaborate",value=request }}}));
             var update=(await Next("session.update")).Packet.GetProperty("session");
             var generic=JsonSerializer.SerializeToElement(TaskTools.Live.Configuration);
+            var prompt=update.GetProperty("instructions").GetString()!;
+            var rules=generic.GetProperty("instructions").GetString()!;
+            int start=prompt.IndexOf(rules,StringComparison.Ordinal);
             if (!JsonElement.DeepEquals(update.GetProperty("tools")[0],generic.GetProperty("tools")[0]) ||
-                !update.GetProperty("instructions").GetString()!.EndsWith(generic.GetProperty("instructions").GetString()!,StringComparison.Ordinal) ||
+                start<0 || !prompt[(start+rules.Length)..].Contains("control_task",StringComparison.Ordinal) ||
+                !prompt[(start+rules.Length)..].Contains("\"action\":\"revise\"",StringComparison.Ordinal) ||
                 setup.GetProperty("instructions").GetString()!.Contains("棋") ||
                 setup.GetProperty("turn_detection").GetProperty("type").GetString()!="server_vad" ||
                 !update.EnumerateObject().Select(p=>p.Name).Order().SequenceEqual(["instructions","modalities","tools"]) ||

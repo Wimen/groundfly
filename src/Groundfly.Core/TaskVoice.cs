@@ -12,7 +12,7 @@ public sealed class TaskIntervention
     long revision, speechBarrier;
     string? update;
     bool awaitingControl, watching, rebaseWait, choosing;
-    long? repeatChoice;
+    long? missedControl;
     EndRequest? ending;
 
     public QwenTrackPlanner? TrackPlanner { get; internal set; }
@@ -31,15 +31,18 @@ public sealed class TaskIntervention
     public bool Paused { get { lock (gate) return held!=null; } }
     public bool CanResume { get { lock (gate) return held!=null && !awaitingControl && ending==null; } }
     public bool NeedsSpokenChoice { get { lock (gate) return choosing; } }
-    public bool RepeatSpokenChoice { get { lock (gate) return choosing && repeatChoice==revision; } }
-    internal void MissedChoice(long expected)
+    public bool RepeatControl { get { lock (gate) return missedControl==revision; } }
+    public bool RepeatSpokenChoice { get { lock (gate) return choosing && missedControl==revision; } }
+    internal bool MissedControl(long expected)
     {
         lock (gate)
         {
-            if (!choosing || !awaitingControl || held==null || expected!=revision || ending!=null) return;
-            repeatChoice=expected;
+            // A superseded utterance must never change a newer hold's UI.
+            if (!awaitingControl || held==null || expected!=revision || ending!=null) return false;
+            missedControl=expected;
         }
         Changed?.Invoke();
+        return true;
     }
     public bool RestoringWait { get { lock (gate) return held==null && watching && rebaseWait; } }
     public long Revision { get { lock (gate) return revision; } }
@@ -296,11 +299,11 @@ public sealed class TaskVoice(Func<string,TaskIntervention,CancellationToken,Tas
         else matched();
         Control.AwaitControl();
     }
-    internal void ChoiceWithoutControl()
+    internal bool MissingDirective()
     {
         long stamp=speech;
         speech=0;
-        if (stamp!=0) Control.MissedChoice(stamp);
+        return stamp!=0 && Control.MissedControl(stamp);
     }
 
     // The microphone is already streaming. Only update the tool and its
@@ -339,9 +342,17 @@ public sealed class TaskVoice(Func<string,TaskIntervention,CancellationToken,Tas
 
     internal string Apply(string? arguments,string? spokenCall=null)
     {
-        if (arguments is not {Length:>0 and <=1024} || speech==0) return "ignored";
+        if (speech==0) return "ignored";
         long stamp=speech;
         speech=0;
+        var state=ApplyDirective(arguments,spokenCall,stamp);
+        if (state=="ignored") Control.MissedControl(stamp);
+        return state;
+    }
+
+    string ApplyDirective(string? arguments,string? spokenCall,long stamp)
+    {
+        if (arguments is not {Length:>0 and <=1024}) return "ignored";
         try
         {
             using var doc=JsonDocument.Parse(arguments,new JsonDocumentOptions{AllowDuplicateProperties=false,MaxDepth=3});

@@ -11,6 +11,11 @@ internal sealed partial class BrowserResultFixture
 {
     [DllImport("user32.dll")] static extern nint GetAncestor(nint hwnd,uint flags);
     [DllImport("user32.dll")] static extern nint WindowFromPoint(WindowNavigation.Point point);
+    [DllImport("oleacc.dll")] static extern int WindowFromAccessibleObject(
+        [MarshalAs(UnmanagedType.Interface)] Accessibility.IAccessible accessible,out nint hwnd);
+    [DllImport("oleacc.dll")] static extern int AccessibleObjectFromPoint(WindowNavigation.Point point,
+        [MarshalAs(UnmanagedType.Interface)] out Accessibility.IAccessible? accessible,
+        [MarshalAs(UnmanagedType.Struct)] out object? child);
     static string Describe(ControlScope scope,nint h,nint renderer,nint point)
     {
         var owned=GetWindowThreadProcessId(h,out var pid)!=0 && pid==scope.Pid;
@@ -70,6 +75,16 @@ internal sealed partial class BrowserResultFixture
             var canvas=BrowserCanvas.At(scope,center,ct);
             var rendererKnown=ChromiumAccessibility.RendererFor(scope,out var renderer);
             var nativePoint=WindowFromPoint(new(){X=(int)center.X,Y=(int)center.Y});
+            if(AccessibleObjectFromPoint(new(){X=(int)center.X,Y=(int)center.Y},out var accessible,out var child)==0 &&
+                accessible!=null && child is 0)
+            {
+                for(int n=0;n<6 && accessible!=null;n++)
+                {
+                    var ok=WindowFromAccessibleObject(accessible,out var own)==0;
+                    Console.WriteLine($"FIXTURE MSAA level={n} hwnd={ok} "+Describe(scope,own,renderer,nativePoint));
+                    accessible=accessible.accParent as Accessibility.IAccessible;
+                }
+            }
             Console.WriteLine("FIXTURE renderer "+Describe(scope,renderer,renderer,nativePoint));
             Console.WriteLine("FIXTURE hit "+Describe(scope,nativePoint,renderer,nativePoint));
             Console.WriteLine($"FIXTURE rendererKnown={rendererKnown} found={renderer!=0} usable={InputSurface.Available(renderer)} "+

@@ -17,12 +17,14 @@ static partial class Program
         var open=LoadFixture("WebAudio/browser.wav","C1A75F8A111AB2D539A8090A8B5293048A42A42A895B750D7DB73DC204175D6D");
         // 找个五子棋网站跟我玩一把五子棋。
         var ask=LoadFixture("WebAudio/search.wav","67FFE175EF6FE51B20BE454BA5337300F2B538C330865185DA36BB16A805907B");
-        return [open,ask];
+        // 那就打开第一个吧。 Only after a text-only response with visible titles.
+        var choose=LoadFixture("WebAudio/choose.wav","7428E55ACEDC3C56489A4B20A9AB4A0243D35384C35EE8FE25F035676FAC3BD1");
+        return [open,ask,choose];
     }
 }
 
-// Two synthetic microphone utterances on one clean, disposable Windows VM.
-// No navigation, selection, model prompt or extra speech in the driver.
+// Up to three microphone utterances on one isolated Windows VM.
+// The third is a spoken clarification. No injected tool, prompt or link.
 // Only the test-owned browser and WPF layers may be recorded for review.
 // A denied search or destination fails the trial without a substitute or retry.
 internal sealed partial class RtcAcceptance
@@ -38,7 +40,6 @@ internal sealed partial class RtcAcceptance
         try
         {
             Require(Env("GROUNDFLY_WEB_APPROVED")=="1" && !MeetingFilm.Requested);
-            var reviewKey=Env("GROUNDFLY_REVIEW_PUBLIC_KEY");
             var (profile,visual)=test.Configure();
             Require(!profile.Playback && !visual && !test.taskTrial && test.silent==null);
             var app=new Application { ShutdownMode=ShutdownMode.OnExplicitShutdown };
@@ -47,8 +48,8 @@ internal sealed partial class RtcAcceptance
                 try
                 {
                     await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
-                    await test.StartWeb(profile,reviewKey);
-                    test.Log("PASS two utterances on one peer: launched Edge, searched, opened a model-selected reviewed result");
+                    await test.StartWeb(profile,null);
+                    test.Log($"PASS utterances={test.webTurn} one peer launched Edge, searched and verified a reviewed result");
                     result=0;
                 }
                 catch(Exception error)
@@ -100,6 +101,13 @@ internal sealed partial class RtcAcceptance
                     ? string.Concat(text.EnumerateArray().Select(part=>S(part,"text") ?? S(part,"transcript"))) : "";
                 Log($"web_response_message chars={words.Length} step_name={words.Contains("open_result")} "+
                     $"verb={words.Contains("打开")} answer={words.Contains("找到")} question={words.Contains('？')}");
+                continue;
+            }
+            if(S(item,"name")=="control_task" && S(item,"arguments") is { } control)
+            {
+                using var envelope=JsonDocument.Parse(control);
+                string? kindOfControl=S(envelope.RootElement,"action");
+                Log("spoken_choice_control="+(kindOfControl is "revise" or "resume" or "pause" or "query" ? kindOfControl : "other"));
                 continue;
             }
             if(S(item,"name")!="propose_steps" || S(item,"arguments") is not { } raw)
@@ -172,6 +180,8 @@ internal sealed partial class RtcAcceptance
         long elapsed()=>clock.ElapsedMilliseconds-speechEnd();
         bool failed=false,launched=false,landed=false;
         int scrolls=0,retired=0;
+        int clarification=0;
+        TaskIntervention? pendingSelection=null;
         DesktopTarget? edge=null;
         string? query=null,selected=null;
         WindowChoice VerifyEdge()
@@ -254,7 +264,8 @@ internal sealed partial class RtcAcceptance
             {
                 if(!control.NeedsSpokenChoice) return;
                 Log("retained_choice=True mic_open="+(mic.DeviceStops==0)+" can_resume="+control.CanResume);
-                failed=true;
+                if (control.RepeatSpokenChoice) { failed=true; return; }
+                Interlocked.CompareExchange(ref pendingSelection,control,null);
             };
             Log($"task_invitation_after_ms={elapsed()}");
             async Task<Collaboration.Decision?> Plan(Collaboration.Turn turn,byte[] jpeg,Action current,CancellationToken cancel)
@@ -278,6 +289,11 @@ internal sealed partial class RtcAcceptance
                 var view=listed ? string.Join(" ",rows.EnumerateArray().Select(row=>row.GetProperty("title").GetString())) : "";
                 if (plans>0) Log($"title_topics keyword={view.Contains("五子棋")} two={view.Contains("双人")} play={view.Contains("玩")} known={view.Contains("Plyyard",StringComparison.OrdinalIgnoreCase)}");
                 Log($"visible_rows={(listed ? rows.GetArrayLength() : 0)} reconsider={turn.Reconsidering}");
+                if (webTurn==3)
+                {
+                    Require(listed && rows.GetArrayLength()>=1 && control.Current(turn.Intervention));
+                    Log($"choice_observation=True revised={facts.RootElement.TryGetProperty("user_update",out _)}");
+                }
                 var answer=await planner.ProposeAsync(turn,jpeg,current,cancel);
                 current();
                 VerifyEdge();
@@ -285,6 +301,7 @@ internal sealed partial class RtcAcceptance
                     : answer is { Action:"open_result" } && WebScope.Row(answer.Value) ||
                         answer is { Action:"scroll",Value:"down" } && scrolls<2;
                 Log($"task_step={plans+1} proposal={answer?.Action ?? "none"} allowed={ok} after_ms={elapsed()}");
+                if(webTurn==3) ok=answer is { Action:"open_result",Value:"r1" };
                 if(!ok) { failed=true; throw new InvalidOperationException(); }
                 if(++plans==1)
                 {
@@ -347,7 +364,20 @@ internal sealed partial class RtcAcceptance
             Stage("speak-search-and-collaborate");
             Volatile.Write(ref webTurn,2);
             Volatile.Write(ref mic.Requested,2);
-            await WaitUntil(()=>landed && confirmed==2+scrolls,68);
+            await WaitUntil(()=>landed && confirmed==2+scrolls || Volatile.Read(ref pendingSelection)!=null,60);
+            if (Volatile.Read(ref pendingSelection) is { } held)
+            {
+                await Task.Delay(1250,ct);
+                Require(!landed && !failed && searches==1 && opens==0 && held.NeedsSpokenChoice &&
+                    !held.CanResume && held.Paused && mic.DeviceStarts==1 && mic.DeviceStops==0 &&
+                    trace.Starts==2 && trace.BoundInputs==2 && plans==confirmed);
+                VerifyEdge();
+                Stage("spoken-selection");
+                clarification=1;
+                Volatile.Write(ref webTurn,3);
+                Volatile.Write(ref mic.Requested,3);
+                await WaitUntil(()=>landed && confirmed==2+scrolls,32);
+            }
             Stage("independent-document-readback");
             var destination=Volatile.Read(ref selected) ?? throw new InvalidOperationException();
             long until=clock.ElapsedMilliseconds+5200;
@@ -363,7 +393,8 @@ internal sealed partial class RtcAcceptance
             Require(stableReads==2);
             Stage("verify-independent-counts");
             Require(!failed && VerifyEdge().ProcessStart==first.ProcessStart && proposals==2 &&
-                trace.Starts==2 && trace.BoundInputs==2 && trace.Receipts==3+scrolls+retired &&
+                trace.Starts==2+clarification && trace.BoundInputs==2+clarification &&
+                trace.Receipts==3+scrolls+retired+clarification &&
                 searches==1 && opens==1 && plans==2+scrolls && mic.DeviceStarts==1 && mic.DeviceStops==0);
             Log($"verified_document=True same_edge=True after_ms={elapsed()}");
             verified=true;

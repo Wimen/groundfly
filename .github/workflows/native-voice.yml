@@ -1,10 +1,10 @@
 name: Native WebRTC voice check
-run-name: Verify two voice requests from a blank desktop through an independently verified public result
+run-name: Check whether a spoken choice can resume search on the same voice connection
 on:
   workflow_dispatch:
     inputs:
       allow_billing:
-        description: Allow one 105s Qwen WebRTC trial with two synthetic requests on a disposable Edge desktop
+        description: Allow one 105s Qwen WebRTC trial with up to three synthetic requests on a disposable Edge desktop
         type: boolean
         required: true
         default: false
@@ -29,14 +29,13 @@ jobs:
         run: |
           if ((git rev-parse HEAD:src) -ne '58b210e03e954d659eea66fc242d4786042df946') { throw 'Wrong app' }
           dotnet build tests/Groundfly.Windows.Tests -c Release
-      - name: Speak twice on the same peer and verify the model-selected site without retaining the desktop
+      - name: Verify a title selection and optionally clarify the choice by voice
         timeout-minutes: 3
         env:
           DASHSCOPE_API_KEY: ${{ secrets.DASHSCOPE_API_KEY }}
           DASHSCOPE_BASE_URL: ${{ vars.DASHSCOPE_BASE_URL || secrets.DASHSCOPE_BASE_URL }}
           GROUNDFLY_RTC_WINDOW_LIVE: '1'
           GROUNDFLY_WEB_APPROVED: '1'
-          GROUNDFLY_REVIEW_PUBLIC_KEY: 'MIIBojANBgkqhkiG9w0BAQEFAAOCAY8AMIIBigKCAYEAs8ovbdh9T9kH+PfHWlGCP7QF58PD4Czo8SEfIg/ownwKijpEiqDW5hu/2AdaeAoo+emRswEnNTuKbQOZu9ope86w76ncfrI+Z9v7ADDbf7W6BYFBz4DFYE5U/aTiRZtdfO1yohcYgXozyl6FCMagTY2T+9ct9VBOVtYlIQUm5+pjJ0I19CnvfQXwD1RXetI1YO5gaDYv8kBt/CEvNICmwNU7lv6GQNfzsTeCxxIeM0VH1uT38upmOXggzM0ttZY8lwN937/BSQuHdoX/qtcBq0h2+YlZhUnjkoBsn3oWuH597L7UzqQftYe8osfs212z7AMA5pdrdX12GVXiAwXprL4v+RlWl3daL1w6XKMD8BFSuh/K9w+4+ivc3FTOPTaHL5bvdRn2M6WO5dKQ/SOoyW5k+h0tCWv5eIrs41VllECxIk3T735emi+Yc7LZHGdvOsuUFgvICFrqe3xreatV37tZ8nK8kWhQF9L3u3dHGCa+S2umyQdrLTUMfndQk5MfAgMBAAE='
         shell: pwsh
         run: |
           if (!$env:DASHSCOPE_API_KEY -or !$env:DASHSCOPE_BASE_URL) { throw 'Missing live configuration' }
@@ -49,12 +48,3 @@ jobs:
             Remove-Item Env:DASHSCOPE_API_KEY,Env:DASHSCOPE_BASE_URL -ErrorAction SilentlyContinue
           }
           if ($result -ne 0) { throw 'Native voice verification failed' }
-      - name: Retain the encrypted review capture for one day
-        if: "!cancelled() && hashFiles('voice.gfr') != ''"
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
-        with:
-          name: voice-review
-          path: voice.gfr
-          if-no-files-found: error
-          compression-level: 0
-          retention-days: 1

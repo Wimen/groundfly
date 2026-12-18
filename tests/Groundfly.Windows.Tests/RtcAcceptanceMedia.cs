@@ -113,7 +113,7 @@ internal sealed partial class RtcAcceptance
                             if(test.webTrial)
                             {
                                 test.Log("desktop_tool_outcome="+(result.RootElement.GetProperty("outcome").GetString() is
-                                    "Done" or "Stopped" or "Rejected" or "Stale" ?
+                                    "Done" or "Stopped" or "Rejected" or "Stale" or "Resumed" ?
                                     result.RootElement.GetProperty("outcome").GetString() : "other"));
                                 if(Volatile.Read(ref Receipts)==0)
                                     Require(result.RootElement.GetProperty("outcome").GetString()=="Done");
@@ -193,7 +193,7 @@ internal sealed partial class RtcAcceptance
                         {
                             if(kind=="session.created") Require(Interlocked.Increment(ref sessions)==1);
                             if(kind=="input_audio_buffer.speech_started")
-                                Require(Starts<=2 && Starts==Volatile.Read(ref test.webTurn));
+                                Require(Starts<=3 && Starts==Volatile.Read(ref test.webTurn));
                             if(kind=="response.done" && Volatile.Read(ref test.webTask)==0)
                                 test.CheckWebProposal(packet.RootElement.GetProperty("response"),Starts,BoundInputs,Receipts);
                             else if(kind=="response.done")

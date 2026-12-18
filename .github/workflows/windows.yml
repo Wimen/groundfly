@@ -23,7 +23,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Use the installed Edge browser
-        run: python -m pip install --only-binary=:all: --disable-pip-version-check playwright==1.62.0
+        run: "python -m pip install --only-binary=:all: --disable-pip-version-check playwright==1.62.0"
       - name: Check new and deliberately stale labels locally first
         shell: pwsh
         run: |

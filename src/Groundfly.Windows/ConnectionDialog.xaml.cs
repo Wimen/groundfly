@@ -104,10 +104,10 @@ public partial class ConnectionDialog : Window
         PointerMotion.IsChecked = initialMotion = PointerTrail.Animated;
         PointerMotion.IsEnabled = !SystemParameters.HighContrast;
         ShowEditor(false);
-        Key.PasswordChanged += (_, _) => UpdateReview();
+        Key.PasswordChanged += (_, _) => CredentialsChanged();
         Remember.Checked += (_, _) => UpdateReview();
         Remember.Unchecked += (_, _) => UpdateReview();
-        Base.TextChanged += (_, _) => UpdateReview();
+        Base.TextChanged += (_, _) => CredentialsChanged();
         Loaded += (_, _) =>
         {
             if (existing.ConflictingKeys) Report(Conflict, Key);
@@ -129,7 +129,11 @@ public partial class ConnectionDialog : Window
                 Footer.Padding = new Thickness(16,FirstRun ? 0 : 12,16,16);
             }
         };
-        Closed += (_, _) => Key.Clear();
+        Closed += (_, _) =>
+        {
+            ResetCheck();
+            Key.Clear();
+        };
     }
 
     void MoveDialog(object sender, MouseButtonEventArgs e)
@@ -151,6 +155,13 @@ public partial class ConnectionDialog : Window
         editing = show;
         KeyEntry.Visibility = currentKey == null || editing ? Visibility.Visible : Visibility.Collapsed;
         Credentials.Visibility = currentKey == null || NeedsAddress || editing ? Visibility.Visible : Visibility.Collapsed;
+        Remember.Visibility = Credentials.Visibility;
+        // One button, next to storage when entering a key or next to Edit
+        // when the saved credentials are collapsed.
+        bool expanded = Credentials.Visibility == Visibility.Visible;
+        Grid.SetColumnSpan(AccountHeader, expanded ? 2 : 1);
+        Grid.SetRow(TestConnection, expanded ? 2 : 0);
+        TestConnection.Margin = new Thickness(8, expanded ? 9 : 0, 0, 0);
         EditCredentials.Content = editing ? "收起" : NeedsAddress ? "更换密钥" : "编辑";
         AutomationProperties.SetName(EditCredentials, editing ? "收起密钥和地址" : NeedsAddress ? "更换密钥" : "编辑密钥和地址");
         UpdateReview();
@@ -167,7 +178,7 @@ public partial class ConnectionDialog : Window
         BaseHelp.Visibility = Base.Text.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
         StorageNote.Text = !remember && remembered ? "保存后移除本机副本，本次仍可使用。"
             : reenter && entered.Length == 0 ? "保存到本机前，请重新粘贴 API Key。" : "";
-        StorageNote.Visibility = StorageNote.Text.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
+        StorageNote.Visibility = StorageNote.Text.Length == 0 ? Visibility.Collapsed : Credentials.Visibility;
         bool changed = entered.Length != 0 || initialAddress != Base.Text || remember != remembered;
         ReviewStatus.Text = changed && !editing && !NeedsAddress ? "配置有未保存的更改" :
             remembered ? "密钥已在本机加密保存" : "密钥仅在本次运行中使用";
@@ -183,20 +194,20 @@ public partial class ConnectionDialog : Window
         field.BringIntoView();
     }
 
-    internal void Save(object sender, RoutedEventArgs e)
+    CloudProfile? ReadDraft(out bool typedKey)
     {
-        if (Removal.IsVisible) return;
         var entered = Key.Password;
+        typedKey = entered.Length != 0;
         var key = entered.Length == 0 ? currentKey : entered.Trim();
         if (key == null || !CloudProfile.ValidDashScopeKey(key))
         {
             Report("请填写完整的百炼 sk- 密钥，不能含星号或空格。", Key);
-            return;
+            return null;
         }
         if (CloudProfile.SameKey(key, existing.MossKey) || CloudProfile.SameKey(key, savedOtherKey))
         {
             Report(Conflict, Key);
-            return;
+            return null;
         }
         DashScopeOptions options;
         try
@@ -206,15 +217,19 @@ public partial class ConnectionDialog : Window
         catch (ArgumentException)
         {
             Report("请粘贴北京业务空间的 API Host 或 Base URL。", Base);
-            return;
+            return null;
         }
+        return new CloudProfile(key, options, playback: Playback.IsChecked == true);
+    }
 
-        var next = new CloudProfile(key, options, playback: Playback.IsChecked == true);
+    internal void Save(object sender, RoutedEventArgs e)
+    {
+        if (Removal.IsVisible || ReadDraft(out var typedKey) is not { } next) return;
         var old = existing.Resolve(out _);
         bool changed = old != null && (old.RealtimeEndpoint != next.RealtimeEndpoint || old.Key != next.Key);
         if (Remember.IsChecked == true)
         {
-            if (!remembered && entered.Length == 0)
+            if (!remembered && !typedKey)
             {
                 Report("要在本机记住配置，请重新粘贴密钥。", Key);
                 return;
@@ -222,7 +237,7 @@ public partial class ConnectionDialog : Window
             if (changed && !ClearVoiceGrant()) return;
             // Preserve a previously saved second key without importing one
             // from the environment or exposing it to the active session.
-            if (!ProfileStore.Save(new CloudProfile(key, options, mossKey: savedOtherKey, playback: next.Playback)))
+            if (!ProfileStore.Save(new CloudProfile(next.Key, next.Options, mossKey: savedOtherKey, playback: next.Playback)))
             {
                 Report("未能保存到本机。可以取消勾选，仅在本次运行中使用。");
                 return;
@@ -275,6 +290,7 @@ public partial class ConnectionDialog : Window
 
     internal void ClearSettings(object sender, RoutedEventArgs e)
     {
+        ResetCheck();
         if (!hasStore)
         {
             if (!ClearVoiceGrant()) return;

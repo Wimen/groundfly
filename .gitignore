@@ -17,3 +17,4 @@ TestResults/
 !tests/Groundfly.Windows.Tests/LaunchAudio/launch-browser.wav
 !tests/Groundfly.Windows.Tests/LaunchAudio/launch-notepad.wav
 *.pcm
+!src/Groundfly.Core/ConnectionTest.pcm

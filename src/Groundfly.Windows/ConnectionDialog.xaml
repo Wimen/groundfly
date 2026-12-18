@@ -28,7 +28,10 @@
        <TextBlock x:Name="SetupHelp" Style="{StaticResource Note}" Text="在百炼控制台选择北京，复制密钥和业务空间地址。"/>
       </StackPanel>
 
-      <DockPanel>
+      <Grid>
+       <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+       <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+       <DockPanel x:Name="AccountHeader" Grid.ColumnSpan="2">
        <Button x:Name="EditCredentials" DockPanel.Dock="Right" VerticalAlignment="Center" Click="ToggleEditor"
          Padding="12,4" MinHeight="34" Margin="8,0,0,0" Content="编辑" Foreground="{StaticResource Blue}"
          Background="{StaticResource Mist}" BorderThickness="0" AutomationProperties.AutomationId="EditCredentials"/>
@@ -37,8 +40,8 @@
         <TextBlock x:Name="Qwen" Text="Qwen 3.8 Omni" Style="{StaticResource Heading}" AutomationProperties.AutomationId="Qwen"/>
         <TextBlock x:Name="ReviewStatus" Style="{StaticResource Note}" Margin="0,2,0,0" AutomationProperties.LiveSetting="Polite"/>
        </StackPanel>
-      </DockPanel>
-      <StackPanel x:Name="Credentials">
+       </DockPanel>
+       <StackPanel x:Name="Credentials" Grid.Row="1" Grid.ColumnSpan="2">
        <StackPanel x:Name="KeyEntry">
         <TextBlock x:Name="KeyLabel" Text="API Key" Style="{StaticResource Heading}" Margin="0,14,0,0"/>
         <Grid Margin="0,7,0,0">
@@ -73,11 +76,20 @@
         <TextBlock x:Name="BaseHelp" Style="{StaticResource Note}" TextWrapping="NoWrap" IsHitTestVisible="False"
           Text="点开顶部「业务空间」，复制 API Host" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" Margin="14,0,12,0"/>
        </Grid>
-       <CheckBox x:Name="Remember" FontSize="13" Content="在本机加密保存" Foreground="{StaticResource Ink}"
+       </StackPanel>
+       <CheckBox x:Name="Remember" Grid.Row="2" FontSize="13" Content="在本机加密保存" Foreground="{StaticResource Ink}"
          HorizontalAlignment="Left" VerticalContentAlignment="Center" Margin="0,11,0,0" MinHeight="26"
          AutomationProperties.AutomationId="Remember" ToolTip="仅当前 Windows 账户可用。取消勾选后，退出 Groundfly 即清除密钥。" Cursor="Hand"/>
-       <TextBlock x:Name="StorageNote" Style="{StaticResource Note}" Visibility="Collapsed" Margin="0,3,0,0" AutomationProperties.LiveSetting="Polite"/>
-      </StackPanel>
+       <Button x:Name="TestConnection" Grid.Row="2" Grid.Column="1" Click="CheckConnection" Content="测试连接"
+         Foreground="{StaticResource Blue}" BorderThickness="0" Background="{StaticResource Mist}"
+         Padding="12,4" MinHeight="34" FontSize="13" Margin="8,9,0,0" VerticalAlignment="Center"
+         AutomationProperties.AutomationId="TestConnection"
+         AutomationProperties.HelpText="只发送内置测试语音，不使用麦克风或桌面画面。"
+         ToolTip="只发送内置测试语音，不使用麦克风或桌面画面。"/>
+      </Grid>
+      <TextBlock x:Name="StorageNote" Style="{StaticResource Note}" Visibility="Collapsed" Margin="0,3,0,0" AutomationProperties.LiveSetting="Polite"/>
+      <TextBlock x:Name="ConnectionStatus" Style="{StaticResource Note}" Visibility="Collapsed" Margin="0,6,0,0"
+        AutomationProperties.AutomationId="ConnectionStatus" AutomationProperties.LiveSetting="Polite"/>
 
       <StackPanel x:Name="Preferences" Margin="0,17,0,0">
        <Border BorderBrush="{StaticResource Line}" BorderThickness="0,1,0,0" Margin="0,0,0,14"/>

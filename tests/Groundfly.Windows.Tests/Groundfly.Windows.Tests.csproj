@@ -5,7 +5,6 @@
     <UseWPF>true</UseWPF>
   </PropertyGroup>
   <ItemGroup>
-    <None Update="connection.pcm" CopyToOutputDirectory="PreserveNewest" />
     <ProjectReference Include="../../src/Groundfly.Windows/Groundfly.Windows.csproj" />
     <Compile Include="../Groundfly.Tests/FakeWire.cs" Link="FakeWire.cs" />
     <Compile Include="../Groundfly.Tests/PlanTests.cs" Link="PlanTests.cs" />

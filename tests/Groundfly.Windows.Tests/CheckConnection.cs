@@ -1,14 +1,14 @@
 using System.Diagnostics;
-using System.Text.Json;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Threading;
 using Groundfly.Windows;
 using Groundfly.Core;
-using static Groundfly.Core.RealtimeResponse;
+
 internal sealed class CheckConnection
 {
-    internal static async Task<int> RunAsync()
+    internal static int Run()
     {
-        var clock=Stopwatch.StartNew();
-        void Mark(string s) => Console.WriteLine($"check {clock.ElapsedMilliseconds} ms {s}");
         try
         {
             Func<string,string?> env=Environment.GetEnvironmentVariable;
@@ -18,63 +18,45 @@ internal sealed class CheckConnection
             var opt=DashScopeOptions.FromConsole(env("DASHSCOPE_BASE_URL")??"");
             Environment.SetEnvironmentVariable("DASHSCOPE_API_KEY",null);
             Environment.SetEnvironmentVariable("DASHSCOPE_BASE_URL",null);
-            using var timeout=new CancellationTokenSource(TimeSpan.FromSeconds(32));
-            var ct=timeout.Token;
-            await using var peer=await DesktopMedia.ConnectAsync(new CloudProfile(key,opt),ct,false);
-            Mark("negotiated");
-            string challenge=System.Security.Cryptography.RandomNumberGenerator.GetInt32(10000,100000).ToString();
-            string? id=null;
-            for(int n=0;n<100;n++)
-            {
-                using var doc=JsonDocument.Parse(await peer.ReceiveAsync(ct));
-                var e=doc.RootElement;
-                switch(Str(e,"type"))
+            var existing=new CloudProfile(key,opt,playback:true);
+            var app=new Application { ShutdownMode=ShutdownMode.OnExplicitShutdown };
+            app.Startup+=async (_,_)=>{
+                int result=1;
+                try
                 {
-                    case "error": throw ProviderErrors.Reject(e);
-                    case "session.created":
-                        Mark("created");
-                        await peer.SendAsync(QwenTurn.Packet("session.update","session",new{
-                            modalities=new[]{"text"}, turn_detection=new {type="server_vad"},temperature=0.1,
-                            instructions=$"这是一次连接测试。用户要求测试码时，请只回复数字 {challenge}，只输出这五个数字。"
-                        }),ct);
-                        break;
-                    case "session.updated":
-                        Mark("configured");
-                        var audio=await System.IO.File.ReadAllBytesAsync(System.IO.Path.Combine(AppContext.BaseDirectory,"connection.pcm"),ct);
-                        byte[] bytes = new byte[(22+(audio.Length+1279)/1280+55)*1280];
-                        audio.CopyTo(bytes,22*1280);
-                        var sampleTime=Stopwatch.StartNew();
-                        for(int i=0;i<bytes.Length;i+=1280) {
-                            await peer.SendAudioAsync(new(bytes.AsMemory(i,1280),i/2),ct);
-                            await Task.Delay((int)Math.Max(0,i/32+40-sampleTime.ElapsedMilliseconds),ct);
+                    await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+                    var dialog=new ConnectionDialog(new ConnectionDefaults(existing,_=>null));
+                    var exercise=dialog.Dispatcher.InvokeAsync(async ()=>{
+                        var clock=Stopwatch.StartNew();
+                        void Log(string s) => Console.WriteLine($"check {clock.ElapsedMilliseconds} ms {s}");
+                        try
+                        {
+                            if(dialog.Credentials.IsVisible || !dialog.TestConnection.IsVisible || dialog.Key.Password.Length>0 || dialog.ConnectionStatus.IsVisible) return;
+                            dialog.TestConnection.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                            if(!dialog.ConnectionStatus.IsVisible || !Equals(dialog.TestConnection.Content,"取消测试")) return;
+                            Log("started");
+                            while (Equals(dialog.TestConnection.Content,"取消测试") && clock.Elapsed.TotalSeconds<48)
+                                await Task.Delay(100);
+                            bool ok=dialog.ConnectionStatus.Text=="连接正常，模型可用。";
+                            bool noop=CloudProfile.Override==null && !ProfileStore.IsSaved && !VoiceGrant.Exists;
+                            Log($"real-model={ok} verified-no-save={noop} timeout={dialog.ConnectionStatus.Text.Contains("超时")} protocol={dialog.ConnectionStatus.Text.Contains("有效")} network={dialog.ConnectionStatus.Text.Contains("网络")}");
+                            dialog.EditCredentials.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                            dialog.Base.Text="";
+                            if (ok && noop && !dialog.ConnectionStatus.IsVisible) {
+                                Log("PASS settings, model inference, edit invalidation and no capture grant");
+                                result=0;
+                            }
                         }
-                        break;
-                    case "input_audio_buffer.speech_stopped": Mark("stopped");break;
-                    case "input_audio_buffer.committed": Mark("committed");break;
-                    case "input_audio_buffer.speech_started": Mark("started");break;
-                    case "response.created":
-                        Mark("generating");
-                        id=Str(e.GetProperty("response"),"id");
-                        break;
-                    case "response.text.done": Mark("text-done="+(Str(e,"text")?.Trim()==challenge));break;
-                    case "response.done":
-                        var r=e.GetProperty("response");
-                        bool fin=Str(r,"id")==id && id!=null && Str(r,"status")=="completed";
-                        Mark($"complete={fin}");
-                        var output=r.GetProperty("output");
-                        Mark($"items={output.GetArrayLength()}");
-                        var msg=output[0];
-                        var part=msg.GetProperty("content")[0];
-                        bool exact=Str(part,"text")?.Trim()==challenge;
-                        Mark($"message={Str(msg,"type")=="message"} assistant={Str(msg,"role")=="assistant"} completed={Str(msg,"status")=="completed"} text={Str(part,"type")=="text"} exact={exact}");
-                        return fin && exact ? 0:1;
+                        finally {dialog.Close();}
+                    },DispatcherPriority.ApplicationIdle);
+                    dialog.ShowDialog();
+                    await exercise.Task.Unwrap();
                 }
-            }
+                catch(Exception error){Console.WriteLine("UI failed "+error.GetType().Name);}
+                finally{app.Shutdown(result);}
+            };
+            return app.Run();
         }
-        catch(Exception ex)
-        {
-            Mark("rejected="+(ex.Data[nameof(FailureKind)] is FailureKind k?k.ToString():ex.GetType().Name));
-        }
-        return 2;
+        catch(Exception error){Console.WriteLine("Setup failed "+error.GetType().Name);return 1;}
     }
 }

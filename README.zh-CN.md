@@ -10,9 +10,9 @@
 
 **Groundfly 0.1.0** 在桌面顶部保留一个翼标。点开后直接说话，让它指出按钮、打开应用或编辑便签。可以先看预览，随时改口或接手。
 
-**开发分支 Windows 原速实测** · [没等提示就落子，助手能否跟上？142 秒](docs/voice/voice-early-turns.mp4) · [定位失败时请求接手，109 秒](docs/voice/voice-handback.mp4)
+**开发分支 Windows 原速实测** · [下到一半问胜率，119 秒](docs/voice/voice-aside.mp4) · [没等提示就落子，142 秒](docs/voice/voice-early-turns.mp4) · [定位失败时请求接手，109 秒](docs/voice/voice-handback.mp4)
 
-两次实测都使用合成语音。模拟用户从搜索结果选站，打开双人棋盘并执黑，Omni 决定白棋落点。第一局有两次黑棋没等提示就下了。Omni 共下七手白棋，报出黑胜后继续听。第二局在第三手白棋前因重复定位失败停下。正式发布的 0.1.0 仍由你点击画布。[测试条件和用时](docs/validation.md#playing-through-early-replies)
+第一段录像的 01:11，用户问双方胜率。Groundfly 在棋盘旁写下回答，等黑棋落下后继续走白棋，用户不用重复任务。三次实测都使用合成语音。模拟用户选站、设置双人模式并执黑，Omni 决定白棋落点。正式发布的 0.1.0 仍由你点击画布。[测试条件和用时](docs/validation.md#a-spoken-question-during-visual-waiting)
 
 <p align="center">
   <img src="docs/voice/listening.png" alt="正在听" width="365">

@@ -21,9 +21,16 @@
 
 ## 从 Joyride 可以核对什么
 
+[Joyride 的 35 秒演示](https://github.com/fundotinc/joyride/tree/866734f6b32d6aefb258a7bd912795cda7bc5e1e#readme)里，用户只启动一次，随后连续要求拍照、打开 Instagram、选刚才的照片、写字、加贴纸。约 24 秒，用户又要求把刚才写的字挪好看点，画面中的文字随之移动。这里要区分两种操作。
+
+* **给人看的提示**可以随时更新、清除，无须点击应用。Groundfly 在透明层显示这种文字。
+* **改动应用里的对象**需要重新找到对象，再执行手势。[Joyride 的拖动](https://github.com/fundotinc/joyride/blob/d30f86292e4580c4727d304abb671d8a27bccb26/kernel/runtime/skydive/android.mjs#L316-L354)把按下、移动和释放绑定到同一手势，超时或接管就终止。Groundfly 还没有通用拖动能力。
+
 [Joyride 的会话处理](https://github.com/fundotinc/joyride/blob/d30f86292e4580c4727d304abb671d8a27bccb26/kernel/runtime/skydive/session.mjs#L196-L215)把动作批次和标注更新分开接收。[指令缓冲区](https://github.com/fundotinc/joyride/blob/d30f86292e4580c4727d304abb671d8a27bccb26/kernel/runtime/skydive/commands.mjs#L174-L232)先保存分片，等完整的 `ready` 到达再允许输入。语音模式下，[结束这一轮和挂断](https://github.com/fundotinc/joyride/blob/d30f86292e4580c4727d304abb671d8a27bccb26/kernel/runtime/skydive/commands.mjs#L349-L360)也分别处理。这份 Android 客户端代码能说明它怎样消费消息，无法证明官方客户端的全部行为或云端采用了几个模型。
 
 在 Groundfly 开发分支中，用户可以说「在这里留一句说明」而不触发鼠标，也可以只结束当前任务，接着发起下一件事。[这段 142 秒的实测](voice/voice-early-turns.mp4)里，用户有两次没等提示就落子。助手都接着下了，到终局报出结果后，仍在同一连接上收音。[七次应手](validation.md#playing-through-early-replies)的中位用时是 7.10 秒，其中一次因落点冲突重新判断，用了近 13 秒。测试参与者负责选站和设置双人模式。正式版 0.1.0 仍需要用户自己点击画布。
+
+[另一局 119 秒的原速录像](voice/voice-aside.mp4)记录了用户中途提问的过程。00:47，棋盘右侧出现「你先下黑棋，我等你落子。」01:11，模拟用户问双方胜率。模型在问题结束后 1.72 秒给出回答，旁注写着「目前无法判断双方的实时胜率。」这句回答没有触发点击或新计划。随后用户落子，Omni 继续下白棋。网站判黑胜后，Groundfly 回到语音协作。四次应手的中位用时为 7.61 秒。[同一版也有只回文字而停住的情况](validation.md#a-spoken-question-during-visual-waiting)。目前需要用户选站并设置双人模式。
 
 Joyride 在 [H.264 中写入采集时间](https://github.com/fundotinc/joyride/blob/d30f86292e4580c4727d304abb671d8a27bccb26/kernel/service/src/inc/fun/joyride/skydive/SkydiveVideo.kt#L7-L25)，用服务端返回的时间核对具体画面。Qwen 的公开工具调用协议没有承诺逐动作回传这个时间。Groundfly 在用户接管后丢弃旧提议，重新取图、核对前台和本地变化。仅凭视频持续发送，不能推断模型已经看见刚才的操作。
 

@@ -121,6 +121,48 @@ The driver supplied the user side of the interaction. Black used a fixed priorit
 
 The Windows runner and the development build share the same `src` tree, `bdab87a1b41e5a07ee33a65037debae515f23d7c`. The driver injects synthetic speech into the microphone path. This is a recording of Edge and Groundfly over a neutral background with 912 timed samples (median interval 160 ms, maximum 355 ms). The audio starts at 0.350, 7.469 and 31.069 s. The video preserves elapsed time and masks the temporary query string in the address bar. SHA-256 `05820f366a0c7ac12dee611b6c4feac51fd2ce08251732dd9fd0f4c041fbd0d3`.
 
+## A spoken question during visual waiting
+
+The development build [ecc8baa](https://github.com/Wimen/groundfly/commit/ecc8baacf11fcf955ff2630dbd034d7e5bdd7080) passed [1,982 Core checks and installation](https://github.com/Wimen/groundfly/actions/runs/50363281320), [Edge and Notepad checks](https://github.com/Wimen/groundfly/actions/runs/50363286210) and [Windows Settings, overlays and voice handback](https://github.com/Wimen/groundfly/actions/runs/50363291237). The three workflows use offline replies. Setup ran as a standard user and covered first launch, exit without restart, in-place reinstallation and uninstall. The [unsigned installer artifact](https://github.com/Wimen/groundfly/actions/runs/50363281320/artifacts/17257965618) requires GitHub sign-in and is scheduled to expire on 17 January 2027. The release tag is unchanged.
+
+| File | SHA-256 |
+| --- | --- |
+| Groundfly-Setup-win-x64.zip | `84d57f9ca8193e93b69f3d12c20c3aeae6c830ce036de616c8fd1337c9bb4da9` |
+| Groundfly-Setup.exe | `3f14434977dc970904d8a89888cb178f42f5423e365d7f17b74964851db8be87` |
+
+**What should a side question do?** A question can add text next to a shared window without editing the app or giving the assistant an extra turn. In [the Windows client](../src/Groundfly.Windows/DesktopCollaboration.cs), the same answer remains available to screen readers. If the margin loses space the strip shows the answer. A pause stays paused. A visual wait takes a new baseline and waits for a subsequent change.
+
+The four utterances in these live trials asked to open the browser, search and let the user choose a site, resume after the board opened, and write the current winning chances next to it. The driver fed synthetic Mandarin into one microphone path. It selected a visible public result and chose two-player mode while screen transmission was held. The test participant played black. The original Qwen WebRTC peer chose white. A separate observer read the site's move history only for validation.
+
+[Watch all 119 seconds](voice/voice-aside.mp4) · [Windows run](https://github.com/Wimen/groundfly/actions/runs/50363836597) · [Driver](https://github.com/Wimen/groundfly/blob/38f2d72a2a4cb0a629c5860c66e550ab1c7bca22/tests/Groundfly.Windows.Tests/WebTrial.cs) · [Product code](https://github.com/Wimen/groundfly/tree/ecc8baacf11fcf955ff2630dbd034d7e5bdd7080/src)
+
+| Time | Evidence from one session |
+| --- | --- |
+| 00:00 | The first request opened Edge. Foreground activation was confirmed 4.31 s after the final speech block. |
+| 00:08 | The second request started a search. The model called `await_user`. The participant opened the result and set up the board. Video publication paused and the microphone stayed open. |
+| 00:36 | The user handed back control. At 00:47 a margin note invited black to start. |
+| 01:11 | After two white moves, the user asked about the odds. The `answer_user` call arrived 1.72 s after the question ended. At 01:16 a single note beside the board said the chances could not be determined. The driver checked the note, the accessible caption, zero extra plans and zero new input attempts before releasing black. |
+| 01:20–01:59 | The user played twice more and Omni responded without another utterance. On the fourth reply a proposed point was withheld. A new proposal landed on G7. Black then won. Groundfly reported the result, continued listening and published four more frames on the same connection. |
+
+| Black release | White observed in site history | Elapsed |
+| --- | --- | --- |
+| H8 | I6 | 7.38 s |
+| G8 | I7 | 6.96 s |
+| I8, after the question | J9 | 7.84 s |
+| F8 | G7, after a conflicting proposal | 13.02 s |
+| J8 | Black won | 9 moves |
+
+The four responses took a median **7.61 s**. This trial measures turn-taking on one site. The website reported the verdict. A physical room microphone, playing strength and arbitrary website setup are outside this check. The earlier [run on the same app code](https://github.com/Wimen/groundfly/actions/runs/50363173162) stopped before play when the model returned only text. Both trials used `src` tree `c23beb70f0dc1e2298ca7af8cd4ef2cf20bfee9e`.
+
+The foreground recording preserves elapsed time over a neutral background, with temporary query parameters masked. It has 763 timed samples (median gap 158 ms, longest gap 422 ms). Synthetic voice clips start at 0.368, 8.168, 36.538 and 71.487 s. The recording does not measure the model's incoming frame rate. SHA-256 `996a45ff30392116bc800725f2488806b8e46f87194a3c7b16c2ae55b8356d31`.
+
+### What failed during development
+
+* [An early trial](https://github.com/Wimen/groundfly/actions/runs/50351400067) treated the question as a revision and produced unsupported percentages. The new `answer_user` schema only accepts text and a display choice. It has no input fields. A prompt asks the model to decline an estimate without evidence. That prompt cannot guarantee factual replies.
+* [Asking before the first move](https://github.com/Wimen/groundfly/actions/runs/50356229510) worked through the website's verdict, but the text appeared twice. [Asking after two white moves](https://github.com/Wimen/groundfly/actions/runs/50358689141) exposed a missing listener after the browser renderer could not be resolved. The bar now stays compact when a note is visible. The listener can retry against an unchanged foreground view and input tick.
+* [A later game](https://github.com/Wimen/groundfly/actions/runs/50361993849) recovered the listener and displayed one answer. The reader then reported occupied G8 as an open position. The next three proposals overlapped existing content. Windows withheld all three. A rejection now identifies the model's own rejected position, without revealing the participant's pointer or suggesting a replacement.
+* [A different search](https://github.com/Wimen/groundfly/actions/runs/50362653875) proposed choosing a result the user had reserved. The driver rejected that proposal before dispatch. These trials show that tool use and placement remain variable.
+
 ## A full game after the user selects a site
 
 [Watch from the first spoken request to the return to listening, 157 s](voice/voice-turns.mp4) · [Windows trial](https://github.com/Wimen/groundfly/actions/runs/50332711448) · [Driver](https://github.com/Wimen/groundfly/blob/cebda137a02ad865a7197fa0235c1bd2fb452863/tests/Groundfly.Windows.Tests/WebTrial.cs)

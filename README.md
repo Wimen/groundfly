@@ -10,9 +10,9 @@
 
 **Groundfly 0.1.0** adds a small wing at the top of your desktop. Ask it to mark a control, open an app or edit a note. Watch the preview, interrupt a request or take over at any point. The interface is in Simplified Chinese.
 
-**Windows recordings from the development branch** · [Playing without waiting for a prompt · 142 s](docs/voice/voice-early-turns.mp4) · [When the assistant needs help · 109 s](docs/voice/voice-handback.mp4)
+**Windows recordings from the development branch** · [A question mid-game · 119 s](docs/voice/voice-aside.mp4) · [Early turns · 142 s](docs/voice/voice-early-turns.mp4) · [When the assistant needs help · 109 s](docs/voice/voice-handback.mp4)
 
-In both sessions a simulated user picks a search result, opens a two-player board and plays black. Omni chooses white. In the first game the user twice moves before the next prompt. Omni replies seven times, reports the site's verdict and keeps listening. In the second, repeated targeting errors stop play. Both use synthetic speech and preserve elapsed time. In the released 0.1.0 installer you still click the canvas yourself. [Measurements and limitations](docs/validation.md#playing-through-early-replies)
+At 01:11 in the first recording, the user asks about winning chances. Groundfly writes a note beside the board and waits for the next move. The user does not have to repeat the task. In all three recordings, a simulated user picks a site and plays black. Omni chooses white. The recordings use synthetic speech and preserve elapsed time. In the released 0.1.0 installer you still click the canvas yourself. [Measurements and limitations](docs/validation.md#a-spoken-question-during-visual-waiting)
 
 <p align="center">
   <img src="docs/voice/listening.png" alt="Listening for a voice request" width="365">

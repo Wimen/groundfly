@@ -34,7 +34,7 @@ internal static class ChromiumAccessibility
 
     // At most one visible renderer belonging to this root. Never inspect an
     // unrelated popup, hidden tab, foreign process or ambiguous split view.
-    static bool RendererFor(ControlScope scope, out nint renderer)
+    internal static bool RendererFor(ControlScope scope, out nint renderer)
     {
         int visited = 0;
         nint found = 0;

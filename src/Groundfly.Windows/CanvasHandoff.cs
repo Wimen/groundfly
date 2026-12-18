@@ -2,13 +2,15 @@ using System.ComponentModel;
 using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Automation;
+using System.Windows.Threading;
 using static Groundfly.Windows.Native;
 
 namespace Groundfly.Windows;
 
 // A mouse move advances LastInputInfo. It does not by itself produce a
 // capture/release pair in Chromium. Observe just that foreground browser's
-// WinEvents, never keys, raw mouse messages, user positions or event history.
+// WinEvents. Check containment in the callback without retaining a position.
+// No keys, raw mouse messages or event history.
 // This object is created, used and disposed on the bar's dispatcher thread.
 internal sealed class CanvasHandoff : IDisposable
 {
@@ -17,7 +19,7 @@ internal sealed class CanvasHandoff : IDisposable
     [DllImport("user32.dll")] static extern nint SetWinEventHook(uint first,uint last,nint module,
         Notify callback,uint process,uint thread,uint flags);
     [DllImport("user32.dll")] static extern bool UnhookWinEvent(nint hook);
-    [DllImport("user32.dll")] static extern bool IsChild(nint parent,nint child);
+    [DllImport("user32.dll")] static extern nint WindowFromPoint(WindowNavigation.Point point);
 
     // The embedded clock is a DWORD, including during tick wrap. A late
     // release or an old event cannot complete the next capture.
@@ -26,9 +28,17 @@ internal sealed class CanvasHandoff : IDisposable
         nint pressed;
         uint start;
         uint? released;
-        internal void Signal(bool begin,nint window,uint when)
+        // A later movement must not lend the callback a different hit.
+        internal static bool EventMatches(uint when,uint input) => unchecked(when-input)<=250;
+        internal static bool CanReuse(uint confirmed,uint frame,uint? latest) =>
+            confirmed==frame && latest==frame;
+        internal bool Paired => released.HasValue;
+        internal int Version { get; private set; }
+        internal void Signal(bool begin,nint window,uint when,bool onCanvas)
         {
+            Version++;
             released=null;
+            if (!onCanvas) { pressed=0; return; }
             if (begin)
             {
                 pressed=unchecked((int)(when-sent))>0 ? window : 0;
@@ -47,13 +57,24 @@ internal sealed class CanvasHandoff : IDisposable
     }
 
     readonly Notify callback;
-    nint hook;
+    readonly Func<CancellationToken,Task<CollaborationView>> read;
+    readonly Func<bool> interrupted;
+    readonly CancellationToken lifetime;
+    CancellationTokenSource? sampling;
+    nint hook,renderer;
     int dispatch;
     Gesture? gesture;
     CollaborationView? baseline,confirmed;
     BrowserCanvas? canvas;
 
-    internal CanvasHandoff() => callback=Changed;
+    internal CanvasHandoff(Func<CancellationToken,Task<CollaborationView>> read,Func<bool> interrupted,
+        CancellationToken lifetime)
+    {
+        this.read=read;
+        this.interrupted=interrupted;
+        this.lifetime=lifetime;
+        callback=Changed;
+    }
 
     internal bool Active => hook!=0;
 
@@ -78,7 +99,8 @@ internal sealed class CanvasHandoff : IDisposable
         var target=view.Target;
         uint thread=GetWindowThreadProcessId(target.Handle,out var pid);
         if (thread==0 || pid<=0 || target.Pid!=pid || target.Handle!=GetForegroundWindow() ||
-            view.Tick is not uint sent || view.Frame?.Scope==null || view.Layout==null) return;
+            view.Tick is not uint sent || view.Frame?.Scope is not { } scope || view.Layout==null ||
+            !ChromiumAccessibility.RendererFor(scope,out renderer) || renderer==0) return;
         hook=SetWinEventHook(CaptureStart,CaptureEnd,0,callback,(uint)pid,thread,SkipOwnProcess);
         if (hook==0) return;
         baseline=view;
@@ -86,19 +108,78 @@ internal sealed class CanvasHandoff : IDisposable
         gesture=new(sent);
     }
 
+    // Some Chromium versions direct hit tests to the root through a
+    // transparent renderer. Either way, require the unique original
+    // renderer beneath that point and the original canvas interior.
+    internal static bool Inside(ControlScope scope,Rect surface,nint renderer,nint captured,nint hit,
+        Rect bounds,Point point) => renderer!=0 && (captured==scope.Handle || captured==renderer) &&
+        (hit==scope.Handle || hit==renderer) && bounds.Contains(point) && BrowserCanvas.Fits(scope,surface,point);
+
+    bool OnCanvas(nint window,uint when)
+    {
+        if (baseline?.Frame?.Scope is not { } scope || canvas==null || renderer==0 ||
+            !ChromiumAccessibility.RendererFor(scope,out var active) || active!=renderer ||
+            !GetWindowRect(renderer,out var box) || box.Right<=box.Left || box.Bottom<=box.Top ||
+            LastInputTick() is not uint input || !Gesture.EventMatches(when,input) ||
+            !WindowNavigation.GetCursorPos(out var cursor)) return false;
+        return Inside(scope,canvas.Surface,renderer,window,WindowFromPoint(cursor),box.Rect,new(cursor.X,cursor.Y)) &&
+            GetForegroundWindow()==scope.Handle && LastInputTick()==input;
+    }
+
     void Changed(nint sender,uint kind,nint window,int obj,int child,uint thread,uint when)
     {
         if (hook==0 || hook!=sender || baseline==null || obj!=0 || child!=0 || window==0) return;
-        var hwnd=baseline.Target.Handle;
-        if (GetForegroundWindow()!=hwnd || window!=hwnd && !IsChild(hwnd,window)) return;
         confirmed=null;
-        gesture?.Signal(kind==CaptureStart,window,when);
+        gesture?.Signal(kind==CaptureStart,window,when,
+            GetForegroundWindow()==baseline.Target.Handle && OnCanvas(window,when));
+        sampling?.Cancel();
+        if (gesture?.Paired==true && !lifetime.IsCancellationRequested)
+        {
+            sampling=CancellationTokenSource.CreateLinkedTokenSource(lifetime);
+            _=SettleAsync(sampling);
+        }
+    }
+
+    // The previous tool receipt may already be on the wire. Draining that
+    // response can take longer than a new gesture stays attributable. Take
+    // a bounded pair of local samples now, without publishing or acting.
+    // All reads use the bar's current scope and intervention checks.
+    async Task SettleAsync(CancellationTokenSource sample)
+    {
+        try
+        {
+            await Dispatcher.Yield(DispatcherPriority.Background);
+            var ct=sample.Token;
+            sample.CancelAfter(2700);
+            await Task.Delay(90,ct);
+            if (confirmed!=null) return;
+            var first=await read(ct);
+            for (int attempt=0;attempt<3;attempt++)
+            {
+                await Task.Delay(115,ct);
+                if (confirmed!=null) return;
+                var second=await read(ct);
+                ct.ThrowIfCancellationRequested();
+                if (first.Tick==second.Tick && first.Equivalent(second) &&
+                    await ObserveAsync(first,second,ct)!=null) return;
+                first=second;
+            }
+        }
+        catch (Exception ex) when (sample.IsCancellationRequested || interrupted() || ex is OperationCanceledException or
+            CollaborationView.Moving or TimeoutException or InvalidOperationException or Win32Exception or
+            ArgumentException or UnauthorizedAccessException) { }
+        finally
+        {
+            if (sampling==sample) sampling=null;
+            sample.Dispose();
+        }
     }
 
     internal void Clear()
     {
+        sampling?.Cancel();
         if (hook!=0) UnhookWinEvent(hook);
-        hook=0;
+        hook=renderer=0;
         gesture=null;
         baseline=confirmed=null;
         canvas=null;
@@ -112,15 +193,23 @@ internal sealed class CanvasHandoff : IDisposable
         if (baseline is not { Frame:{ Scope:{ } scope } original, Layout:{ } layout } before ||
             canvas is not { } surface || gesture is not { } signal) return null;
         if (before.Target!=current.Target || before.Stamp!=current.Stamp || !layout.SameAs(current.Layout) ||
-            GetForegroundWindow()!=scope.Handle || current.Frame is not { } b || !original.SameSource(b))
+            GetForegroundWindow()!=scope.Handle || current.Frame is not { } b || !original.SameSource(b) ||
+            !ChromiumAccessibility.RendererFor(scope,out var active) || active!=renderer)
         {
             Clear();
             return null;
         }
         // A veto during a read may require another observation. Only the
         // same confirmed pixels can carry that proof across a retry.
-        if (confirmed!=null && confirmed.Equivalent(current)) return dispatch;
-        confirmed=null;
+        if (confirmed!=null)
+        {
+            // The ordinary observer can arrive late with a pre-gesture
+            // frame. It cannot consume or retire a newer confirmation.
+            if (current.Tick is not uint now || confirmed.Tick is not uint then ||
+                unchecked((int)(now-then))<0) return null;
+            if (confirmed.Equivalent(current) && Gesture.CanReuse(then,now,LastInputTick())) return dispatch;
+            confirmed=null;
+        }
         if (first?.Frame is not { } a || ReferenceEquals(a.Preview,b.Preview) ||
             first.Tick!=current.Tick || !original.SameSource(a) || first.Stamp!=current.Stamp ||
             first.Target!=current.Target || !layout.SameAs(first.Layout) ||
@@ -128,6 +217,7 @@ internal sealed class CanvasHandoff : IDisposable
 
         // Keep browser accessibility and pixel comparisons off the WinEvent
         // callback and the UI thread. Re-check the original document identity.
+        int version=signal.Version;
         using var limit=CancellationTokenSource.CreateLinkedTokenSource(ct);
         limit.CancelAfter(1400);
         var token=limit.Token;
@@ -140,9 +230,11 @@ internal sealed class CanvasHandoff : IDisposable
         }
         try
         {
-            if (await Task.Run(SameCanvas,token).WaitAsync(token) && gesture==signal &&
+            if (await Task.Run(SameCanvas,token).WaitAsync(token) && !ct.IsCancellationRequested &&
+                gesture==signal && signal.Version==version && !interrupted() &&
                 signal.Recent(current.Tick,unchecked((uint)Environment.TickCount)) &&
-                LastInputTick()==current.Tick && GetForegroundWindow()==scope.Handle)
+                LastInputTick()==current.Tick && GetForegroundWindow()==scope.Handle &&
+                ChromiumAccessibility.RendererFor(scope,out var visible) && visible==renderer)
             {
                 confirmed=current;
                 return dispatch;

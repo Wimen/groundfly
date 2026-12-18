@@ -187,7 +187,7 @@ internal sealed partial class RtcAcceptance
             bool permit=!stop.IsCancellationRequested && edge!=null && GetForegroundWindow()==edge.Handle &&
                 webTask==1 && confirmed==1 && WebScope.Reviewed(uri) && Interlocked.Increment(ref opens)==1;
             if(permit) Volatile.Write(ref selected,uri.AbsoluteUri);
-            Log($"reviewed_destination={permit}");
+            Log($"reviewed_destination={permit} site={WebScope.Site(uri)}");
             return permit;
         };
         bar.StepFailed+=ex=>{ failed=true; Log("step_failure="+ex.GetType().Name); };
@@ -367,4 +367,5 @@ internal static class WebScope
     internal static bool Row(string value) => Regex.IsMatch(value,@"\Ar(?:[1-9]|10)\z");
     internal static bool Reviewed(Uri page) => page.IsAbsoluteUri && ReviewedPages.Contains(page.OriginalString,StringComparer.Ordinal)
         && page.OriginalString==page.AbsoluteUri;
+    internal static int Site(Uri page)=>Array.IndexOf(ReviewedPages,page.OriginalString);
 }

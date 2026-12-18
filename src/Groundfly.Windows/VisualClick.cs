@@ -1,5 +1,7 @@
+using System.Buffers;
 using System.ComponentModel;
 using System.Runtime.InteropServices;
+using System.Security.Cryptography;
 using System.Windows;
 using System.Windows.Automation;
 using Groundfly.Core;
@@ -15,15 +17,17 @@ internal sealed class VisualClick
     readonly CollaborationView view;
     readonly BrowserCanvas canvas;
     readonly Point at;
+    readonly byte[] digest;
     int consumed;
     internal Rect Area { get; }
     internal Rect Surface => canvas.Surface;
     internal BrowserCanvas Canvas => canvas;
 
-    VisualClick(CollaborationView view,Rect area,BrowserCanvas canvas)
+    VisualClick(CollaborationView view,Rect area,BrowserCanvas canvas,byte[] digest)
     {
         this.view=view;
         this.canvas=canvas;
+        this.digest=digest;
         Area=area;
         at=Center(area);
     }
@@ -34,6 +38,53 @@ internal sealed class VisualClick
         view.Tick is { } tick && GetForegroundWindow()==target.Handle && LastInputTick()==tick &&
         view.Frame?.IsClientCurrent(target)==true && WindowCatalog.TitleStamp(target)==view.Stamp.Title &&
         view.Layout?.SameAs(DesktopScreen.Current())==true && InputSurface.Available(target.Handle);
+
+    // A canvas can repaint without changing any accessibility identity.
+    // Retain only a digest of its native client pixels, independent of JPEG
+    // rounding, browser chrome and animations elsewhere in the document.
+    internal static byte[]? Fingerprint(byte[] source,int width,int height,Rect client,Rect surface)
+    {
+        if (width is <1 or >8192 || height is <1 or >8192 || width*height>24000000 ||
+            source.Length<width*height*4 || client.Width!=width || client.Height!=height ||
+            !client.Contains(surface) || surface.Width<128 || surface.Height<128) return null;
+        int left=(int)Math.Floor(surface.Left-client.Left),top=(int)Math.Floor(surface.Top-client.Top);
+        int right=(int)Math.Ceiling(surface.Right-client.Left),bottom=(int)Math.Ceiling(surface.Bottom-client.Top);
+        if (left<0 || top<0 || right>width || bottom>height || left>=right || top>=bottom) return null;
+        using var hash=IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+        int stride=(right-left)*4;
+        var row=ArrayPool<byte>.Shared.Rent(stride);
+        try
+        {
+            for (int y=top;y<bottom;y++)
+            {
+                source.AsSpan((y*width+left)*4,stride).CopyTo(row);
+                // Bgr32's fourth byte is padding, not visible content.
+                for (int i=3;i<stride;i+=4) row[i]=0;
+                hash.AppendData(row,0,stride);
+            }
+            return hash.GetHashAndReset();
+        }
+        finally { ArrayPool<byte>.Shared.Return(row,clearArray:true); }
+    }
+
+    internal static void CheckPixels(byte[] expected,byte[]? fresh)
+    {
+        if (fresh==null || !expected.AsSpan().SequenceEqual(fresh)) throw new DesktopDispatch.InputChanged();
+    }
+
+    static byte[]? Capture(CollaborationView view,Rect surface,CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        try
+        {
+            if (!Current(view) || view.Frame?.Scope is not { } scope) return null;
+            var digest=WindowFrame.ReadPixels(view.Target,(source,w,h)=>Fingerprint(source,w,h,scope.Client,surface));
+            ct.ThrowIfCancellationRequested();
+            return Current(view) ? digest : null;
+        }
+        catch (Exception ex) when (ex is Win32Exception or InvalidOperationException or ArgumentException or
+            COMException or NotSupportedException or UnauthorizedAccessException) { return null; }
+    }
 
     internal static VisualClick? Bind(CollaborationView view,DesktopCommand command,CancellationToken ct)
     {
@@ -59,8 +110,8 @@ internal sealed class VisualClick
                 if (fresh.Tick!=view.Tick || !view.Equivalent(fresh) || !Current(view)) return null;
                 canvas=BrowserCanvas.At(scope,at,ct);
             }
-            if (canvas==null) return null;
-            var result=new VisualClick(view,area,canvas);
+            if (canvas==null || Capture(view,canvas.Surface,ct) is not { } digest) return null;
+            var result=new VisualClick(view,area,canvas,digest);
             ct.ThrowIfCancellationRequested();
             return result.Visible() ? result : null;
         }
@@ -80,6 +131,10 @@ internal sealed class VisualClick
             !BrowserWindow.IsBrowser(view.Target,chromiumOnly:true) ||
             BrowserCanvas.At(view.Frame!.Scope!.Value,at,ct)!=canvas)
             throw new DesktopDispatch.InputChanged();
+        // UIA and MSAA are cross-process calls. Sample again after both
+        // finish, before claiming a ticket or moving the pointer.
+        ticket.CheckInput();
+        CheckPixels(digest,Capture(view,Surface,ct));
         ct.ThrowIfCancellationRequested();
         var bounds=view.Layout!.Bounds;
         var result=VisualPointer.Send(

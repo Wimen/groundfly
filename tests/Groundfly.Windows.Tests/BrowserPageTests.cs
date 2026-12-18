@@ -161,6 +161,12 @@ internal sealed partial class BrowserResultFixture
         if (catalog.Domain!="reader.test" || links.Length!=2 || !links.Any(r=>r.Label=="Today") ||
             !links.Any(r=>r.Label.Contains("Regional",StringComparison.Ordinal)))
             throw new InvalidOperationException($"Unexpected page links ({links.Length} candidates)");
+        long start=Environment.TickCount64;
+        for (int n=0;n<8;n++)
+        {
+            var check=await ReadSite(stamp);
+            Console.WriteLine($"STABLE elapsed={Environment.TickCount64-start} {check?.Comparison(catalog)}");
+        }
         var original=links.Single(r=>r.Label=="Today");
         int claims=0;
         Task<Applied> Go(Catalog view,Entry row,bool confirmed,Action? callback=null)

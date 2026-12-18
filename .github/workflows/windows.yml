@@ -33,6 +33,19 @@ jobs:
           if ($env:DASHSCOPE_API_KEY -or $env:MOSS_API_KEY) { throw 'No provider credentials allowed' }
           $tests="snapshot/tests/Groundfly.Windows.Tests"
           Copy-Item diagnostic/tests/Groundfly.Windows.Tests/BrowserPageTests.cs "$tests/BrowserPageTests.cs"
+          $page="snapshot/src/Groundfly.Windows/BrowserPage.cs"
+          $raw=Get-Content $page -Raw -Encoding utf8
+          $mark='internal bool SameTitle(string digest)'
+          if (-not $raw.Contains($mark)) { throw 'Missing diagnostic hook' }
+          $raw=$raw.Replace($mark,'internal string Comparison(Catalog b) => $"stamp={Stamp==b.Stamp} title={caption==b.caption} viewport={Bounds==b.Bounds} owner={owner==b.owner} aligned={ScrollPosition.Aligned(Scroll,b.Scroll)} roles={entries.Length}:{b.entries.Length} items={string.Join(''|'',entries.Zip(b.entries,(x,y)=>x.Matches(y)))}";'+[Environment]::NewLine+'        '+$mark)
+          $begin=$raw.IndexOf('        if (!PageCurrent(browser,tab,doc,stamp) || title!=')
+          $end=$raw.IndexOf('        browser.Check();',$begin)
+          if ($begin -lt 0 -or $end -le $begin) { throw 'Missing sample' }
+          $raw=$raw.Substring(0,$begin)+'        if (!PageCurrent(browser,tab,doc,stamp)) return MissingCatalog("changed-document");
+                  if (title!=Caption(tab,doc)) return MissingCatalog("changed-title");
+                  if (doc.Current.BoundingRectangle!=bounds) return MissingCatalog("changed-bounds");
+                  if (!ScrollPosition.Aligned(position,Position(doc))) return MissingCatalog("changed-scroll");'+[Environment]::NewLine+$raw.Substring($end)
+          Set-Content $page -Value $raw -Encoding utf8
           $source=Get-Content "$tests/Program.cs" -Raw -Encoding utf8
           $marker='BrowserResultFixture.Run().GetAwaiter().GetResult();'
           if (-not $source.Contains($marker)) { throw "Missing offline entry" }

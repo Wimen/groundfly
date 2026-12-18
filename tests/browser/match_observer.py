@@ -1,0 +1,298 @@
+"""Isolated black-side participant and read-only site scorekeeper for a Windows recording.
+
+Run beside gomoku.py and collaboration.py.  The controller creates an empty
+directory and writes a fresh, empty wait-N marker after each observed user
+handoff. No click is issued for White or without the site's Black turn.
+Only ready, finished, failed and the Edge HWND are for the controller.
+events.jsonl is a separate after-the-fact audit, never input to the assistant.
+"""
+import argparse
+from contextlib import redirect_stdout
+from io import StringIO
+import json
+import os
+from pathlib import Path
+import re
+import stat
+import sys
+import time
+
+from collaboration import history
+from gomoku import DEFAULT_CHANNEL, child_environment, open_board
+
+
+# Deterministic synthetic user, independent of provider output. Skip occupied
+# intersections. The site alone supplies White's moves and the match outcome.
+OPENING = "H8 G8 I8 F8 J8 H7 H9 H6 H10 G7 G9 F6 F10 I7 I9 J6 J10".split()
+ALL = [f"{col}{row}" for row in range(1, 16) for col in "ABCDEFGHIJKLMNO"]
+BLACK = OPENING + [cell for cell in ALL if cell not in OPENING]
+RESULTS = {"黑方获胜！": "black", "白方获胜！": "white", "平局！": "draw", "平局": "draw"}
+
+
+def require(condition, reason):
+    if not condition:
+        raise RuntimeError(reason)
+
+
+def marker(path):
+    try:
+        data = path.lstat()
+    except FileNotFoundError:
+        return False
+    require(stat.S_ISREG(data.st_mode) and data.st_size == 0, "invalid handoff marker")
+    return True
+
+
+def permitted(home, number):
+    # Markers persist. Do not consume a second request while waiting for White.
+    for flag in home.glob("wait-*"):
+        match = re.fullmatch(r"wait-([1-9][0-9]{0,2})", flag.name)
+        require(match and int(match[1]) <= number <= 113 and marker(flag),
+                "out-of-sequence or invalid wait marker")
+    return marker(home / f"wait-{number}")
+
+
+def foreground(title):
+    """Verify the top-level browser before publishing its HWND or clicking."""
+    if sys.platform != "win32":
+        return 0  # local headless harness only
+    import ctypes as c
+    from ctypes import wintypes as w
+    user, kernel = c.WinDLL("user32"), c.WinDLL("kernel32")
+    user.GetForegroundWindow.restype = w.HWND
+    user.GetClassNameW.argtypes = [w.HWND, w.LPWSTR, c.c_int]
+    user.GetWindowTextW.argtypes = [w.HWND, w.LPWSTR, c.c_int]
+    user.GetWindowThreadProcessId.argtypes = [w.HWND, c.POINTER(w.DWORD)]
+    kernel.OpenProcess.argtypes = [w.DWORD, w.BOOL, w.DWORD]
+    kernel.OpenProcess.restype = w.HANDLE
+    kernel.QueryFullProcessImageNameW.argtypes = [w.HANDLE, w.DWORD, w.LPWSTR, c.POINTER(w.DWORD)]
+    kernel.CloseHandle.argtypes = [w.HANDLE]
+    hwnd = user.GetForegroundWindow()
+    pid = w.DWORD()
+    name = c.create_unicode_buffer(32768)
+    require(hwnd and user.GetClassNameW(hwnd, name, len(name)) and
+            name.value == "Chrome_WidgetWin_1", "browser not foreground")
+    require(user.GetWindowTextW(hwnd, name, len(name)) and title and title in name.value,
+            "browser title changed")
+    require(user.GetWindowThreadProcessId(hwnd, c.byref(pid)), "unknown foreground owner")
+    handle = kernel.OpenProcess(0x1000, False, pid.value)
+    require(handle, "unknown foreground process")
+    try:
+        size = w.DWORD(len(name))
+        require(kernel.QueryFullProcessImageNameW(handle, 0, name, c.byref(size))
+                and Path(name.value).name.lower() == "msedge.exe", "wrong foreground process")
+    finally:
+        kernel.CloseHandle(handle)
+    return hwnd
+
+
+def prepare(board):
+    from playwright.sync_api import expect
+    page = board.page
+    page.bring_to_front()
+    page.wait_for_timeout(260)
+    height = page.evaluate("window.innerHeight")
+    box = board.canvas.bounding_box()
+    require(box and box["width"] >= 320, "board missing or too small")
+    # Keep the title and upper-center voice bar clear of the board. This
+    # uses the browser's normal scroll, never alters page styling or content.
+    desired = min(height - box["height"] - 58, 133)
+    if desired > box["y"] + 2:
+        page.mouse.move(8, 8)
+        page.mouse.wheel(0, round(box["y"] - desired))
+        page.wait_for_timeout(260)
+    for item in (board.canvas, board.history, page.get_by_text("黑方回合", exact=True)):
+        expect(item).to_be_in_viewport(ratio=1)
+    page.set_default_timeout(1800)
+    require(history(board.history.inner_text()) == [], "not a fresh match")
+    board.check_session()
+    # A fresh Edge profile can update its native title shortly after load.
+    for _ in range(12):
+        try:
+            return foreground(page.title())
+        except RuntimeError:
+            page.wait_for_timeout(100)
+    return foreground(page.title())
+
+
+def terminal(page):
+    if page.get_by_role("button", name="再玩一局", exact=True).is_visible():
+        for title, winner in RESULTS.items():
+            status = page.get_by_text(title, exact=True)
+            if status.count() == 2 and status.first.is_visible() and status.last.is_visible():
+                return winner
+        raise RuntimeError("unverified result dialog")
+    return None
+
+
+def accept(before, after):
+    # One new move at a time, no reset, rewrite, silent extra click, or Black
+    # move not explained by this recorder's single pending user action.
+    require(after[:len(before)] == before, "site rewrote the match history")
+    if len(after) > len(before):
+        require(len(before) % 2 and len(after) == len(before) + 1,
+                "unexpected move in public log")
+        return after[-1].split()[1]
+    return None
+
+
+def verify_result(rows, winner):
+    n = len(rows)
+    require((winner == "black" and n >= 9 and n % 2 == 1)
+            or (winner == "white" and n >= 10 and n % 2 == 0)
+            or (winner == "draw" and n == 225), "result inconsistent with public log")
+
+
+def choose(rows):
+    used = {row.split()[1] for row in rows}
+    return next(cell for cell in BLACK if cell not in used)
+
+
+def place_black(board, hwnd, rows, home, log):
+    from playwright.sync_api import expect
+    page = board.page
+    board.check_session()
+    require(len(rows) % 2 == 0 and len(rows) < 225 and not terminal(page),
+            "not an active black turn")
+    expect(board.canvas).to_be_in_viewport(ratio=1)
+    expect(board.history).to_be_in_viewport(ratio=1)
+    expect(page.get_by_text("黑方回合", exact=True)).to_be_in_viewport(ratio=1)
+    cell = choose(rows)
+    box = board.canvas.bounding_box()
+    x = box["x"] + box["width"] * (ord(cell[0]) - 64) / 16
+    y = box["y"] + box["height"] * int(cell[1:]) / 16
+    require(board.canvas.evaluate("(c,[x,y]) => document.elementFromPoint(x,y) === c", [x, y]),
+            "another element covers the intersection")
+    require(foreground(page.title()) == hwnd and history(board.history.inner_text()) == rows
+            and page.get_by_text("黑方回合", exact=True).is_visible(), "turn changed before click")
+    if marker(home / "stop"):
+        return None
+    log("black_input", cell=cell)
+    page.mouse.click(x, y)  # The only gameplay input in this process.
+    page.mouse.move(8, 8)
+    expected = rows + [f"{len(rows) + 1}. {cell} (Black)"]
+    for _ in range(12):
+        current = history(board.history.inner_text())
+        if current == expected:
+            log("black_confirmed", cell=cell, index=len(current))
+            return current
+        require(current == rows, "black move did not match the intended site entry")
+        page.wait_for_timeout(50)
+    raise RuntimeError("black click missing in site history")
+
+
+def play(board, hwnd, args, log, end):
+    from playwright.sync_api import expect
+    home, page = args.sync, board.page
+    rows = []
+    due = None
+    while time.monotonic() < end:
+        if marker(home / "stop"):
+            return False
+        board.check_session()
+        latest = history(board.history.inner_text())
+        white = accept(rows, latest)
+        if white:
+            rows = latest
+            log("white_observed", cell=white, index=len(rows))
+        result = terminal(page)
+        # The website displays both a dialog and a status for a terminal move.
+        if result:
+            if history(board.history.inner_text()) != rows:
+                continue  # White moved between reading the log and checking the dialog.
+            verify_result(rows, result)
+            board.check_session()
+            log("site_result", winner=result, moves=len(rows))
+            return rows
+        if args.rounds and len(rows) == args.rounds * 2:
+            expect(page.get_by_text("黑方回合", exact=True)).to_be_in_viewport(ratio=1)
+            require(history(board.history.inner_text()) == rows, "unexpected move after target")
+            log("sample_complete", rounds=args.rounds)
+            return rows
+        if len(rows) % 2 == 0:
+            number = len(rows)//2 + 1
+            if permitted(home, number):
+                now = time.monotonic()
+                if due is None:
+                    log("handoff", number=number)
+                    due = now + args.delay_ms / 1000
+                if now >= due:
+                    rows = place_black(board, hwnd, rows, home, log)
+                    if rows is None:
+                        return False
+                    due = None
+            elif due is not None:
+                raise RuntimeError("handoff withdrawn")
+        page.wait_for_timeout(95)
+    raise RuntimeError("observation expired without the requested result")
+
+
+def run(args):
+    home = args.sync
+    home.mkdir(exist_ok=True, parents=True)
+    require(not any(home.iterdir()), "use a new, empty sync directory")
+    start = time.monotonic()
+    with (home / "events.jsonl").open("x", encoding="utf-8") as audit:
+        def record(event, **fields):
+            data = dict(event=event, utc_ms=time.time_ns() // 1_000_000,
+                        elapsed_ms=round((time.monotonic() - start) * 1000), **fields)
+            print(json.dumps(data, separators=(",", ":")), file=audit, flush=True)
+
+        def announce(name):
+            (home / name).touch(exist_ok=False)
+
+        try:
+            # Suppress the shared probe's geometry diagnostics; not an IPC
+            # channel. Never send model credentials to Playwright or Edge.
+            with redirect_stdout(StringIO()), open_board(DEFAULT_CHANNEL, headless=sys.platform != "win32") as board:
+                hwnd = prepare(board)
+                if marker(home / "stop"):
+                    return 0
+                require(not list(home.glob("wait-*")), "handoff before browser readiness")
+                (home / "hwnd").write_text(str(hwnd), encoding="ascii")
+                record("ready")
+                announce("ready")
+                end = time.monotonic() + args.seconds
+                try:
+                    final = play(board, hwnd, args, record, end)
+                    if final:
+                        announce("finished")
+                        while not marker(home / "stop") and time.monotonic() < end + 5:
+                            board.check_session()
+                            require(history(board.history.inner_text()) == final, "move after completion")
+                            board.page.wait_for_timeout(120)
+                except Exception:
+                    announce("failed")
+                    until = time.monotonic() + 5
+                    while not marker(home / "stop") and time.monotonic() < until:
+                        time.sleep(0.08)
+                    raise
+                record("closed")
+                return 0
+        except Exception as error:
+            reason = str(error) if type(error) is RuntimeError else type(error).__name__
+            record("failure", reason=reason)
+            if not (home / "failed").exists():
+                announce("failed")
+            print(f"Match observer failed: {reason}", file=sys.stderr, flush=True)
+            return 1
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--sync", type=Path, required=True, help="new, empty handshake directory")
+    parser.add_argument("--seconds", type=int, default=150)
+    parser.add_argument("--rounds", type=int, default=3, help="0 = until the public site declares a result")
+    parser.add_argument("--delay-ms", type=int, default=2400)
+    args = parser.parse_args()
+    if not (0 <= args.rounds <= 112 and 10 <= args.seconds <= 1800 and 250 <= args.delay_ms <= 30000):
+        parser.error("invalid time or round budget")
+    args.sync = args.sync.resolve()
+    env = child_environment()
+    os.environ.clear()
+    os.environ.update(env)
+    return run(args)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

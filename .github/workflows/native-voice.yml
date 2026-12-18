@@ -1,32 +1,23 @@
 name: Native WebRTC voice check
+run-name: Record one Windows voice trial on a real Edge board at 06966e3
 on:
   workflow_dispatch:
     inputs:
       allow_billing:
-        description: Allow one 55s Qwen voice trial in an isolated window and up to one read-only image request for a silent trial
+        description: One recorded Qwen WebRTC session on a clean Edge window with synthetic speech and read-only visual follow-ups
         type: boolean
         required: true
         default: false
-      task:
-        description: Check an explicit wait, spoken handback and a fresh visual request
-        type: boolean
-        required: false
-        default: false
-      silent:
-        description: Instead, wait for a new random number and fill it without a second utterance
-        type: choice
-        options: ['off', 'control', 'video']
-        default: 'off'
 permissions:
   contents: read
 concurrency:
   group: groundfly-native-voice
   cancel-in-progress: false
 jobs:
-  voice:
-    if: github.repository == 'Wimen/groundfly' && github.ref == 'refs/heads/main' && github.run_attempt == 1 && inputs.allow_billing
+  record:
+    if: github.repository == 'Wimen/groundfly' && github.ref == 'refs/heads/test/match-release' && github.run_attempt == 1 && inputs.allow_billing
     runs-on: windows-latest
-    timeout-minutes: 7
+    timeout-minutes: 9
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -34,26 +25,43 @@ jobs:
       - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73
         with:
           dotnet-version: '10.0.x'
-      - name: Build the isolated test driver
-        run: dotnet build tests/Groundfly.Windows.Tests -c Release
-      - name: Verify spoken collaboration on the same native peer
-        timeout-minutes: 2
+      - uses: actions/setup-python@83679a892e2d95755f2dac6acb0bfd1e9ac5d548
+        with:
+          python-version: '3.12'
+      - name: Verify product source and build the separate recording driver
+        run: |
+          if ((git rev-parse HEAD:src) -ne '3950b095535a46689bd7ee8efeed687db1a54420') { throw 'Wrong app' }
+          python -m pip install --only-binary=:all: --require-hashes -r tests/browser/match-requirements.txt
+          if ($LASTEXITCODE) { throw 'Missing Windows test dependencies' }
+          dotnet build tests/Groundfly.Windows.Tests -c Release
+      - name: Record the isolated Edge page and the real WPF surfaces
+        id: trial
+        timeout-minutes: 4
         env:
           DASHSCOPE_API_KEY: ${{ secrets.DASHSCOPE_API_KEY }}
           DASHSCOPE_BASE_URL: ${{ vars.DASHSCOPE_BASE_URL || secrets.DASHSCOPE_BASE_URL }}
-          GROUNDFLY_RTC_WINDOW_LIVE: '1'
-          GROUNDFLY_RTC_VISUAL_FOLLOWUP: ${{ (inputs.task || inputs.silent != 'off') && '0' || '1' }}
-          GROUNDFLY_RTC_TASK_TRIAL: ${{ (inputs.task || inputs.silent != 'off') && '1' || '0' }}
-          GROUNDFLY_RTC_SILENT: ${{ inputs.silent }}
-        shell: pwsh
+          GROUNDFLY_RTC_MATCH: approved
         run: |
           if (!$env:DASHSCOPE_API_KEY -or !$env:DASHSCOPE_BASE_URL) { throw 'Missing live configuration' }
           $driver = 'tests/Groundfly.Windows.Tests/bin/Release/net10.0-windows/Groundfly.Windows.Tests.exe'
           if (!(Test-Path -LiteralPath $driver -PathType Leaf)) { throw 'Missing test driver' }
           try {
-            & $driver --rtc-window-live
+            & $driver --match
             $result = $LASTEXITCODE
           } finally {
             Remove-Item Env:DASHSCOPE_API_KEY,Env:DASHSCOPE_BASE_URL -ErrorAction SilentlyContinue
           }
-          if ($result -ne 0) { throw 'Native voice verification failed' }
+          if ($result -ne 0) { throw 'Trial interrupted' }
+      - name: Preserve elapsed time and align the original input
+        if: "!cancelled() && steps.trial.outcome != 'skipped'"
+        run: |
+          if (Test-Path 'match-signal/events.jsonl') { Get-Content 'match-signal/events.jsonl' }
+          if (Test-Path 'timing.json') { python -B tests/browser/encode_match.py }
+      - name: Save recording and independent outcome
+        if: "!cancelled() && hashFiles('capture/*') != ''"
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: groundfly-windows-voice
+          path: capture/
+          if-no-files-found: error
+          retention-days: 7

@@ -233,6 +233,16 @@ internal sealed partial class RtcAcceptance
                 : error.ToString()).ToLowerInvariant().Replace('_',' ');
             bool Has(params string[] patterns)=>patterns.Any(s=>detail.Contains(s,StringComparison.Ordinal));
             if(Has("rate limit","quota","billing","balance","欠费","限流")) return "quota_or_limit";
+            if(Has("image","jpeg","video","picture","frame","图片","图像"))
+            {
+                if(Has("length","large","exceed","too big","size","大小")) return "image_size";
+                if(Has("decode","corrupt","format","base64","编码")) return "image_encoding";
+                if(Has("empty","no image","missing","not found","未收到","没有")) return "image_missing";
+                if(Has("too many","maximum","频率","interval","second","frequency","fps")) return "image_cadence";
+                if(Has("audio","音频","voice","前","after","before")) return "image_order";
+                if(Has("resolution","width","height","pixels","分辨率")) return "image_dimensions";
+                return "image_other";
+            }
             if(Has("active response","response in progress","already responding")) return "response_busy";
             if(Has("tool","function call","call id","工具"))
             {

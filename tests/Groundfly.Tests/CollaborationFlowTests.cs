@@ -20,6 +20,16 @@ static partial class CollaborationTests
             check(!config.Contains("棋") && !config.Contains("playgomoku") &&
                 !fields.TryGetProperty("wait_after",out _),
                 "the planner has no site workflow or special conditional handoff");
+            // Validate examples against the actual tool parser. They are
+            // guidance for the peer, never a phrase classifier on the host.
+            var examples=config.Split('\n',StringSplitOptions.TrimEntries)
+                .Select(manual.Decode).OfType<Decision>().Where(d=>d.Waiting).ToArray();
+            check(examples is [{ RequiresResume:true,Command:null },{ RequiresResume:false,Command:null }] &&
+                examples[0].Value!=examples[1].Value,
+                "the shared tool shows a valid explicit handback and a separate visual wait");
+            var help=fields.GetProperty("action").GetProperty("description").GetString()!;
+            check(help.Contains("await_user") && help.Replace("await_user","").Contains("wait"),
+                "the action field distinguishes explicit handback from a screen-only condition");
             foreach (var name in new[]{"x","y"})
             {
                 var axis=fields.GetProperty(name);
@@ -134,7 +144,7 @@ static partial class CollaborationTests
         var tools=TaskTools.Desktop;
         using var limit=new CancellationTokenSource(TimeSpan.FromSeconds(6));
         var ct=limit.Token;
-        foreach (string goal in new[]{"等我改完","Hold this until I hand it back","改動由我確認"})
+        foreach (string goal in new[]{"等我改完","列表出现也等我确认","Hold this until I hand it back","改動由我確認"})
         foreach (bool late in new[]{false,true})
         {
             var gate=new TaskIntervention();

@@ -203,6 +203,8 @@ public partial class DesktopBar
         bool mayRebase=false;
         bool desktopVideo=control.TrackPlanner!=null && restrict==null;
         uint? lastVisualInput=null;
+        var visualHistory=new VisualHistory();
+        var browser=desktopVideo && observer!=null ? new TaskBrowser(goal) : null;
         if (observer!=null && control.TrackPlanner==null) throw new InvalidOperationException("Missing task peer");
         CancellationTokenSource? baseline=null;
         void ForgetBaseline()
@@ -383,6 +385,7 @@ public partial class DesktopBar
         {
             if (observed!=control.Revision)
             {
+                browser?.Retire();
                 // A manual Continue can give the non-activating strip focus.
                 // The only permissible return is to our same task window.
                 observed=control.Revision;
@@ -416,6 +419,7 @@ public partial class DesktopBar
                     if (!editing && retry==9) throw new LocalMiss("画面仍在变化，请稍后再试。");
                 }
             }
+            if (browser!=null && !waitingForUser) await browser.ReadAsync(next,cancel);
             // A caret blink must not wake a waiting model. A rejected
             // proposal or explicit handback always gets a fresh observation.
             if (waitingForUser && seen!=null && next.Equivalent(seen)) next=seen with { Tick=next.Tick };
@@ -424,6 +428,7 @@ public partial class DesktopBar
                 ObserveDrawings(next,seen==null || !ReferenceEquals(next.Frame,seen.Frame) && !next.Equivalent(seen));
             seen=next;
             Current();
+            visualHistory.Observe(seen.Frame?.Scope,seen.Stamp.Title,seen.Layout);
             // Keep the normal local change check available after a question.
             // Explicit pauses never enter this observation path.
             if (control.RestoringWait && waitingForUser) RememberBaseline(seen);
@@ -434,6 +439,8 @@ public partial class DesktopBar
                 Action current,CancellationToken active)
             {
                 current();
+                if (browser?.HasResults==true)
+                    return new(Collaboration.EvidenceSource.Control,"已读取本轮网页的可见搜索结果标题。仅从 facts 获取最新编号。");
                 long version=observed;
                 try
                 {
@@ -452,13 +459,16 @@ public partial class DesktopBar
             }
             string? Conflict(Collaboration.Decision step)
             {
+                if (TaskBrowser.Handles(step.Command))
+                    return browser==null ? "当前会话无法进行网页搜索。" : browser.Conflict(step.Command!,scene);
                 if (step.Command?.Point is not { } point) return null;
                 if (!desktopVideo || scene.Frame?.Scope is not { } scope)
                     return "当前画面无法标注。请使用控件名称，或等待用户操作。";
-                return CollaborationView.Project(scope,scene.Layout,scene.Stamp.Revision,point)==null
-                    ? "所选位置不在前台应用的可见区域。请重新查看完整画面，或等待用户操作。" : null;
+                if (CollaborationView.Project(scope,scene.Layout,scene.Stamp.Revision,point)==null)
+                    return "所选位置不在前台应用的可见区域。请重新查看完整画面，或等待用户操作。";
+                return step.Action=="click" ? visualHistory.Conflict(point) : null;
             }
-            return new(image,seen.Facts)
+            return new(image,seen.Facts+visualHistory.Facts()+browser?.Facts)
             {
                 ParticipantInput=lastVisualInput!=null && seen.Tick!=null && seen.Tick!=lastVisualInput,
                 ShowDrawing=monitored ? (command,active)=>ShowTaskDrawing(scene,command,StillCurrent,active) : null,
@@ -507,6 +517,10 @@ public partial class DesktopBar
                     leaveResult=true;
                     break;
                 case "blocked": TaskStatus("协作已停止",step.Value+" · 调整后请重新开始"); break;
+                case "open_result":
+                    var row=seen?.Frame?.Scope is { } scope ? browser?.Find(step.Command!,scope,seen.Tick) : null;
+                    TaskStatus("打开搜索结果",row?.Title ?? StopHint());
+                    break;
                 case "click" when step.Command?.Point!=null: TaskStatus("正在定位",step.Value); break;
                 default: TaskStatus(step.Command!.Label,"按 Esc 可随时结束"); break;
             }
@@ -536,8 +550,19 @@ public partial class DesktopBar
                 return Outcome.Rejected;
             DesktopMatch match;
             VisualClick? canvas=null;
+            BrowserSearch.Result? result=null;
+            bool web=TaskBrowser.Handles(command);
             bool launch=command.ChangesForeground;
-            if (launch)
+            if (web)
+            {
+                if (browser==null || browser.Conflict(command,view)!=null || view.Frame?.Scope is not { } scope)
+                    return Outcome.Stale;
+                result=browser.Find(command,scope,tick);
+                if (command.Action==DesktopAction.OpenResult && result==null) return Outcome.Stale;
+                match=new(result==null ? command : command with {Target=result.Title},
+                    scope.Frame,result?.Bounds ?? scope.Client,[],Mechanism.Navigate) {Scope=scope,TaskStamp=view.Stamp};
+            }
+            else if (launch)
             {
                 if (!selected.Desktop) return Outcome.Rejected;
                 var (choices,application)=await Task.Run(()=>ResolveSwitch(command,cancel),cancel).WaitAsync(cancel);
@@ -624,7 +649,7 @@ public partial class DesktopBar
             var evidence=new DesktopDispatch.PreviewInput(tick,()=>!control.Current(expected) ? null : LastInputTick());
             int preview=PreviewTiming.For(command.Action,PreviewMs);
             if (canvas!=null) TaskStatus(command.Value,StopHint());
-            if (!launch) DrawOverlay(match.Frame,new DesktopMarker(
+            if (!launch && command.Action!=DesktopAction.WebSearch) DrawOverlay(match.Frame,new DesktopMarker(
                 canvas==null ? MarkerShape.Box : MarkerShape.Circle,match),[match]);
             long until=Environment.TickCount64+preview;
             while (until>Environment.TickCount64)
@@ -638,7 +663,7 @@ public partial class DesktopBar
             if (Interrupted()) return Outcome.Stale;
             if (!launch && GetForegroundWindow()!=selected.Handle) return Outcome.Stale;
             using var limit=CancellationTokenSource.CreateLinkedTokenSource(cancel);
-            limit.CancelAfter(TimeSpan.FromSeconds(8));
+            limit.CancelAfter(TimeSpan.FromSeconds(web ? 32 : 8));
             Applied receipt;
             try
             {
@@ -654,8 +679,12 @@ public partial class DesktopBar
                     if (!view.Equivalent(fresh)) return Outcome.Stale;
                     Current();
                     if (Interrupted()) return Outcome.Stale;
-                    receipt=await dispatch.RunAsync(ticket=>canvas==null
-                            ? selected.Commit(match,selected.Handle,tick,ticket) : canvas.Send(ticket),
+                    receipt=await dispatch.RunAsync(ticket=>command.Action switch
+                        {
+                            DesktopAction.WebSearch=>BrowserSearch.Search(selected,command.Value,ticket),
+                            DesktopAction.OpenResult=>BrowserSearch.Open(selected,result!,ticket),
+                            _=>canvas==null ? selected.Commit(match,selected.Handle,tick,ticket) : canvas.Send(ticket)
+                        },
                         limit.Token,dispatchSession,DispatchStarted is { } started ? ()=>started(match) : null,
                         view.Stamp.Revision,evidence);
                 }
@@ -687,6 +716,8 @@ public partial class DesktopBar
                         !Interrupted() && !limit.IsCancellationRequested && dispatch.ScreenRevision==second.Stamp.Revision)
                     {
                         lastVisualInput=sent;
+                        visualHistory.Record(view.Frame!.Scope!.Value,view.Stamp.Title!.Value,view.Layout!,
+                            canvas.Canvas,command.Point!.Value);
                         RequireFreshReview=false;
                         receipt=new(Outcome.Dispatched,"点击处的画面已变化。");
                     }
@@ -698,6 +729,8 @@ public partial class DesktopBar
                 }
             }
             mayRebase=false;
+            if (web && receipt.Outcome==Outcome.Done) browser!.Complete(command,match.Scope!.Value);
+            else if (command.Action is not DesktopAction.Scroll) browser?.Retire();
             draft=receipt.Outcome==Outcome.Done ? match.Edit?.Verified(match) : null;
             CollaborationReceipt?.Invoke(step,receipt);
             if (receipt.Outcome==Outcome.Done) await Task.Delay(160,cancel);

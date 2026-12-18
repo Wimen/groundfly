@@ -128,6 +128,10 @@ internal sealed partial class RtcAcceptance
                 plan.Steps is [{Action:DesktopAction.Collaborate}] &&
                 intent?.Ready(plan,dispatch.ScreenRevision)==FrameCheck.Current);
             var goal=plan.Steps[0].Value;
+            var invitation=new string(goal.Where(char.IsLetterOrDigit).ToArray());
+            bool full=invitation=="我们来持续协作等我说可以了再帮我核对会议主题";
+            bool spokenCondition=invitation.Contains("等我说") && invitation.Contains("可以");
+            Log($"aside_invitation exact={full} condition={spokenCondition}");
             Require(goal.Contains("主题"));
             intent!.Complete();
             voice.Begin(goal);

@@ -76,8 +76,30 @@ internal sealed partial class RtcAcceptance
 
         public async Task SendPixelsAsync(int id,ReadOnlyMemory<byte> bgrx,int width,int height,long stamp,CancellationToken ct)
         {
+            if(test.openTrial && Volatile.Read(ref Frames)<10) InspectFrame(bgrx.Span,width,height);
             await host.SendPixelsAsync(id,bgrx,width,height,stamp,ct).ConfigureAwait(false);
             if(Interlocked.Increment(ref Frames)==1) test.Log("first client pixels posted to WebView2");
+        }
+        // Only classify contrast and whether the sampled pixels change. Never
+        // serialize or log pixel values, colors, fingerprints or screenshots.
+        int? lastSample;
+        void InspectFrame(ReadOnlySpan<byte> bgrx,int width,int height)
+        {
+            Require(bgrx.Length==width*height*4);
+            int low=255,high=0,color=0;
+            var sample=new HashCode();
+            for(int i=0;i<bgrx.Length;i+=4*101)
+            {
+                int light=(bgrx[i]+bgrx[i+1]*2+bgrx[i+2])/4;
+                low=Math.Min(low,light);
+                high=Math.Max(high,light);
+                if(light>=12) color++;
+                sample.Add(light);
+            }
+            int stamp=sample.ToHashCode();
+            test.Log($"pixels={width}x{height} black={high<12} mostly_black={color<width*height/1010} "+
+                $"flat={high-low<12} changed={lastSample!=null && lastSample!=stamp}");
+            lastSample=stamp;
         }
         public Task SendAsync(string envelope,CancellationToken ct)
         {
@@ -224,7 +246,23 @@ internal sealed partial class RtcAcceptance
                 Has("input","output","decod","encode","transcod","codec") ? "media" :
                 Has("model","inference","generat","algorithm") ? "inference" :
                 Has("session","expired") ? "session" : Rejection(packet);
-            return (nested ? "nested_" : "envelope_")+category;
+            // Probe known categories only. Never include values or other
+            // substrings of an error response, even if it resembles a number.
+            string[] words=["frame","keyframe","key frame","i frame","drop","missing","empty","no frame","no video",
+                "no valid","no available","not found","not enough","not received","not available","too many","few",
+                "count","number","length","duration","minimum","min ","max ","less","short","exceed","large","small",
+                "first","last","fps","interval","rate","frequency","timestamp","buffer","range","chunk","bytes","size",
+                "pixel","width","height","resolution","screen","image","video","audio","speech","sound","voice","vad",
+                "media","stream","stopped","silence","timeout","wait","detect","black","white","frozen","freeze","static",
+                "duplicate","same","repeat","quality","channel","codec","h264","vp8","decode","encode","format","base64",
+                "input","output","content","filter","safety","policy","request","service","model","internal","invalid",
+                "cancel","unsupported","busy","limit","quota","billing","balance","permission","forbidden","auth",
+                "画面","视频","图像","帧","时长","超时","分辨率","大小","长宽","黑屏","不足","无效","限流","欠费","配额"];
+            string[] codes=["400","401","402","403","408","409","413","415","422","429","500","502","503","504"];
+            var probe=string.Join(",",words.Where(word=>Has(word)));
+            var code=nested && error.ValueKind==JsonValueKind.Object && error.TryGetProperty("code",out var c) &&
+                codes.Contains(c.ToString()) ? codes.Single(x=>x==c.ToString()) : "other";
+            return (nested ? "nested_" : "envelope_")+category+" fixed_status="+code+" fixed_flags="+probe;
         }
 
         static string Rejection(JsonElement packet)

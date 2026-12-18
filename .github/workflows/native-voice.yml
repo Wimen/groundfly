@@ -12,6 +12,11 @@ on:
         description: Start with Notepad instead of the default browser
         type: boolean
         default: false
+      silent:
+        description: Wait an extra 2.5 seconds before the first utterance, keeping original video and audio unchanged
+        type: choice
+        options: ['off', 'video']
+        default: 'off'
 permissions:
   contents: read
 concurrency:
@@ -40,6 +45,7 @@ jobs:
           DASHSCOPE_BASE_URL: ${{ vars.DASHSCOPE_BASE_URL || secrets.DASHSCOPE_BASE_URL }}
           GROUNDFLY_RTC_WINDOW_LIVE: '1'
           GROUNDFLY_OPEN_APPROVED: '1'
+          GROUNDFLY_OPEN_WARMUP: ${{ inputs.silent || 'off' }}
           GROUNDFLY_OPEN_ORDER: ${{ inputs.task && 'editor' || 'browser' }}
         shell: pwsh
         run: |

@@ -24,7 +24,7 @@ static partial class Program
 // The real application still parses, authorizes and executes every action.
 internal sealed partial class RtcAcceptance
 {
-    bool openTrial, reverseOpen;
+    bool openTrial, reverseOpen, warmStart;
     int openTurn, openOffers;
 
     internal static int OpenApps()
@@ -34,6 +34,8 @@ internal sealed partial class RtcAcceptance
         {
             Require(Env("GROUNDFLY_OPEN_ORDER") is "editor" or "browser" &&
                 Env("GROUNDFLY_OPEN_APPROVED")=="1" && !MeetingFilm.Requested);
+            Require(Env("GROUNDFLY_OPEN_WARMUP") is "off" or "video");
+            probe.warmStart=Env("GROUNDFLY_OPEN_WARMUP")=="video";
             var (profile,visual)=probe.Configure();
             Require(!visual && !probe.taskTrial && !profile.Playback && probe.silent==null);
             var app=new Application { ShutdownMode=ShutdownMode.OnExplicitShutdown };
@@ -181,6 +183,8 @@ internal sealed partial class RtcAcceptance
         {
             await WaitUntil(()=>bar.CurrentViewSent && trace.Frames>0 && trace.AudioBlocks>3);
             Require(await peer.WaitForEncoderAsync(ct));
+            if(warmStart) await Task.Delay(2500,ct);
+            Log($"before_voice encoder_progress=True warmup={warmStart} pixels={trace.Frames} pcm={trace.AudioBlocks}");
             for(int turn=1;turn<=3;turn++)
             {
                 Stage($"speak-{turn}-{App(turn)}");

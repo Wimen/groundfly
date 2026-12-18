@@ -177,7 +177,7 @@ internal static partial class BrowserSearch
             ReadCatalog(browser,tab,doc,page,token) is not { } catalog || !expected.Matches(catalog) ||
             !expected.Take(choice)) throw new DesktopDispatch.InputChanged();
 
-        bool Current() => PageCurrent(browser,tab,doc,expected.Stamp) && expected.SameTitle(Caption(tab,doc)) &&
+        bool Current() => PageCurrent(browser,tab,doc,expected.Stamp) && expected.SameTitle(Caption(doc)) &&
             expected.Bounds==doc.Current.BoundingRectangle && ScrollPosition.Aligned(expected.Scroll,Position(doc)) &&
             expected.Current(browser.Scope,browser.Tick);
         browser.Claim(ticket,permit);

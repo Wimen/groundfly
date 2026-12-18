@@ -288,15 +288,6 @@ public sealed class QwenTrackPlanner
 
     internal bool Unbound { get { lock(gate) return pending!=null && response==null; } }
 
-    // pending spans response.create to its matched response.done. It is
-    // set only after FreshAsync has seen the required frame and encoder
-    // progress. In particular, do not block frames for the whole proposal.
-    long publishAfter;
-    internal bool AllowsImage(long started)
-    {
-        lock(gate) return pending==null && started>=publishAfter;
-    }
-
     internal bool Begin(string id)
     {
         lock(gate)
@@ -347,7 +338,6 @@ public sealed class QwenTrackPlanner
             evidence=null;
             response=null;
             submitted=null;
-            publishAfter=Stopwatch.GetTimestamp();
             pending!.TrySetResult(step);
             pending=null;
             return true;

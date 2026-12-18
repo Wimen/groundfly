@@ -4,7 +4,7 @@ namespace Groundfly.Core;
 // kinds of writes in order. Independent media tracks never queue behind a
 // data-channel event, and never produce audio/image buffer append events.
 internal sealed class QwenLiveOutput(IRealtimeWire wire, LiveCapture input, PcmStream mic,
-    Func<int,long,bool> readyForImage) : IDisposable
+    Func<int,bool> readyForImage) : IDisposable
 {
     readonly SocketGate events = new();
     readonly SocketGate? audio = wire is IQwenLiveConnection ? new() : null;
@@ -47,7 +47,7 @@ internal sealed class QwenLiveOutput(IRealtimeWire wire, LiveCapture input, PcmS
             long acquired = waiting != 0 ? System.Diagnostics.Stopwatch.GetTimestamp() : 0;
             if (!(isAudio ? mic.CanSend() : input.CanShare())) throw new InvalidOperationException("Capture permission ended");
             ct.ThrowIfCancellationRequested();
-            if (frame != null && (!readyForImage(version,frame.Started) || DeferFrame || !frame.Begin())) return false;
+            if (frame != null && (!readyForImage(version) || DeferFrame || !frame.Begin())) return false;
             validate?.Invoke();
             if (isAudio) mic.BeginWrite(waiting,acquired);
             try { await lane.Complete(send(packet,ct)); }

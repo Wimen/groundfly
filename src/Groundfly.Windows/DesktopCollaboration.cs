@@ -557,6 +557,7 @@ public partial class DesktopBar
             visualHistory.Observe(seen.Frame?.Scope,seen.Stamp.Title,seen.Layout);
             // Keep the normal local change check available after a question.
             // Explicit pauses never enter this observation path.
+            if(control.RestoringWait) CanvasHandoff.Trace?.Invoke($"rebase waiting={waitingForUser} active={participant.Active} surface={visualHistory.Surface!=null}");
             if (control.RestoringWait && waitingForUser)
             {
                 participant.Restore(seen,visualHistory.Surface);

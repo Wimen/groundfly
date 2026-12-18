@@ -272,6 +272,7 @@ internal sealed partial class RtcAcceptance
             if(reply==QwenReply.LocalReceipt) local++;
             Log($"desktop_reply={reply}");
         }
+        CanvasHandoff.Trace=message=>Log("handoff_trace="+message);
         bar.CuePainted+=_=>Log("wpf_cue_painted");
         bar.CollaborationHandoff+=_=>Failure("user_click_required");
         bar.CollaborationStep+=step=>
@@ -340,6 +341,7 @@ internal sealed partial class RtcAcceptance
                 current();
                 VerifyEdge();
                 Stage("decision-"+plans);
+                Log($"decision_input={turn.ParticipantActed}");
                 using var data=JsonDocument.Parse(turn.Text);
                 bool listed=data.RootElement.TryGetProperty("search_results",out var rows);
                 if(listed) Log("visible_rows="+rows.GetArrayLength());

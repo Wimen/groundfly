@@ -78,12 +78,15 @@ internal sealed class CanvasHandoff : IDisposable
         callback=Changed;
     }
 
+    // Isolated Windows trial only. Retain no content, handles, positions or user identifiers.
+    internal static Action<string>? Trace;
     internal bool Active => hook!=0;
 
     // A spoken question can rebase an open wait. Discard old evidence
     // and observe only subsequent gestures against the new baseline.
     internal void Restore(CollaborationView view,BrowserCanvas? surface)
     {
+        Trace?.Invoke($"restore active={Active} dispatch={dispatch} surface={surface!=null}");
         if (!Active && dispatch>0 && surface!=null) Listen(view,surface);
     }
 
@@ -108,6 +111,7 @@ internal sealed class CanvasHandoff : IDisposable
         baseline=view;
         canvas=surface;
         gesture=new(sent);
+        Trace?.Invoke($"armed dispatch={dispatch}");
     }
 
     // Some Chromium versions direct hit tests to the root through a
@@ -134,6 +138,7 @@ internal sealed class CanvasHandoff : IDisposable
         confirmed=null;
         gesture?.Signal(kind==CaptureStart,window,when,
             GetForegroundWindow()==baseline.Target.Handle && OnCanvas(window,when));
+        Trace?.Invoke($"event begin={kind==CaptureStart} paired={gesture?.Paired}");
         sampling?.Cancel();
         if (gesture?.Paired==true && !lifetime.IsCancellationRequested)
         {
@@ -180,7 +185,7 @@ internal sealed class CanvasHandoff : IDisposable
     internal void Clear()
     {
         sampling?.Cancel();
-        if (hook!=0) UnhookWinEvent(hook);
+        if (hook!=0) { UnhookWinEvent(hook); Trace?.Invoke("cleared"); }
         hook=renderer=0;
         gesture=null;
         baseline=confirmed=null;
@@ -209,7 +214,7 @@ internal sealed class CanvasHandoff : IDisposable
             // frame. It cannot consume or retire a newer confirmation.
             if (current.Tick is not uint now || confirmed.Tick is not uint then ||
                 unchecked((int)(now-then))<0) return null;
-            if (confirmed.Equivalent(current) && Gesture.CanReuse(then,now,LastInputTick())) return dispatch;
+            if (confirmed.Equivalent(current) && Gesture.CanReuse(then,now,LastInputTick())) {Trace?.Invoke("confirmed-reused");return dispatch;}
             confirmed=null;
         }
         if (first?.Frame is not { } a || ReferenceEquals(a.Preview,b.Preview) ||
@@ -228,8 +233,10 @@ internal sealed class CanvasHandoff : IDisposable
         {
             var area=surface.Surface;
             var center=new Point(area.Left+area.Width/2,area.Top+area.Height/2);
-            return VisualChange.LocalChange(original.Preview,a.Preview,b.Preview,scope.Client,area,out changed) &&
-                BrowserCanvas.At(scope,center,token)==surface;
+            bool pixels=VisualChange.LocalChange(original.Preview,a.Preview,b.Preview,scope.Client,area,out changed);
+            bool unchanged=pixels && BrowserCanvas.At(scope,center,token)==surface;
+            Trace?.Invoke($"evidence pixels={pixels} same_canvas={unchanged}");
+            return unchanged;
         }
         try
         {
@@ -240,6 +247,7 @@ internal sealed class CanvasHandoff : IDisposable
                 ChromiumAccessibility.RendererFor(scope,out var visible) && visible==renderer)
             {
                 exclusions.Protect(surface,changed);
+                Trace?.Invoke($"confirmed dispatch={dispatch}");
                 confirmed=current;
                 return dispatch;
             }

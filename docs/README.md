@@ -1,6 +1,6 @@
 # Groundfly 0.1.0 for Windows
 
-[Get started](../README.md#get-started) · [简体中文](../README.zh-CN.md) · [Installation and removal](../installer/README.md) · [Portable ZIP instructions](START.txt)
+[Get started](../README.md#get-started) · [简体中文](../README.zh-CN.md) · [Installation and removal](../installer/README.md)
 
 ## Controls
 
@@ -37,4 +37,4 @@ For spoken replies, enable **语音回答**. Headphones reduce the chance that t
 
 ## For developers
 
-[Architecture](architecture.md) · [中文技术说明](review.zh-CN.md) · [Validation](validation.md) · [Office checks](office-validation.md) · [Third-party notices](THIRD-PARTY-NOTICES.txt)
+[Architecture](architecture.md) · [中文技术说明](review.zh-CN.md) · [Validation](validation.md) · [Office checks](office-validation.md) · [Portable build instructions](START.txt) · [Third-party notices](THIRD-PARTY-NOTICES.txt)

@@ -9,7 +9,7 @@ using Groundfly.Windows;
 static class NotepadTests
 {
     // Only this test's own freshly launched, unsaved, verified native EDIT.
-    [DllImport("user32.dll", EntryPoint="SendMessageTimeoutW", CharSet=CharSet.Unicode, ExactSpelling=true)]
+    [DllImport("user32.dll", EntryPoint="SendMessageTimeoutW", CharSet=CharSet.Unicode, ExactSpelling=true, SetLastError=true)]
     static extern nint UserAppend(nint hwnd,uint message,nuint undo,string text,uint flags,uint timeout,out nuint result);
 
     static async Task ContinueDraft(Process process, DesktopTarget note, DesktopMatch first)
@@ -25,15 +25,44 @@ static class NotepadTests
         bool Has(string expected) => !process.HasExited && note.Pid == process.Id &&
             Native.GetForegroundWindow() == note.Handle && ControlScope.Read(note) == first.Scope &&
             ClassicEdit.Matches(note,initial.Handle,expected);
-        void User(string current,string suffix)
+        async Task User(string current,string suffix)
         {
-            if (!Has(current) || UserAppend(initial.Handle,0xC2,1,suffix,0x22,500,out _)==0 || !Has(current+suffix))
-                throw new InvalidDataException("Synthetic Notepad input failed");
+            void CheckTarget()
+            {
+                token.ThrowIfCancellationRequested();
+                if (process.HasExited || note.Pid != process.Id)
+                    throw new InvalidDataException("Notepad process changed during synthetic input");
+                if (Native.GetForegroundWindow() != note.Handle)
+                    throw new InvalidDataException("Notepad lost the foreground during synthetic input");
+                if (ControlScope.Read(note) != first.Scope)
+                    throw new InvalidDataException("Notepad client area changed during synthetic input");
+            }
+            CheckTarget();
+            if (!ClassicEdit.Matches(note,initial.Handle,current))
+                throw new InvalidDataException("Unexpected Notepad draft or selection before synthetic input");
+            CheckTarget();
+            // Send once, even if the recipient is slow. Require an acknowledgement.
+            if (UserAppend(initial.Handle,0xC2,1,suffix,0x22,650,out _)==0)
+                throw new InvalidDataException($"Notepad did not acknowledge synthetic input ({Marshal.GetLastPInvokeError()})");
+            // An editor can finish moving its caret after it handles EM_REPLACESEL.
+            // Match the production readback window, with no second write or focus change.
+            for (int attempt=0; attempt<7; attempt++)
+            {
+                CheckTarget();
+                if (ClassicEdit.Matches(note,initial.Handle,current+suffix))
+                {
+                    CheckTarget();
+                    Console.WriteLine($"Notepad synthetic input acknowledged once, exact text and caret on read {attempt+1}");
+                    return;
+                }
+                if (attempt<6) await Task.Delay(20,token);
+            }
+            throw new InvalidDataException("Notepad text or selection mismatch after synthetic input");
         }
         if (await Task.Run(()=>seed.TryContinue(note,token),token) != seed)
             throw new InvalidDataException("Unchanged draft was not recognized");
         const string title="Groundfly 测试", suffix="\r\n  我写的内容 📝", shared=title+suffix;
-        User(title,suffix);
+        await User(title,suffix);
         var draft = await Task.Run(()=>seed.TryContinue(note,token),token)
             ?? throw new InvalidDataException("Missing user handoff");
         if (draft.Draft.Text != shared || draft.Draft.CanReplaceLast || !Has(shared))
@@ -61,7 +90,7 @@ static class NotepadTests
         const string revised = shared+"\r\n补充完成";
         await Apply(correction,revised);
         var pending = await Task.Run(()=>note.Locate(new(DesktopAction.Append,"stale"),token,draft),token);
-        User(revised,"!");
+        await User(revised,"!");
         int claims=0;
         try
         {

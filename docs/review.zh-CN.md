@@ -45,7 +45,9 @@
 
 **结束一个任务后能否接着说。** [三轮实测](https://github.com/Wimen/groundfly/actions/runs/50227130479)在前两句之后恢复了普通桌面工具。第三句说完约 2 秒，新生成的按钮被圈出。整个过程只启动一次音频输入、写入一次标题。实测固定采集独立窗口，未测试实体麦克风和跨屏切换。
 
-**其他应用的覆盖范围。** [Edge 和记事本](https://github.com/Wimen/groundfly/actions/runs/50223571548)、[系统文字从 100% 调到 110%、120% 再逐步还原](https://github.com/Wimen/groundfly/actions/runs/50227200215)和 [LibreOffice 文档、表格的格式保存](https://github.com/Wimen/groundfly/actions/runs/50223981438)在 Windows 上通过。这里使用回放或测试指令，未验证真人对这些应用发出语音时的模型表现。
+**从语音到实际操作。** [打开浏览器](https://github.com/Wimen/groundfly/actions/runs/50228821602)时，合成语音结束后 1.86 秒显示预览，4.02 秒确认新开的 Edge 窗口在前台。操作只执行一次，连接继续传输音频。[放大系统文字](https://github.com/Wimen/groundfly/actions/runs/50228825424)时，Qwen 给出调大指令后，语音连接关闭，由 Windows 客户端接手。预览没有改动设置，模拟点击一次「应用」后，滑块和保存值均为 110%，最后核实已还原至 100%。这两次实测向模型发送了合成语音和无提示背景图，未发送真实设置页面。
+
+**离线应用验证。** [Edge 和记事本](https://github.com/Wimen/groundfly/actions/runs/50223571548)、[系统文字从 100% 调到 110%、120% 再逐步还原](https://github.com/Wimen/groundfly/actions/runs/50227200215)和 [LibreOffice 文档、表格的格式保存](https://github.com/Wimen/groundfly/actions/runs/50223981438)在 Windows 上通过。这里使用回放或测试指令，未验证真人对这些应用发出语音时的模型表现。
 
 ## 如何解释演示结果
 

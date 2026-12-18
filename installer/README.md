@@ -10,7 +10,7 @@ Click the wing or press **Ctrl+Alt+G**. Enter the Qwen API key and **API Host** 
 
 Press **Esc** to end collaboration. Right-click the wing and choose **退出 Groundfly** to exit.
 
-The installation and the portable ZIP use the same self-contained `Groundfly.exe`. Current builds are unsigned. Compare the published SHA-256 with `Get-FileHash .\Groundfly-Setup.exe` before running it. A checksum establishes file integrity only when obtained from a trusted source.
+The [release](https://github.com/Wimen/groundfly/releases/tag/v0.1.0) contains one installer ZIP. Exit the old portable app, extract the new ZIP and run **`Groundfly-Setup.exe`**. This build is unsigned. Compare the published SHA-256 with `Get-FileHash .\Groundfly-Setup.exe` before running it. A checksum establishes file integrity only when obtained from a trusted source.
 
 ## Build
 
@@ -20,7 +20,7 @@ Use PowerShell 7.4 or later on Windows x64. Start in the repository root with th
 ./installer/build.ps1
 ```
 
-The script checks the executable, commit and version against the portable package before compiling. It writes `artifacts/installer/Groundfly-Setup.exe` and a separate `artifacts/installer/SHA256SUMS.txt`. The installed folder contains the app, the portable executable checksum, third-party notices and installer licenses. The ZIP keeps its own extraction instructions and remains unchanged.
+The script checks the executable, commit and version against the portable package before compiling. It writes `artifacts/installer/Groundfly-Setup.exe` and a separate `artifacts/installer/SHA256SUMS.txt`. The installed folder contains the app, the portable executable checksum, third-party notices and installer licenses. The portable archive is an intermediate build artifact used by Windows tests.
 
 ### Cross-publish a portable archive
 

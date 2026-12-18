@@ -334,11 +334,16 @@ public sealed class TaskVoice(Func<string,TaskIntervention,CancellationToken,Tas
         };
         if (onTracks)
         {
+            fields["instruction"]=new {type="string",maxLength=120,
+                description="仅 revise，改变后续操作的原话。提问、显示信息和屏幕旁注用 query，不填此项。"};
             fields["reply"]=new {type="string",maxLength=80,description="仅 query，向用户简短回答"};
-            fields["screen_note"]=new {type="string",maxLength=80,description="仅 query，在屏幕旁留一句话"};
+            fields["screen_note"]=new {type="string",maxLength=80,
+                description="仅 query，在画面旁显示给用户的一句话。若无可靠数据，说明无法判断，勿猜数值。"};
         }
         return new {type="function",function=new {
-            name=Tool,description="控制当前任务。只听取最新一句语音。",
+            name=Tool,description=onTracks
+                ? "只听取最新一句语音。提问或请在旁边写提示用 query，原任务照旧等待。用户明确改变实际操作才用 revise。"
+                : "控制当前任务。只听取最新一句语音。",
             parameters=new {type="object",required=new[]{"action"},additionalProperties=false,properties=fields}
         }};
     }

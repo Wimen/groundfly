@@ -61,6 +61,7 @@ static partial class Program
         AudioHandoff peak;
         int peakBlock;
         long peakCaptureLag;
+        long peakDriverEntry, peakValidated;
         ReplayMicrophone? device;
 
         void ReportTiming(int i,long lag)
@@ -78,6 +79,8 @@ static partial class Program
                 $"pace {Ms(p.Dequeued,p.Paced)}, prepare {Ms(p.Paced,p.Waiting)}, " +
                 $"wait for socket {Ms(p.Waiting,p.Acquired)}, check permission {Ms(p.Acquired,p.Checked)}";
             Mark($"turn {i+1}, at peak sender slip in ms, {Stages(peak)}");
+            Mark($"turn {i+1}, peak permission to replay {Ms(peak.Checked,peakDriverEntry)} ms, " +
+                $"replay validation {Ms(peakDriverEntry,peakValidated)} ms");
             // The single sender cannot start another packet before this call
             // returns. Report recovery once, off the capture thread.
             var last = device!.LastHandoff;
@@ -220,6 +223,7 @@ static partial class Program
         int Length(int i) => (clips[i].Length+FrameSize-1)/FrameSize;
         public async Task SendAsync(string json,CancellationToken ct)
         {
+            var entered = Stopwatch.GetTimestamp();
             using var doc = JsonDocument.Parse(json);
             var e = doc.RootElement;
             var type = e.GetProperty("type").GetString();
@@ -260,7 +264,9 @@ static partial class Program
                         sendSlip = Math.Abs(lag);
                         peak = device!.LastHandoff;
                         peakBlock = block-first+1;
-                        peakCaptureLag = lag - (long)Math.Round(Stopwatch.GetElapsedTime(peak.Captured).TotalMilliseconds);
+                        peakDriverEntry = entered;
+                        peakValidated = Stopwatch.GetTimestamp();
+                        peakCaptureLag = lag - (long)Math.Round(Stopwatch.GetElapsedTime(peak.Captured,peakValidated).TotalMilliseconds);
                     }
                     if (offset + n == clips[i].Length) finalLag = lag;
                 }

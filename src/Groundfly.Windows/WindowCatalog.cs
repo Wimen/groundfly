@@ -232,6 +232,12 @@ internal static class WindowCatalog
         }
     }
 
+    // After a unique app request, Chromium may finish loading a tab as its
+    // window comes forward. The tab title did not select that app. A window
+    // picked by caption or from a list must still match every original field.
+    internal static bool SameActivation(WindowChoice expected, WindowChoice observed, bool browserByName) =>
+        observed == expected || browserByName && observed == (expected with { Title = observed.Title });
+
     internal static Applied Activate(WindowChoice choice, nint foreground, DesktopDispatch.Ticket ticket,
         string? uniqueRequest = null, VoiceSource? source = null, IAppLaunch? application = null,
         bool switchOnly = false)
@@ -266,17 +272,38 @@ internal static class WindowCatalog
             if (ReadSelected() != restored || !OwnsFocus()) return unknown;
         }
         if (!InTime() || !ticket.InputCurrent) return unknown;
-        if (choice.Handle != foreground && !SetForegroundWindow(choice.Handle))
-            return OwnsFocus() && InTime()
-                ? new Applied(Outcome.Unverified, "Windows 未切换窗口，请从任务栏手动切换。") : unknown;
+        bool browserByName = application is BrowserLaunch && uniqueRequest != null &&
+            InstantCommand.BrowserAlias(uniqueRequest) != null;
+        // The foreground response and the target becoming interactive are
+        // separate events. Observe the change without issuing another request.
+        bool requested = choice.Handle == foreground || SetForegroundWindow(choice.Handle);
+        bool arrived = false;
+        long? readyAt = null;
+        bool Current() => InTime() && ticket.InputCurrent && (source == null || LastInputTick() == source.Tick)
+            && DesktopScreen.CanInteract();
         do
         {
+            if (!Current()) return unknown;
             var current = GetForegroundWindow();
             if (current == choice.Handle)
-                return InputSurface.Available(current) && ReadSelected() == restored &&
-                    GetForegroundWindow() == current && ticket.InputCurrent && (source == null || LastInputTick() == source.Tick) && InTime()
-                    ? new Applied(Outcome.Done, "已切换窗口。") : unknown;
-            if (current != 0 && current != foreground || !DesktopScreen.CanInteract()) break;
+            {
+                arrived = true;
+                bool available = InputSurface.Available(current, out var popup);
+                if (popup || !IsWindowEnabled(current)) return unknown;
+                var observed = ReadSelected();
+                if (observed != null && !SameActivation(restored, observed, browserByName)) return unknown;
+                if (GetForegroundWindow() != current || !Current()) return unknown;
+                if (available && observed != null)
+                {
+                    readyAt ??= clock.ElapsedMilliseconds;
+                    if (clock.ElapsedMilliseconds - readyAt.Value >= 30)
+                        return new Applied(Outcome.Done, "已切换窗口。");
+                }
+                else readyAt = null;
+            }
+            else if (arrived || current != 0 && current != foreground) return unknown;
+            else if (!requested && current == foreground && clock.ElapsedMilliseconds >= 100 && OwnsFocus())
+                return new Applied(Outcome.Unverified, "Windows 未切换窗口，请从任务栏手动切换。");
         } while (Pause());
         return unknown;
     }

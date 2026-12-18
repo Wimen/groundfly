@@ -20,6 +20,15 @@ internal static class WindowCatalogTests
 
     internal static async Task Run()
     {
+        var expected = new WindowChoice((nint)12,123,456,"msedge","Starting",false);
+        var loaded = expected with { Title = "Ready" };
+        Require(WindowCatalog.SameActivation(expected,expected,false) &&
+            WindowCatalog.SameActivation(expected,loaded,true) &&
+            !WindowCatalog.SameActivation(expected,loaded,false), "Activation title policy changed");
+        foreach (var other in new[] { loaded with { Handle = (nint)13 }, loaded with { Pid = 124 },
+            loaded with { ProcessStart = 457 }, loaded with { App = "chrome" }, loaded with { Minimized = true } })
+            Require(!WindowCatalog.SameActivation(expected,other,true), "Browser activation lost window identity");
+
         foreach (var (name, process, windowClass) in new[]
         {
             ("记事本", "Notepad", "Notepad"), ("浏览器", "chrome", "Chrome_WidgetWin_1"),

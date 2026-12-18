@@ -159,7 +159,14 @@ internal static partial class DesktopFollowTests
             var previews = new List<DesktopMatch>();
             int starts = 0;
             bar.IntentChanged += e => { if (e.Stage==IntentStage.Begin) starts++; };
-            var session = bar.RunDesktopSessionAsync(wire,replay.Audio(),frame,true,ct,previews.Add);
+            var session = bar.RunDesktopSessionAsync(wire,replay.Audio(),frame,true,ct,previews.Add,receipt =>
+            {
+                if (receipt.Outcome != Outcome.Unverified) return;
+                var reason = receipt.Message.Contains("任务栏",StringComparison.Ordinal) ? "refused" :
+                    receipt.Message.Contains("到前台",StringComparison.Ordinal) ? "unstable" : "other";
+                Console.Error.WriteLine($"Launch unverified phase={reason} destination-in-front=" +
+                    $"{GetForegroundWindow() == previews.LastOrDefault()?.Destination?.Handle}");
+            });
 
             async Task Wait(Func<bool> state)
             {

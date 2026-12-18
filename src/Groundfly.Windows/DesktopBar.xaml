@@ -95,7 +95,7 @@
        </Border>
       </Grid>
       <Button DockPanel.Dock="Right" Width="32" Height="32" Cursor="Hand" VerticalAlignment="Center"
-        Click="LeaveTask" ToolTip="结束协作" AutomationProperties.Name="结束协作" AutomationProperties.AutomationId="LeaveTask" FocusVisualStyle="{StaticResource RoundFocus}">
+        x:Name="StopTaskButton" Click="LeaveTask" ToolTip="结束协作" AutomationProperties.Name="结束协作" AutomationProperties.AutomationId="LeaveTask" FocusVisualStyle="{StaticResource RoundFocus}">
        <Button.Template>
         <ControlTemplate TargetType="Button">
          <Border x:Name="Surface" CornerRadius="16" Background="Transparent">

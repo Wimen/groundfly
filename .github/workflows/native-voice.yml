@@ -32,7 +32,7 @@ jobs:
           dotnet-version: '10.0.x'
       - name: Build the isolated test driver
         run: |
-          if ((git rev-parse HEAD:src) -ne '3950b095535a46689bd7ee8efeed687db1a54420') { throw 'Source mismatch' }
+          if ((git rev-parse HEAD:src) -ne '2f0059a9f39eb0de7d9b3d423ac0204923762d39') { throw 'Source mismatch' }
           dotnet build tests/Groundfly.Windows.Tests -c Release
       - name: Check one synthetic utterance with no physical microphone or desktop input
         timeout-minutes: 2

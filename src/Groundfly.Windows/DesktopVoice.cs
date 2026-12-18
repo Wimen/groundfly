@@ -57,6 +57,7 @@ public partial class DesktopBar
     internal void PrepareVoiceEntry()
     {
         voiceEntry=true;
+        AllowHoverTips(false);
         EntryPanel.Visibility=Steps.Visibility=Visibility.Collapsed;
         InputRow.Children.Remove(EntryPanel);
         EntryAction.Children.Remove(Steps);

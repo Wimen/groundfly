@@ -30,7 +30,7 @@ static partial class CollaborationTests
             check(tools.Decode(malformed)==null && Decision.Decode(malformed)==null,
                 "a partial or ambiguous point cannot turn into an ordinary click: "+malformed);
         foreach (string other in new[]{"check","uncheck","type","append","new_line","replace_last","switch",
-            "open_app","point","scroll","wait","await_user","finish","blocked"})
+            "open_app","scroll","wait","await_user","finish","blocked"})
             check(tools.Decode(Visual.Replace("click",other))==null,"a point cannot grant "+other);
     }
 

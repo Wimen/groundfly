@@ -91,6 +91,12 @@ The [comparison test](../tests/browser/accessibility.py) uses CDP in a separate 
 
 Groundfly uses JSON function calls. [Intent tracking](../src/Groundfly.Core/LiveIntent.cs) represents provisional, incremental, complete and cancelled states locally. Incremental write-through could alter autosave or trigger suggestions, so a partial draft has no write authority.
 
+### Notes during a task
+
+An ordinary voice turn and an ongoing task share `point`, `screen_note` and `annotation`. [Persistent notes](../src/Groundfly.Windows/AnchoredNotes.cs) follow a foreground surface independently of the next click preview. Up to five lines can be appended and edited. Changing the window, title or client geometry retires the notes. These overlays pass mouse input through and are excluded from screen sharing.
+
+An ongoing task returns `Displayed` for a local mark. It can request another decision on unchanged pixels without certifying an edit. The overlay path has no input authority. [Protocol tests](../tests/Groundfly.Tests/CollaborationDrawingTests.cs) cover updates, rejection and handoff. This separation is also visible in [Joyride's label and command handling](https://github.com/fundotinc/joyride/blob/d30f86292e4580c4727d304abb671d8a27bccb26/kernel/runtime/skydive/session.mjs#L197-L215). Groundfly uses its own Qwen tool schema and Windows renderer.
+
 ### What streams before a write
 
 Each [utterance](../src/Groundfly.Core/LiveIntent.cs) owns one ID. A detected start creates `Begin`. Zero or more `Delta` messages can change the provisional display. Speech end seals the local frame. A complete, matched plan may reach `Ready`. A live intent can be cancelled before completion. Later deltas cannot revive it.

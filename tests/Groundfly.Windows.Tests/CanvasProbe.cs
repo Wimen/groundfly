@@ -139,15 +139,18 @@ internal static class CanvasProbe
                 if (GetForegroundWindow()!=hwnd) return 5;
                 var view=CollaborationView.Read(target,0,false,true,ct);
                 var area=view.Guide(command)?.Bounds;
+                var start=Environment.TickCount64;
                 var bound=VisualClick.Bind(view,command,ct);
-                Console.WriteLine($"Attempt {attempt} guide={area}, canvas={bound?.Surface}, stable tick={view.Tick==LastInputTick()}");
+                Console.WriteLine($"Attempt {attempt} guide={area}, canvas={bound?.Surface}, elapsed={Environment.TickCount64-start}ms, stable tick={view.Tick==LastInputTick()}");
                 if (attempt==0 || bound==null) Diagnose(target,new Point(x,y),ct);
                 if (bound!=null)
                 {
                     if (VisualClick.Bind(view,command with { Point=new ImagePoint(p.X,43) },ct)!=null ||
                         VisualClick.Bind(view with { Tick=null },command,ct)!=null) return 7;
+                    start=Environment.TickCount64;
                     var next=VisualClick.Bind(view,command,ct);
-                    if (next?.Surface!=bound.Surface) return 8;
+                    Console.WriteLine($"Rebind elapsed={Environment.TickCount64-start}ms");
+                    if (next?.Surface!=bound.Surface || attempt!=0) return 8;
                     Console.WriteLine("PASS / stable foreground canvas, rejected toolbar and stale input. No SendInput.");
                     return 0;
                 }

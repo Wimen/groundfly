@@ -95,7 +95,7 @@ def grid(pw):
 
 if __name__ == "__main__":
     with patch.dict(os.environ, child_environment(), clear=True), sync_playwright() as pw:
-        samples=[inspect(pw,forced) for forced in (True,False)]
+        samples=[inspect(pw,forced) for forced in (True,False,False)]
         samples.append(grid(pw))
     if not all(samples):
         raise SystemExit("A canvas binding could not be verified")

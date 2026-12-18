@@ -43,16 +43,27 @@ internal sealed class VisualClick
             !Current(view) || !BrowserWindow.IsBrowser(view.Target,chromiumOnly:true)) return null;
         try
         {
-            ChromiumAccessibility.Prepare(view.Target,scope,ct);
+            bool warming=ChromiumAccessibility.Prepare(view.Target,scope,ct);
             var at=Center(area);
             if (!Current(view) || !Hit(scope,at)) return null;
             var canvas=BrowserCanvas.At(scope,at,ct);
+            // Chromium publishes web accessibility asynchronously. A cold
+            // lookup can request a fresh provider sample only while the same
+            // client image and input epoch are still present. Never retry Send.
+            if (canvas==null && warming)
+            {
+                if (ct.WaitHandle.WaitOne(180)) ct.ThrowIfCancellationRequested();
+                if (!Current(view) || !Hit(scope,at)) return null;
+                var fresh=CollaborationView.Read(view.Target,view.Stamp.Revision,true,true,ct);
+                if (fresh.Tick!=view.Tick || !view.Equivalent(fresh) || !Current(view)) return null;
+                canvas=BrowserCanvas.At(scope,at,ct);
+            }
             if (canvas==null) return null;
             var result=new VisualClick(view,area,canvas);
             ct.ThrowIfCancellationRequested();
             return result.Visible() ? result : null;
         }
-        catch (Exception ex) when (ex is COMException or ElementNotAvailableException or ElementNotEnabledException or
+        catch (Exception ex) when (ex is CollaborationView.Moving or COMException or ElementNotAvailableException or ElementNotEnabledException or
             InvalidOperationException or ArgumentException or Win32Exception or UnauthorizedAccessException or
             TimeoutException or NotSupportedException or InvalidCastException) { return null; }
     }

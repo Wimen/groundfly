@@ -1,10 +1,10 @@
 name: Windows validation
-run-name: Inspect the stock Edge first window without sending input
+run-name: Compare visible search headings on an isolated Edge desktop
 on:
   workflow_dispatch:
     inputs:
       browser:
-        description: Run a read-only diagnostic on a fresh runner
+        description: Inspect public search results without opening any
         type: boolean
         default: false
 permissions:
@@ -13,36 +13,42 @@ jobs:
   browser:
     if: github.repository == 'Wimen/groundfly' && github.ref == 'refs/heads/test/browser-task' && github.run_attempt == 1 && inputs.browser
     runs-on: windows-latest
-    timeout-minutes: 6
+    timeout-minutes: 8
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
+          path: diagnostic
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          path: snapshot
+          ref: 90db3bae2760fa042a12c08c451da9e19408e4a7
           persist-credentials: false
       - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73
         with:
           dotnet-version: '10.0.x'
-      - name: Build isolated browser test
-        run: dotnet build tests/Groundfly.Windows.Tests -c Release
-      - name: Observe the default Edge profile and browser controls without input
+      - name: Build current search implementation with test-only observation
         shell: pwsh
         run: |
-          if ($env:DASHSCOPE_API_KEY -or $env:MOSS_API_KEY) { throw "Do not use provider credentials." }
-          dotnet tests/Groundfly.Windows.Tests/bin/Release/net10.0-windows/Groundfly.Windows.Tests.dll --stock-edge
-  nominal:
-    if: github.repository == 'Wimen/groundfly' && github.ref == 'refs/heads/test/browser-task' && github.run_attempt == 1 && inputs.browser
-    runs-on: windows-latest
-    timeout-minutes: 6
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          persist-credentials: false
-      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73
-        with:
-          dotnet-version: '10.0.x'
-      - name: Build isolated browser test
-        run: dotnet build tests/Groundfly.Windows.Tests -c Release
-      - name: Validate the original offline Edge fixture on an isolated runner
+          $tests="snapshot/tests/Groundfly.Windows.Tests"
+          Copy-Item diagnostic/tests/Groundfly.Windows.Tests/BrowserSearchTests.cs "$tests/"
+          Copy-Item diagnostic/tests/Groundfly.Windows.Tests/IsolatedEdge.cs "$tests/" -Force
+          $source=Get-Content "$tests/Program.cs" -Raw -Encoding utf8
+          $marker='if (args is ["--search-results"])'
+          if (-not $source.Contains($marker)) { throw "Missing test entry" }
+          $source=$source.Replace($marker,'if (args is ["--observe-search"]) return BrowserSearchTests.Run().GetAwaiter().GetResult();'+[Environment]::NewLine+'        '+$marker)
+          Set-Content -LiteralPath "$tests/Program.cs" -Value $source -Encoding utf8
+          dotnet build $tests -c Release
+      - name: Inspect only public headings before and after PageDown
         shell: pwsh
+        env:
+          SEARCH_PROFILE: '1'
         run: |
           if ($env:DASHSCOPE_API_KEY -or $env:MOSS_API_KEY) { throw "Do not use provider credentials." }
-          dotnet tests/Groundfly.Windows.Tests/bin/Release/net10.0-windows/Groundfly.Windows.Tests.dll --search-results
+          $env:SEARCH_REPORT=Join-Path $env:RUNNER_TEMP 'verified-rows.log'
+          dotnet snapshot/tests/Groundfly.Windows.Tests/bin/Release/net10.0-windows/Groundfly.Windows.Tests.dll --observe-search *> $null
+          $code=$LASTEXITCODE
+          if (Test-Path -LiteralPath $env:SEARCH_REPORT) {
+            Get-Content -LiteralPath $env:SEARCH_REPORT -Encoding utf8 | Where-Object { $_ -match '^OBS ' } | Write-Output
+          }
+          exit $code

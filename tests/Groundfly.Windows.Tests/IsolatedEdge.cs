@@ -34,6 +34,14 @@ internal sealed class IsolatedEdge : IAsyncDisposable
         info.ArgumentList.Insert(0,"--no-default-browser-check");
         info.ArgumentList.Insert(0,"--disable-background-networking");
         info.ArgumentList.Insert(0,"--disable-sync");
+        if(Environment.GetEnvironmentVariable("SEARCH_PROFILE")=="1")
+        {
+            // Exclude Edge's fresh-profile settings wizard. No preloaded
+            // content, debugging port, remote driver or search shortcut.
+            info.ArgumentList.Insert(0,"--start-maximized");
+            info.ArgumentList.Insert(0,"--lang=zh-CN");
+            info.ArgumentList.Insert(0,"--disable-features=msEdgeTranslate,Translate");
+        }
         if (observe)
         {
             // Only this disposable profile can publish a localhost observation

@@ -8,8 +8,10 @@ using static Groundfly.Windows.Native;
 
 internal sealed partial class BrowserResultFixture
 {
-    // The two pages differ by one paint layer. Both use a real Edge renderer
-    // on a hosted desktop. Only the decoded model decisions are scripted.
+    // Hold geometry constant while varying a disabled parent or a second
+    // paint layer. The model decisions are scripted. The app, OS and browser
+    // use their normal observation, overlay and interruption paths.
+    enum Scene { Single, Disabled, Overlap }
     const string Drawing = """
         <!doctype html><meta charset="utf-8"><title>Drawing</title><link rel=icon href="data:,">
         <style>canvas { position:absolute; inset:0; margin:auto; background:#2174b6; }</style>
@@ -31,10 +33,15 @@ internal sealed partial class BrowserResultFixture
         return app.Run();
     }
 
-    async Task<ImagePoint> ShowDrawing(DesktopTarget target,bool stacked)
+    async Task<ImagePoint> ShowDrawing(DesktopTarget target,Scene scene)
     {
         await Send("Page.navigate",new {url=Report});
-        await Serve(Report,stacked ? Drawing+Overlay : Drawing);
+        await Serve(Report,scene switch
+        {
+            Scene.Overlap=>Drawing+Overlay,
+            Scene.Disabled=>Drawing.Replace("<canvas","<button disabled><canvas")+"</button>",
+            _=>Drawing
+        });
         await Task.Delay(1000,ct);
         return await Task.Run(()=>
         {
@@ -47,7 +54,7 @@ internal sealed partial class BrowserResultFixture
                 AutomationElement.ControlTypeProperty,ControlType.Image)).Cast<AutomationElement>()
                 .Where(e=>!e.Current.IsOffscreen && e.Current.Name is "Drawing" or "Overlay")
                 .Select(e=>e.Current.BoundingRectangle).ToArray();
-            if (images.Length!=(stacked ? 2 : 1) || images.Distinct().Count()!=1 || layout.Count!=1)
+            if (images.Length!=(scene==Scene.Overlap ? 2 : 1) || images.Distinct().Count()!=1 || layout.Count!=1)
                 throw new InvalidOperationException($"Unexpected Edge drawing geometry, images={images.Length}");
             var bounds=images[0];
             var center=new Point(bounds.Left+bounds.Width/2,bounds.Top+bounds.Height/2);
@@ -58,8 +65,8 @@ internal sealed partial class BrowserResultFixture
             if (CollaborationView.Project(scope,layout,1,point) is not { } area || !bounds.Contains(area) ||
                 !ChromiumAccessibility.RendererFor(scope,out var renderer) || renderer==0 ||
                 !CanvasNode.At(center,bounds,out var owner) || owner!=renderer ||
-                (stacked ? binding!=null : binding?.Renderer!=renderer))
-                throw new InvalidOperationException($"Unexpected browser binding for stacked={stacked}");
+                (scene==Scene.Single ? binding?.Renderer!=renderer : binding!=null))
+                throw new InvalidOperationException($"Unexpected Edge input decision for {scene}");
             return point;
         },ct);
     }
@@ -74,10 +81,12 @@ internal sealed partial class BrowserResultFixture
         using var fixture=new BrowserResultFixture(ct);
         await fixture.Start(edge);
         await Task.Delay(600,ct);
-        var single=await fixture.ShowDrawing(target,false);
+        var single=await fixture.ShowDrawing(target,Scene.Single);
         Console.WriteLine("PASS / unobstructed Edge canvas recognized without input");
-        var point=await fixture.ShowDrawing(target,true);
-        if (single!=point) throw new InvalidOperationException("Canvas moved");
+        var disabled=await fixture.ShowDrawing(target,Scene.Disabled);
+        Console.WriteLine("PASS / actual disabled web control did not gain canvas authority");
+        var point=await fixture.ShowDrawing(target,Scene.Overlap);
+        if (single!=point || single!=disabled) throw new InvalidOperationException("Canvas moved");
         Console.WriteLine("PASS / aligned overlapping drawing layers at the same coordinate withheld");
         await DesktopFollowTests.HandBackVisualClick(target,point,async ()=>
         {
@@ -117,17 +126,18 @@ internal static partial class DesktopFollowTests
             await Task.Delay(300,ct);
             await FocusTestBar(bar);
             if (!DesktopScreen.Exclude(bar)) throw new InvalidOperationException("Cannot exclude the task strip");
-            byte[]? first=null;
             var click=JsonSerializer.Serialize(new { steps=new[]{new {action="click",value="蓝色方块",x=point.X,y=point.Y}} });
             var tick=LastInputTick();
             run=bar.RunCollaborationAsync(goal,(turn,image,_,_)=>
             {
+                using var bitmap=SkiaSharp.SKBitmap.Decode(image) ?? throw new InvalidOperationException("Missing task frame");
+                var sample=bitmap.GetPixel(bitmap.Width/2,bitmap.Height/2);
                 if (++proposals==1)
                 {
-                    first=image.ToArray();
+                    if (sample.Blue-sample.Green<30) throw new InvalidOperationException("Expected blue foreground canvas");
                     return Task.FromResult(turn.Tools.Decode(click));
                 }
-                if (proposals!=2 || turn.Receipt!="HandedBack" || first==null || first.AsSpan().SequenceEqual(image))
+                if (proposals!=2 || turn.Receipt!="HandedBack" || sample.Green-sample.Blue<40)
                     throw new InvalidOperationException("No fresh image after the user took over");
                 return Task.FromResult(turn.Tools.Decode("""{"steps":[{"action":"finish","value":"画面已更新"}]}"""));
             },ct,control:control,observer:reader);

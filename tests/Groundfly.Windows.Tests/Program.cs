@@ -53,6 +53,7 @@ static partial class Program
         using var profileIsolation = ProfileStore.UseTemporaryDirectoryForTests();
         if (args is ["--verify-grant"]) return VoiceGrantTests.VerifyInChild(profileIsolation.Folder);
         if (args is ["--rtc-window-live"]) return RtcAcceptance.Run();
+        if (args is ["--visual-change-only"]) { VisualChangeTests.Run(); return 0; }
         if (args is ["--participant"]) return RtcAcceptance.ParticipantOnly().GetAwaiter().GetResult();
         if (args is ["--web-trial"]) return RtcAcceptance.WebTrial();
         if (args is ["--rtc-window-live","--fixture"]) return RtcAcceptance.Fixture();

@@ -899,12 +899,12 @@ public partial class DesktopBar
                     var first=await Read(limit.Token);
                     await Task.Delay(160,limit.Token);
                     var second=await Read(limit.Token);
-                    if (VisualChange.Observed(view,first,second,canvas.Surface,canvas.Area,sent) &&
+                    if (VisualChange.Observed(view,first,second,canvas.Surface,canvas.Area,sent,out var region) &&
                         !Interrupted() && !limit.IsCancellationRequested && dispatch.ScreenRevision==second.Stamp.Revision)
                     {
                         participant.Arm(second,canvas.Canvas);
                         visualHistory.Record(view.Frame!.Scope!.Value,view.Stamp.Title!.Value,view.Layout!,
-                            canvas.Canvas,command.Point!.Value);
+                            canvas.Canvas,command.Point!.Value,region);
                         RequireFreshReview=false;
                         receipt=new(Outcome.Dispatched,"点击处的画面已变化。");
                     }

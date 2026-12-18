@@ -63,6 +63,8 @@ static partial class Program
             VisualPointerTests.Run().GetAwaiter().GetResult();
             CanvasPixelsTests.Run().GetAwaiter().GetResult();
             BrowserPermitTests.Run().GetAwaiter().GetResult();
+            BrowserPageTests.Run();
+            BrowserOptionTests.Run();
             VisualChangeTests.Run();
             WebMotionTests.Run();
             KeyDeliveryTests.Run().GetAwaiter().GetResult();
@@ -83,6 +85,7 @@ static partial class Program
         if (args is ["--search-results"])
         {
             BrowserResultFixture.Run().GetAwaiter().GetResult();
+            BrowserResultFixture.RunPageLinks().GetAwaiter().GetResult();
             return 0;
         }
         if (args is ["--new-tab"])

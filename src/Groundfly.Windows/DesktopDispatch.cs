@@ -13,6 +13,7 @@ internal readonly record struct Applied(Outcome Outcome, string Message)
     // A search can only issue result IDs for the tab and document it opened.
     // This is a local digest. It never enters a tool receipt or a model prompt.
     internal string? SearchStamp { get; init; }
+    internal string? LandingStamp { get; init; }
     internal static Applied Unknown => new(Outcome.Unverified, "操作已发出，结果未知。请核对窗口，不会自动重试。");
 }
 

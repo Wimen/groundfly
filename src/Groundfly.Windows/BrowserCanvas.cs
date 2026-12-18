@@ -190,18 +190,48 @@ internal static class CanvasNode
             [MarshalAs(UnmanagedType.Struct)] out object? value);
     }
 
-    internal static bool At(Point at,Rect expected,out nint renderer)
+    internal static bool At(Point at,Rect expected,out nint renderer) => AtTag(at,expected,"canvas",out renderer);
+
+    internal static bool AtTag(Point at,Rect expected,string expectedTag,out nint renderer)
     {
         renderer=0;
         var point=new WindowNavigation.Point { X=(int)at.X,Y=(int)at.Y };
         if (AccessibleObjectFromPoint(point,out var accessible,out var child)!=0 || child is not 0 ||
             accessible is not IServiceProvider services) return false;
+        // An anchor may wrap a heading, image or plain text. Never cross a
+        // widget, document, focusable child or another link on the hit path.
+        if (expectedTag=="a")
+        {
+            const int Group=0x14, Link=0x1E, Graphic=0x28, StaticText=0x29, Focusable=0x100000;
+            for (int depth=0;accessible.get_accRole(child) is not Link;depth++)
+            {
+                if (depth>=4 || accessible.get_accRole(child) is not (Group or Graphic or StaticText) ||
+                    accessible.get_accState(child) is not int state || (state & Focusable)!=0 ||
+                    accessible.accParent is not Accessibility.IAccessible parent ||
+                    parent is not IServiceProvider provider) return false;
+                accessible=parent;
+                services=provider;
+            }
+        }
+        if (expectedTag=="select" && accessible.get_accRole(child) is not 0x2E /* ROLE_SYSTEM_COMBOBOX */)
+            return false;
         accessible.accLocation(out int left,out int top,out int width,out int height,child);
         if (width<=0 || height<=0 || new Rect(left,top,width,height)!=expected) return false;
         var iid=typeof(IAccessible2_2).GUID;
-        return services.QueryService(typeof(Accessibility.IAccessible).GUID,iid,out var node)==0 &&
-            node!=null && node.Attribute("tag",out var tag)==0 && tag is string name &&
-            string.Equals(name,"canvas",StringComparison.OrdinalIgnoreCase) &&
-            node.WindowHandle(out renderer)==0 && renderer!=0;
+        if (services.QueryService(typeof(Accessibility.IAccessible).GUID,iid,out var node)!=0 ||
+            node==null || node.Attribute("tag",out var tag)!=0 || tag is not string name ||
+            !string.Equals(name,expectedTag,StringComparison.OrdinalIgnoreCase) ||
+            node.WindowHandle(out renderer)!=0 || renderer==0) return false;
+        if (expectedTag!="a") return true;
+        // Absent metadata cannot rule out a download or a script. Only
+        // disqualify here; the user must still confirm each navigation.
+        bool AbsentOr(string key,string allowed)
+        {
+            int hr=node.Attribute(key,out var value);
+            return hr==1 || hr==0 && value is string text &&
+                (text.Length==0 || text.Equals(allowed,StringComparison.OrdinalIgnoreCase));
+        }
+        return node.Attribute("download",out _)==1 && node.Attribute("haspopup",out _)==1 &&
+            AbsentOr("link-target","_self") && AbsentOr("xml-roles","link");
     }
 }

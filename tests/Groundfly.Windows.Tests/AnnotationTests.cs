@@ -148,6 +148,23 @@ static class AnnotationTests
         var image=BitmapSource.Create(820,420,96,96,PixelFormats.Gray8,null,
             Enumerable.Repeat((byte)245,820*420).ToArray(),820);
         var view=new WindowFrame([],image,frame){Scope=scope};
+        var cue=new TaskCue("我等你。",view,frame,Rect.Empty);
+        var changes=new List<bool>();
+        cue.PlacementChanged+=current=>changes.Add(!current.ScreenBounds.IsEmpty);
+        void CueAt(Rect exclude)
+        {
+            cue.Avoid(exclude);
+            cue.Measure(Size);
+            cue.Arrange(new Rect(Size));
+            cue.UpdateLayout();
+            new RenderTargetBitmap(1230,630,144,144,PixelFormats.Pbgra32).Render(cue);
+        }
+        CueAt(Rect.Empty);
+        CueAt(frame);
+        CueAt(frame);
+        CueAt(Rect.Empty);
+        if (!changes.SequenceEqual([true,false,true]) || cue.IsHitTestVisible || cue.FirstPaint==0)
+            throw new InvalidOperationException("The bar must restore the full answer when the margin is unavailable");
         var one=AnnotationScene.Note("你先填，我来核对。");
         var layer=new AnchoredNotes(view,one);
         Rect Screen(Rect r)=>new(frame.Left+r.Left*1.5,frame.Top+r.Top*1.5,r.Width*1.5,r.Height*1.5);

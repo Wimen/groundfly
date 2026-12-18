@@ -24,6 +24,7 @@ internal sealed class TaskCue : MarkLayer
     internal Rect ScreenBounds { get; private set; } = Rect.Empty;
     internal long FirstPaint { get; private set; }
     internal event Action<TaskCue>? Painted;
+    internal event Action<TaskCue>? PlacementChanged;
 
     internal TaskCue(string text,WindowFrame frame,Rect viewport,Rect subject,DesktopMatch? guide=null)
         : base(default)
@@ -99,6 +100,16 @@ internal sealed class TaskCue : MarkLayer
     }
 
     protected override void OnRender(DrawingContext context)
+    {
+        bool visible=!ScreenBounds.IsEmpty;
+        try { RenderCaption(context); }
+        finally
+        {
+            if (visible==ScreenBounds.IsEmpty) PlacementChanged?.Invoke(this);
+        }
+    }
+
+    void RenderCaption(DrawingContext context)
     {
         ScreenBounds=Rect.Empty;
         if (RenderSize.Width<1 || RenderSize.Height<1) return;

@@ -95,6 +95,7 @@ public partial class DesktopBar
 
     void TaskStatus(string title,string detail,bool wrap=false)
     {
+        System.Windows.Automation.AutomationProperties.SetHelpText(TaskTitle,"");
         TaskTitle.TextWrapping=wrap ? TextWrapping.Wrap : TextWrapping.NoWrap;
         TaskTitle.Text=title;
         TaskDetail.Text=detail;
@@ -279,7 +280,7 @@ public partial class DesktopBar
                 if (control.EndingTask) TaskStatus("正在结束任务",dispatch.Busy ? "正在核对最后一步" : "");
                 else if (paused)
                 {
-                    TaskStatus(explicitWait??"协作已暂停",spoken ? "说「继续」或直接改口 · Esc 结束" : "点「继续」后重新查看 · Esc 结束");
+                    TaskStatus(explicitWait??"协作已暂停",spoken ? "说「继续」或直接改口" : "点「继续」后重新查看",wrap:true);
                     TaskResume.IsEnabled=control.CanResume;
                 }
                 else
@@ -514,8 +515,20 @@ public partial class DesktopBar
         {
             if (guide==null && (notes!=null || taskGuide!=null && ring?.Tag==taskGuide.Layer)) return;
             if (seen?.Frame is not { Scope:{ } scope } frame) return;
-            var caption=new TaskCue(text,frame,scope.Client,guide?.Bounds ?? Rect.Empty,guide);
+            var caption=new TaskCue(text,frame,scope.Client,guide?.Bounds ?? visualHistory.Surface?.Surface ?? Rect.Empty,guide);
             caption.Painted+=cue=>CuePainted?.Invoke(cue);
+            // Keep the original sentence available for screen readers and
+            // the listening handoff. Hide the visual duplicate only after
+            // a real placement, and restore it if no clear margin remains.
+            if (guide==null) caption.PlacementChanged+=cue=>
+                Dispatcher.InvokeAsync(() =>
+                {
+                    if (!ReferenceEquals(ActiveTaskCue,cue) || !CollaborationOpen ||
+                        !IsVisible || TaskDetail.Text!=cue.Text) return;
+                    TaskDetail.Visibility=cue.ScreenBounds.IsEmpty ? Visibility.Visible : Visibility.Collapsed;
+                    System.Windows.Automation.AutomationProperties.SetHelpText(TaskTitle,
+                        cue.ScreenBounds.IsEmpty ? "" : cue.Text);
+                });
             DrawOverlay(frame.Bounds,caption,guide==null ? null : [guide]);
         }
 
@@ -535,7 +548,7 @@ public partial class DesktopBar
                 case "annotation": TaskStatus(step.Value=="clear" ? "已清除标注" : "已更新标注",StopHint()); break;
                 case "await_user":
                     explicitWait=step.Value;
-                    TaskStatus(step.Value,spoken ? "说「继续」或点继续" : "点「继续」后重新查看");
+                    TaskStatus(step.Value,spoken ? "说「继续」或点继续" : "点「继续」后重新查看",wrap:true);
                     break;
                 case "wait":
                     TaskStatus("等你操作",step.Value);
@@ -740,7 +753,7 @@ public partial class DesktopBar
                 // The input batch was accepted. Require independent stable
                 // pixels before giving the planner a new observation. Never
                 // resubmit a gesture whose outcome remains uncertain.
-                TaskStatus("正在核对画面",StopHint());
+                TaskStatus("正在核对画面","");
                 try
                 {
                     await Task.Delay(210,limit.Token);
@@ -776,7 +789,7 @@ public partial class DesktopBar
         {
             Check();
             BeginTaskStrip(host);
-            TaskStatus("正在查看当前窗口",StopHint());
+            TaskStatus("正在看屏幕","");
             taskControl=control;
             if (desktopVideo) adoptDuringTask=AdoptUserWindow;
             control.Changed+=OnControl;
@@ -788,7 +801,8 @@ public partial class DesktopBar
             {
                 Current();
                 if (taskGuide==null) CloseOverlay();
-                TaskStatus(turn.Reconsidering ? "正在重新核对" : "正在查看当前窗口",StopHint());
+                TaskStatus(turn.Reconsidering ? "再看一下" :
+                    participant.Active ? "正在核对画面" : waitingForUser ? "正在看你的操作" : "正在看屏幕","");
                 return propose(turn,jpeg,Current,cancel);
             },Act,Display,ct,control);
             if (report.Reason==Collaboration.Stop.Cancelled) TaskStatus("任务已结束","可以说下一件事。");

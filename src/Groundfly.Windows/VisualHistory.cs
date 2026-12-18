@@ -52,13 +52,16 @@ internal sealed class VisualHistory
     internal string? Conflict(ImagePoint point)
     {
         if (delivered.Count==0) return null;
+        // Echo only the model's own rejected proposal. Never return
+        // protected bounds, the user's pointer or a replacement target.
+        string rejected=FormattableString.Invariant($"你提议的({point.X},{point.Y})没有点击。");
         // Quantization in the model can move the pointer by a few pixels.
         // Withhold only this proposal. Never synthesize a nearby position.
         if (delivered.Any(p=>Math.Abs(point.X-p.X)<=7 && Math.Abs(point.Y-p.Y)<=7))
-            return "你已点击过这个位置。没有发送输入。核对最新图形，另选一个明显不同的目标，不要微调旧坐标。没有把握就等用户。";
+            return rejected+"你已点击过这个位置。核对最新图形，另选一个明显不同的目标，不要微调旧坐标。没有把握就等用户。";
         if (owner is { } scope && CollaborationView.Project(scope,screen,0,point) is { } area &&
             excluded.Any(p=>p.Contains(area.Left+area.Width/2,area.Top+area.Height/2)))
-            return "所选位置与已经变化的图形重叠，没有发送输入。核对 current_view 中不同方向的其他可见目标，无法区分就请用户接手。";
+            return rejected+"该位置与已经变化的图形重叠。排除该处和邻近偏移，即使读图称其为空。核对 current_view 中其他方向的可见目标，无法区分就请用户接手。";
         return null;
     }
 

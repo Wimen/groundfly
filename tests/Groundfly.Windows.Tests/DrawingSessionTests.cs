@@ -45,20 +45,34 @@ internal static partial class DesktopFollowTests
             },ct,control:control);
             while (!control.CanResume && !run.IsCompleted) await Task.Delay(20,ct);
             if (run.IsCompleted) throw new InvalidOperationException("No active task hold");
-            async Task Question(string id,string args,string expected,int lines)
+            async Task ExpectAnswer(string text,bool painted,int lines)
             {
-                voice.SpeechStarted(null);
-                if (voice.Apply(args,id)!="answered") throw new InvalidOperationException("Unanswered task question");
-                await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
-                if (!control.Paused || !bar.TaskResume.IsEnabled || bar.TaskTitle.Text!=expected ||
-                    bar.TaskTitle.TextWrapping!=TextWrapping.Wrap || bar.VisibleNotes?.Lines.Count!=lines ||
-                    bar.VisibleNotes.IsHitTestVisible || Native.GetForegroundWindow()!=window.Handle)
+                bool Matches() => bar.TaskTitle.Text==(painted ? "已暂停" : text) &&
+                    AutomationProperties.GetHelpText(bar.TaskTitle)==(painted ? text : "") &&
+                    bar.TaskTitle.TextWrapping==(painted ? TextWrapping.NoWrap : TextWrapping.Wrap) &&
+                    bar.VisibleNotes?.Lines.Count==lines;
+                for (int i=0;i<50 && !Matches();i++) await Task.Delay(25,ct);
+                if (!control.Paused || !bar.TaskResume.IsEnabled || !Matches() ||
+                    bar.VisibleNotes?.IsHitTestVisible!=false || Native.GetForegroundWindow()!=window.Handle)
                     throw new InvalidOperationException("A side question disturbed the pause, text or foreground");
             }
-            await Question("one","""{"action":"query","screen_note":"这里先留空。"}""","这里先留空。",1);
+            async Task Question(string id,string args,string expected,int lines,bool painted=true)
+            {
+                voice.SpeechStarted(null);
+                if (voice.Apply(args,id,answerOnly:true)!="answered") throw new InvalidOperationException("Unanswered task question");
+                await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+                await ExpectAnswer(expected,painted,lines);
+            }
+            await Question("one","""{"display":"screen_note","text":"这里先留空。"}""","这里先留空。",1);
             var layer=bar.VisibleNotes!;
-            await Question("two","""{"action":"query","reply":"等你确认后再继续。"}""","等你确认后再继续。",1);
-            await Question("three","""{"action":"query","screen_note":"日期稍后再填。"}""","日期稍后再填。",2);
+            // A displaced note must remain readable, then disappear from
+            // the strip again once the same line has somewhere to go.
+            layer.AvoidTargets([new Rect(-32768,-32768,65536,65536)]);
+            await ExpectAnswer("这里先留空。",false,0);
+            layer.AvoidTargets([]);
+            await ExpectAnswer("这里先留空。",true,1);
+            await Question("two","""{"display":"reply","text":"等你确认后再继续。"}""","等你确认后再继续。",1,false);
+            await Question("three","""{"display":"screen_note","text":"日期稍后再填。"}""","日期稍后再填。",2);
             if (layer!=bar.VisibleNotes || layer.Scene.Items[0].Text!="这里先留空。")
                 throw new InvalidOperationException("A new note replaced its predecessor");
             voice.SpeechStarted(null);

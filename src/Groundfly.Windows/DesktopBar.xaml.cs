@@ -85,6 +85,7 @@ public partial class DesktopBar : Window
             CheckNotes();
             if (CollaborationOpen)
             {
+                SyncAnswerNote();
                 if (!changingSettings && (!TaskForeground() || !DesktopScreen.CanInteract())) Close();
                 return;
             }

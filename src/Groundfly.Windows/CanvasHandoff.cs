@@ -82,9 +82,11 @@ internal sealed class CanvasHandoff : IDisposable
 
     // A spoken question can rebase an open wait. Discard old evidence
     // and observe only subsequent gestures against the new baseline.
-    internal void Restore(CollaborationView view,BrowserCanvas? surface)
+    internal bool Restore(CollaborationView view,BrowserCanvas? surface)
     {
-        if (!Active && dispatch>0 && surface!=null) Listen(view,surface);
+        if (Active || dispatch<=0 || surface==null) return true;
+        Listen(view,surface);
+        return Active;
     }
 
     // Arm only after Groundfly's complete input batch and two independent

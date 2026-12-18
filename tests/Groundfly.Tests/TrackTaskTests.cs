@@ -232,7 +232,7 @@ static partial class ConversationTests
                 !update.EnumerateObject().Select(p=>p.Name).Order().SequenceEqual(["instructions","modalities","tools"]) ||
                 !update.GetProperty("modalities").EnumerateArray().Select(m=>m.GetString()).SequenceEqual(["text"]) ||
                 !update.GetProperty("tools").EnumerateArray().Select(t=>t.GetProperty("function").GetProperty("name").GetString())
-                    .Order().SequenceEqual(["control_task","propose_steps"]) || polls!=0 || tracks.Detaches!=0)
+                    .Order().SequenceEqual(["answer_user","control_task","propose_steps"]) || polls!=0 || tracks.Detaches!=0)
                 throw new Exception("Task handoff altered VAD, detached media or started without acknowledgment");
             Volatile.Write(ref screen,1);
             wire.Reply("""{"type":"session.updated"}""");

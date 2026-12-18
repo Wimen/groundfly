@@ -48,7 +48,7 @@ internal sealed partial class RtcAcceptance
                 Require(session.EnumerateObject().Select(p=>p.Name).Order()
                     .SequenceEqual(["instructions","modalities","tools"]));
                 if(index==2)
-                    Require(tools.SequenceEqual(["propose_steps","control_task"]));
+                    Require(tools.SequenceEqual(["propose_steps","control_task","answer_user"]));
                 else
                     Require(Volatile.Read(ref Receipts)==4 && test.taskReceipts==15 &&
                         session.EnumerateObject().All(p=>JsonElement.DeepEquals(p.Value,desktopConfig.GetProperty(p.Name))));

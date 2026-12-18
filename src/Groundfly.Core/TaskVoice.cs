@@ -19,7 +19,12 @@ public sealed class TaskIntervention
     public event Action? Changed;
     // A side question may only display text. Its payload has no target,
     // coordinates, app command, instruction update or handback flag.
-    public readonly record struct Answer(long Revision,string Text,bool OnScreen,bool Watching);
+    public readonly record struct Answer(long Revision,string Text,bool OnScreen,bool Watching)
+    {
+        // Keep the provider's display choice available for diagnostics.
+        // An active visual wait already has a place for a short reply.
+        public bool PreferMargin => OnScreen || Watching;
+    }
     public event Action<Answer>? Answered;
     internal readonly record struct EndRequest(long Revision,string Call);
     internal EndRequest? Ending { get { lock (gate) return ending; } }
@@ -258,6 +263,7 @@ public sealed class TaskIntervention
 public sealed class TaskVoice(Func<string,TaskIntervention,CancellationToken,Task> run)
 {
     internal const string Tool="control_task";
+    internal const string AnswerTool="answer_user";
     string? goal;
     long speech;
     TaskIntervention control=new();
@@ -325,35 +331,43 @@ public sealed class TaskVoice(Func<string,TaskIntervention,CancellationToken,Tas
 
     internal static object ControlTool(bool onTracks)
     {
-        string[] actions=onTracks ? ["pause","resume","stop","revise","end_task","query"]
+        string[] actions=onTracks ? ["pause","resume","stop","revise","end_task"]
             : ["pause","resume","stop","revise"];
         var fields=new Dictionary<string,object>
         {
             ["action"]=new {type="string",@enum=actions},
-            ["instruction"]=new {type="string",maxLength=120}
+            ["instruction"]=new {type="string",minLength=1,maxLength=120,
+                description="只在 revise 时填写本句原话。resume 和其余动作必须省略此字段。"}
         };
-        if (onTracks)
-        {
-            fields["reply"]=new {type="string",maxLength=80,description="仅 query，向用户简短回答"};
-            fields["screen_note"]=new {type="string",maxLength=80,description="仅 query，在屏幕旁留一句话"};
-        }
         return new {type="function",function=new {
-            name=Tool,description="控制当前任务。只听取最新一句语音。",
+            name=Tool,description=onTracks
+                ? "交还原任务用 resume（包括说明自己已做完某步并请继续）。要求新操作或改目标用 revise。提问和屏幕旁注用 answer_user。"
+                : "控制当前任务。只听取最新一句语音。",
             parameters=new {type="object",required=new[]{"action"},additionalProperties=false,properties=fields}
         }};
     }
 
-    internal string Apply(string? arguments,string? spokenCall=null)
+    // A separate tool gives the model somewhere to put an answer without
+    // requesting a new plan. It has no instruction, target or input fields.
+    internal static object AnswerDefinition => new { type="function",function=new {
+        name=AnswerTool,description="回答用户插话，或按要求在屏幕旁写一条提示。保持原任务和等待条件。",
+        parameters=new { type="object",required=new[]{"display","text"},additionalProperties=false,properties=new {
+            display=new {type="string",@enum=new[]{"screen_note","reply"},description="要求在旁边写字或标注用 screen_note，其他回答用 reply。看屏等待时简答也优先在窗口旁显示。"},
+            text=new {type="string",maxLength=80,description="直接给用户看的短句。没有可信数据就说明无法判断，不能猜测或均分数值。"}
+        }}
+    }};
+
+    internal string Apply(string? arguments,string? spokenCall=null,bool answerOnly=false)
     {
         if (speech==0) return "ignored";
         long stamp=speech;
         speech=0;
-        var state=ApplyDirective(arguments,spokenCall,stamp);
+        var state=ApplyDirective(arguments,spokenCall,stamp,answerOnly);
         if (state=="ignored") Control.MissedControl(stamp);
         return state;
     }
 
-    string ApplyDirective(string? arguments,string? spokenCall,long stamp)
+    string ApplyDirective(string? arguments,string? spokenCall,long stamp,bool answerOnly)
     {
         if (arguments is not {Length:>0 and <=1024}) return "ignored";
         try
@@ -366,6 +380,15 @@ public sealed class TaskVoice(Func<string,TaskIntervention,CancellationToken,Tas
                 try { return RealtimeResponse.Str(data,name); }
                 catch (InvalidOperationException) { return null; } // Unpaired Unicode escape.
             }
+            if (answerOnly)
+            {
+                var display=Field("display");
+                var reply=Field("text");
+                return spokenCall!=null && data.EnumerateObject().Count()==2 &&
+                    display is "screen_note" or "reply" && DesktopCommand.Literal(reply,80) &&
+                    Control.AcceptQuery(stamp,spokenCall,reply!.Trim(),display=="screen_note")
+                    ? "answered" : "ignored";
+            }
             var action=Field("action");
             // A confirmed pause keeps its own tool pending for a later
             // manual handback. It cannot grant control over a newer hold.
@@ -375,13 +398,6 @@ public sealed class TaskVoice(Func<string,TaskIntervention,CancellationToken,Tas
                 return spokenCall!=null && Control.AcceptPause(stamp,spokenCall) ? "paused" : "ignored";
             }
             if (Control.Revision!=stamp) return "ignored";
-            if (action=="query" && spokenCall!=null && data.EnumerateObject().Count()==2)
-            {
-                bool note=data.TryGetProperty("screen_note",out _);
-                var reply=Field(note ? "screen_note" : "reply");
-                return DesktopCommand.Literal(reply,80) && Control.AcceptQuery(stamp,spokenCall,reply!.Trim(),note)
-                    ? "answered" : "ignored";
-            }
             if (action=="revise" && data.EnumerateObject().Count()==2 &&
                 Field("instruction") is { } text && Control.Resume(stamp,text,spokenCall))
                 return "revised";

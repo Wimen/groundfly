@@ -164,13 +164,14 @@ sealed class SessionWire(IRealtimeWire inner, Action<string> log) : IRealtimeWir
             case "response.function_call_arguments.done":
                 log("tool proposal received");
                 if (packet.GetProperty("name").GetString() == "propose_steps") Inspect(packet.GetProperty("arguments").GetString()!);
+                if (packet.GetProperty("name").GetString()==TaskVoice.AnswerTool) log("spoken answer tool");
                 if (packet.GetProperty("name").GetString()==TaskVoice.Tool)
                 {
                     try
                     {
                         using var args=JsonDocument.Parse(packet.GetProperty("arguments").GetString()!);
                         var action=RealtimeResponse.Str(args.RootElement,"action");
-                        if (action is "pause" or "resume" or "stop" or "revise" or "query" or "end_task")
+                        if (action is "pause" or "resume" or "stop" or "revise" or "end_task")
                             log($"task control {action}, fields {args.RootElement.EnumerateObject().Count()}");
                     }
                     catch (JsonException) { log("invalid task control data"); }

@@ -17,21 +17,54 @@ static partial class ConversationTests
         control.Answered+=answers.Add;
         foreach (var bad in new[]
         {
-            """{"action":"query"}""",
-            """{"action":"query","reply":"a","screen_note":"b"}""",
-            """{"action":"query","reply":"a","instruction":"click"}""",
+            """{"display":"reply"}""",
+            """{"text":"missing destination"}""",
+            """{"display":"type","text":"open"}""",
+            """{"action":"resume"}""",
+            """{"action":"revise","instruction":"click"}""",
+            """{"action":"stop"}""",
+            """{"display":"reply","text":"a","screen_note":"b"}""",
+            """{"display":"reply","text":"a","instruction":"click"}""",
             """{"action":"query","instruction":"open_app"}""",
-            """{"action":"query","reply":"\ud800"}""",
-            """{"action":"query","reply":"a","reply":"b"}""",
-            """{"action":"query","screen_note":" "}""",
-            """{"action":"query","screen_note":"a","x":10,"y":20}""",
+            """{"display":"reply","text":"\ud800"}""",
+            """{"display":"reply","text":"a","text":"b"}""",
+            """{"display":"screen_note","text":" "}""",
+            """{"display":"screen_note","text":"a","x":10,"y":20}""",
             """{"action":"end_task","instruction":"resume"}""",
-            JsonSerializer.Serialize(new {action="query",reply=new string('x',81)})
+            JsonSerializer.Serialize(new {display="reply",text=new string('x',81)})
         })
         {
             voice.SpeechStarted(null);
-            check(voice.Apply(bad,"invalid")=="ignored" && control.Paused && !control.CanResume && control.RepeatControl &&
+            check(voice.Apply(bad,"invalid",answerOnly:true)=="ignored" && control.Paused && !control.CanResume && control.RepeatControl &&
                 answers.Count==0 && control.Ending==null,"reject an ambiguous side question or task end: "+bad);
+        }
+        foreach (var bad in new[]
+        {
+            """{"action":"end_task","instruction":"resume"}""",
+            """{"action":"resume","instruction":"open the previous row"}""",
+            """{"action":"resume","instruction":""}""",
+            """{"action":"revise","instruction":""}""",
+            """{"action":"query","reply":"retired format"}""",
+            """{"display":"reply","text":"on control tool"}"""
+        })
+        {
+            voice.SpeechStarted(null);
+            check(voice.Apply(bad,"invalid")=="ignored" && control.Paused && !control.CanResume &&
+                control.RepeatControl && answers.Count==0 && !voice.Stopped && control.Ending==null,
+                "malformed task controls preserve the hold and cannot issue a side answer: "+bad);
+        }
+        // A final response cannot change the tool named by the argument packet.
+        foreach (var name in new[]{TaskVoice.Tool,TaskVoice.AnswerTool})
+        {
+            var response=new RealtimeResponse("id",TaskVoice.Tool,TaskVoice.AnswerTool);
+            var packet=JsonSerializer.SerializeToElement(new {response_id="id",name,call_id="call",arguments="{}"});
+            var swapped=new {status="completed",type="function_call",call_id="call",arguments="{}",
+                name=name==TaskVoice.Tool ? TaskVoice.AnswerTool : TaskVoice.Tool};
+            var end=JsonSerializer.SerializeToElement(new {id="id",status="completed",output=new[]{swapped}});
+            check(response.Record(packet) && response.MatchedTool==name && response.Finish(end)==null,
+                "a task tool cannot switch identity at completion: "+name);
+            check(!new RealtimeResponse("id",QwenTurn.PlanTool).Record(packet),
+                "a silent visual continuation rejects spoken tools: "+name);
         }
         voice.SpeechStarted(null);
         control.Pause();
@@ -44,16 +77,16 @@ static partial class ConversationTests
             "a missing spoken control cannot replace a newer F8 hold");
         const string literal="""{"action":"click","value":"Open"}""";
         voice.SpeechStarted(null);
-        check(voice.Apply(JsonSerializer.Serialize(new {action="query",reply=literal}),"reply")=="answered" &&
+        check(voice.Apply(JsonSerializer.Serialize(new {display="reply",text=literal}),"reply",answerOnly:true)=="answered" &&
             answers.Single().Text==literal && control.CanResume && control.Paused && peer.Outgoing.IsEmpty,
             "an answer resembling a desktop tool remains inert text");
         if (!control.Resume(control.Revision)) throw new Exception("Could not restart visual wait");
         control.Watch(control.Revision,true);
         voice.SpeechStarted(null);
-        check(voice.Apply("""{"action":"query","reply":"先看这里。"}""","focus")=="answered" &&
+        check(voice.Apply("""{"display":"reply","text":"先看这里。"}""","focus",answerOnly:true)=="answered" &&
             control.RestoringWait && control.Hold(control.Revision) && !control.RestoringWait && control.CanResume,
             "a focus conflict can veto the passive return before a new baseline is captured");
-        string[] cases=["query-wait","query-hold","query-pause","query-f8","query-chain","query-pending","query-veto",
+        string[] cases=["query-wait","query-wait-chain","query-hold","query-pause","query-f8","query-chain","query-pending","query-veto",
             "end-wait","end-hold","end-pending","end-terminal","end-unverified","end-write","end-veto","end-bad-ack","hard-stop"];
         var results=await Task.WhenAll(cases.Select(AsideOnTracks));
         for (int i=0;i<cases.Length;i++) check(results[i],"RTC task question or end: "+cases[i]);
@@ -134,15 +167,16 @@ static partial class ConversationTests
                 throw new Exception("Question changed the goal or advanced progress: "+scenario);
             await Next("response.create");
         }
-        void Control(string id,string args)
+        void Control(string id,string args,string name=TaskVoice.Tool)
         {
             wire.End(id);
             wire.Created(id);
-            var call=new {type="function_call",status="completed",name=TaskVoice.Tool,call_id="call-"+id,arguments=args};
+            var call=new {type="function_call",status="completed",name,call_id="call-"+id,arguments=args};
             wire.Reply(JsonSerializer.Serialize(new {type="response.function_call_arguments.done",response_id=id,
                 call.name,call.call_id,call.arguments}));
             wire.Reply(JsonSerializer.Serialize(new {type="response.done",response=new {id,status="completed",output=new[]{call}}}));
         }
+        void Answer(string id,string args)=>Control(id,args,TaskVoice.AnswerTool);
         try
         {
             wire.Open();
@@ -155,8 +189,11 @@ static partial class ConversationTests
             var active=(await Next("session.update")).GetProperty("session");
             var properties=active.GetProperty("tools")[1].GetProperty("function").GetProperty("parameters").GetProperty("properties");
             var actions=properties.GetProperty("action").GetProperty("enum").EnumerateArray().Select(x=>x.GetString()).ToArray();
-            if (!actions.Contains("query") || !actions.Contains("end_task") || !properties.TryGetProperty("reply",out _) ||
-                !properties.TryGetProperty("screen_note",out _)) return false;
+            var answerTool=active.GetProperty("tools")[2].GetProperty("function");
+            var fields=answerTool.GetProperty("parameters").GetProperty("properties");
+            if (actions.Contains("query") || !actions.Contains("end_task") || properties.EnumerateObject().Count()!=2 ||
+                answerTool.GetProperty("name").GetString()!=TaskVoice.AnswerTool ||
+                !fields.EnumerateObject().Select(x=>x.Name).Order().SequenceEqual(["display","text"])) return false;
             wire.Reply("""{"type":"session.updated"}""");
             await Next("conversation.item.create");
             await Next("response.create");
@@ -169,7 +206,7 @@ static partial class ConversationTests
                 if (scenario=="query-pending")
                 {
                     wire.Begin("during");
-                    Control("during","""{"action":"query","reply":"等你确认。"}""");
+                    Answer("during","""{"display":"reply","text":"等你确认。"}""");
                     await wire.WaitUntil(()=>!answers.IsEmpty,ct);
                     if (!control.CanResume || answers.Single().Watching || !peer.Outgoing.IsEmpty) return false;
                 }
@@ -199,8 +236,8 @@ static partial class ConversationTests
                 if (scenario=="query-veto") control.Pause();
                 int before=polls;
                 Volatile.Write(ref screen,2); // a change inside the utterance is not a handback
-                Control("aside",hold ? """{"action":"query","reply":"还在等你确认。"}""" :
-                    """{"action":"query","screen_note":"这里先留空。"}""");
+                Answer("aside",hold ? """{"display":"reply","text":"还在等你确认。"}""" :
+                    """{"display":"screen_note","text":"这里先留空。"}""");
                 if (scenario=="query-veto")
                 {
                     await Receipt("aside","Rejected");
@@ -209,14 +246,14 @@ static partial class ConversationTests
                 else
                 {
                     await wire.WaitUntil(()=>!answers.IsEmpty,ct);
-                    if (!answers.TryDequeue(out var answer) || answer.OnScreen==hold || answer.Watching==hold ||
+                    if (!answers.TryDequeue(out var answer) || answer.OnScreen==hold || answer.Watching==hold || answer.PreferMargin==hold ||
                         answer.Text!=(hold ? "还在等你确认。" : "这里先留空。") || answer.Revision!=control.Revision) return false;
                     if (hold)
                     {
                         if (scenario=="query-chain")
                         {
                             wire.Begin("again");
-                            Control("again","""{"action":"query","screen_note":"这里先留空。"}""");
+                            Answer("again","""{"display":"screen_note","text":"这里先留空。"}""");
                             await wire.WaitUntil(()=>!answers.IsEmpty,ct);
                             if (answers.Single() is not { Watching:false,OnScreen:true } || !control.Paused) return false;
                         }
@@ -229,9 +266,25 @@ static partial class ConversationTests
                     {
                         await wire.WaitUntil(()=>polls>=before+3 || !peer.Outgoing.IsEmpty,ct);
                         if (control.Paused || !peer.Outgoing.IsEmpty || writes!=0) return false;
-                        Volatile.Write(ref screen,3);
+                        if (scenario=="query-wait-chain")
+                        {
+                            // A follow-up spoken question supersedes only the previous
+                            // question. Neither change during speech can hand over input.
+                            wire.Begin("again");
+                            await wire.WaitUntil(()=>control.Paused && !control.CanResume,ct);
+                            before=polls;
+                            Volatile.Write(ref screen,3);
+                            Answer("again","""{"display":"reply","text":"还没看到数据。"}""");
+                            await wire.WaitUntil(()=>!answers.IsEmpty,ct);
+                            if (!answers.TryDequeue(out var followup) || !followup.Watching || followup.OnScreen || !followup.PreferMargin ||
+                                followup.Revision<=answer.Revision || followup.Revision!=control.Revision ||
+                                control.PendingInstruction(followup.Revision)!=null) return false;
+                            await wire.WaitUntil(()=>polls>=before+3 || !peer.Outgoing.IsEmpty,ct);
+                            if (control.Paused || !peer.Outgoing.IsEmpty || writes!=0) return false;
+                        }
+                        Volatile.Write(ref screen,scenario=="query-wait-chain" ? 4 : 3);
                     }
-                    await Receipt(scenario=="query-chain" ? "again" : "aside",hold ? "Resumed" : "Changed",true);
+                    await Receipt(scenario is "query-chain" or "query-wait-chain" ? "again" : "aside",hold ? "Resumed" : "Changed",true);
                     Proposal(wire,"second",args:"""{"steps":[{"action":"await_user","value":"等你继续。"}]}""");
                     await wire.WaitUntil(()=>control.CanResume,ct);
                 }

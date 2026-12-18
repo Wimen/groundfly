@@ -1,6 +1,7 @@
 using System.Windows;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
+using Groundfly.Core;
 using Groundfly.Windows;
 
 // In-memory client captures. No desktop access and no inference service.
@@ -35,7 +36,9 @@ internal static class VisualChangeTests
         var facts=offset.Facts();
         offset.Protect(canvas,new(473,389,21,21));
         offset.Protect(canvas with { Renderer=8 },new(409,392,19,19));
-        if (offset.Conflict(new(471,526))==null || offset.Conflict(new(410,526))!=null ||
+        var conflict=offset.Conflict(new(471,526));
+        if (conflict==null || !conflict.Contains("(471,526)") || !DesktopCommand.Literal(conflict,160) ||
+            conflict.Contains("473") || conflict.Contains("389") || offset.Conflict(new(410,526))!=null ||
             offset.Facts()!=facts)
             throw new InvalidOperationException("An unrelated surface vetoed a click or exposed protected locations");
         offset.Observe(scope,11,layout);

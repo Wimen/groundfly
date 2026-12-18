@@ -117,6 +117,8 @@ internal sealed partial class RtcAcceptance
         Require(browser.Name=="Edge" && WindowCatalog.Find("Edge",ct).Length==0 &&
             WindowCatalog.Find("default",ct,browser).Length==0);
         var clips=Program.WebClips();
+        await using var clean=new IsolatedEdge();
+        Log("empty Edge profile, no first run or DevTools, blank launch only");
         var bar=new DesktopBar(DesktopTarget.ForDesktop(0));
         try
         {
@@ -134,6 +136,7 @@ internal sealed partial class RtcAcceptance
             await using var peer=await QwenRtcConnection.OpenAsync(trace,profile.Options,profile.DashScopeKey!,ct,profile.Playback);
             Require(peer.SupportsPixels);
             await ExerciseWeb(profile,browser,bar,frame,clips,trace,peer,ct);
+            Require(clean.Started && clean.Owns(bar.CurrentTarget.Handle));
         }
         finally
         {

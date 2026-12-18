@@ -14,7 +14,7 @@ internal sealed class IsolatedEdge : IAsyncDisposable
     {
         if (Environment.GetEnvironmentVariable("GITHUB_ACTIONS") != "true" ||
             Environment.GetEnvironmentVariable("RUNNER_ENVIRONMENT") != "github-hosted" ||
-            Environment.GetEnvironmentVariable("GITHUB_WORKFLOW") is not ("Windows validation" or "Groundfly model comparison") ||
+            Environment.GetEnvironmentVariable("GITHUB_WORKFLOW") is not ("Windows validation" or "Groundfly model comparison" or "Native WebRTC voice check") ||
             BrowserLaunch.FixtureStart != null || WindowCatalog.Find("Edge",CancellationToken.None).Length != 0)
             throw new InvalidOperationException("The test requires an isolated Windows desktop without an Edge window");
         this.observe = observe;
@@ -34,6 +34,14 @@ internal sealed class IsolatedEdge : IAsyncDisposable
         info.ArgumentList.Insert(0,"--no-default-browser-check");
         info.ArgumentList.Insert(0,"--disable-background-networking");
         info.ArgumentList.Insert(0,"--disable-sync");
+        if(Environment.GetEnvironmentVariable("GROUNDFLY_WEB_APPROVED")=="1")
+        {
+            // Exclude Edge's fresh-profile settings wizard. No preloaded
+            // content, debugging port, remote driver or search shortcut.
+            info.ArgumentList.Insert(0,"--start-maximized");
+            info.ArgumentList.Insert(0,"--lang=zh-CN");
+            info.ArgumentList.Insert(0,"--disable-features=msEdgeTranslate,Translate");
+        }
         if (observe)
         {
             // Only this disposable profile can publish a localhost observation

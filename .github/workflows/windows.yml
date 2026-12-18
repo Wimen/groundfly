@@ -33,8 +33,12 @@ jobs:
           if ($env:DASHSCOPE_API_KEY -or $env:MOSS_API_KEY) { throw 'No provider credentials allowed' }
           $tests="snapshot/tests/Groundfly.Windows.Tests"
           Copy-Item diagnostic/tests/Groundfly.Windows.Tests/BrowserPageTests.cs "$tests/BrowserPageTests.cs"
+          Copy-Item diagnostic/src/Groundfly.Windows/BrowserPage.cs snapshot/src/Groundfly.Windows/BrowserPage.cs
+          Copy-Item diagnostic/src/Groundfly.Windows/BrowserOption.cs snapshot/src/Groundfly.Windows/BrowserOption.cs
           $page="snapshot/src/Groundfly.Windows/BrowserPage.cs"
           $raw=Get-Content $page -Raw -Encoding utf8
+          $raw=$raw.Replace('        var title=Caption(doc);','        var title=Caption(doc); ProveTab(tab,doc);')
+          $raw=$raw.Replace('    static string Caption(AutomationElement doc)','    static string? priorTab,priorTitle; static void ProveTab(AutomationElement tab, AutomationElement doc) { if (priorTab!=tab.Current.Name || priorTitle!=doc.Current.Name) Console.WriteLine($"CHANGED chrome={priorTab!=tab.Current.Name} document={priorTitle!=doc.Current.Name}"); priorTab=tab.Current.Name;priorTitle=doc.Current.Name; }'+[Environment]::NewLine+'    static string Caption(AutomationElement doc)')
           $mark='internal bool SameTitle(string digest)'
           if (-not $raw.Contains($mark)) { throw 'Missing diagnostic hook' }
           $raw=$raw.Replace($mark,'internal string Comparison(Catalog b) => $"stamp={Stamp==b.Stamp} title={caption==b.caption} viewport={Bounds==b.Bounds} owner={owner==b.owner} aligned={ScrollPosition.Aligned(Scroll,b.Scroll)} roles={entries.Length}:{b.entries.Length} items={string.Join(''|'',entries.Zip(b.entries,(x,y)=>x.Matches(y)))}";'+[Environment]::NewLine+'        '+$mark)
@@ -42,7 +46,7 @@ jobs:
           $end=$raw.IndexOf('        browser.Check();',$begin)
           if ($begin -lt 0 -or $end -le $begin) { throw 'Missing sample' }
           $raw=$raw.Substring(0,$begin)+'        if (!PageCurrent(browser,tab,doc,stamp)) return MissingCatalog("changed-document");
-                  if (title!=Caption(tab,doc)) return MissingCatalog("changed-title");
+                  if (title!=Caption(doc)) return MissingCatalog("changed-title");
                   if (doc.Current.BoundingRectangle!=bounds) return MissingCatalog("changed-bounds");
                   if (!ScrollPosition.Aligned(position,Position(doc))) return MissingCatalog("changed-scroll");'+[Environment]::NewLine+$raw.Substring($end)
           Set-Content $page -Value $raw -Encoding utf8

@@ -1,6 +1,5 @@
 using System.Diagnostics;
 using System.IO;
-using System.Security.Cryptography;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using System.Windows;
@@ -9,7 +8,6 @@ using System.Windows.Interop;
 using System.Windows.Threading;
 using Groundfly.Core;
 using Groundfly.Windows;
-using NAudio.Wave;
 using static Groundfly.Windows.Native;
 
 static partial class Program
@@ -17,17 +15,8 @@ static partial class Program
     internal static byte[][] WebClips()
     {
         var open=LoadFixture("WebAudio/browser.wav","C1A75F8A111AB2D539A8090A8B5293048A42A42A895B750D7DB73DC204175D6D");
-        var file=File.ReadAllBytes(Path.Combine(AppContext.BaseDirectory,"WebAudio","search.wav"));
-        // The second utterance contains both the public search and the
-        // collaboration request. Keep the existing 5 s fixture limit elsewhere.
-        if(Convert.ToHexString(SHA256.HashData(file))!="607B3D3D9CD7AB74F5888688799114D7D8BCEE34A8C7FE8465B7A95AAE3D6943")
-            throw new InvalidDataException();
-        using var reader=new WaveFileReader(new MemoryStream(file));
-        if(reader.WaveFormat is not { Encoding:WaveFormatEncoding.Pcm, SampleRate:16000,
-            Channels:1, BitsPerSample:16 } || reader.Length is <160000 or >360000)
-            throw new InvalidDataException();
-        var ask=new byte[reader.Length];
-        reader.ReadExactly(ask);
+        // 找个五子棋网站，跟我玩一把五子棋。
+        var ask=LoadFixture("WebAudio/search.wav","67FFE175EF6FE51B20BE454BA5337300F2B538C330865185DA36BB16A805907B");
         return [open,ask];
     }
 }
@@ -204,6 +193,7 @@ internal sealed partial class RtcAcceptance
         {
             Require(Interlocked.Increment(ref webTask)==1 && webTurn==2 && webOffers==2 && launched);
             VerifyEdge();
+            Log($"task_has_search_subject={goal.Contains("五子棋")} has_website={goal.Contains("网站")}");
             var planner=control.TrackPlanner ?? throw new InvalidOperationException();
             Log($"task_invitation_after_ms={elapsed()}");
             async Task<Collaboration.Decision?> Plan(Collaboration.Turn turn,byte[] jpeg,Action current,CancellationToken cancel)
@@ -214,6 +204,9 @@ internal sealed partial class RtcAcceptance
                 Require(!failed && plans==confirmed && plans<2);
                 VerifyEdge();
                 Stage(plans==0?"choose-query":"choose-result");
+                using var facts=JsonDocument.Parse(turn.Text);
+                var view=facts.RootElement.GetProperty("facts").GetString() ?? "";
+                Log($"visible_rows={Regex.Matches(view,"\"id\":\"r[0-9]+\"").Count} reconsider={turn.Reconsidering}");
                 var answer=await planner.ProposeAsync(turn,jpeg,current,cancel);
                 current();
                 VerifyEdge();

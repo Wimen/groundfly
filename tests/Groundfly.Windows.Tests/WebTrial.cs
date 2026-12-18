@@ -272,7 +272,6 @@ internal sealed partial class RtcAcceptance
             if(reply==QwenReply.LocalReceipt) local++;
             Log($"desktop_reply={reply}");
         }
-        CanvasHandoff.Trace=message=>Log("handoff_trace="+message);
         bar.CuePainted+=_=>Log("wpf_cue_painted");
         bar.CollaborationHandoff+=_=>Failure("user_click_required");
         bar.CollaborationStep+=step=>
@@ -289,7 +288,7 @@ internal sealed partial class RtcAcceptance
                 {
                     // After the second white move ask a spoken side question.
                     // Keep the user still until the assistant has answered.
-                    if(whites==2 && !questionDue)
+                    if(whites==2 && !questionVerified)
                     {
                         questionDue=true;
                         return;
@@ -341,7 +340,6 @@ internal sealed partial class RtcAcceptance
                 current();
                 VerifyEdge();
                 Stage("decision-"+plans);
-                Log($"decision_input={turn.ParticipantActed}");
                 using var data=JsonDocument.Parse(turn.Text);
                 bool listed=data.RootElement.TryGetProperty("search_results",out var rows);
                 if(listed) Log("visible_rows="+rows.GetArrayLength());
@@ -497,11 +495,14 @@ internal sealed partial class RtcAcceptance
                 note.Scene.Items.Any(item=>item.Text==reply.Text);
             Log($"side_note visible={displayed} input_delta={attempts-beforeQuestion} plans_delta={plans-planned} "+
                 $"starts={trace.Starts} bound={trace.BoundInputs} mic_open={mic.DeviceStops==0} paused={ongoing.Paused}");
-            Require(reply.Watching && !numeric && !ongoing.Paused &&
+            bool compact=bar.TaskTitle.Text=="等你操作" && bar.TaskDetail.Text=="" &&
+                AutomationProperties.GetHelpText(bar.TaskTitle)==reply.Text;
+            Log($"side_compact={compact}");
+            Require(displayed && compact && reply.PreferMargin && reply.Watching && !numeric && !ongoing.Paused &&
                 !Exists("wait-3") && attempts==beforeQuestion && plans==planned && presented==shown &&
                 trace.Starts==4 && trace.BoundInputs==4 && mic.DeviceStarts==1 && mic.DeviceStops==0);
             VerifyEdge();
-            questionVerified=displayed && reply.OnScreen;
+            questionVerified=true;
             Signal("wait-"+(++blackRequests));
             Log("participant_after_answer="+blackRequests);
             await WaitUntil(()=>retired || Exists("failed") || participant.HasExited ||

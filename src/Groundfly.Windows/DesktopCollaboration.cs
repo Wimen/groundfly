@@ -20,6 +20,7 @@ public partial class DesktopBar
     Func<nint,bool>? adoptDuringTask;
     TaskIntervention? taskControl;
     bool awaitingVoiceReturn;
+    (long Id, TaskIntervention.Answer Answer)? taskNote;
     long resumeStamp;
 
     void ResumeObservation(object sender,RoutedEventArgs e)
@@ -96,12 +97,36 @@ public partial class DesktopBar
 
     void TaskStatus(string title,string detail,bool wrap=false)
     {
+        taskNote=null;
         awaitingVoiceReturn=false;
         System.Windows.Automation.AutomationProperties.SetHelpText(TaskTitle,"");
         TaskTitle.TextWrapping=wrap ? TextWrapping.Wrap : TextWrapping.NoWrap;
         TaskTitle.Text=title;
         TaskDetail.Text=detail;
         TaskDetail.Visibility=detail.Length>0 ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    void ShowAnswer(TaskIntervention.Answer answer,bool painted)
+    {
+        string title=painted ? answer.Watching ? "等你操作" : "已暂停" : answer.Text;
+        string detail=painted ? answer.Watching ? "" : "说「继续」后重新查看" :
+            answer.Watching ? "等你操作" : "已暂停 · 说「继续」后重新查看";
+        string help=painted ? answer.Text : "";
+        if (TaskTitle.Text==title && TaskDetail.Text==detail &&
+            System.Windows.Automation.AutomationProperties.GetHelpText(TaskTitle)==help) return;
+        TaskStatus(title,detail,wrap:!painted);
+        System.Windows.Automation.AutomationProperties.SetHelpText(TaskTitle,help);
+    }
+
+    // A note may run out of room at this DPI or be displaced by another
+    // overlay. Keep its fallback in sync with this exact line after layout.
+    void SyncAnswerNote()
+    {
+        if (taskNote is not { } current || !CollaborationOpen || !IsVisible ||
+            taskControl?.Revision!=current.Answer.Revision) return;
+        ShowAnswer(current.Answer,VisibleNotes is { IsVisible:true } layer &&
+            layer.Lines.Any(line=>line.Id==current.Id));
+        taskNote=current;
     }
 
     // A voice handoff is already authorized for desktop preview. A typed
@@ -326,10 +351,24 @@ public partial class DesktopBar
                     control.Revision!=answer.Revision || !DesktopScreen.CanInteract()) return;
                 // A question never causes a capture or a control lookup.
                 // The existing window preview is only used to place text.
-                if (answer.OnScreen && desktopVideo && !dispatch.Busy && !RequireFreshReview &&
+                long? noteId=null;
+                if (answer.PreferMargin && desktopVideo && !dispatch.Busy && !RequireFreshReview &&
                     seen is { Frame:{ } frame, Stamp.Title:int title } && seen.Target==target && seen.Stamp==TaskStamp())
+                {
                     DrawNotes(new(DesktopAction.ScreenNote,answer.Text),frame,title);
-                TaskStatus(answer.Text,answer.Watching ? "等你操作" : "已暂停 · 说「继续」后重新查看",wrap:true);
+                    if (VisibleNotes?.Scene.Items.LastOrDefault() is { } item && item.Text==answer.Text)
+                    {
+                        noteId=item.Id;
+                    }
+                }
+                // Avoid expanding the bar across a browser hit-test point
+                // while the transparent note finishes its first layout.
+                ShowAnswer(answer,noteId!=null);
+                if (noteId is long id)
+                {
+                    taskNote=(id,answer);
+                    Dispatcher.InvokeAsync(SyncAnswerNote,System.Windows.Threading.DispatcherPriority.Loaded);
+                }
                 FitDisplay(VisualTreeHelper.GetDpi(this).DpiScaleX);
             }
             if (Dispatcher.CheckAccess()) Show();
@@ -557,10 +596,25 @@ public partial class DesktopBar
             visualHistory.Observe(seen.Frame?.Scope,seen.Stamp.Title,seen.Layout);
             // Keep the normal local change check available after a question.
             // Explicit pauses never enter this observation path.
-            if(control.RestoringWait) CanvasHandoff.Trace?.Invoke($"rebase waiting={waitingForUser} active={participant.Active} surface={visualHistory.Surface!=null}");
             if (control.RestoringWait && waitingForUser)
             {
-                participant.Restore(seen,visualHistory.Surface);
+                var surface=visualHistory.Surface;
+                for (int attempt=0;!participant.Restore(seen,surface);attempt++)
+                {
+                    // A transient overlay can cover the renderer while the
+                    // answer is laid out. Never adopt intervening input as a
+                    // gesture, or listen on a different document or frame.
+                    if (attempt<2)
+                    {
+                        await Task.Delay(80,cancel);
+                        var fresh=await Read(cancel);
+                        Current();
+                        if (fresh.Tick==seen.Tick && fresh.Equivalent(seen)) continue;
+                    }
+                    explicitWait="请切回原页面";
+                    control.Hold(observed);
+                    control.CheckObservation(observed);
+                }
                 RememberBaseline(seen);
             }
             var image=restrict!=null ? restrict(seen) : seen.Frame!.Jpeg;

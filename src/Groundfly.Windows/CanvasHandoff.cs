@@ -16,7 +16,7 @@ internal sealed class CanvasHandoff : IDisposable
 {
     const uint CaptureStart=8,CaptureEnd=9,SkipOwnProcess=2;
     delegate void Notify(nint hook,uint kind,nint window,int obj,int child,uint thread,uint when);
-    [DllImport("user32.dll",SetLastError=true)] static extern nint SetWinEventHook(uint first,uint last,nint module,
+    [DllImport("user32.dll")] static extern nint SetWinEventHook(uint first,uint last,nint module,
         Notify callback,uint process,uint thread,uint flags);
     [DllImport("user32.dll")] static extern bool UnhookWinEvent(nint hook);
     [DllImport("user32.dll")] static extern nint WindowFromPoint(WindowNavigation.Point point);
@@ -78,16 +78,15 @@ internal sealed class CanvasHandoff : IDisposable
         callback=Changed;
     }
 
-    // Isolated Windows trial only. Retain no content, handles, positions or user identifiers.
-    internal static Action<string>? Trace;
     internal bool Active => hook!=0;
 
     // A spoken question can rebase an open wait. Discard old evidence
     // and observe only subsequent gestures against the new baseline.
-    internal void Restore(CollaborationView view,BrowserCanvas? surface)
+    internal bool Restore(CollaborationView view,BrowserCanvas? surface)
     {
-        Trace?.Invoke($"restore active={Active} dispatch={dispatch} surface={surface!=null}");
-        if (!Active && dispatch>0 && surface!=null) Listen(view,surface);
+        if (Active || dispatch<=0 || surface==null) return true;
+        Listen(view,surface);
+        return Active;
     }
 
     // Arm only after Groundfly's complete input batch and two independent
@@ -103,18 +102,14 @@ internal sealed class CanvasHandoff : IDisposable
         Clear();
         var target=view.Target;
         uint thread=GetWindowThreadProcessId(target.Handle,out var pid);
-        if (thread==0 || pid<=0 || target.Pid!=pid || target.Handle!=GetForegroundWindow())
-        { Trace?.Invoke("listen-owner");return; }
-        if(view.Tick is not uint sent || view.Frame?.Scope is not { } scope || view.Layout==null)
-        { Trace?.Invoke($"listen-incomplete tick={view.Tick!=null} scope={view.Frame?.Scope!=null} layout={view.Layout!=null}");return; }
-        if(!ChromiumAccessibility.RendererFor(scope,out renderer) || renderer==0 || renderer!=surface.Renderer)
-        { Trace?.Invoke($"listen-renderer empty={renderer==0}");return; }
+        if (thread==0 || pid<=0 || target.Pid!=pid || target.Handle!=GetForegroundWindow() ||
+            view.Tick is not uint sent || view.Frame?.Scope is not { } scope || view.Layout==null ||
+            !ChromiumAccessibility.RendererFor(scope,out renderer) || renderer==0 || renderer!=surface.Renderer) return;
         hook=SetWinEventHook(CaptureStart,CaptureEnd,0,callback,(uint)pid,thread,SkipOwnProcess);
-        if (hook==0) {Trace?.Invoke("listen-hook-error="+Marshal.GetLastPInvokeError()); return;}
+        if (hook==0) return;
         baseline=view;
         canvas=surface;
         gesture=new(sent);
-        Trace?.Invoke($"armed dispatch={dispatch}");
     }
 
     // Some Chromium versions direct hit tests to the root through a
@@ -141,7 +136,6 @@ internal sealed class CanvasHandoff : IDisposable
         confirmed=null;
         gesture?.Signal(kind==CaptureStart,window,when,
             GetForegroundWindow()==baseline.Target.Handle && OnCanvas(window,when));
-        Trace?.Invoke($"event begin={kind==CaptureStart} paired={gesture?.Paired}");
         sampling?.Cancel();
         if (gesture?.Paired==true && !lifetime.IsCancellationRequested)
         {
@@ -188,7 +182,7 @@ internal sealed class CanvasHandoff : IDisposable
     internal void Clear()
     {
         sampling?.Cancel();
-        if (hook!=0) { UnhookWinEvent(hook); Trace?.Invoke("cleared"); }
+        if (hook!=0) UnhookWinEvent(hook);
         hook=renderer=0;
         gesture=null;
         baseline=confirmed=null;
@@ -217,7 +211,7 @@ internal sealed class CanvasHandoff : IDisposable
             // frame. It cannot consume or retire a newer confirmation.
             if (current.Tick is not uint now || confirmed.Tick is not uint then ||
                 unchecked((int)(now-then))<0) return null;
-            if (confirmed.Equivalent(current) && Gesture.CanReuse(then,now,LastInputTick())) {Trace?.Invoke("confirmed-reused");return dispatch;}
+            if (confirmed.Equivalent(current) && Gesture.CanReuse(then,now,LastInputTick())) return dispatch;
             confirmed=null;
         }
         if (first?.Frame is not { } a || ReferenceEquals(a.Preview,b.Preview) ||
@@ -236,10 +230,8 @@ internal sealed class CanvasHandoff : IDisposable
         {
             var area=surface.Surface;
             var center=new Point(area.Left+area.Width/2,area.Top+area.Height/2);
-            bool pixels=VisualChange.LocalChange(original.Preview,a.Preview,b.Preview,scope.Client,area,out changed);
-            bool unchanged=pixels && BrowserCanvas.At(scope,center,token)==surface;
-            Trace?.Invoke($"evidence pixels={pixels} same_canvas={unchanged}");
-            return unchanged;
+            return VisualChange.LocalChange(original.Preview,a.Preview,b.Preview,scope.Client,area,out changed) &&
+                BrowserCanvas.At(scope,center,token)==surface;
         }
         try
         {
@@ -250,7 +242,6 @@ internal sealed class CanvasHandoff : IDisposable
                 ChromiumAccessibility.RendererFor(scope,out var visible) && visible==renderer)
             {
                 exclusions.Protect(surface,changed);
-                Trace?.Invoke($"confirmed dispatch={dispatch}");
                 confirmed=current;
                 return dispatch;
             }

@@ -19,7 +19,12 @@ public sealed class TaskIntervention
     public event Action? Changed;
     // A side question may only display text. Its payload has no target,
     // coordinates, app command, instruction update or handback flag.
-    public readonly record struct Answer(long Revision,string Text,bool OnScreen,bool Watching);
+    public readonly record struct Answer(long Revision,string Text,bool OnScreen,bool Watching)
+    {
+        // Keep the provider's display choice available for diagnostics.
+        // An active visual wait already has a place for a short reply.
+        public bool PreferMargin => OnScreen || Watching;
+    }
     public event Action<Answer>? Answered;
     internal readonly record struct EndRequest(long Revision,string Call);
     internal EndRequest? Ending { get { lock (gate) return ending; } }
@@ -346,7 +351,7 @@ public sealed class TaskVoice(Func<string,TaskIntervention,CancellationToken,Tas
     internal static object AnswerDefinition => new { type="function",function=new {
         name=AnswerTool,description="回答用户插话，或按要求在屏幕旁写一条提示。保持原任务和等待条件。",
         parameters=new { type="object",required=new[]{"display","text"},additionalProperties=false,properties=new {
-            display=new {type="string",@enum=new[]{"screen_note","reply"},description="要求在旁边写字或标注用 screen_note，其他回答用 reply。"},
+            display=new {type="string",@enum=new[]{"screen_note","reply"},description="要求在旁边写字或标注用 screen_note，其他回答用 reply。看屏等待时简答也优先在窗口旁显示。"},
             text=new {type="string",maxLength=80,description="直接给用户看的短句。没有可信数据就说明无法判断，不能猜测或均分数值。"}
         }}
     }};

@@ -15,7 +15,7 @@ if ($Build) {
 }
 
 $driver = "tests/Groundfly.Windows.Tests/bin/Release/net10.0-windows/Groundfly.Windows.Tests.dll"
-foreach ($scenario in "--launch", "--new-tab", "--collaboration-notepad") {
+foreach ($scenario in "--launch", "--new-tab", "--search-results", "--collaboration-notepad") {
     dotnet $driver $scenario
     if ($LASTEXITCODE) { throw "Windows check failed for $scenario." }
 }

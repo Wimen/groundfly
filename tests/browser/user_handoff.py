@@ -371,6 +371,8 @@ def play(board, hwnd, args, log, end):
                 continue  # White moved between reading the log and checking the dialog.
             verify_result(rows, result)
             board.check_session()
+            if args.rounds == 0:
+                require(len(rows) >= 9, "shorter game than expected")
             log("site_result", winner=result, moves=len(rows))
             return rows
         if args.rounds and len(rows) == args.rounds * 2:
@@ -384,7 +386,8 @@ def play(board, hwnd, args, log, end):
                 now = time.monotonic()
                 if due is None:
                     log("handoff", number=number)
-                    due = now + (args.delay_ms / 1000)
+                    delay = 0.52 if number in (2, 4) else args.delay_ms / 1000
+                    due = now + delay
                 if now >= due:
                     rows = place_black(board, hwnd, rows, home, log)
                     if rows is None:

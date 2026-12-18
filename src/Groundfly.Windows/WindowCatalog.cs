@@ -187,14 +187,20 @@ internal static class WindowCatalog
     // foreground identity instead of trusting a process creation result.
     internal sealed class Opening(IAppLaunch app)
     {
-        // Slow first-run browsers can need more than six seconds to
-        // create the first interactive window. Only extend observation,
-        // never launch twice. A takeover ends the check immediately.
+        // A cold browser can take several seconds to create a window.
+        // Never launch twice. A takeover ends the check immediately.
         int ObservationMs => app is BrowserLaunch ? 12000 : 6500;
         internal int TimeoutMs => ObservationMs+2500;
         volatile bool issued;
         internal WindowChoice? Verified { get; private set; }
         internal bool Activating(nint hwnd) => issued && hwnd != 0 && app.Matches(hwnd);
+
+        // A background browser has not established intent by taking focus.
+        // Require the exact new process and one stable, interactive window.
+        internal static bool CanRaise((int Pid,long Start) child, WindowChoice first, WindowChoice[] current,
+            uint? originalInput, uint? input) =>
+            originalInput != null && originalInput == input && !first.Minimized &&
+            (first.Pid,first.ProcessStart) == child && current is [var only] && SameActivation(first,only,true);
 
         internal Applied Run(nint foreground, DesktopDispatch.Ticket ticket, VoiceSource? source)
         {
@@ -202,23 +208,34 @@ internal static class WindowCatalog
             if (!Focused(foreground,source) || !app.IsCurrent(ct) || Find(app.Name,ct,app).Length != 0 ||
                 !Focused(foreground,source)) throw new OperationCanceledException();
 
+            var input = LastInputTick();
             ticket.Claim();
             var unknown = new Applied(Outcome.Unverified, $"请检查 {app.Name} 是否已打开，不会重复启动。");
             if (ct.IsCancellationRequested || !ticket.InputCurrent || !Focused(foreground,source)) return unknown;
             issued = true;
-            app.Open();
+            (int Pid,long Start)? child = null;
+            if (app is BrowserLaunch browser) child = browser.StartTracked();
+            else app.Open();
             var clock = Stopwatch.StartNew();
+            long nextCheck = 800;
+            WindowChoice? requested = null;
+            bool sawWindow = false, arrived = false;
             while (!ct.IsCancellationRequested && ticket.InputCurrent &&
                 clock.ElapsedMilliseconds < ObservationMs && DesktopScreen.CanInteract())
             {
                 var current = GetForegroundWindow();
+                // Even a transient foreground change ends permission to
+                // bring a background window forward. Passive checks continue.
+                if (current != foreground) child = null;
                 if (current != 0 && current != foreground)
                 {
-                    if (!app.Matches(current)) break;
+                    if (!app.Matches(current)) return unknown;
+                    arrived = true;
                     if (Read(current,application:app) is { Minimized:false } first && InputSurface.Available(current) &&
                         !ct.WaitHandle.WaitOne(70) && GetForegroundWindow() == current &&
                         Read(current,application:app) is { Minimized:false } second && first.Pid == second.Pid &&
                         first.ProcessStart == second.ProcessStart && app.Matches(current) &&
+                        (requested == null || SameActivation(requested,second,true)) &&
                         InputSurface.Available(current) && GetForegroundWindow() == current &&
                         ticket.InputCurrent && !ct.IsCancellationRequested)
                     {
@@ -226,9 +243,36 @@ internal static class WindowCatalog
                         return new(Outcome.Done,$"已打开 {app.Name}。");
                     }
                 }
+                else if (child is { } started && clock.ElapsedMilliseconds >= nextCheck)
+                {
+                    nextCheck = clock.ElapsedMilliseconds + 300;
+                    var windows = Find(app.Name,ct,app);
+                    // Consume the opportunity on the first non-empty lookup.
+                    // Never choose another window after a mismatch or refusal.
+                    if (windows.Length != 0) { sawWindow = true; child = null; }
+                    if (windows is [var candidate] && (candidate.Pid,candidate.ProcessStart) == started &&
+                        !candidate.Minimized && InputSurface.Available(candidate.Handle) &&
+                        !ct.WaitHandle.WaitOne(70) && GetForegroundWindow() == foreground &&
+                        app.IsCurrent(ct) && CanRaise(started,candidate,Find(app.Name,ct,app),input,LastInputTick()) &&
+                        app.Matches(candidate.Handle) && InputSurface.Available(candidate.Handle) &&
+                        Focused(foreground,source) && GetForegroundWindow() == foreground &&
+                        LastInputTick() == input && ticket.InputCurrent &&
+                        !ct.IsCancellationRequested && clock.ElapsedMilliseconds < ObservationMs)
+                    {
+                        // Windows can leave the new window behind the bar.
+                        // Ask once and verify using the normal foreground path.
+                        requested = candidate;
+                        SetForegroundWindow(candidate.Handle);
+                    }
+                }
                 if (ct.WaitHandle.WaitOne(40)) break;
             }
-            return unknown;
+            if (app is not BrowserLaunch || ct.IsCancellationRequested || !ticket.InputCurrent ||
+                clock.ElapsedMilliseconds < ObservationMs)
+                return unknown;
+            if (arrived) return new(Outcome.Unverified,$"{app.Name} 窗口尚未就绪，请检查后再继续。");
+            if (sawWindow) return new(Outcome.Unverified,$"{app.Name} 未到前台，请从任务栏切换。");
+            return new(Outcome.Unverified,$"尚未看到 {app.Name} 窗口，不会重复启动。");
         }
     }
 

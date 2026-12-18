@@ -30,7 +30,7 @@ jobs:
           python-version: '3.12'
       - name: Build the isolated test driver
         run: |
-          if ((git rev-parse HEAD:src) -ne '7ff1ae36c4a51898c80cd0fa0678aaca33b42d38') { throw 'Wrong app' }
+          if ((git rev-parse HEAD:src) -ne '4e25a0983d84d349a4d11c4340fbc4d68a878930') { throw 'Wrong app' }
           python -m pip install --only-binary=:all: --require-hashes -r tests/browser/match-requirements.txt
           if ($LASTEXITCODE) { throw 'Missing Windows test dependencies' }
           dotnet build tests/Groundfly.Windows.Tests -c Release

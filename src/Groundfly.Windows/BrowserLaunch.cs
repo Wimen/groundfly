@@ -21,7 +21,7 @@ internal sealed class BrowserLaunch : IAppLaunch
 #if GROUNDFLY_FIXTURES
     // The hosted Windows test executable supplies a disposable Edge profile.
     // There is no command-line, environment or provider option for this hook.
-    internal static Action<ProcessStartInfo>? FixtureStart { get; set; }
+    internal static Func<ProcessStartInfo,Process>? FixtureStart { get; set; }
 #endif
 
     BrowserLaunch(string request, string name, string file)
@@ -93,7 +93,11 @@ internal sealed class BrowserLaunch : IAppLaunch
             System.ComponentModel.Win32Exception or NotSupportedException) { return false; }
     }
 
-    public void Open()
+    public void Open() => StartTracked();
+
+    // A launcher may exit immediately after handing off to an existing
+    // browser. Only the child we started is eligible for background recovery.
+    internal (int Pid,long Start)? StartTracked()
     {
         var info = new ProcessStartInfo(file)
         {
@@ -103,8 +107,16 @@ internal sealed class BrowserLaunch : IAppLaunch
         foreach (var name in new[] { "DASHSCOPE_API_KEY", "MOSS_API_KEY", "DASHSCOPE_BASE_URL", "GROUNDFLY_PROVIDER" })
             info.Environment.Remove(name);
 #if GROUNDFLY_FIXTURES
-        if (FixtureStart is { } start) { start(info); return; }
+        if (FixtureStart is { } start) return Identity(start(info)); // Owned by the fixture.
 #endif
         using var child = Process.Start(info) ?? throw new InvalidOperationException();
+        return Identity(child);
+
+        static (int Pid,long Start)? Identity(Process process)
+        {
+            try { return process.HasExited ? null : (process.Id,process.StartTime.ToFileTimeUtc()); }
+            catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception
+                or NotSupportedException) { return null; }
+        }
     }
 }

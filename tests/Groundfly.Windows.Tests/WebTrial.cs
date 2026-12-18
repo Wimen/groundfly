@@ -295,6 +295,14 @@ internal sealed partial class RtcAcceptance
             if(step.Action=="click" && receipt.Outcome==Outcome.Dispatched && webTurn==3 && whites<blackRequests)
             {
                 ++whites;
+                // Real users often start moving while the assistant is still
+                // checking its own input. Let the participant act early on
+                // alternate turns, once the site itself confirms that input.
+                if (whites is 1 or 3 && !Exists("finished"))
+                {
+                    Signal("wait-"+(++blackRequests));
+                    Log("early_participant_enabled="+blackRequests);
+                }
                 return;
             }
             if(step.IsDrawing && receipt.Outcome==Outcome.Pointed) return;
@@ -468,7 +476,7 @@ internal sealed partial class RtcAcceptance
             Require(!failed && !Exists("failed") && !participant.HasExited &&
                 VerifyEdge().ProcessStart==first.ProcessStart && trace.Frames>pausedFrames &&
                 proposals==2 && trace.Starts==3 && trace.BoundInputs==3 && webTask==1 &&
-                searches==1 && confirmed==1 && waits>=4 && whites>=4 && claims>=whites &&
+                searches==1 && confirmed==1 && waits>=3 && whites>=4 && claims>=whites && blackRequests>=5 &&
                 mic.DeviceStarts==1 && mic.DeviceStops==0);
             verified=true;
             Log($"one_peer=true one_task=true one_mic=true white_inputs={whites} wait_cues={waits} result=finished");

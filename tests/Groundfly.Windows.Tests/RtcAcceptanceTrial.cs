@@ -38,7 +38,7 @@ internal sealed partial class RtcAcceptance
             Stage("proposal-guard");
             Timing(turn,"proposal");
             Require(allowed() && turn<=clips.Length && turn==audio.Requested && turn==trace.Starts &&
-                turn==trace.Commits && trace.Receipts==turn-1 && prompts==0 && plan.Steps.Count==1);
+                turn==trace.BoundInputs && trace.Receipts==turn-1 && prompts==0 && plan.Steps.Count==1);
             var action=plan.Steps[0];
             Log($"turn={turn} proposed_action={action.Action} shape={action.Shape}");
             // Reject every operation other than this exact synthetic field
@@ -160,7 +160,7 @@ internal sealed partial class RtcAcceptance
             finally
             {
                 Log($"totals pcm_blocks={trace.AudioBlocks} pixel_frames={trace.Frames} vad_starts={trace.Starts} "+
-                    $"commits={trace.Commits} proposals={proposals} previews={previews} native_dispatches={attempts} "+
+                    $"commits={trace.Commits} confirmed_inputs={trace.BoundInputs} proposals={proposals} previews={previews} native_dispatches={attempts} "+
                     $"verified_edits={verified} receipts={trace.Receipts} provider_foreground={Volatile.Read(ref document.SawProviderFocus)}");
                 if(attempts!=0 && verified!=1) await document.Diagnose(Log);
             }

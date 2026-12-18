@@ -2,13 +2,15 @@
 
 The published app accepts voice requests. The Windows validation job launches that exact binary with no arguments. Its separate `--wing-smoke` driver checks the wing, setup and microphone permission paths.
 
+[Windows validation with LibreOffice 26.8.3](https://github.com/Wimen/groundfly/actions/runs/50223981438) passed the Writer and Calc checks on disposable documents. Microsoft Word and Excel still need a separate run.
+
 The deterministic tests below use a separate command bar built only for development. They test local action delivery, handoff and readback on live applications. They do not measure speech recognition or model quality. The driver launches only the test host beside it, gives it a disposable profile and deletes that profile after the run. A published build rejects `--typed-fixture`.
 
 Run these tests on a disposable hosted Windows validation worker. They send real mouse and keyboard input. No API keys, clipboard access, Office macros or Office automation APIs are needed.
 
 ## Notepad
 
-The regular Windows validation script runs `--floating`. The test corrects a pending title, verifies the text and requests an automatic append. Pointer movement must stop it before dispatch. The simulated user clicks Notepad and types a room name. A new, confirmed Home command must put the caret at the beginning without changing the user's text. The test reads the editor through UI Automation and checks the native selection. Later app switches must preserve the document.
+The regular Windows validation script runs `--floating`. The test corrects a pending title, verifies the text and requests an automatic append. Pointer movement must stop it before dispatch. The simulated user clicks Notepad and types a room name. A new, confirmed Home command must put the caret at the beginning without changing the user's text. The test reads the editor through UI Automation and checks the native selection. The next window switch requires review because Windows cannot verify the effect of Home in every app. A later unambiguous switch can proceed after preview. Both must preserve the document.
 
 ## LibreOffice Writer and Calc
 

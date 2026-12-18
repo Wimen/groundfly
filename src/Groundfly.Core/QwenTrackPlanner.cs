@@ -249,8 +249,11 @@ public sealed class QwenTrackPlanner
         if (Interlocked.Exchange(ref closed,1)!=0) return;
         bool rejected=discarded && report.Reason==Collaboration.Stop.Invalid &&
             previous?.Number==report.Frames && accepted==null;
-        string? terminal=Volatile.Read(ref spokenCall) ?? preceding;
-        if (terminal==null && !rejected) return;
+        // A control accepted after the last decision has not been observed.
+        // Never acknowledge that new request with the old task's result.
+        long expected=previous?.Intervention ?? 0;
+        bool OwnsResult() => control.Current(expected) && Volatile.Read(ref spokenCall)==null && guard();
+        if (!OwnsResult() || preceding==null && !rejected) return;
         var result=report.Reason switch
         {
             Collaboration.Stop.Finished when accepted?.Action=="finish" => Outcome.Done,
@@ -260,7 +263,17 @@ public sealed class QwenTrackPlanner
         };
         // A text-only reply has no call. Never reuse the prior call ID or
         // request more inference. An unsupported tool gets one rejection.
-        if (terminal!=null) await media.SendAsync(QwenTurn.Receipt(terminal,result,true),ct);
+        if (preceding!=null)
+        {
+            try
+            {
+                await media.SendAsync(QwenTurn.Receipt(preceding,result,true),ct,()=>
+                {
+                    if (!OwnsResult()) throw new TaskIntervention.Superseded();
+                });
+            }
+            catch (TaskIntervention.Superseded) { return; }
+        }
         if ((result==Outcome.Done || rejected && guard()) && previous!=null &&
             Volatile.Read(ref busy)==0 && !ct.IsCancellationRequested)
             finishedRevision=previous.Intervention;

@@ -38,7 +38,7 @@ static partial class ConversationTests
             stop.Cancel();
             try { await listen; } catch (OperationCanceledException) when (stop.IsCancellationRequested) { }
         }
-        string[] cases=["again","split","decline","missing","blocked","orphan","changed","speech","local","skip","wrong","timeout"];
+        string[] cases=["intervene-at-finish","again","split","decline","missing","blocked","orphan","changed","speech","local","skip","wrong","timeout"];
         var results=await Task.WhenAll(cases.Select(ReturnOnTracks));
         for (int i=0;i<cases.Length;i++) check(results[i],"same-peer return to desktop listening: "+cases[i]);
         await InterruptedInvitation(false,check);
@@ -115,6 +115,12 @@ static partial class ConversationTests
             var report=await RunAsync(goal,_=>Task.FromResult(new View([255,216,1,255,217],"visible",true)),
                 (turn,image,cancel)=>planner.ProposeAsync(turn,image,()=>cancel.ThrowIfCancellationRequested(),cancel),
                 (_,_)=>throw new Exception("Unexpected task write"),_=>{},token,control);
+            if (scenario=="intervene-at-finish")
+            {
+                voice!.SpeechStarted(null);
+                if (voice.Apply("""{"action":"revise","instruction":"A later request"}""","latest")!="revised")
+                    throw new Exception("Late control did not bind");
+            }
             if (scenario!="missing") await planner.CompleteAsync(report,token);
         });
         var capture=Source(wire,_=>{}) with
@@ -166,7 +172,7 @@ static partial class ConversationTests
                 Proposal(wire,"finish"+i,created:scenario=="orphan",args:scenario=="blocked"
                     ? """{"steps":[{"action":"blocked","value":"Unavailable"}]}"""
                     : """{"steps":[{"action":"finish","value":"Done"}]}""");
-                if (scenario=="missing") break;
+                if (scenario is "missing" or "intervene-at-finish") break;
                 await Next("conversation.item.create");
                 if (scenario is "blocked" or "orphan") break;
                 var update=(await Next("session.update")).GetProperty("session");

@@ -4,6 +4,38 @@ using Groundfly.Windows;
 
 internal static class SystemTextSizeTests
 {
+    internal static void FocusTransfer()
+    {
+        const int strip=11, settings=22;
+        int requests=0;
+        bool Activate(nint destination) => destination==settings && ++requests==1;
+        DesktopBar.SettingsFocus Start() => new(strip,settings,42);
+        var transfer=Start();
+        if (!Start().Ready(settings,42,true,Activate) || requests!=0 ||
+            transfer.Ready(strip,42,true,Activate) || transfer.Ready(0,42,true,Activate) ||
+            transfer.Ready(strip,42,true,Activate) || !transfer.Ready(settings,42,true,Activate) || requests!=1)
+            throw new InvalidOperationException("Expected exactly one asynchronous focus transfer");
+
+        void Interrupt(nint owner, uint? tick, bool available, bool denied=false)
+        {
+            requests=0;
+            var pending=Start();
+            try
+            {
+                pending.Ready(strip,42,true,page=>Activate(page) && !denied);
+                pending.Ready(owner,tick,available,Activate);
+            }
+            catch (OperationCanceledException) when (requests==1) { return; }
+            throw new InvalidOperationException("A cancelled Settings transfer continued");
+        }
+        Interrupt(33,42,true);
+        Interrupt(settings,43,true);
+        Interrupt(settings,null,true);
+        Interrupt(settings,42,false);
+        Interrupt(settings,42,true,denied:true);
+        Console.WriteLine("PASS / Settings focus settles once, input, hidden windows and foreign focus cancel");
+    }
+
     static void Hosted()
     {
         if (Environment.GetEnvironmentVariable("GITHUB_ACTIONS")!="true" ||

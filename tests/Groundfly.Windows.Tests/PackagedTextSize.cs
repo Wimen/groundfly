@@ -21,6 +21,7 @@ static partial class FloatingTests
         var initial = SystemTextSize.SavedPercent();
         if ((initial ?? 100) != 100)
             throw new InvalidOperationException("Expected the default Windows text size");
+        SystemTextSizeTests.FocusTransfer();
         using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(115));
         var ct = limit.Token;
         SystemTextSize.State? original = null;
@@ -32,13 +33,36 @@ static partial class FloatingTests
         async Task<AutomationElement> WaitFor(string id, string? title = null)
         {
             var clock = Stopwatch.StartNew();
+            string? previous = null;
             while (!home.HasExited && clock.Elapsed < TimeSpan.FromSeconds(30))
             {
                 ct.ThrowIfCancellationRequested();
                 try
                 {
-                    if (Find(home.Id, id) is { } item && item.Current.IsEnabled &&
-                        (title == null || item.Current.Name == title)) return item;
+                    var item = Find(home.Id, id);
+                    if (item != null && item.Current.IsEnabled && (title == null || item.Current.Name == title)) return item;
+                    if (id == "TaskTitle")
+                    {
+                        // Read only the synthetic host's own strip. Distinguish
+                        // a missed gesture from an explicitly refused change.
+                        var state = item?.Current.Name switch
+                        {
+                            null => "no-strip",
+                            "Windows 文字大小" => "preview",
+                            "已停止调整" or "请核对设置" or "设置已变化" or "还原已停止" => "refused",
+                            _ => "pending"
+                        };
+                        if (state != previous)
+                        {
+                            var reason = state == "refused" ? " " + item?.Current.ItemStatus : "";
+                            Console.WriteLine($"TEXT FIXTURE / {stage}, {clock.ElapsedMilliseconds} ms: {state}{reason}, " +
+                                $"settings foreground={SystemTextSize.ForegroundSettings()!=null}, " +
+                                $"persisted={SystemTextSize.SavedPercent()?.ToString() ?? "absent"}");
+                            previous = state;
+                        }
+                        if (state == "refused")
+                            throw new InvalidOperationException("The fixture refused or could not verify the change");
+                    }
                 }
                 catch (ElementNotAvailableException) { }
                 await Task.Delay(90, ct);
@@ -48,6 +72,26 @@ static partial class FloatingTests
 
         async Task<SystemTextSize.State> Read() =>
             await Task.Run(() => SystemTextSize.Observe(ct), ct).WaitAsync(ct);
+
+        // The marker and the approval strip have the same process ID.
+        // Verify the actual button under the pointer before the sole gesture.
+        async Task PressSetting(AutomationElement button, Rect box, SystemTextSize.State expected)
+        {
+            int x = (int)(box.Left+box.Width/2), y = (int)(box.Top+box.Height/2);
+            await MoveTo(home.Id,x,y);
+            await Task.Delay(80,ct);
+            var hit = AutomationElement.FromPoint(new Point(x,y));
+            while (hit != null && hit.Current.ProcessId == home.Id && !Automation.Compare(hit,button))
+                hit = TreeWalker.ControlViewWalker.GetParent(hit);
+            GetWindowThreadProcessId(WindowFromPoint(new() { X=x, Y=y }),out int pid);
+            ct.ThrowIfCancellationRequested();
+            if (hit == null || hit.Current.ProcessId != home.Id || pid != home.Id ||
+                GetForegroundWindow() != expected.Target.Handle || !button.Current.IsEnabled ||
+                button.Current.BoundingRectangle != box || SystemTextSize.SavedPercent() != expected.RegistryPercent ||
+                !WindowNavigation.GetCursorPos(out var actual) || actual.X != x || actual.Y != y ||
+                SendInput(2,[new() { Flags=2 },new() { Flags=4 }],Marshal.SizeOf<MouseInput>()) != 2)
+                throw new InvalidOperationException("The requested Windows setting gesture was not delivered");
+        }
 
         async Task Change(string words, int from, int to, bool restore=false, bool cancel=false)
         {
@@ -93,7 +137,7 @@ static partial class FloatingTests
             if (GetForegroundWindow() != before.Target.Handle || !apply.Current.IsEnabled ||
                 apply.Current.BoundingRectangle != bounds || SystemTextSize.SavedPercent() != before.RegistryPercent)
                 throw new InvalidOperationException("Preview moved or setting changed before approval");
-            await ClickAt(home.Id, x, y);
+            await PressSetting(apply,bounds,before);
             stage = $"verify receipt {to}";
             await WaitFor("TaskTitle", $"系统文字已调到 {to}%");
             var after = await Read();
@@ -123,7 +167,7 @@ static partial class FloatingTests
                     undo.Current.BoundingRectangle!=box || SystemTextSize.SavedPercent()!=after.RegistryPercent)
                     throw new InvalidOperationException("Receipt changed before Restore");
                 stage = $"physical restore {to} to {from}";
-                await ClickAt(home.Id,ux,uy);
+                await PressSetting(undo,box,after);
                 await WaitFor("TaskTitle",$"系统文字已还原到 {from}%");
                 var back=await Read();
                 if (back.Percent!=from || back.RegistryPercent!=from || Find(home.Id,"TaskRestore")!=null ||

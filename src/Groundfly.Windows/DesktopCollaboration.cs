@@ -247,7 +247,7 @@ public partial class DesktopBar
                 if (paused)
                 {
                     TaskStatus(explicitWait??"协作已暂停",spoken ? "说「继续」或直接改口 · Esc 结束" : "点「继续」后重新查看 · Esc 结束");
-                    TaskResume.IsEnabled=true;
+                    TaskResume.IsEnabled=control.CanResume;
                 }
                 else
                 {

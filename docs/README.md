@@ -4,7 +4,7 @@
 
 ## Controls
 
-<img src="voice/hover.png" alt="Voice, settings and exit controls on the expanded wing" width="330">
+<img src="voice/hover.png" alt="Voice, settings and exit controls on the expanded wing" width="228">
 
 | Action | How |
 | --- | --- |
@@ -16,6 +16,12 @@
 | Quit Groundfly | Right-click the wing and choose **退出 Groundfly**. |
 
 Use the wing if another application owns a shortcut. You can drag the wing to move it.
+
+## First permission
+
+<img src="voice/permission.png" alt="Desktop collaboration permission with a choice of guidance, confirmation or preview" width="410">
+
+Your first session asks for microphone access, desktop sharing and the action mode. Choose guidance to keep clicks and input in your hands. Revoke permission from settings. Groundfly asks again when the scope changes.
 
 ## Troubleshooting
 

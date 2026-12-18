@@ -2,7 +2,7 @@
 <h1 align="center">Groundfly</h1>
 <p align="center"><strong>Ask by voice. See the next step on your Windows desktop.</strong></p>
 <p align="center">
-  <a href="https://github.com/Wimen/groundfly/releases">Download for Windows</a> ·
+  <a href="https://github.com/Wimen/groundfly/releases/tag/v0.1.0">Download for Windows</a> ·
   <a href="README.zh-CN.md">简体中文</a> ·
   <a href="docs/architecture.md">Architecture</a> ·
   <a href="docs/validation.md">Validation</a>
@@ -10,20 +10,25 @@
 
 **Groundfly 0.1.0** adds a small wing at the top of your desktop. Ask it to mark a control, open an app or edit a note. Watch the preview, interrupt a request or take over at any point. The interface is in Simplified Chinese.
 
+<p align="center">
+  <img src="docs/voice/listening.png" alt="Listening for a voice request" width="365">
+  <img src="docs/voice/preview.png" alt="Preview before entering a title" width="365">
+</p>
+<p align="center"><sub>Listening and preview states rendered on Windows with sample content.</sub></p>
+
 ## Get started
 
 You need 64-bit Windows 10 (build 19041 or later) or Windows 11, a microphone, the [Microsoft Edge WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/) and access to Qwen 3.8 Omni Realtime in Beijing.
 
-1. Download `Groundfly-Setup-0.1.0-win-x64.zip` from [Releases](https://github.com/Wimen/groundfly/releases). Check the ZIP against the published SHA-256. Exit any running copy, extract the ZIP and run `Groundfly-Setup.exe` as a standard user. The unsigned installer includes .NET.
+1. Download `Groundfly-Setup-0.1.0-win-x64.zip` from [Releases](https://github.com/Wimen/groundfly/releases/tag/v0.1.0). Check the ZIP against the published SHA-256. Exit any running copy, extract the ZIP and run `Groundfly-Setup.exe` as a standard user. The unsigned installer includes .NET.
 2. Click the wing or press **Ctrl+Alt+G**. Paste the **API Key** and **API Host** from the same [Beijing workspace](https://bailian.console.aliyun.com/cn-beijing/). The host field also accepts the workspace ID or compatible Base URL.
 3. To remember the key under your Windows account, select **在本机加密保存**. Click **完成配置**, then click the wing again. Review desktop and microphone access. If Windows blocks recording, allow desktop apps to use the microphone.
 4. When the bar says **正在听**, say “Open Notepad.” In a blank document, say “Type Project review.” Compare the proposed edit with the result.
 
 <p align="center">
-  <img src="docs/voice/welcome.png" alt="Groundfly wing and first-run guide" width="350">
+  <img src="docs/voice/welcome.png" alt="Groundfly wing and first-run guide" width="322">
   <img src="docs/voice/setup.png" alt="Setup with API key and workspace address" width="365">
 </p>
-<p align="center"><sub>Windows app captured under Wine.</sub></p>
 
 ## Working together
 

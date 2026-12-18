@@ -2,7 +2,7 @@
 <h1 align="center">Groundfly</h1>
 <p align="center"><strong>说出想做的事，在 Windows 桌面上看下一步。</strong></p>
 <p align="center">
-  <a href="https://github.com/Wimen/groundfly/releases">下载 Windows 版</a> ·
+  <a href="https://github.com/Wimen/groundfly/releases/tag/v0.1.0">下载 Windows 版</a> ·
   <a href="README.md">English</a> ·
   <a href="docs/review.zh-CN.md">技术说明</a> ·
   <a href="docs/validation.md">验证记录</a>
@@ -10,20 +10,25 @@
 
 **Groundfly 0.1.0** 在桌面顶部保留一个翼标。点开后直接说话，让它指出按钮、打开应用或编辑便签。可以先看预览，随时改口或接手。
 
+<p align="center">
+  <img src="docs/voice/listening.png" alt="正在听" width="365">
+  <img src="docs/voice/preview.png" alt="即将输入标题的预览" width="365">
+</p>
+<p align="center"><sub>Windows 悬浮条的聆听与预览状态，使用示例内容。</sub></p>
+
 ## 第一次使用
 
 准备好 64 位 Windows 10（内部版本 19041 及以上）或 Windows 11 电脑、麦克风、[Microsoft Edge WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/) 和能调用 Qwen 3.8 Omni 实时模型的百炼北京业务空间。
 
-1. 从 [Releases](https://github.com/Wimen/groundfly/releases) 下载 `Groundfly-Setup-0.1.0-win-x64.zip`，核对发布页上的 SHA-256。先退出旧版，解压后双击 `Groundfly-Setup.exe`，用普通用户安装。安装包内置 .NET，尚未做代码签名。
+1. 从 [Releases](https://github.com/Wimen/groundfly/releases/tag/v0.1.0) 下载 `Groundfly-Setup-0.1.0-win-x64.zip`，核对发布页上的 SHA-256。先退出旧版，解压后双击 `Groundfly-Setup.exe`，用普通用户安装。安装包内置 .NET，尚未做代码签名。
 2. 点翼标或按 **Ctrl+Alt+G**。从[百炼北京控制台](https://bailian.console.aliyun.com/cn-beijing/)复制同一业务空间的 **API Key** 和 **API Host**。第二栏也可以填业务空间 ID 或兼容模式的 Base URL，三选一即可。
 3. 想下次直接使用，勾选「在本机加密保存」。点「完成配置」，再点翼标。首次使用时选择操作方式，点「允许并开始」。如果 Windows 禁用了麦克风，按引导允许桌面应用访问麦克风。
 4. 看到「正在听」，说「打开记事本」。等空白文档出现，再说「输入项目复盘」，核对预览和实际输入。
 
 <p align="center">
-  <img src="docs/voice/welcome.png" alt="翼标和首次使用说明" width="350">
+  <img src="docs/voice/welcome.png" alt="翼标和首次使用说明" width="322">
   <img src="docs/voice/setup.png" alt="填写密钥和业务空间地址" width="365">
 </p>
-<p align="center"><sub>截图来自 Wine 环境中运行的 Windows 程序。</sub></p>
 
 ## 可以试试
 

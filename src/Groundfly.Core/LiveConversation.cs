@@ -402,6 +402,19 @@ internal sealed class LiveConversation<T>(
         Str(element, field) is { Length: > 0 and <= 256 } value && !string.IsNullOrWhiteSpace(value)
             ? value : throw new InvalidDataException("Missing event identifier");
 
+    // Qwen can acknowledge VAD through the created conversation item.
+    // Only an audio-only user item for this exact stopped speech can stand
+    // in for the commit. A stop, transcript or unbound response cannot.
+    bool MatchesStoppedAudio(JsonElement e)
+    {
+        if (wire is not IQwenLiveConnection || speaking==null || imageAtStop==null ||
+            !e.TryGetProperty("item",out var item) || Str(item,"id")!=speaking ||
+            Str(item,"type")!="message" || Str(item,"role")!="user" ||
+            item.TryGetProperty("status",out _) && Str(item,"status")!="completed") return false;
+        return item.TryGetProperty("content",out var parts) && parts.ValueKind==JsonValueKind.Array &&
+            parts.GetArrayLength()==1 && Str(parts[0],"type")=="input_audio";
+    }
+
     void RetireHint()
     {
         draft?.Clear();
@@ -453,6 +466,7 @@ internal sealed class LiveConversation<T>(
                 sealedIntent = null;
                 if (local.Skipped)
                 {
+                    voice?.Control.AwaitControl();
                     skipped = speech;
                     reviewItem = null;
                     break;
@@ -538,8 +552,10 @@ internal sealed class LiveConversation<T>(
                     input.Update(VoicePhase.Thinking, "正在理解这句话…");
                 }
                 break;
+            case "conversation.item.created" when MatchesStoppedAudio(e):
             case "input_audio_buffer.committed":
-                var committed = Id(e, "item_id");
+                var committed = Str(e,"type")=="conversation.item.created"
+                    ? Id(e.GetProperty("item"),"id") : Id(e,"item_id");
                 // Repeated commits for retired turns are harmless. A commit
                 // with no start can have a future reply we cannot account for.
                 if (committed != speaking) return inputs.Contains(committed);
@@ -605,6 +621,31 @@ internal sealed class LiveConversation<T>(
                 if (trackTask?.Unbound==true)
                 {
                     if (awaiting!=Awaiting.Nothing || !trackTask.Begin(id)) return false;
+                    break;
+                }
+                // A provider response without either input acknowledgement
+                // has no owner. Retire it as a unit, including late commits.
+                // Do not strand the UI in Thinking until the idle timeout.
+                if (wire is IQwenLiveConnection && speaking!=null && awaiting==Awaiting.Nothing &&
+                    response==null && unbound==0)
+                {
+                    bool retry=skipped!=speaking;
+                    await InterruptAsync(media,ct,silence:true);
+                    media.NewAudioBuffer(speechEndSample);
+                    media.AcceptScreens();
+                    interruptedResponse=id;
+                    skipped=speaking=reviewItem=null;
+                    imageAtStop=null;
+                    speechEndSample=taskSpeechStart=null;
+                    sealedIntent=null;
+                    replacing=false;
+                    input.SpokenRequest?.Invoke(null);
+                    input.Update(VoicePhase.Listening);
+                    if (retry)
+                    {
+                        input.Status("这次语音未确认，未执行。请再说一次。");
+                        if (voice==null) input.ReplyCompleted?.Invoke(QwenReply.Invalid);
+                    }
                     break;
                 }
                 if (voice!=null && awaiting==Awaiting.Nothing) unsafeReturn=true;
@@ -708,7 +749,7 @@ internal sealed class LiveConversation<T>(
                         // The planner will answer this control call once, with
                         // the fresh observation. A terminal ack here would
                         // close the turn before the observation can be sent.
-                        if (trackTask!=null && state is ("resumed" or "revised")) break;
+                        if (trackTask!=null && state is ("resumed" or "revised" or "paused")) break;
                         await media.SendAsync(QwenTurn.Receipt(idForTask,
                             state=="ignored" ? Outcome.Rejected : Outcome.Done,true),ct);
                     }

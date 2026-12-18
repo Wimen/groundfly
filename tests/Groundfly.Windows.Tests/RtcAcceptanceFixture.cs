@@ -103,6 +103,23 @@ internal sealed partial class RtcAcceptance
         internal bool SawProviderFocus;
         internal void BeginWrite()=>Volatile.Write(ref writing,1);
         internal void EndWrite()=>Volatile.Write(ref writing,0);
+        int scopedTask;
+        internal void StartTask()
+        {
+            Require(Current() && !target.Desktop && !target.Background && ControlScope.Read(target)==scope);
+            Volatile.Write(ref scopedTask,1);
+        }
+        internal void EndTask()
+        {
+            Require(Current() && Native.GetForegroundWindow()==bar && !target.Desktop && !target.Background &&
+                ControlScope.Read(target)==scope && Interlocked.Exchange(ref scopedTask,0)==1);
+        }
+        internal byte[] TaskImage(CollaborationView view)
+        {
+            Require(Volatile.Read(ref scopedTask)==1 && Current() && view.Target==target && view.Layout==null &&
+                Native.GetForegroundWindow()==target.Handle && view.Frame?.Matches(scope)==true);
+            return view.Frame!.Jpeg;
+        }
         bool SameClient()=>!child.HasExited && target.Pid==child.Id && target.Visible && target.Frame==scope.Frame;
 
         // UIA SetValue can put the owned document in front while the
@@ -113,7 +130,11 @@ internal sealed partial class RtcAcceptance
             if(!SameClient() || !Native.IsWindowVisible(bar)) return false;
             nint owner=Native.GetForegroundWindow();
             if(owner==bar) return true;
-            if(owner!=target.Handle || Volatile.Read(ref writing)==0) return false;
+            if(owner!=target.Handle) return false;
+            // RunCollaborationAsync intentionally activates the single authorized
+            // child for its lifetime. Never grant the rest of its desktop.
+            if(Volatile.Read(ref scopedTask)==1) return true;
+            if(Volatile.Read(ref writing)==0) return false;
             Volatile.Write(ref SawProviderFocus,true);
             return true;
         }

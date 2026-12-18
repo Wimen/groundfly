@@ -11,10 +11,12 @@ public sealed class TaskIntervention
     TaskCompletionSource? held;
     long revision;
     string? update;
+    bool awaitingControl;
 
     public QwenTrackPlanner? TrackPlanner { get; internal set; }
     public event Action? Changed;
     public bool Paused { get { lock (gate) return held!=null; } }
+    public bool CanResume { get { lock (gate) return held!=null && !awaitingControl; } }
     public long Revision { get { lock (gate) return revision; } }
     public bool Current(long expected) { lock (gate) return held==null && revision==expected; }
     // Only a pre-dispatch check may signal a retired observation. Once a
@@ -49,6 +51,34 @@ public sealed class TaskIntervention
         Changed?.Invoke();
         return true;
     }
+    // A new server speech turn retires the previous tool ID. Do not let a
+    // button click answer that old tool while the new control is unresolved.
+    // Local noise alone has no server turn and leaves manual resume available.
+    internal void AwaitControl()
+    {
+        if (TrackPlanner==null) return;
+        lock (gate)
+        {
+            if (held==null)
+            {
+                held=new(TaskCreationOptions.RunContinuationsAsynchronously);
+                ++revision;
+            }
+            awaitingControl=true;
+        }
+        Changed?.Invoke();
+    }
+    internal bool AcceptPause(long expected,string spokenCall)
+    {
+        lock (gate)
+        {
+            if (held==null || expected!=revision || !awaitingControl || TrackPlanner==null) return false;
+            TrackPlanner.Handoff(spokenCall);
+            awaitingControl=false;
+        }
+        Changed?.Invoke();
+        return true;
+    }
     public bool Resume(long expected,string? instruction=null) => Resume(expected,instruction,null);
     internal bool Resume(long expected,string? instruction,string? spokenCall)
     {
@@ -56,7 +86,8 @@ public sealed class TaskIntervention
         TaskCompletionSource signal;
         lock (gate)
         {
-            if (held==null || expected!=revision) return false;
+            if (held==null || expected!=revision || awaitingControl && spokenCall==null) return false;
+            awaitingControl=false;
             // Publish ownership before the observer can see this hold lift.
             // A stale speech result must never claim the next observation.
             if (spokenCall!=null) TrackPlanner?.Handoff(spokenCall);
@@ -133,6 +164,7 @@ public sealed class TaskVoice(Func<string,TaskIntervention,CancellationToken,Tas
     {
         if (matched==null) speech=Control.Pause();
         else matched();
+        Control.AwaitControl();
     }
 
     // The microphone is already streaming. Only update the tool and its
@@ -165,9 +197,13 @@ public sealed class TaskVoice(Func<string,TaskIntervention,CancellationToken,Tas
             var data=doc.RootElement;
             if (data.ValueKind!=JsonValueKind.Object || !Control.Paused) return "ignored";
             var action=RealtimeResponse.Str(data,"action");
-            // A repeated pause merely acknowledges a hold that already
-            // exists. Every state-changing directive still needs its own stamp.
-            if (action=="pause" && data.EnumerateObject().Count()==1) return "paused";
+            // A confirmed pause keeps its own tool pending for a later
+            // manual handback. It cannot grant control over a newer hold.
+            if (action=="pause" && data.EnumerateObject().Count()==1)
+            {
+                if (Control.TrackPlanner==null) return "paused";
+                return spokenCall!=null && Control.AcceptPause(stamp,spokenCall) ? "paused" : "ignored";
+            }
             if (Control.Revision!=stamp) return "ignored";
             if (action=="revise" && data.EnumerateObject().Count()==2 &&
                 RealtimeResponse.Str(data,"instruction") is { } text && Control.Resume(stamp,text,spokenCall))

@@ -3,9 +3,14 @@ on:
   workflow_dispatch:
     inputs:
       allow_billing:
-        description: Use one billable Qwen session with two synthetic utterances and one isolated test window (55 seconds maximum)
+        description: Use one billable Qwen session with two or three synthetic utterances and one isolated test window (55 seconds maximum)
         type: boolean
         required: true
+        default: false
+      task:
+        description: Check an explicit wait, spoken handback and a fresh visual request
+        type: boolean
+        required: false
         default: false
 permissions:
   contents: read
@@ -26,13 +31,14 @@ jobs:
           dotnet-version: '10.0.x'
       - name: Build the isolated test driver
         run: dotnet build tests/Groundfly.Windows.Tests -c Release
-      - name: Verify a title edit and a fresh on-screen circle on the same peer
+      - name: Verify spoken collaboration on the same native peer
         timeout-minutes: 2
         env:
           DASHSCOPE_API_KEY: ${{ secrets.DASHSCOPE_API_KEY }}
           DASHSCOPE_BASE_URL: ${{ vars.DASHSCOPE_BASE_URL || secrets.DASHSCOPE_BASE_URL }}
           GROUNDFLY_RTC_WINDOW_LIVE: '1'
-          GROUNDFLY_RTC_VISUAL_FOLLOWUP: '1'
+          GROUNDFLY_RTC_VISUAL_FOLLOWUP: ${{ inputs.task && '0' || '1' }}
+          GROUNDFLY_RTC_TASK_TRIAL: ${{ inputs.task && '1' || '0' }}
         shell: pwsh
         run: |
           if (!$env:DASHSCOPE_API_KEY -or !$env:DASHSCOPE_BASE_URL) { throw 'Missing live configuration' }

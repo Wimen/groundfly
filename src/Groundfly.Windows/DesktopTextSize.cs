@@ -10,14 +10,71 @@ namespace Groundfly.Windows;
 public partial class DesktopBar
 {
     bool changingSettings;
-    TaskCompletionSource? waitingForApply;
+    TaskCompletionSource<uint?>? waitingForApply;
     internal SystemTextSize.Change? SettingPreview { get; private set; }
     SystemTextSize.Change? restoreTextSize;
 
     void ApplySetting(object sender,RoutedEventArgs e)
     {
+        var tick=LastInputTick();
         if (IsVisible && TaskApply.IsEnabled && CollaborationOpen && TaskForeground())
-            waitingForApply?.TrySetResult();
+            waitingForApply?.TrySetResult(tick);
+    }
+
+    sealed class SettingsInterrupted(string reason) : OperationCanceledException(reason);
+
+    void ReportSettingFailure(Exception error)
+    {
+#if GROUNDFLY_FIXTURES
+        // The isolated typed host can expose a fixed diagnostic code to its
+        // test driver. Never relay provider messages or window contents.
+        if (Environment.GetEnvironmentVariable(ProfileStore.FixtureFolderVariable)!=null)
+            System.Windows.Automation.AutomationProperties.SetItemStatus(TaskTitle,
+                error is SettingsInterrupted ? error.Message : error.GetType().Name);
+#endif
+        if (error is not OperationCanceledException) StepFailed?.Invoke(error);
+    }
+
+    // Activating another input queue can return before Windows has given it
+    // the foreground. Request the transfer once, only from our own strip.
+    internal sealed class SettingsFocus(nint strip,nint settings,uint approval)
+    {
+        bool requested;
+
+        internal bool Ready(nint foreground,uint? tick,bool available,Func<nint,bool> activate)
+        {
+            if (!available || strip==0 || settings==0 || strip==settings)
+                throw new SettingsInterrupted("window-changed");
+            if (tick!=approval) throw new SettingsInterrupted("new-input");
+            if (foreground==settings) return true;
+            if (foreground!=strip && !(requested && foreground==0)) throw new SettingsInterrupted("focus-lost");
+            if (!requested)
+            {
+                requested=true;
+                if (!activate(settings)) throw new SettingsInterrupted("focus-denied");
+            }
+            return false;
+        }
+    }
+
+    async Task<uint> FocusSettingsAsync(SystemTextSize.State before,uint? approval,CancellationTokenSource source)
+    {
+        if (approval is not uint tick) throw new SettingsInterrupted("missing-input");
+        var host=taskHandle;
+        var page=before.Target;
+        var transfer=new SettingsFocus(host,page.Handle,tick);
+        changingSettings=true;
+        long deadline=Environment.TickCount64+400;
+        while (Environment.TickCount64<deadline)
+        {
+            source.Token.ThrowIfCancellationRequested();
+            bool available=request==source && IsVisible && CollaborationOpen && taskHandle==host && target==page &&
+                InputSurface.Available(host) && InputSurface.Available(page.Handle) &&
+                SystemTextSize.SettingsProcess(page)==before.SettingsPid;
+            if (transfer.Ready(GetForegroundWindow(),LastInputTick(),available,SetForegroundWindow)) return tick;
+            await Task.Delay(20,source.Token);
+        }
+        throw new SettingsInterrupted("focus-timeout");
     }
 
     // Only a verified change gets a return path. It lives on this receipt
@@ -25,6 +82,7 @@ public partial class DesktopBar
     // touching the slider, so a later manual edit cannot be overwritten.
     async void RestoreSetting(object sender,RoutedEventArgs e)
     {
+        var approval=LastInputTick();
         if (restoreTextSize is not { } change || request!=null || dispatch.Busy || RequireFreshReview ||
             !IsVisible || !CollaborationOpen || !TaskRestore.IsEnabled || !TaskForeground() ||
             change.Before.Target!=target) return;
@@ -35,13 +93,9 @@ public partial class DesktopBar
         request=source;
         try
         {
-            if (!DesktopScreen.CanInteract() ||
-                (GetForegroundWindow()!=target.Handle && !SetForegroundWindow(target.Handle)) ||
-                GetForegroundWindow()!=target.Handle || LastInputTick() is not { } tick)
-                throw new OperationCanceledException();
+            var tick=await FocusSettingsAsync(change.Before,approval,source);
             FitDisplay(VisualTreeHelper.GetDpi(this).DpiScaleX);
             TaskStatus($"正在还原到 {change.Percent}%","Windows 可能会短暂刷新");
-            changingSettings=true;
             var receipt=await dispatch.RunAsync(ticket=>SystemTextSize.Apply(change,ticket),ct,dispatchSession,
                 previewInput:new DesktopDispatch.PreviewInput(tick,LastInputTick));
             if (receipt.Outcome==Outcome.Unverified) RequireFreshReview=true;
@@ -56,7 +110,7 @@ public partial class DesktopBar
         }
         catch (Exception ex)
         {
-            if (ex is not OperationCanceledException) StepFailed?.Invoke(ex);
+            ReportSettingFailure(ex);
             if (request==source && IsVisible) TaskStatus("还原已停止","请在 Windows 设置中核对文字大小。");
         }
         finally
@@ -124,17 +178,13 @@ public partial class DesktopBar
             FitDisplay(VisualTreeHelper.GetDpi(this).DpiScaleX);
             SchedulePosition();
             DrawOverlay(mark.Frame,new DesktopMarker(MarkerShape.Box,mark),[mark]);
-            await gate.Task.WaitAsync(ct);
+            var approval=await gate.Task.WaitAsync(ct);
             if (request!=source || !IsVisible || !TaskForeground()) throw new OperationCanceledException();
             TaskApply.IsEnabled=false;
             CloseOverlay();
-            if (GetForegroundWindow()!=before.Target.Handle && !SetForegroundWindow(before.Target.Handle))
-                throw new LocalMiss("请切回 Windows 设置。");
-            if (GetForegroundWindow()!=before.Target.Handle || LastInputTick() is not { } tick)
-                throw new OperationCanceledException();
+            var tick=await FocusSettingsAsync(before,approval,source);
             FitDisplay(VisualTreeHelper.GetDpi(this).DpiScaleX);
             TaskStatus($"正在应用 {next}%","Windows 可能会短暂刷新");
-            changingSettings=true;
             source.CancelAfter(TimeSpan.FromSeconds(35));
             SystemTextSize.State? verified=null;
             var receipt=await dispatch.RunAsync(ticket=>SystemTextSize.Apply(change,ticket,state=>verified=state),ct,dispatchSession,
@@ -158,7 +208,7 @@ public partial class DesktopBar
         }
         catch (Exception ex)
         {
-            if (ex is not OperationCanceledException) StepFailed?.Invoke(ex);
+            ReportSettingFailure(ex);
             if (request==source && IsVisible)
             {
                 // Settings can own the foreground without exposing a slider

@@ -10,9 +10,69 @@ internal sealed partial class RtcAcceptance
     sealed class TracePeer(RtcHost host,RtcAcceptance test) : QwenRtcConnection.IRawPeer
     {
         int receiptId;
+        string? lastVAD;
+        bool stopped,answered;
+        readonly HashSet<string> confirmedInputs=[];
+        internal int BoundInputs;
+        // Count each input once, independently of the planner. The server
+        // can supply a buffer commit, a matching audio message, or both.
+        void Confirm(string? id,bool message)
+        {
+            if(answered || id==null || id!=lastVAD || message && !stopped || !confirmedInputs.Add(id)) return;
+            Interlocked.Increment(ref BoundInputs);
+            test.Log(message ? "input acknowledged by user audio item" : "input acknowledged by buffer commit");
+        }
         internal int AudioBlocks, Frames, Starts, Commits, Receipts;
         internal long HeardAt,StoppedAt;
+        int offers,answers,sessions,updates,acks;
+        JsonElement desktopConfig;
+        internal bool Restored => Volatile.Read(ref acks)==3 && Volatile.Read(ref updates)==3 &&
+            Volatile.Read(ref sessions)==1 && Volatile.Read(ref offers)==1 && Volatile.Read(ref answers)==1;
         public ValueTask DisposeAsync()=>host.DisposeAsync();
+
+        // Compare local schema values only. Never emit instructions, media,
+        // credentials, remote event bodies or tool arguments to the console.
+        void Configuration(JsonElement session)
+        {
+            int index=Interlocked.Increment(ref updates);
+            Require(Volatile.Read(ref acks)==index-1 && index is >=1 and <=3);
+            var tools=session.GetProperty("tools").EnumerateArray()
+                .Select(tool=>tool.GetProperty("function").GetProperty("name").GetString()).ToArray();
+            if(index==1)
+            {
+                Require(tools.SequenceEqual(["propose_steps"]));
+                desktopConfig=session.Clone();
+            }
+            else
+            {
+                Require(session.EnumerateObject().Select(p=>p.Name).Order()
+                    .SequenceEqual(["instructions","modalities","tools"]));
+                if(index==2)
+                    Require(tools.SequenceEqual(["propose_steps","control_task"]));
+                else
+                    Require(Volatile.Read(ref Receipts)==4 && test.taskReceipts==15 &&
+                        session.EnumerateObject().All(p=>JsonElement.DeepEquals(p.Value,desktopConfig.GetProperty(p.Name))));
+            }
+            test.Log($"session configuration sent index={index} tools={tools.Length}");
+        }
+
+        void Acknowledged(JsonElement packet)
+        {
+            int index=Interlocked.Increment(ref acks);
+            Require(index==Volatile.Read(ref updates));
+            test.Log($"session configuration acknowledged index={index}");
+            if(index!=3) return;
+            if(!packet.TryGetProperty("session",out var server))
+            {
+                test.Log("desktop reset acknowledgment has no session echo");
+                return;
+            }
+            // The real event reader decides whether to accept this ack.
+            bool Matches(string key)=>server.ValueKind==JsonValueKind.Object &&
+                (!server.TryGetProperty(key,out var value) || JsonElement.DeepEquals(value,desktopConfig.GetProperty(key)));
+            test.Log($"desktop reset compatible tools={Matches("tools")} instructions={Matches("instructions")} "+
+                $"modalities={Matches("modalities")}");
+        }
 
         public async Task SendPixelsAsync(int id,ReadOnlyMemory<byte> bgrx,int width,int height,long stamp,CancellationToken ct)
         {
@@ -25,7 +85,10 @@ internal sealed partial class RtcAcceptance
             var data=message.RootElement;
             switch(data.GetProperty("type").GetString())
             {
-                case "answer": test.Log("signaling answer accepted"); break;
+                case "answer":
+                    if(test.taskTrial) Require(Interlocked.Increment(ref answers)==1);
+                    test.Log("signaling answer accepted");
+                    break;
                 case "audio":
                     if(Interlocked.Increment(ref AudioBlocks)==1) test.Log("first PCM block sent to WebView2");
                     break;
@@ -33,11 +96,27 @@ internal sealed partial class RtcAcceptance
                     using(var body=JsonDocument.Parse(data.GetProperty("json").GetString()!))
                     {
                         var packet=body.RootElement;
+                        if(test.taskTrial && packet.GetProperty("type").GetString()=="session.update")
+                            Configuration(packet.GetProperty("session"));
+                        if(test.taskTrial && packet.GetProperty("type").GetString()=="response.create")
+                        {
+                            if(Restored)
+                            {
+                                Require(Receipts==5 && Interlocked.Increment(ref test.guideSummaries)==1);
+                                test.Log("desktop guide summary requested");
+                            }
+                            else test.Log("task continuation requested count="+Interlocked.Increment(ref test.taskRequests));
+                        }
                         if(packet.GetProperty("type").GetString()=="conversation.item.create")
                         {
                             using var result=JsonDocument.Parse(packet.GetProperty("item").GetProperty("output").GetString()!);
-                            var expected=Volatile.Read(ref Receipts)==0 ? "Done" : "Pointed";
-                            Require(result.RootElement.GetProperty("outcome").GetString()==expected);
+                            if(test.taskTrial)
+                                test.CheckTaskReceipt(packet.GetProperty("item"),result.RootElement,Volatile.Read(ref Receipts)+1);
+                            else
+                            {
+                                var expected=Volatile.Read(ref Receipts)==0 ? "Done" : "Pointed";
+                                Require(result.RootElement.GetProperty("outcome").GetString()==expected);
+                            }
                             Volatile.Write(ref receiptId,data.GetProperty("id").GetInt32());
                         }
                     }
@@ -52,7 +131,11 @@ internal sealed partial class RtcAcceptance
             var data=message.RootElement;
             switch(data.GetProperty("type").GetString())
             {
-                case "ready" or "offer": test.Log("peer="+data.GetProperty("type").GetString()); break;
+                case "ready" or "offer":
+                    if(test.taskTrial && data.GetProperty("type").GetString()=="offer")
+                        Require(Interlocked.Increment(ref offers)==1);
+                    test.Log("peer="+data.GetProperty("type").GetString());
+                    break;
                 case "ack":
                     if(Volatile.Read(ref receiptId)==data.GetProperty("id").GetInt32() && receiptId!=0 &&
                         (!data.TryGetProperty("dropped",out var dropped) || dropped.ValueKind==JsonValueKind.False))
@@ -70,21 +153,78 @@ internal sealed partial class RtcAcceptance
                             case "input_audio_buffer.speech_started":
                                 Interlocked.Exchange(ref HeardAt,test.clock.ElapsedMilliseconds);
                                 Interlocked.Increment(ref Starts);
+                                lastVAD=packet.RootElement.GetProperty("item_id").GetString();
+                                stopped=answered=false;
                                 break;
                             case "input_audio_buffer.speech_stopped":
+                                stopped=packet.RootElement.GetProperty("item_id").GetString()==lastVAD;
                                 Interlocked.Exchange(ref StoppedAt,test.clock.ElapsedMilliseconds);
                                 break;
-                            case "input_audio_buffer.committed": Interlocked.Increment(ref Commits); break;
-                            case "session.created" or "session.updated" or "error" or "response.created" or
+                            case "conversation.item.created" when packet.RootElement.TryGetProperty("item",out var item):
+                                if(item.ValueKind!=JsonValueKind.Object) return original;
+                                bool Field(string name,string? target) => target!=null && item.TryGetProperty(name,out var f) &&
+                                    f.ValueKind==JsonValueKind.String && f.GetString()==target;
+                                if(Field("type","message") && Field("role","user") && Field("id",lastVAD) &&
+                                    (!item.TryGetProperty("status",out _) || Field("status","completed")) &&
+                                    item.TryGetProperty("content",out var parts) && parts.ValueKind==JsonValueKind.Array &&
+                                    parts.GetArrayLength()==1 && parts[0].ValueKind==JsonValueKind.Object &&
+                                    parts[0].TryGetProperty("type",out var type) && type.ValueKind==JsonValueKind.String &&
+                                    type.GetString()=="input_audio") Confirm(lastVAD,true);
+                                return original;
+                            case "input_audio_buffer.committed":
+                                Interlocked.Increment(ref Commits);
+                                Confirm(packet.RootElement.GetProperty("item_id").GetString(),false);
+                                break;
+                            case "response.created": answered=true; break;
+                            case "session.created" or "session.updated" or "error" or
                                 "response.function_call_arguments.done" or "response.done": break;
                             default: return original;
                         }
                         test.Log("server="+kind);
+                        if(test.taskTrial && kind=="session.created") Require(Interlocked.Increment(ref sessions)==1);
+                        if(test.taskTrial && kind=="session.updated") Acknowledged(packet.RootElement);
+                        if(test.taskTrial && kind=="error")
+                            test.Log("task rejection class="+Rejection(packet.RootElement));
+                        if(test.taskTrial && kind=="response.function_call_arguments.done")
+                            test.TraceTaskTool(packet.RootElement);
                     }
                     break;
                 default: test.Log("unrecognized peer event"); break;
             }
             return original;
+        }
+
+        // Classify locally, even when a provider embeds the input or a call ID
+        // in its explanation. Only these fixed labels may leave the process.
+        static string Rejection(JsonElement packet)
+        {
+            if(!packet.TryGetProperty("error",out var error)) return "unknown";
+            var detail=(error.ValueKind==JsonValueKind.Object
+                ? string.Join(" ",error.EnumerateObject()
+                    .Where(p=>p.Name is "type" or "code" or "param" or "message" or "status")
+                    .Select(p=>p.Value.ToString()))
+                : error.ToString()).ToLowerInvariant().Replace('_',' ');
+            bool Has(params string[] patterns)=>patterns.Any(s=>detail.Contains(s,StringComparison.Ordinal));
+            if(Has("rate limit","quota","billing","balance","欠费","限流")) return "quota_or_limit";
+            if(Has("active response","response in progress","already responding")) return "response_busy";
+            if(Has("tool","function call","call id","工具"))
+            {
+                if(Has("unknown call","no matching","not found","does not exist","not exist","not recognized",
+                    "no corresponding","不存在","未找到")) return "unmatched_call";
+                if(Has("duplicate","already answered","already processed","already provided","重复")) return "duplicate_output";
+                if(Has("missing output","without output","no output","pending","unanswered","must be followed",
+                    "did not have response","没有返回")) return "pending_output";
+                if(Has("preceding","preceeding","previous","must follow","must be a response","immediately after",
+                    "out of order","顺序")) return "output_order";
+                if(Has("call id","callid")) return "call_reference";
+                if(Has("function call output","tool output","tool result")) return "output_format";
+                if(Has("schema","arguments","parameters")) return "tool_schema";
+                return "tool_other";
+            }
+            if(Has("conversation.item.create")) return "item_rejected";
+            if(Has("response.create")) return "response_rejected";
+            if(Has("invalid","unsupported","parameter","参数")) return "invalid_request";
+            return "unknown";
         }
     }
 
@@ -94,15 +234,17 @@ internal sealed partial class RtcAcceptance
     {
         readonly ManualResetEvent stop=new(false);
         Thread? thread;
-        internal int Requested;
+        internal int Requested,DeviceStarts,DeviceStops;
         internal long ClipStart,ClipEnd;
         protected override void Start()
         {
+            Interlocked.Increment(ref DeviceStarts);
             thread=new Thread(Produce) { IsBackground=true,Name="RTC fixture audio" };
             thread.Start();
         }
         protected override void Stop()
         {
+            Interlocked.Increment(ref DeviceStops);
             stop.Set();
             thread?.Join();
             stop.Dispose();

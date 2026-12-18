@@ -90,11 +90,15 @@ A [text draft](../src/Groundfly.Core/DraftPreview.cs) has its own begin, delta a
 
 [Per-step receipts](../src/Groundfly.Core/DesktopProgress.cs) record proposed, dispatched, verified, already satisfied and uncertain states. For a two-step request, a verified title followed by a cancelled checkbox remains a single verified write. See the [state](../tests/Groundfly.Tests/LiveIntentTests.cs), [draft](../tests/Groundfly.Tests/DraftPreviewTests.cs) and [receipt tests](../tests/Groundfly.Tests/DesktopReceiptTests.cs).
 
+A WebRTC utterance normally receives `input_audio_buffer.committed`. The client also accepts a matching `conversation.item.created` for a single user audio part after speech stops. Repeated acknowledgements cannot dispatch twice. If a reply arrives with neither acknowledgement, the client drops it and asks for a fresh utterance. See [input event ordering](../tests/Groundfly.Tests/TrackInputTests.cs).
+
 ## Ongoing tasks
 
 [Task tools](../src/Groundfly.Core/TaskTools.cs) constrain the current goal. The [track planner](../src/Groundfly.Core/QwenTrackPlanner.cs) switches the tool vocabulary on the original connection. Spoken interventions use `control_task`. Visual decisions use `propose_steps`. A valid response must have one owner. An ambiguous response cannot release a pending edit.
 
-A task records verified action kinds, explicit handbacks, already satisfied states, waits and the current revision in memory. The host can decline an unsafe operation or require a human to click. A manual handback never increments the count of verified writes. A new foreground application during a task invalidates the old draft and requires explicit resumption.
+When a user says “Continue” or revises the goal, the latest accepted control call owns the next observation. A direct button press during a requested wait keeps the pending call. If the user speaks first, the button waits for the new directive. A confirmed pause can be resumed by button or speech. A stale directive cannot release a newer hold. [Handoff tests](../tests/Groundfly.Tests/TrackTaskTests.cs) check the call IDs, frames and revision data.
+
+A task records verified action kinds, explicit handbacks, already satisfied states, waits and the current revision in memory. The host can decline an unsafe operation or require a human to click. A manual handback never increments the count of verified writes. When local target checks are available, a changed image alone cannot authorize repeating the last verified text edit. An explicit revision can request it again. A new foreground application during a task invalidates the old draft and requires explicit resumption.
 
 The listening window expires after 60 seconds without accepted speech. Its five-minute ceiling does not restart on return from a task. A separately approved task has up to 180 seconds, 36 planning turns and 16 verified actions. The next ordinary turn requires an acknowledged tool reset, quiet audio and a still valid grant. A clean text-only continuation can return to listening with a request to speak again. An ambiguous reply, disconnect or uncertain operation cannot silently resume the task. No durable notebook, background task queue or automatic replay survives a disconnected session.
 

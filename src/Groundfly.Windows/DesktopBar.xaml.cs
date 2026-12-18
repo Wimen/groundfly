@@ -319,8 +319,12 @@ public partial class DesktopBar : Window
 
     internal void FitWidth(double available)
     {
-        Backing.Width = Math.Clamp(Math.Floor(available) - 8, 256, CollaborationOpen ?
-            (TaskApply.IsEnabled || TaskRestore.IsEnabled || TaskResume.IsEnabled ? 398 : 326) : 480);
+        // Keep the stop button in the same place from listening through
+        // preview. Voice needs less room than the test host's text editor.
+        int width = CollaborationOpen
+            ? (TaskApply.IsEnabled || TaskRestore.IsEnabled || TaskResume.IsEnabled ? 398 : 326)
+            : voiceEntry ? 388 : 480;
+        Backing.Width = Math.Clamp(Math.Floor(available) - 8, 256, width);
     }
 
     // Exclude the visible cards and their shadows, not the transparent

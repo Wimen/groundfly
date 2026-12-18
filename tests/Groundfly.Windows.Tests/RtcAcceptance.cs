@@ -40,7 +40,7 @@ internal sealed partial class RtcAcceptance
         "PROCESSOR_ARCHITECTURE","DOTNET_ROOT","DOTNET_ROOT_X64"
     };
 
-    static (CloudProfile Profile,bool Visual) Configure()
+    (CloudProfile Profile,bool Visual) Configure()
     {
         Require(OperatingSystem.IsWindows() && Environment.Is64BitProcess &&
             Env("GITHUB_ACTIONS")=="true" && Env("GITHUB_REPOSITORY")=="Wimen/groundfly" &&
@@ -49,6 +49,9 @@ internal sealed partial class RtcAcceptance
             Env("GITHUB_REF")=="refs/heads/main" && Env("GITHUB_RUN_ATTEMPT")=="1" &&
             Env("GROUNDFLY_RTC_WINDOW_LIVE")=="1" && Env("GROUNDFLY_RTC_VISUAL_FOLLOWUP") is null or "" or "0" or "1");
         bool visual=Env("GROUNDFLY_RTC_VISUAL_FOLLOWUP")=="1";
+        Require(Env("GROUNDFLY_RTC_TASK_TRIAL") is null or "" or "0" or "1");
+        taskTrial=Env("GROUNDFLY_RTC_TASK_TRIAL")=="1";
+        Require(!taskTrial || !visual);
         var options=DashScopeOptions.FromConsole(Env("DASHSCOPE_BASE_URL") ?? "");
         Environment.SetEnvironmentVariable("DASHSCOPE_BASE_URL", options.BaseUrl);
         var profile=CloudProfile.ForDesktop() ?? throw new InvalidOperationException();
@@ -65,7 +68,7 @@ internal sealed partial class RtcAcceptance
         var probe = new RtcAcceptance();
         try
         {
-            var (profile,visual)=Configure();
+            var (profile,visual)=probe.Configure();
             var app = new Application { ShutdownMode=ShutdownMode.OnExplicitShutdown };
             app.Startup += async (_,_) =>
             {
@@ -74,7 +77,8 @@ internal sealed partial class RtcAcceptance
                 {
                     await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
                     await probe.Exercise(profile,visual);
-                    probe.Log(visual ? "PASS edit and fresh visual circle on one peer" : "PASS verified edit on one peer");
+                    probe.Log(probe.taskTrial ? "PASS task, spoken handback and a new desktop guide on one peer" :
+                        visual ? "PASS edit and fresh visual circle on one peer" : "PASS verified edit on one peer");
                     result=0;
                 }
                 catch(Exception error) { probe.Failure(error); }
@@ -107,7 +111,7 @@ internal sealed partial class RtcAcceptance
     async Task Exercise(CloudProfile profile,bool visual)
     {
         Stage("fixture-start");
-        var clips=visual ? new[] { Program.RtcClip(false), Program.RtcClip(true) } : [Program.RtcClip(false)];
+        var clips=taskTrial ? Program.RtcTaskClips() : visual ? new[] { Program.RtcClip(false), Program.RtcClip(true) } : [Program.RtcClip(false)];
         using var child=StartFixture();
         try
         {
@@ -140,7 +144,8 @@ internal sealed partial class RtcAcceptance
                 await using var connection=await QwenRtcConnection.OpenAsync(trace,profile.Options,
                     profile.DashScopeKey!,budget.Token,playback);
                 Require(connection.SupportsPixels);
-                await Converse(connection,trace,document,bar,dispatch,clips,budget.Token);
+                if (taskTrial) await ConverseTask(connection,trace,document,bar,dispatch,clips,budget.Token);
+                else await Converse(connection,trace,document,bar,dispatch,clips,budget.Token);
             }
             finally { if (bar.IsVisible) bar.Close(); }
         }

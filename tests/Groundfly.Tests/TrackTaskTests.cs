@@ -40,8 +40,9 @@ static partial class ConversationTests
         var stale=new ListeningWindow(5_000);
         check(stale.OnSpeech(4_999)==TimeSpan.Zero && stale.OnSpeech(5_001)==TimeSpan.Zero,
             "a reversed local clock cannot revive an expired deadline");
-        foreach (var scenario in new[]{"complete","manual","revise","vad","duplicate","revision","visual"})
+        foreach (var scenario in new[]{"complete","manual","revise","pause-click","pause-go","stale-go","vad","duplicate","revision","visual"})
             await ContinueOnTracks(scenario,check);
+        await TrackInputChecks(check);
         await TaskReturnChecks(check);
     }
 
@@ -83,7 +84,7 @@ static partial class ConversationTests
                         throw new Exception("RTC changed the model's visual point or failed to pause");
                     return Task.FromResult(Outcome.Pointed);
                 }
-                if (scenario is not ("complete" or "manual" or "revise") || step.Action!="type" || step.Value!=secret ||
+                if (scenario is not ("complete" or "manual" or "revise" or "pause-click" or "pause-go" or "stale-go") || step.Action!="type" || step.Value!=secret ||
                     Interlocked.Increment(ref writes)!=1) throw new Exception("Stale or unexpected task write");
                 Volatile.Write(ref screen,4);
                 return Task.FromResult(Outcome.Done);
@@ -240,10 +241,36 @@ static partial class ConversationTests
                 check(before==polls && frames==tracks.Video.Count && tracks.Detaches==0 && peer.Outgoing.IsEmpty &&
                     tracks.Audio.Last().FirstSample==640 && !wire.MicClosed,
                     "await_user stops observation and video publication while the same microphone continues");
-                if (scenario=="manual")
+                if (scenario is "pause-click" or "pause-go" or "stale-go")
                 {
-                    if (!voice.Control.Resume(voice.Control.Revision)) throw new Exception("Manual handback failed");
-                    await Receipt("hold",3,"Resumed");
+                    wire.Begin("pause");
+                    await wire.WaitUntil(()=>!voice.Control.CanResume,ct);
+                    check(voice.Control.Paused && !voice.Control.Resume(voice.Control.Revision),
+                        "a manual click cannot answer a retired tool during a new utterance: "+scenario);
+                    if (scenario=="stale-go") voice.Control.Pause(); // F8 after speech began
+                    wire.End("pause");
+                    Reply("pause","control_task",scenario=="stale-go" ? """{"action":"resume"}""" : """{"action":"pause"}""");
+                    if (scenario=="stale-go")
+                    {
+                        var rejection=(await Next("conversation.item.create")).Packet.GetProperty("item");
+                        check(rejection.GetProperty("call_id").GetString()=="call-pause" &&
+                            JsonSerializer.Deserialize<JsonElement>(rejection.GetProperty("output").GetString()!)
+                                .GetProperty("outcome").GetString()=="Rejected" &&
+                            !voice.Control.CanResume && !voice.Control.Resume(voice.Control.Revision),
+                            "a late resume cannot restore a retired manual tool after F8");
+                    }
+                    else
+                    {
+                        await wire.WaitUntil(()=>voice.Control.CanResume,ct);
+                        check(peer.Outgoing.IsEmpty && voice.Control.Paused && !wire.MicClosed,
+                            "a confirmed pause keeps its own control pending on the same microphone: "+scenario);
+                    }
+                }
+                if (scenario is "manual" or "pause-click")
+                {
+                    if (!voice.Control.CanResume || !voice.Control.Resume(voice.Control.Revision))
+                        throw new Exception("Manual handback failed");
+                    await Receipt(scenario=="manual" ? "hold" : "pause",3,"Resumed");
                 }
                 else
                 {
@@ -264,7 +291,7 @@ static partial class ConversationTests
                 "only the accepted initial utterance renews listening, never task audio, video or receipts: "+scenario);
             bool correct=scenario switch
             {
-                "complete" or "manual" or "revise"=>result==new Report(Stop.Finished,4,1,2) && writes==1 && shown.SequenceEqual(["wait","await_user","type","finish"]),
+                "complete" or "manual" or "revise" or "pause-click" or "pause-go" or "stale-go"=>result==new Report(Stop.Finished,4,1,2) && writes==1 && shown.SequenceEqual(["wait","await_user","type","finish"]),
                 "visual"=>result==new Report(Stop.Finished,3,0,2) && guides==1 && writes==0 && shown.SequenceEqual(["wait","click","finish"]),
                 "revision"=>result==new Report(Stop.Finished,2,0,0) && shown.SequenceEqual(["finish"]),
                 "duplicate"=>result?.Reason==Stop.Invalid && shown.IsEmpty,

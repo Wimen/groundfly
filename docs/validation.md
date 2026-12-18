@@ -8,10 +8,13 @@ Groundfly 0.1.0 uses Qwen 3.8 Omni over WebRTC. Match the installer ZIP to the S
 
 | Check | Evidence and limits |
 | --- | --- |
-| Build | 1,564 Core checks and 32 Python tests passed. Both Windows projects cross-compiled with zero warnings. |
+| Build | 1,649 Core checks and 32 Python tests passed. Both Windows projects cross-compiled with zero warnings. |
 | Local WebRTC | 21 Chromium tests passed against a scripted peer. One connection carried a wait, edit, verification and another spoken request. The receiver decoded the changed title and heard audio after the task. [Accessibility checks](../tests/browser/accessibility.py) also ran against Chromium. |
-| Native Windows | [WebView2 lifecycle](https://github.com/Wimen/groundfly/actions/runs/50221458365) covered both SDP directions, cancellation, shared pixels, rejected payloads and temporary profile cleanup. |
+| Native Windows | [Windows validation](https://github.com/Wimen/groundfly/actions/runs/50225665085) covered both SDP directions, cancellation, shared pixels, rejected payloads and temporary profile cleanup. |
 | Live Qwen, two spoken turns | [Windows trial](https://github.com/Wimen/groundfly/actions/runs/50223006823) used synthetic speech and a disposable WPF window. On the same connection, the first request wrote one title and verified it via UI Automation. After a random target appeared, the second request circled it without another edit. |
+| Live Qwen, explicit handback | [Continuous task](https://github.com/Wimen/groundfly/actions/runs/50225348944) made one verified edit, paused video capture while microphone packets continued, then finished on a new observation after a spoken resume. Three proposals, one write and four matched tool results on one peer. |
+| A new request after task completion | [Three spoken turns](https://github.com/Wimen/groundfly/actions/runs/50227130479) checked one microphone start, one write and one acknowledgement of the desktop tool reset. The next request circled a new target on the same connection. [A second run](https://github.com/Wimen/groundfly/actions/runs/50227651345) verified the same sequence in another Windows session. The isolated host kept the test window as its capture source. |
+| Windows interaction | [Edge and Notepad](https://github.com/Wimen/groundfly/actions/runs/50223571548) used replayed input. [System text size](https://github.com/Wimen/groundfly/actions/runs/50227200215) changed from 100% to 110%, then 120%, 110% and 100% with physical approvals. [LibreOffice](https://github.com/Wimen/groundfly/actions/runs/50223981438) verified the saved Writer and Calc files. These checks exercise Windows independently of live model calls. |
 | Silent visual continuation | [A second utterance](https://github.com/Wimen/groundfly/actions/runs/50221595562) elicited the new random code. [Refreshing tools](https://github.com/Wimen/groundfly/actions/runs/50221870244) and [changing VAD](https://github.com/Wimen/groundfly/actions/runs/50222289628) without speech both produced the old code. Those two checks **failed**. Encoder progress cannot establish which pixels a provider used. |
 | Still manual | A physical microphone and speakers, room echo, multiple physical displays with different scaling and Microsoft Word or Excel require separate trials. |
 
@@ -70,6 +73,10 @@ Select `installer_only` for setup, reinstall and removal. See [Office validation
 ## Optional live checks
 
 The main-only [Native WebRTC voice check](../.github/workflows/native-voice.yml) requires explicit approval, a `DASHSCOPE_API_KEY` repository secret and a `DASHSCOPE_BASE_URL` variable or secret for the same Beijing workspace. [The driver](../tests/Groundfly.Windows.Tests/RtcAcceptance.cs) uses one session with a 55-second limit. It rejects arbitrary edits and reports only event categories, counts and timing. A model or UI failure fails the check, with no automatic retry.
+
+The default trial requires a verified edit followed by a circle on a newly generated target. Select `task` to check [explicit handback](../tests/Groundfly.Windows.Tests/RtcAcceptanceTask.cs) and an additional request after the task finishes. That trial checks the tool call ID for each tool result, counts microphone and video writes across the pause, and reads the text back independently. The test window and synthetic audio live in the test project only.
+
+In [one trial](https://github.com/Wimen/groundfly/actions/runs/50226606270) a reply arrived without a buffer commit. The client made no edit and stayed busy. [Input tests](../tests/Groundfly.Tests/TrackInputTests.cs) now cover a matching user audio item as independent evidence, late commits and recovery when both acknowledgements are absent. The missing-commit cases use scripted events.
 
 The explicit PowerShell switch `./scripts/test-rtc.ps1 -QwenContinuation` runs the local checks first. It requires a correct fresh label and a second tool invocation from the provider.
 

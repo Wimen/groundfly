@@ -440,7 +440,7 @@ static class DesktopTests
             bar.EntryPanel.Visibility = Visibility.Collapsed;
             bar.LivePanel.Visibility = Visibility.Visible;
             bar.Voice.IsChecked = true;
-            foreach (var available in new[] { 488, 328 })
+            foreach (var available in new[] { 488, 396, 328 })
             {
                 bar.FitWidth(available);
                 bar.LiveState.Text = "正在听";

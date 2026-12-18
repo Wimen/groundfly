@@ -232,7 +232,7 @@ static partial class Program
         if (Convert.ToHexString(SHA256.HashData(file)) != hash) throw new InvalidDataException();
         using var reader = new WaveFileReader(new MemoryStream(file));
         if (reader.WaveFormat is not { Encoding: WaveFormatEncoding.Pcm, SampleRate: 16000,
-                Channels: 1, BitsPerSample: 16 } || reader.Length is < 32000 or > 160000)
+                Channels: 1, BitsPerSample: 16 } || reader.Length is <32000 or >224000 || reader.Length>160000 && name!="WebAudio/search.wav")
             throw new InvalidDataException();
         byte[] pcm = new byte[reader.Length];
         reader.ReadExactly(pcm);

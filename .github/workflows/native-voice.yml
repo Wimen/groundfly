@@ -1,10 +1,10 @@
 name: Native WebRTC voice check
-run-name: Ask for a two-player website and choose a heading after a 420 ms audio stall
+run-name: Test one voice task across search, a user-selected board and a live game
 on:
   workflow_dispatch:
     inputs:
       allow_billing:
-        description: Allow one 105s Qwen WebRTC trial with up to three synthetic requests on a disposable Edge desktop
+        description: Allow one 220s Qwen WebRTC task with synthetic speech, public pages, visual checks and a synthetic participant
         type: boolean
         required: true
         default: false
@@ -17,7 +17,7 @@ jobs:
   voice:
     if: github.repository == 'Wimen/groundfly' && github.ref == 'refs/heads/test/web-trial' && github.run_attempt == 1 && inputs.allow_billing
     runs-on: windows-latest
-    timeout-minutes: 7
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -25,12 +25,17 @@ jobs:
       - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73
         with:
           dotnet-version: '10.0.x'
+      - uses: actions/setup-python@83679a892e2d95755f2dac6acb0bfd1e9ac5d548
+        with:
+          python-version: '3.12'
       - name: Build the isolated test driver
         run: |
-          if ((git rev-parse HEAD:src) -ne '615803075a3ee2b36e32f88accc506c20d857c39') { throw 'Wrong app' }
+          if ((git rev-parse HEAD:src) -ne '16fbefcb61cc6636f5169ca22310c8142159557c') { throw 'Wrong app' }
+          python -m pip install --only-binary=:all: --require-hashes -r tests/browser/match-requirements.txt
+          if ($LASTEXITCODE) { throw 'Missing Windows test dependencies' }
           dotnet build tests/Groundfly.Windows.Tests -c Release
-      - name: Verify a title selection and optionally clarify the choice by voice
-        timeout-minutes: 3
+      - name: Verify the browser, spoken handback and participant turns
+        timeout-minutes: 5
         env:
           DASHSCOPE_API_KEY: ${{ secrets.DASHSCOPE_API_KEY }}
           DASHSCOPE_BASE_URL: ${{ vars.DASHSCOPE_BASE_URL || secrets.DASHSCOPE_BASE_URL }}
@@ -48,3 +53,14 @@ jobs:
             Remove-Item Env:DASHSCOPE_API_KEY,Env:DASHSCOPE_BASE_URL -ErrorAction SilentlyContinue
           }
           if ($result -ne 0) { throw 'Native voice verification failed' }
+      - name: Read independent outcome
+        if: "!cancelled() && hashFiles('handoff/events.jsonl') != ''"
+        run: Get-Content -LiteralPath 'handoff/events.jsonl'
+      - name: Keep an encrypted foreground recording for review
+        if: "!cancelled() && hashFiles('voice.gfr') != ''"
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: user-selected-board
+          path: voice.gfr
+          if-no-files-found: error
+          retention-days: 1

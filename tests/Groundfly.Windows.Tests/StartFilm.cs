@@ -157,7 +157,7 @@ sealed class StartFilm
         byte[]? prior=null;
         while(!token.IsCancellationRequested)
         {
-            bool reduce=data.Length>14*1024*1024;
+            bool reduce=data.Length>32*1024*1024;
             var due=clock.ElapsedMilliseconds+(reduce?330:155);
             try
             {
@@ -173,7 +173,7 @@ sealed class StartFilm
                     frame.Image.CopyPixels(Int32Rect.Empty,buffer.GetPixels(),buffer.ByteCount,buffer.RowBytes);
                     using var jpeg=buffer.Encode(SKEncodedImageFormat.Jpeg,reduce?81:88)
                         ?? throw new InvalidDataException();
-                    if(data.Length+(long)jpeg.Size>26*1024*1024) { truncated=true; break; }
+                    if(data.Length+(long)jpeg.Size>50*1024*1024) { truncated=true; break; }
                     var digest=SHA256.HashData(jpeg.AsSpan());
                     if(prior==null || !digest.AsSpan().SequenceEqual(prior))
                     {
@@ -201,7 +201,7 @@ sealed class StartFilm
         try
         {
             await worker.WaitAsync(TimeSpan.FromSeconds(3));
-            if(images<2 || speech.Count is <1 or >2 || times.Count<3 || times[0]>speech[0].Start)
+            if(images<2 || speech.Count is <1 or >3 || times.Count<3 || times[0]>speech[0].Start)
                 throw new InvalidDataException();
             var meta=new {
                 verified,truncated,stopped,seenEdge,times,

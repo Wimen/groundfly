@@ -23,17 +23,6 @@ internal sealed partial class RtcAcceptance
             test.Log(message ? "input acknowledged by user audio item" : "input acknowledged by buffer commit");
         }
         internal int AudioBlocks, Frames, Starts, Commits, Receipts;
-        internal int Delayed;
-        // Pause just one local send after the first verified tool receipt.
-        // Capture continues at 40 ms per block on its independent thread.
-        // Never change the samples, timing gate or response ownership.
-        async Task DelayedPcm(string envelope,CancellationToken ct)
-        {
-            var start=Stopwatch.GetTimestamp();
-            await Task.Delay(420,ct).ConfigureAwait(false);
-            test.Log($"post-launch simulated transport stall ms={Stopwatch.GetElapsedTime(start).TotalMilliseconds:F0}");
-            await host.SendAsync(envelope,ct).ConfigureAwait(false);
-        }
         internal long HeardAt,StoppedAt;
         int offers,answers,sessions,updates,acks;
         JsonElement desktopConfig;
@@ -102,8 +91,6 @@ internal sealed partial class RtcAcceptance
                     break;
                 case "audio":
                     if(Interlocked.Increment(ref AudioBlocks)==1) test.Log("first PCM block sent to WebView2");
-                    if(test.webTrial && Volatile.Read(ref Receipts)==1 && Interlocked.CompareExchange(ref Delayed,1,0)==0)
-                        return DelayedPcm(envelope,ct);
                     break;
                 case "event":
                     using(var body=JsonDocument.Parse(data.GetProperty("json").GetString()!))
@@ -125,6 +112,7 @@ internal sealed partial class RtcAcceptance
                             using var result=JsonDocument.Parse(packet.GetProperty("item").GetProperty("output").GetString()!);
                             if(test.webTrial)
                             {
+                                if(result.RootElement.TryGetProperty("current_view",out _)) test.Log("fresh_view_attached=true");
                                 test.Log("desktop_tool_outcome="+(result.RootElement.GetProperty("outcome").GetString() is
                                     "Done" or "Stopped" or "Rejected" or "Stale" or "Resumed" ?
                                     result.RootElement.GetProperty("outcome").GetString() : "other"));

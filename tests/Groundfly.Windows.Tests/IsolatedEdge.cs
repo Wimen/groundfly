@@ -34,7 +34,7 @@ internal sealed class IsolatedEdge : IAsyncDisposable
         info.ArgumentList.Insert(0,"--no-default-browser-check");
         info.ArgumentList.Insert(0,"--disable-background-networking");
         info.ArgumentList.Insert(0,"--disable-sync");
-        if(Environment.GetEnvironmentVariable("GROUNDFLY_WEB_APPROVED")=="1")
+        if(!observe && Environment.GetEnvironmentVariable("GROUNDFLY_WEB_APPROVED")=="1")
         {
             // Exclude Edge's fresh-profile settings wizard. No preloaded
             // content, debugging port, remote driver or search shortcut.

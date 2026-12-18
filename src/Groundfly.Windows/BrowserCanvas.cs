@@ -10,8 +10,29 @@ namespace Groundfly.Windows;
 // A foreground tab and an actual HTML canvas have independent identities.
 // No CSS selector, title, accessible label or model-supplied object name is
 // accepted as the element type. Never launch a browser or enable debugging.
-internal sealed record BrowserCanvas(string Document,string Element,Rect Viewport,Rect Surface)
+internal sealed record BrowserCanvas(string Document,string Element,Rect Viewport,Rect Surface,nint Renderer)
 {
+    [DllImport("user32.dll")] static extern nint WindowFromPoint(WindowNavigation.Point point);
+
+    // Edge can keep a disabled, detached renderer in the UIA parent chain
+    // after navigation. Only the immediate host of an enabled document can
+    // be stale. Never excuse a disabled web node, owner or actual renderer.
+    static bool RetiredHost(AutomationElement.AutomationElementInformation parent,
+        ControlScope scope,Rect viewport,Point at,nint renderer)
+    {
+        nint old=parent.NativeWindowHandle;
+        return parent.ControlType==ControlType.Pane && old!=0 && old!=renderer &&
+            parent.ClassName=="Chrome_RenderWidgetHostHWND" && parent.BoundingRectangle==viewport &&
+            ChromiumAccessibility.RetiredRenderer(scope,old) &&
+            GetWindowRect(renderer,out var box) && box.Right>box.Left && box.Bottom>box.Top && box.Rect==viewport &&
+            WindowFromPoint(new(){X=(int)at.X,Y=(int)at.Y})==renderer;
+    }
+
+    static bool Current(ControlScope scope,nint renderer) =>
+        renderer!=0 && GetForegroundWindow()==scope.Handle &&
+        ChromiumAccessibility.RendererFor(scope,out var active) && active==renderer &&
+        InputSurface.Available(renderer);
+
     static string? Id(AutomationElement element) =>
         element.GetRuntimeId() is { Length: >0 and <=64 } id ? string.Join(',',id) : null;
 
@@ -81,7 +102,8 @@ internal sealed record BrowserCanvas(string Document,string Element,Rect Viewpor
         var role=info.ControlType;
         if (info.ProcessId!=scope.Pid || info.IsOffscreen || info.IsPassword || !info.IsEnabled ||
             role!=ControlType.Image ||
-            !Fits(scope,surface,at) || !CanvasNode.At(at,surface)) return null;
+            !Fits(scope,surface,at) || !CanvasNode.At(at,surface,out var renderer) ||
+            !Current(scope,renderer)) return null;
 
         // A widget or a link wrapping a graphic is not a free drawing area.
         // The first document must own the entire surface, and itself descend
@@ -91,6 +113,7 @@ internal sealed record BrowserCanvas(string Document,string Element,Rect Viewpor
         int remaining=192;
         string? document=null;
         var viewport=Rect.Empty;
+        bool aboveDocument=false;
         for (int depth=0;depth<48;depth++)
         {
             ct.ThrowIfCancellationRequested();
@@ -98,10 +121,13 @@ internal sealed record BrowserCanvas(string Document,string Element,Rect Viewpor
             hit=walker.GetParent(hit);
             if (hit==null) return null;
             if (Automation.Compare(hit,root))
-                return document!=null && GetForegroundWindow()==scope.Handle ? new(document,element,viewport,surface) : null;
+                return document!=null && Current(scope,renderer) ?
+                    new(document,element,viewport,surface,renderer) : null;
             var parent=hit.Current;
-            if (parent.ProcessId!=scope.Pid || parent.IsOffscreen || !parent.IsEnabled || parent.IsPassword) return null;
+            if (parent.ProcessId!=scope.Pid || parent.IsOffscreen || parent.IsPassword ||
+                !parent.IsEnabled && (!aboveDocument || !RetiredHost(parent,scope,viewport,at,renderer))) return null;
             var type=parent.ControlType;
+            aboveDocument=type==ControlType.Document;
             if (type==ControlType.Document)
             {
                 if (document!=null || WebDocument(hit) is not { } id) return null;
@@ -141,8 +167,8 @@ internal static class CanvasNode
     }
 
     // Inherited slots in the IAccessible2_2 IDL, after IUnknown. These
-    // private declarations preserve the native order only. The single read
-    // below requests the HTML element type, never text or other attributes.
+    // private declarations preserve the native order. Request the element
+    // type and its owning renderer, never text or other page attributes.
     [ComImport,Guid("6C9430E9-299D-4E6F-BD01-A82A1E88D3FF"),InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
     interface IAccessible2_2
     {
@@ -157,14 +183,16 @@ internal static class CanvasNode
         void RelationCount(); void Relation(); void Relations(); void ExtendedRoleId(); void ScrollTo();
         void ScrollToPoint(); void GroupPosition(); void States(); void ExtendedRole(); void LocalizedExtendedRole();
         void ExtendedStateCount(); void ExtendedStates(); void LocalizedExtendedStates(); void UniqueId();
-        void WindowHandle(); void IndexInParent(); void Locale(); void Attributes();
+        [PreserveSig] int WindowHandle(out nint handle);
+        void IndexInParent(); void Locale(); void Attributes();
         // IAccessible2_2::get_attribute
         [PreserveSig] int Attribute([MarshalAs(UnmanagedType.BStr)] string key,
             [MarshalAs(UnmanagedType.Struct)] out object? value);
     }
 
-    internal static bool At(Point at,Rect expected)
+    internal static bool At(Point at,Rect expected,out nint renderer)
     {
+        renderer=0;
         var point=new WindowNavigation.Point { X=(int)at.X,Y=(int)at.Y };
         if (AccessibleObjectFromPoint(point,out var accessible,out var child)!=0 || child is not 0 ||
             accessible is not IServiceProvider services) return false;
@@ -173,6 +201,7 @@ internal static class CanvasNode
         var iid=typeof(IAccessible2_2).GUID;
         return services.QueryService(typeof(Accessibility.IAccessible).GUID,iid,out var node)==0 &&
             node!=null && node.Attribute("tag",out var tag)==0 && tag is string name &&
-            string.Equals(name,"canvas",StringComparison.OrdinalIgnoreCase);
+            string.Equals(name,"canvas",StringComparison.OrdinalIgnoreCase) &&
+            node.WindowHandle(out renderer)==0 && renderer!=0;
     }
 }

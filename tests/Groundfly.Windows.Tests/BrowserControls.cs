@@ -22,6 +22,18 @@ internal static class BrowserControls
             throw new InvalidOperationException("你已接管或切换窗口，已停止操作浏览器。");
     }
 
+    internal static void PauseForPlayer(DesktopTarget target,CancellationToken ct)
+    {
+        Guard(target,LastInputTick(),ct);
+        if(GetAsyncKeyState(0x77)<0) throw new InvalidOperationException();
+        var key=new WindowNavigation.Input { Type=1, Code=0x77 };
+        var up=key with { Flags=2 };
+        int size=Marshal.SizeOf<WindowNavigation.Input>();
+        uint sent=SendInput(2,[key,up],size);
+        if(sent==1) SendInput(1,[up],size);
+        if(sent!=2) throw new InvalidOperationException();
+    }
+
     static void Pause(int ms, CancellationToken ct)
     {
         if (ct.WaitHandle.WaitOne(ms)) ct.ThrowIfCancellationRequested();

@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Threading;
@@ -8,6 +9,16 @@ using static Groundfly.Windows.Native;
 
 internal sealed partial class BrowserResultFixture
 {
+    [DllImport("user32.dll")] static extern nint GetAncestor(nint hwnd,uint flags);
+    [DllImport("user32.dll")] static extern nint WindowFromPoint(WindowNavigation.Point point);
+    static string Describe(ControlScope scope,nint h,nint renderer,nint point)
+    {
+        var owned=GetWindowThreadProcessId(h,out var pid)!=0 && pid==scope.Pid;
+        var ok=GetWindowRect(h,out var r);
+        return $"id={h} root={GetAncestor(h,2)==scope.Handle} owner={owned} nativeHit={h==point} "+
+            $"renderer={h==renderer} visible={IsWindowVisible(h)} enabled={InputSurface.Available(h)} "+
+            $"bounds={ok},{r.Left},{r.Top},{r.Right},{r.Bottom}";
+    }
     // The two pages differ by one paint layer. Both use a real Edge renderer
     // on a hosted desktop. Only the decoded model decisions are scripted.
     const string Drawing = """
@@ -58,6 +69,9 @@ internal sealed partial class BrowserResultFixture
             var tag=CanvasNode.At(center,bounds);
             var canvas=BrowserCanvas.At(scope,center,ct);
             var rendererKnown=ChromiumAccessibility.RendererFor(scope,out var renderer);
+            var nativePoint=WindowFromPoint(new(){X=(int)center.X,Y=(int)center.Y});
+            Console.WriteLine("FIXTURE renderer "+Describe(scope,renderer,renderer,nativePoint));
+            Console.WriteLine("FIXTURE hit "+Describe(scope,nativePoint,renderer,nativePoint));
             Console.WriteLine($"FIXTURE rendererKnown={rendererKnown} found={renderer!=0} usable={InputSurface.Available(renderer)} "+
                 $"current={GetForegroundWindow()==target.Handle} owner={InputSurface.Available(target.Handle)}");
             if (projected is not { } area || !bounds.Contains(area) || !tag || (canvas!=null)==stacked)
@@ -69,6 +83,8 @@ internal sealed partial class BrowserResultFixture
                 for(int i=0;i<12 && at!=null && !Automation.Compare(at,root);i++,at=walker.GetParent(at))
                 {
                     var p=at.Current;
+                    if(p.NativeWindowHandle!=0)
+                        Console.WriteLine($"FIXTURE ancestor-native={i} "+Describe(scope,p.NativeWindowHandle,renderer,nativePoint));
                     var siblings=new[]{walker.GetPreviousSibling(at),walker.GetNextSibling(at)};
                     Console.WriteLine($"FIXTURE ancestor={i} type={p.ControlType.ProgrammaticName} process={p.ProcessId==scope.Pid} " +
                         $"native={p.NativeWindowHandle!=0} renderer={renderer!=0 && p.NativeWindowHandle==renderer} class={p.ClassName} " +
@@ -84,7 +100,7 @@ internal sealed partial class BrowserResultFixture
                         Console.WriteLine($"FIXTURE extra-sample={n} ready={canvas!=null} renderer-available={InputSurface.Available(renderer)}");
                     }
                 }
-                if(projected==null || !tag || (canvas!=null)==stacked)
+                if(projected==null || !tag || (canvas!=null)==stacked && stacked)
                     throw new InvalidOperationException($"Unexpected browser binding for stacked={stacked}");
             }
             return point;

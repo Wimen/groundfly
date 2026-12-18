@@ -117,6 +117,7 @@ internal sealed partial class RtcAcceptance
                     var view=hit.Current.BoundingRectangle;
                     var selected=SurfaceProbe.WindowFromPoint(new(){X=(int)(view.Left+view.Width*.5),Y=(int)(view.Top+view.Height*.5)});
                     GetWindowRect(selected,out var box);
+                    Console.WriteLine($"target layout={scope.Client} foreground={view} desktop={scope.Desktop}");
                     bool same=GetWindowThreadProcessId(selected,out int spid)!=0 && spid==scope.Pid;
                     var center=new System.Windows.Point(view.Left+view.Width*.5,view.Top+view.Height*.5);
                     var at=AutomationElement.FromPoint(center);
@@ -131,7 +132,7 @@ internal sealed partial class RtcAcceptance
                             GetWindowRect(hwnd,out var dim);
                             GetWindowThreadProcessId(hwnd,out var pid);
                             renderers++;
-                            if(renderers<10) Console.WriteLine($"target child matches={selected==hwnd} bounds={dim.Rect==view} width={dim.Rect.Width} height={dim.Rect.Height} covers={BrowserViewport.Covers(scope.Client,view,dim.Rect)} owner={pid==scope.Pid} root={SurfaceProbe.GetAncestor(hwnd,2)==scope.Handle} available={InputSurface.Available(hwnd)}");
+                            if(renderers<10) Console.WriteLine($"target child matches={selected==hwnd} bounds={dim.Rect==view} left={dim.Rect.Left} top={dim.Rect.Top} w={dim.Rect.Width} h={dim.Rect.Height} covers={BrowserViewport.Covers(scope.Client,view,dim.Rect)} owner={pid==scope.Pid} root={SurfaceProbe.GetAncestor(hwnd,2)==scope.Handle} available={InputSurface.Available(hwnd)}");
                         }
                         return count<256;
                     },0);
@@ -166,7 +167,7 @@ internal sealed partial class RtcAcceptance
                     if(Automation.Compare(root,next)) { status="outer"; break; }
                     node=next;
                 }
-                Console.WriteLine($"target active={!info.IsOffscreen} same_pid={info.ProcessId==target.Pid} enabled={info.IsEnabled} level={depth} parent={status} width={(int)info.BoundingRectangle.Width} height={(int)info.BoundingRectangle.Height}");
+                Console.WriteLine($"target active={!info.IsOffscreen} same_pid={info.ProcessId==target.Pid} enabled={info.IsEnabled} level={depth} parent={status} width={(int)info.BoundingRectangle.Width} height={(int)info.BoundingRectangle.Height} x={info.BoundingRectangle.Left} y={info.BoundingRectangle.Top}");
             }
         }
     }

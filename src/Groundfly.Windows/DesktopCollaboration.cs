@@ -205,6 +205,7 @@ public partial class DesktopBar
         using var participant=new CanvasHandoff();
         var visualHistory=new VisualHistory();
         var browser=desktopVideo && observer!=null ? new TaskBrowser(goal) : null;
+        var motion=desktopVideo && observer!=null ? new WebMotion() : null;
         if (observer!=null && control.TrackPlanner==null) throw new InvalidOperationException("Missing task peer");
         CancellationTokenSource? baseline=null;
         void ForgetBaseline()
@@ -260,7 +261,11 @@ public partial class DesktopBar
             {
                 if (ct.IsCancellationRequested || request!=source || !IsVisible) return;
                 ForgetBaseline();
-                if (observed!=control.Revision || control.Paused) participant.Clear();
+                if (observed!=control.Revision || control.Paused)
+                {
+                    participant.Clear();
+                    motion?.Reset();
+                }
                 bool paused=control.Paused;
                 if (spoken)
                 {
@@ -354,6 +359,12 @@ public partial class DesktopBar
             }
         }
 
+        // Repeating text outside the target may otherwise retire every
+        // observation. Never relax a write, a browser lookup or a receipt.
+        Task<bool> SameObservation(CollaborationView before,CollaborationView next,CancellationToken cancel,
+            Rect? protectedArea=null) => motion==null ? Task.FromResult(before.Equivalent(next)) :
+                motion.SameAsync(before,next,cancel,protectedArea);
+
         async Task<bool> WaitStillCurrent(CancellationToken cancel)
         {
             if (Interrupted()) return false;
@@ -377,7 +388,7 @@ public partial class DesktopBar
                 var sample=await Task.Run(()=>CollaborationView.Read(original.Target,dispatch.ScreenRevision,
                     false,desktopVideo,cancel),cancel).WaitAsync(TimeSpan.FromSeconds(5),cancel);
                 Check();
-                return !Interrupted() && original.Equivalent(sample);
+                return !Interrupted() && await SameObservation(original,sample,cancel) && !Interrupted();
             }
             catch (CollaborationView.Moving) { return false; }
         }
@@ -387,6 +398,7 @@ public partial class DesktopBar
             if (observed!=control.Revision)
             {
                 browser?.Retire();
+                motion?.Reset();
                 // A manual Continue can give the non-activating strip focus.
                 // The only permissible return is to our same task window.
                 participant.Clear();
@@ -403,12 +415,13 @@ public partial class DesktopBar
             }
             var next=await Read(cancel);
             CollaborationView? first=null;
-            if (seen!=null && !next.Equivalent(seen))
+            bool same=seen!=null && await SameObservation(seen,next,cancel);
+            if (seen!=null && !same)
             {
                 if (waitingForUser && !Interrupted())
                 {
                     CloseOverlay();
-                    TaskStatus("正在看你的修改",StopHint());
+                    TaskStatus("正在看你的操作","");
                 }
                 // Do not interrupt a long edit just because it crossed an
                 // animation timeout. Wait for both pixels and input to settle.
@@ -417,7 +430,7 @@ public partial class DesktopBar
                 {
                     await Task.Delay(editing ? 350 : 115,cancel);
                     var stable=await Read(cancel);
-                    if ((!editing && !participant.Active || next.Tick==stable.Tick) && next.Equivalent(stable))
+                    if ((!editing && !participant.Active || next.Tick==stable.Tick) && await SameObservation(next,stable,cancel))
                     {
                         first=next;
                         next=stable;
@@ -430,7 +443,7 @@ public partial class DesktopBar
             if (browser!=null && !waitingForUser) await browser.ReadAsync(next,cancel);
             // A caret blink must not wake a waiting model. A rejected
             // proposal or explicit handback always gets a fresh observation.
-            if (waitingForUser && seen!=null && next.Equivalent(seen)) next=seen with { Tick=next.Tick };
+            if (waitingForUser && seen!=null && (same || next.Equivalent(seen))) next=seen with { Tick=next.Tick };
             var before=seen;
             if (notes!=null || taskGuide!=null)
                 ObserveDrawings(next,seen==null || !ReferenceEquals(next.Frame,seen.Frame) && !next.Equivalent(seen));
@@ -644,7 +657,8 @@ public partial class DesktopBar
                     var fresh=await Read(cancel);
                     Current();
                     if (tick!=LastInputTick()) return PauseAction(step,cancel);
-                    if (!view.Equivalent(fresh) || GetForegroundWindow()!=selected.Handle) return Outcome.Stale;
+                    if (!await SameObservation(view,fresh,cancel,match.Bounds) ||
+                        GetForegroundWindow()!=selected.Handle) return Outcome.Stale;
                     var prompt=command.Value.Length<=20 ? $"请点击「{command.Value}」" : "请点击圈出的位置";
                     explicitWait=prompt;
                     if (!control.Hold(observed))
@@ -696,7 +710,8 @@ public partial class DesktopBar
                 {
                     var fresh=await Read(cancel);
                     if (!evidence.Current) return PauseAction(step,cancel);
-                    if (!view.Equivalent(fresh)) return Outcome.Stale;
+                    if (canvas==null ? !view.Equivalent(fresh) :
+                        !await SameObservation(view,fresh,cancel,canvas.Surface)) return Outcome.Stale;
                     Current();
                     if (Interrupted()) return Outcome.Stale;
                     receipt=await dispatch.RunAsync(ticket=>command.Action switch

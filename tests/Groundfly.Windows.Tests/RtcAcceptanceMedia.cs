@@ -119,7 +119,7 @@ internal sealed partial class RtcAcceptance
                                 if(result.RootElement.TryGetProperty("current_view",out var view))
                                 {
                                     test.Log("fresh_view_attached=true");
-                                    if(Volatile.Read(ref test.webTurn)==3)
+                                    if(Volatile.Read(ref test.webTurn) is 3 or 4)
                                         test.AnalyzeVisibleTargets(view);
                                 }
                                 test.Log("desktop_tool_outcome="+(result.RootElement.GetProperty("outcome").GetString() is
@@ -203,7 +203,7 @@ internal sealed partial class RtcAcceptance
                         {
                             if(kind=="session.created") Require(Interlocked.Increment(ref sessions)==1);
                             if(kind=="input_audio_buffer.speech_started")
-                                Require(Starts<=3 && Starts==Volatile.Read(ref test.webTurn));
+                                Require(Starts<=4 && Starts==Volatile.Read(ref test.webTurn));
                             if(kind=="response.done" && Volatile.Read(ref test.webTask)==0)
                                 test.CheckWebProposal(packet.RootElement.GetProperty("response"),Starts,BoundInputs,Receipts);
                             else if(kind=="response.done")

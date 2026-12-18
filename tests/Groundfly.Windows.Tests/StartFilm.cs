@@ -201,7 +201,7 @@ sealed class StartFilm
         try
         {
             await worker.WaitAsync(TimeSpan.FromSeconds(3));
-            if(images<2 || speech.Count is <1 or >3 || times.Count<3 || times[0]>speech[0].Start)
+            if(images<2 || speech.Count is <1 or >4 || times.Count<3 || times[0]>speech[0].Start)
                 throw new InvalidDataException();
             var meta=new {
                 verified,truncated,stopped,seenEdge,times,targetEvidence,

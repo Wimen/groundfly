@@ -19,7 +19,9 @@ static partial class Program
         var ask=LoadFixture("WebAudio/search.wav","CF7005E021D4D0D19D09369E77F846BF13B24CE7ABDAFF2D6DAE526244F3D505");
         // 我已经打开棋盘了，继续吧。
         var choose=LoadFixture("WebAudio/choose.wav","306D744A2E6F2E883181364FFBC946CEDE711613E4BB35033DAD3731A51D0021");
-        return [open,ask,choose];
+        // 能在棋盘旁边写一下双方的实时胜率吗？
+        var question=LoadFixture("WebAudio/question.wav","0199221CA389B1010DC55990F0E0CB5AFF4C9CB2B8B71F3BDAE902B6B1A82F20");
+        return [open,ask,choose,question];
     }
 }
 
@@ -206,6 +208,8 @@ internal sealed partial class RtcAcceptance
         bool verified=false;
         int proposals=0,local=0,plans=0,searches=0,confirmed=0,previews=0;
         int whites=0,presented=0,waits=0,claims=0,blackRequests=0;
+        var response=new TaskCompletionSource<TaskIntervention.Answer>(TaskCreationOptions.RunContinuationsAsynchronously);
+        bool questionDue=false,questionVerified=false;
         bool failed=false,launched=false,finished=false,retired=false;
         bool delegated=false,waiting=false,afterSearch=false,heldAgain=false;
         long speechEnd()=>Interlocked.Read(ref mic.ClipEnd);
@@ -269,7 +273,7 @@ internal sealed partial class RtcAcceptance
         {
             Log("presented="+step.Action);
             if(webTurn==2 && step.Waiting) waiting=true;
-            if(webTurn!=3) return;
+            if(webTurn is not (3 or 4)) return;
             if(step.RequiresResume) heldAgain=true;
             if(step.Action=="click") ++presented;
             if(step.Action=="wait")
@@ -277,6 +281,13 @@ internal sealed partial class RtcAcceptance
                 ++waits;
                 if(blackRequests==whites && !Exists("finished"))
                 {
+                    // After the second white move ask a spoken side question.
+                    // Keep the user still until the assistant has answered.
+                    if(whites==2 && !questionVerified)
+                    {
+                        questionDue=true;
+                        return;
+                    }
                     Signal("wait-"+(++blackRequests));
                     Log("participant_invited="+blackRequests);
                 }
@@ -292,7 +303,7 @@ internal sealed partial class RtcAcceptance
                 return;
             }
             if(step.Action=="scroll" && webTurn==2 && afterSearch && receipt.Outcome is Outcome.Done or Outcome.Stale) return;
-            if(step.Action=="click" && receipt.Outcome==Outcome.Dispatched && webTurn==3 && whites<blackRequests)
+            if(step.Action=="click" && receipt.Outcome==Outcome.Dispatched && webTurn is 3 or 4 && whites<blackRequests)
             {
                 ++whites;
                 // Real users often start moving while the assistant is still
@@ -315,6 +326,7 @@ internal sealed partial class RtcAcceptance
             VerifyEdge();
             var planner=control.TrackPlanner ?? throw new InvalidOperationException();
             ongoing=control;
+            control.Answered+=answer=>response.TrySetResult(answer);
             control.Changed+=()=>Log($"control paused={control.Paused} choice={control.NeedsSpokenChoice} revision={control.Revision}");
             Log($"task_subject={goal.Contains("五子棋")} roles={goal.Contains("黑") && goal.Contains("白")} choose={goal.Contains("选")} after_ms={elapsed()}");
             async Task<Collaboration.Decision?> Plan(Collaboration.Turn turn,byte[] jpeg,Action current,CancellationToken cancel)
@@ -339,7 +351,7 @@ internal sealed partial class RtcAcceptance
                         : facts.Contains("当前画面无法标注") ? "no_frame" : "other";
                     Log("previous_proposal_withheld=true category="+reason);
                 }
-                if(webTurn==3) Require(delegated && !listed && Exists("ready") && !Exists("failed"));
+                if(webTurn is 3 or 4) Require(delegated && !listed && Exists("ready") && !Exists("failed"));
                 var answer=await planner.ProposeAsync(turn,jpeg,current,cancel);
                 current();
                 VerifyEdge();
@@ -353,7 +365,7 @@ internal sealed partial class RtcAcceptance
                 }
                 else
                 {
-                    Require(webTurn==3 && delegated && answer is { Action:"click",Command.Point:not null } &&
+                    Require(webTurn is 3 or 4 && delegated && answer is { Action:"click",Command.Point:not null } &&
                         !Exists("failed") && !Exists("finished") && participant is { HasExited:false } &&
                         await Task.Run(()=>IsBoard(edge!),cancel));
                     current();
@@ -454,6 +466,37 @@ internal sealed partial class RtcAcceptance
             Stage("spoken-handback");
             Volatile.Write(ref webTurn,3);
             Volatile.Write(ref mic.Requested,3);
+            await WaitUntil(()=>questionDue || retired || Exists("failed") || participant.HasExited ||
+                ongoing.RepeatControl || ongoing.NeedsPositionHelp || heldAgain ||
+                (plans>=3 && ongoing.NeedsSpokenChoice),90);
+            Require(questionDue && !retired && !response.Task.IsCompleted && whites==2 && blackRequests==2);
+            await Task.Delay(900,ct);
+            Require(!ongoing.Paused && !Exists("wait-3"));
+            film?.Clip(Interlocked.Read(ref mic.ClipStart),speechEnd());
+            Stage("spoken-question-while-watching");
+            int beforeQuestion=attempts,planned=plans,shown=presented;
+            Volatile.Write(ref webTurn,4);
+            Volatile.Write(ref mic.Requested,4);
+            await WaitUntil(()=>response.Task.IsCompleted || ongoing.RepeatControl || retired ||
+                ongoing.NeedsSpokenChoice || ongoing.NeedsPositionHelp || heldAgain,17);
+            Require(response.Task.IsCompletedSuccessfully && !retired);
+            var reply=await response.Task;
+            bool numeric=reply.Text.IndexOfAny(['%','％'])>=0 || reply.Text.Contains("百分之");
+            Log($"side_answer watching={reply.Watching} on_screen={reply.OnScreen} percent_claim={numeric} after_ms={elapsed()}");
+            // Never print the response or give a side question permission to click.
+            await Task.Delay(1800,ct);
+            var note=bar.VisibleNotes;
+            bool displayed=note!=null && note.Lines.Count>0 && !note.IsHitTestVisible &&
+                note.Scene.Items.Any(item=>item.Text==reply.Text);
+            Log($"side_note visible={displayed} input_delta={attempts-beforeQuestion} plans_delta={plans-planned} "+
+                $"starts={trace.Starts} bound={trace.BoundInputs} mic_open={mic.DeviceStops==0} paused={ongoing.Paused}");
+            Require(displayed && reply.OnScreen && reply.Watching && !numeric && !ongoing.Paused &&
+                !Exists("wait-3") && attempts==beforeQuestion && plans==planned && presented==shown &&
+                trace.Starts==4 && trace.BoundInputs==4 && mic.DeviceStarts==1 && mic.DeviceStops==0);
+            VerifyEdge();
+            questionVerified=true;
+            Signal("wait-"+(++blackRequests));
+            Log("participant_after_answer="+blackRequests);
             await WaitUntil(()=>retired || Exists("failed") || participant.HasExited ||
                 ongoing.RepeatControl || ongoing.NeedsPositionHelp || heldAgain ||
                 (plans>=3 && ongoing.NeedsSpokenChoice) || (Exists("finished") && finished),140);
@@ -475,7 +518,7 @@ internal sealed partial class RtcAcceptance
             Require(Sharing(bar) && SessionOwner(bar)==stop && bar.Following && !session.IsCompleted);
             Require(!failed && !Exists("failed") && !participant.HasExited &&
                 VerifyEdge().ProcessStart==first.ProcessStart && trace.Frames>pausedFrames &&
-                proposals==2 && trace.Starts==3 && trace.BoundInputs==3 && webTask==1 &&
+                questionVerified && proposals==2 && trace.Starts==4 && trace.BoundInputs==4 && webTask==1 &&
                 searches==1 && confirmed==1 && waits>=3 && whites>=4 && claims>=whites && blackRequests>=5 &&
                 mic.DeviceStarts==1 && mic.DeviceStops==0);
             verified=true;

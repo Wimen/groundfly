@@ -219,11 +219,10 @@ public sealed class QwenTrackPlanner
             // after any untrusted page content. This grants no local action.
             if (freshChoice && !data.RootElement.TryGetProperty("hold_released",out _)) result["hold_released"]=true;
             result["next_tool"]=QwenTurn.PlanTool;
-            // After a voice handback the last call was a control, even though
-            // this receipt asks the model to plan. Keep the output contract
-            // outside the observation and never interpolate page content.
-            if (handoff!=null)
-                result["next_tool_instructions"]="现在调用 propose_steps 返回一个步骤。等待也用 wait 或 await_user，提示写在 value 内。不要回复纯文字。";
+            // Every fresh observation asks for one decision. A handback or a
+            // visual change can otherwise elicit a text-only acknowledgment.
+            // This is fixed host data outside the untrusted observation.
+            result["next_tool_instructions"]="只调用 propose_steps 返回一个步骤。等待也用 wait 或 await_user，提示写在 value 内。不要回复纯文字。";
             // The function output is itself a string inside the transport
             // envelope. Preserve readable text after that envelope is parsed.
             var output=JsonSerializer.Serialize(result,Collaboration.Json);

@@ -57,6 +57,9 @@ internal sealed partial class BrowserResultFixture
             var projected=CollaborationView.Project(scope,layout,1,point);
             var tag=CanvasNode.At(center,bounds);
             var canvas=BrowserCanvas.At(scope,center,ct);
+            var rendererKnown=ChromiumAccessibility.RendererFor(scope,out var renderer);
+            Console.WriteLine($"FIXTURE rendererKnown={rendererKnown} found={renderer!=0} usable={InputSurface.Available(renderer)} "+
+                $"current={GetForegroundWindow()==target.Handle} owner={InputSurface.Available(target.Handle)}");
             if (projected is not { } area || !bounds.Contains(area) || !tag || (canvas!=null)==stacked)
             {
                 Console.WriteLine($"FIXTURE stacked={stacked} tag={tag} point={point} area={projected} center={center} " +
@@ -68,10 +71,21 @@ internal sealed partial class BrowserResultFixture
                     var p=at.Current;
                     var siblings=new[]{walker.GetPreviousSibling(at),walker.GetNextSibling(at)};
                     Console.WriteLine($"FIXTURE ancestor={i} type={p.ControlType.ProgrammaticName} process={p.ProcessId==scope.Pid} " +
+                        $"native={p.NativeWindowHandle!=0} renderer={renderer!=0 && p.NativeWindowHandle==renderer} class={p.ClassName} " +
                         $"visible={!p.IsOffscreen} enabled={p.IsEnabled} bounds={p.BoundingRectangle} " +
                         $"previous={siblings[0]?.Current.ControlType.ProgrammaticName} next={siblings[1]?.Current.ControlType.ProgrammaticName}");
                 }
-                throw new InvalidOperationException($"Unexpected browser binding for stacked={stacked}");
+                if(!stacked)
+                {
+                    for(int n=0;n<5 && canvas==null;n++)
+                    {
+                        if(ct.WaitHandle.WaitOne(700))ct.ThrowIfCancellationRequested();
+                        canvas=BrowserCanvas.At(scope,center,ct);
+                        Console.WriteLine($"FIXTURE extra-sample={n} ready={canvas!=null} renderer-available={InputSurface.Available(renderer)}");
+                    }
+                }
+                if(projected==null || !tag || (canvas!=null)==stacked)
+                    throw new InvalidOperationException($"Unexpected browser binding for stacked={stacked}");
             }
             return point;
         },ct);

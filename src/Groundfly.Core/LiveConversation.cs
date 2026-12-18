@@ -667,7 +667,10 @@ internal sealed class LiveConversation<T>(
                 }
                 if (awaiting is Awaiting.Proposal or Awaiting.Summary)
                 {
-                    response = new RealtimeResponse(id, voice!=null ? TaskVoice.Tool : tool);
+                    // Only a new, bound utterance may carry an answer. A
+                    // visual continuation still accepts just the plan tool.
+                    response = new RealtimeResponse(id, voice!=null ? TaskVoice.Tool : tool,
+                        trackTask!=null && voice!=null && awaiting==Awaiting.Proposal ? TaskVoice.AnswerTool : null);
                     misroutedPlan = trackTask!=null && voice!=null && awaiting==Awaiting.Proposal
                         ? new RealtimeResponse(id,QwenTurn.PlanTool) : null;
                     draft?.Clear();
@@ -755,7 +758,7 @@ internal sealed class LiveConversation<T>(
                     var directive=completed.Finish(end);
                     if (directive!=null && completed.CallId is { } idForTask && calls.Add(idForTask))
                     {
-                        var state=voice.Apply(directive,idForTask);
+                        var state=voice.Apply(directive,idForTask,completed.MatchedTool==TaskVoice.AnswerTool);
                         if (state=="stopped") { endedByVoice=true; break; }
                         // The planner owns this call until a fresh observation
                         // or a settled end-of-task receipt. Never answer twice.

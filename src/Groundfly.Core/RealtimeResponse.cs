@@ -4,10 +4,11 @@ namespace Groundfly.Core;
 
 // A function proposal is tentative until the final response names the same
 // call and repeats the complete arguments. Never execute a partial delta.
-internal sealed class RealtimeResponse(string id, string tool)
+internal sealed class RealtimeResponse(string id, string tool, string? alternative=null)
 {
     public string Id { get; } = id;
     public string? CallId { get; private set; }
+    public string? MatchedTool { get; private set; }
     string? arguments;
     bool invalid;
 
@@ -17,7 +18,8 @@ internal sealed class RealtimeResponse(string id, string tool)
 
     public bool Record(JsonElement packet)
     {
-        if (invalid || CallId != null || Str(packet, "response_id") != Id || Str(packet, "name") != tool ||
+        if (invalid || CallId != null || Str(packet, "response_id") != Id ||
+            Str(packet,"name") is not { } name || name!=tool && name!=alternative ||
             Str(packet, "call_id") is not { Length: > 0 and <= 256 } call || string.IsNullOrWhiteSpace(call) ||
             Str(packet, "arguments") is not { Length: > 0 and <= 4096 } args)
         {
@@ -25,6 +27,7 @@ internal sealed class RealtimeResponse(string id, string tool)
             return false;
         }
         CallId = call;
+        MatchedTool = name;
         arguments = args;
         return true;
     }
@@ -39,7 +42,7 @@ internal sealed class RealtimeResponse(string id, string tool)
         {
             if (Str(entry, "type") == "message") continue;
             if (Str(entry, "type") != "function_call" || ++calls != 1 || Str(entry, "status") != "completed" ||
-                Str(entry, "name") != tool || Str(entry, "call_id") != CallId ||
+                Str(entry, "name") != MatchedTool || Str(entry, "call_id") != CallId ||
                 Str(entry, "arguments") != arguments) return null;
         }
         return calls == 1 ? arguments : null;

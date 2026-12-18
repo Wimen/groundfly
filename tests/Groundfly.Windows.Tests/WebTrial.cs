@@ -124,6 +124,11 @@ internal sealed partial class RtcAcceptance
                     $"verb={words.Contains("打开")} answer={words.Contains("找到")} question={words.Contains('？')}");
                 continue;
             }
+            if(S(item,"name")=="answer_user")
+            {
+                Log("spoken_choice_control=answer_user");
+                continue;
+            }
             if(S(item,"name")=="control_task" && S(item,"arguments") is { } control)
             {
                 using var envelope=JsonDocument.Parse(control);

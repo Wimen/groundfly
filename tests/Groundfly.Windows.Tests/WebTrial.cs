@@ -22,9 +22,9 @@ static partial class Program
 }
 
 // Two synthetic microphone utterances on one clean, disposable Windows VM.
-// No navigation, selection, model prompt, extra speech, or screenshots in
-// the driver. A denied search or destination is a failed trial, never an
-// invitation to patch the reply, choose a different link or retry.
+// No navigation, selection, model prompt or extra speech in the driver.
+// Only the test-owned browser and WPF layers may be recorded for review.
+// A denied search or destination fails the trial without a substitute or retry.
 internal sealed partial class RtcAcceptance
 {
     bool webTrial;
@@ -38,6 +38,7 @@ internal sealed partial class RtcAcceptance
         try
         {
             Require(Env("GROUNDFLY_WEB_APPROVED")=="1" && !MeetingFilm.Requested);
+            var reviewKey=Env("GROUNDFLY_REVIEW_PUBLIC_KEY");
             var (profile,visual)=test.Configure();
             Require(!profile.Playback && !visual && !test.taskTrial && test.silent==null);
             var app=new Application { ShutdownMode=ShutdownMode.OnExplicitShutdown };
@@ -46,7 +47,7 @@ internal sealed partial class RtcAcceptance
                 try
                 {
                     await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
-                    await test.StartWeb(profile);
+                    await test.StartWeb(profile,reviewKey);
                     test.Log("PASS two utterances on one peer: launched Edge, searched, opened a model-selected reviewed result");
                     result=0;
                 }
@@ -117,7 +118,7 @@ internal sealed partial class RtcAcceptance
         }
     }
 
-    async Task StartWeb(CloudProfile profile)
+    async Task StartWeb(CloudProfile profile,string? reviewKey)
     {
         Stage("clean-desktop");
         using var budget=new CancellationTokenSource(TimeSpan.FromSeconds(105));
@@ -146,7 +147,7 @@ internal sealed partial class RtcAcceptance
             var trace=new TracePeer(host,this);
             await using var peer=await QwenRtcConnection.OpenAsync(trace,profile.Options,profile.DashScopeKey!,ct,profile.Playback);
             Require(peer.SupportsPixels);
-            await ExerciseWeb(profile,browser,bar,frame,clips,trace,peer,ct);
+            await ExerciseWeb(profile,browser,bar,frame,clips,trace,peer,ct,clean,reviewKey);
             Require(clean.Started && clean.Owns(bar.CurrentTarget.Handle));
         }
         finally
@@ -159,11 +160,13 @@ internal sealed partial class RtcAcceptance
     }
 
     async Task ExerciseWeb(CloudProfile profile,BrowserLaunch browser,DesktopBar bar,WindowFrame frame,
-        byte[][] clips,TracePeer trace,QwenRtcConnection peer,CancellationToken ct)
+        byte[][] clips,TracePeer trace,QwenRtcConnection peer,CancellationToken ct,IsolatedEdge clean,string? reviewKey)
     {
         using var stop=CancellationTokenSource.CreateLinkedTokenSource(ct);
         var start=DateTime.UtcNow.ToFileTimeUtc();
         var mic=new Replay(clips,this);
+        StartFilm? film=null;
+        bool verified=false;
         int proposals=0,local=0,plans=0,searches=0,opens=0,confirmed=0,previews=0;
         long speechEnd()=>Interlocked.Read(ref mic.ClipEnd);
         long elapsed()=>clock.ElapsedMilliseconds-speechEnd();
@@ -302,6 +305,8 @@ internal sealed partial class RtcAcceptance
         {
             await WaitUntil(()=>bar.CurrentViewSent && trace.Frames>0 && trace.AudioBlocks>3,15);
             Require(await peer.WaitForEncoderAsync(ct));
+            film=StartFilm.Begin(bar,clean,clock,frame,reviewKey);
+            if(film!=null) await Task.Delay(380,ct);
             Stage("speak-launch");
             Volatile.Write(ref webTurn,1);
             Volatile.Write(ref mic.Requested,1);
@@ -321,6 +326,7 @@ internal sealed partial class RtcAcceptance
             }
             Require(stable>=14 && trace.Frames>before && mic.DeviceStarts==1 && mic.DeviceStops==0);
             Log("verified_edge=True foreground=True new_process=True");
+            film?.Clip(Interlocked.Read(ref mic.ClipStart),speechEnd());
             Stage("speak-search-and-collaborate");
             Volatile.Write(ref webTurn,2);
             Volatile.Write(ref mic.Requested,2);
@@ -343,14 +349,18 @@ internal sealed partial class RtcAcceptance
                 trace.Starts==2 && trace.BoundInputs==2 && trace.Receipts==3+scrolls &&
                 searches==1 && opens==1 && plans==2+scrolls && mic.DeviceStarts==1 && mic.DeviceStops==0);
             Log($"verified_document=True same_edge=True after_ms={elapsed()}");
+            verified=true;
         }
         finally
         {
+            film?.Stop();
+            film?.Clip(Interlocked.Read(ref mic.ClipStart),speechEnd());
             stop.Cancel();
             try { await session.WaitAsync(TimeSpan.FromSeconds(4)); }
             catch(OperationCanceledException) when(stop.IsCancellationRequested) {}
             finally
             {
+                if(film!=null) await film.SaveAsync(verified,clips);
                 Log($"web_totals starts={trace.Starts} bound={trace.BoundInputs} mic={mic.DeviceStarts} "+
                     $"desktop_proposals={proposals} task={webTask} task_plans={plans} search={searches} "+
                     $"open={opens} scrolls={scrolls} confirmed={confirmed} frames={trace.Frames} pcm={trace.AudioBlocks}");

@@ -16,6 +16,7 @@ internal static partial class BrowserSearch
     {
         readonly long sampled=Environment.TickCount64;
         readonly string identity=stamp;
+        internal string Stamp => identity;
         internal Rect Bounds { get; }=viewport;
         internal Result[] Rows { get; }=rows;
         internal ScrollPosition? Scroll { get; }=position;
@@ -35,6 +36,8 @@ internal static partial class BrowserSearch
         // to view heights so a lazy load below the fold is not a scroll.
         internal double Offset => Percent*(100-Size)/(100*Size);
         internal bool CanAdvance => Percent<100;
+        internal bool AdvancedFrom(ScrollPosition start) =>
+            Offset-start.Offset >= 0.10 || !CanAdvance && Offset-start.Offset > 0.005;
         internal static bool Aligned(ScrollPosition? a,ScrollPosition? b) =>
             a is { } start && b is { } end ? Math.Abs(start.Offset-end.Offset)<0.005 : a==b;
     }
@@ -68,17 +71,20 @@ internal static partial class BrowserSearch
         bool SameDocument() => browser.Selected(tab) &&
             browser.Page() is { } current && Automation.Compare(current,doc) && PageUrl(current) is { } page &&
             expected.Owns(PageStamp(tab,current,page),current.Current.BoundingRectangle);
-        bool Ready() => SameDocument() && ScrollPosition.Aligned(start,Position(doc)) &&
+        bool Ready() => SameDocument() && Position(doc) is { CanAdvance:true } now &&
+            ScrollPosition.Aligned(start,now) &&
             expected.Current(browser.Scope,browser.Tick);
         if (!Ready()) throw new DesktopDispatch.InputChanged();
         browser.Claim(ticket,permit);
-        if (!Ready()) return new(Outcome.Unverified,"搜索页已变化，未翻页。");
+        if (Inspect(target,ticket.Token,null,expected.Stamp).Found is not { } live ||
+            !live.Current(browser.Scope,browser.Tick) || !expected.Matches(live) || !Ready())
+            return new(Outcome.Stale,"搜索页已变化，未翻页。");
         browser.Write(()=>pattern.Scroll(ScrollAmount.NoAmount,ScrollAmount.LargeIncrement),last:true);
 
         ScrollPosition? previous=null;
         if (browser.Until(2300,() =>
         {
-            if (!SameDocument() || Position(doc) is not { } now || now.Offset<=start.Offset+0.005)
+            if (!SameDocument() || Position(doc) is not { } now || !now.AdvancedFrom(start))
             {
                 previous=null;
                 return false;

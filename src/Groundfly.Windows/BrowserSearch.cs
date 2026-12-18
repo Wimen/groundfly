@@ -303,9 +303,16 @@ internal static partial class BrowserSearch
             return new(Outcome.Unverified,"搜索词未能核对，已保留新标签页。");
 
         browser.Gesture(Browser.Shortcut.Submit);
-        if (!browser.Until(9000,() => browser.Preserved(original) && browser.Selected(tab) &&
-                browser.Page() is { } doc && PageUrl(doc) is { } url && SearchPage(url,query)))
+        string? observed=null;
+        if (!browser.Until(9000,() =>
+        {
+            if (!browser.Preserved(original) || !browser.Selected(tab) ||
+                browser.Page() is not { } doc || PageUrl(doc) is not { } url || !SearchPage(url,query))
+                return false;
+            observed=PageStamp(tab,doc,url);
+            return browser.Selected(tab) && PageUrl(doc)?.AbsoluteUri==url.AbsoluteUri;
+        }))
             return new(Outcome.Unverified,"搜索已提交，尚未核对网页。请查看浏览器。") { GestureTick=browser.Tick };
-        return new(Outcome.Done,"已在新标签页中搜索。") { GestureTick=browser.Tick };
+        return new(Outcome.Done,"已在新标签页中搜索。") { GestureTick=browser.Tick, SearchStamp=observed };
     }
 }

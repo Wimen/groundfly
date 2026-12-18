@@ -336,11 +336,12 @@ public sealed class TaskVoice(Func<string,TaskIntervention,CancellationToken,Tas
         var fields=new Dictionary<string,object>
         {
             ["action"]=new {type="string",@enum=actions},
-            ["instruction"]=new {type="string",maxLength=120}
+            ["instruction"]=new {type="string",minLength=1,maxLength=120,
+                description="只在 revise 时填写本句原话。resume 和其余动作必须省略此字段。"}
         };
         return new {type="function",function=new {
             name=Tool,description=onTracks
-                ? "暂停、继续、结束或改变实际操作。提问和屏幕旁注用 answer_user。"
+                ? "交还原任务用 resume（包括说明自己已做完某步并请继续）。要求新操作或改目标用 revise。提问和屏幕旁注用 answer_user。"
                 : "控制当前任务。只听取最新一句语音。",
             parameters=new {type="object",required=new[]{"action"},additionalProperties=false,properties=fields}
         }};

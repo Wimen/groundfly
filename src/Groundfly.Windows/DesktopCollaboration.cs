@@ -314,6 +314,8 @@ public partial class DesktopBar
                     TaskStatus("没找准位置，这次没点","请接手这一步，然后说「继续」",wrap:true);
                     TaskResume.IsEnabled=control.CanResume;
                 }
+                else if (control.NeedsSpokenChoice && explicitWait=="页面已切换")
+                    TaskStatus(explicitWait,"说「继续」查看当前页面，或重新指定目标",wrap:true);
                 else if (control.NeedsSpokenChoice && explicitWait==null && browser?.BoundPage!=true)
                     TaskStatus("这次没收到下一步",control.RepeatControl ? "请再说一次，或按 Esc 结束" : "说「继续」或告诉我下一步",wrap:true);
                 else if (control.NeedsSpokenChoice && browser is { BoundPage:true,HasResults:false })
@@ -566,7 +568,8 @@ public partial class DesktopBar
                     browser.Recheck(next);
                     if (browser.Reordered())
                     {
-                        explicitWait=linked ? "页面选项有变化" : "搜索结果有变化";
+                        explicitWait=linked ? "页面选项有变化" :
+                            browser.ReadingResults ? "搜索结果有变化" : "页面已切换";
                         control.RecheckSelection(observed);
                         control.CheckObservation(observed);
                     }

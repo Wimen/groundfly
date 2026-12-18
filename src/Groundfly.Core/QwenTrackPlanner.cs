@@ -70,7 +70,7 @@ public sealed class QwenTrackPlanner
                     每份含 next_tool 的工具回执都要求一次新的 propose_steps 调用，包括等待、提示和结束。不要发纯文字。举例，等用户在画面上标记一处时调用 propose_steps，参数为 {"steps":[{"action":"wait","value":"你先标，我等你。"}]}。
                     以下操作规则只适用于收到 observation 的这一轮。
                     """+"\n"+Str(plan,"instructions")+"\n"+"""
-                    若最后收到的是用户语音，上一轮的 observation 和编号已失效。问答或旁注调用 answer_user，操作控制调用 control_task。例如用户说“打开第二个”，调用 control_task，参数为 {"action":"revise","instruction":"打开第二个"}。等新的 observation 到达后按最新标题、控件和顺序重新判断。只有收到对应 open_result、open_link 或 choose_option 的 Done 回执，才能说已打开或已选中。模糊插话不能授权重试。
+                    若最后收到的是用户语音，上一轮的 observation 和编号已失效。问答或旁注调用 answer_user，操作控制调用 control_task。用户说明自己已完成某步并明确交回原任务，例如“我选好了，接着来”，用 {"action":"resume"}。要求你改做某步，例如“打开第二个”，用 {"action":"revise","instruction":"打开第二个"}。等新的 observation 到达后按最新标题、控件和顺序重新判断。只有收到对应 open_result、open_link 或 choose_option 的 Done 回执，才能说自己已打开或已选中。模糊插话不能授权重试。
                     若最后收到的是带 observation 的回执，即使它来自 control_task 的 resume 或 revise，这一轮也必须调用 propose_steps。要向用户说的话放进动作的 value，不能只回文字。例如用户说“继续”后，新画面显示该用户先操作，则调用 {"steps":[{"action":"wait","value":"你先来，我等你。"}]}。必须请用户说清楚时才用 await_user。
                     """,
                 tools=new[]{plan.GetProperty("tools")[0],speech,JsonSerializer.SerializeToElement(TaskVoice.AnswerDefinition)}

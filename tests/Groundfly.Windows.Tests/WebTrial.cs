@@ -134,6 +134,8 @@ internal sealed partial class RtcAcceptance
                 using var envelope=JsonDocument.Parse(control);
                 string? kindOfControl=S(envelope.RootElement,"action");
                 Log("spoken_choice_control="+(kindOfControl is "revise" or "resume" or "pause" or "query" ? kindOfControl : "other"));
+                var extra=S(envelope.RootElement,"instruction");
+                Log($"control_fields={envelope.RootElement.EnumerateObject().Count()} instruction_chars={extra?.Length??-1}");
                 continue;
             }
             if(S(item,"name")!="propose_steps" || S(item,"arguments") is not { } raw)
@@ -469,11 +471,12 @@ internal sealed partial class RtcAcceptance
             Require(delegated && ongoing.Paused);
             await Task.Delay(900,ct);
             Stage("spoken-handback");
+            long beforeReturn=ongoing.Revision;
             Volatile.Write(ref webTurn,3);
             Volatile.Write(ref mic.Requested,3);
             await WaitUntil(()=>questionDue || retired || Exists("failed") || participant.HasExited ||
                 ongoing.RepeatControl || ongoing.NeedsPositionHelp || heldAgain ||
-                (plans>=3 && ongoing.NeedsSpokenChoice),90);
+                ((plans>=3 || ongoing.Revision>=beforeReturn+3) && ongoing.NeedsSpokenChoice),90);
             Require(questionDue && !retired && !response.Task.IsCompleted && whites==2 && blackRequests==2);
             await Task.Delay(900,ct);
             Require(!ongoing.Paused && !Exists("wait-3"));

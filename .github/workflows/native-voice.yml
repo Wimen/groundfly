@@ -24,7 +24,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   offline-edge:
-    if: github.repository == 'Wimen/groundfly' && github.ref == 'refs/heads/test/native-app-open' && github.run_attempt == 1 && !inputs.allow_billing && inputs.silent == 'control'
+    if: github.repository == 'Wimen/groundfly' && github.ref == 'refs/heads/test/rtc-publication' && github.run_attempt == 1 && !inputs.allow_billing && inputs.silent == 'control'
     runs-on: windows-latest
     timeout-minutes: 6
     steps:
@@ -45,7 +45,7 @@ jobs:
           & 'tests/Groundfly.Windows.Tests/bin/Release/net10.0-windows/Groundfly.Windows.Tests.exe' --edge-only
           exit $LASTEXITCODE
   voice:
-    if: github.repository == 'Wimen/groundfly' && github.ref == 'refs/heads/test/native-app-open' && github.run_attempt == 1 && inputs.allow_billing
+    if: github.repository == 'Wimen/groundfly' && github.ref == 'refs/heads/test/rtc-publication' && github.run_attempt == 1 && inputs.allow_billing
     runs-on: windows-latest
     timeout-minutes: 7
     steps:

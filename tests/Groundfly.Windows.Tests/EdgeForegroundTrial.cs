@@ -49,7 +49,7 @@ internal sealed partial class RtcAcceptance
             Require(OperatingSystem.IsWindows() && Environment.Is64BitProcess && Env("GITHUB_ACTIONS")=="true" &&
                 Env("GITHUB_REPOSITORY")=="Wimen/groundfly" && Env("RUNNER_ENVIRONMENT")=="github-hosted" &&
                 Env("RUNNER_OS")=="Windows" && Env("GITHUB_WORKFLOW")=="Native WebRTC voice check" &&
-                Env("GITHUB_REF")=="refs/heads/test/native-app-open" && Env("GITHUB_RUN_ATTEMPT")=="1" &&
+                Env("GITHUB_REF")=="refs/heads/test/rtc-publication" && Env("GITHUB_RUN_ATTEMPT")=="1" &&
                 Env("GITHUB_EVENT_NAME")=="workflow_dispatch" && Env("GROUNDFLY_EDGE_ONLY")=="1" &&
                 Env("DASHSCOPE_API_KEY")==null && Env("DASHSCOPE_BASE_URL")==null && Env("MOSS_API_KEY")==null);
             foreach(string name in Environment.GetEnvironmentVariables().Keys)

@@ -37,6 +37,23 @@ internal static class CanvasProbe
             {
                 var n=node.Current;
                 Console.WriteLine($" UIA{index} role={n.ControlType.ProgrammaticName}, local role={n.LocalizedControlType}, visible={!n.IsOffscreen}, active={n.IsEnabled}, samePID={n.ProcessId==scope.Pid}, idlen={node.GetRuntimeId()?.Length}, bounds={n.BoundingRectangle}, root={Automation.Compare(node,root)}");
+                if (index<3 && n.ControlType!=ControlType.Document)
+                {
+                    var walker=TreeWalker.RawViewWalker;
+                    foreach (bool forward in new[] { true,false })
+                    {
+                        var peer=node;
+                        for (int count=0;count<50;count++)
+                        {
+                            peer=forward ? walker.GetNextSibling(peer) : walker.GetPreviousSibling(peer);
+                            if (peer==null) break;
+                            var info=peer.Current;
+                            var overlap=Rect.Intersect(surface,info.BoundingRectangle);
+                            if (!info.IsOffscreen && !overlap.IsEmpty && overlap.Width>0 && overlap.Height>0)
+                                Console.WriteLine($" Overlap index={index} role={info.ControlType.ProgrammaticName} bounds={info.BoundingRectangle} shared={overlap}");
+                        }
+                    }
+                }
                 if (n.ControlType==ControlType.Document)
                     Console.WriteLine($" Document URL present={node.GetCurrentPropertyValue(ValuePattern.ValueProperty,true) is string s && Uri.TryCreate(s,UriKind.Absolute,out var uri) && uri.Scheme=="https"}");
                 if (Automation.Compare(node,root)) break;

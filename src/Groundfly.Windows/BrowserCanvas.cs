@@ -43,6 +43,33 @@ internal sealed record BrowserCanvas(string Document,string Element,Rect Viewpor
         return true;
     }
 
+    // Chromium can answer a synchronous hit test from its cached tree even
+    // when a sibling is painted above the target. Check the peers along the
+    // path to the document as well, without reading labels, text or values.
+    static bool ClearPeers(AutomationElement branch,Rect surface,ref int remaining,CancellationToken ct)
+    {
+        var cache=new CacheRequest { TreeScope=TreeScope.Element };
+        cache.Add(AutomationElement.IsOffscreenProperty);
+        cache.Add(AutomationElement.BoundingRectangleProperty);
+        var walker=TreeWalker.RawViewWalker;
+        foreach (bool forward in new[] { true,false })
+        {
+            var node=branch;
+            while (true)
+            {
+                ct.ThrowIfCancellationRequested();
+                node=forward ? walker.GetNextSibling(node,cache) : walker.GetPreviousSibling(node,cache);
+                if (node==null) break;
+                if (--remaining<0) return false;
+                var info=node.Cached;
+                if (info.IsOffscreen) continue;
+                var overlap=Rect.Intersect(surface,info.BoundingRectangle);
+                if (!overlap.IsEmpty && overlap.Width>0 && overlap.Height>0) return false;
+            }
+        }
+        return true;
+    }
+
     internal static BrowserCanvas? At(ControlScope scope,Point at,CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
@@ -61,11 +88,13 @@ internal sealed record BrowserCanvas(string Document,string Element,Rect Viewpor
         // from this exact top-level browser. Do not accept iframe crossings.
         var walker=TreeWalker.RawViewWalker;
         var root=AutomationElement.FromHandle(scope.Handle);
+        int remaining=192;
         string? document=null;
         var viewport=Rect.Empty;
         for (int depth=0;depth<48;depth++)
         {
             ct.ThrowIfCancellationRequested();
+            if (document==null && !ClearPeers(hit,surface,ref remaining,ct)) return null;
             hit=walker.GetParent(hit);
             if (hit==null) return null;
             if (Automation.Compare(hit,root))

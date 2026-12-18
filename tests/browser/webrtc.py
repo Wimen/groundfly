@@ -199,7 +199,7 @@ def continuation_report(test, result, live, *, second_speech=False, refresh_tool
              "unconfirmed_response", "unconfirmed_call", "first_tool_missing", "invalid_text",
              "wrong_first_code", "stale_code", "wrong_fresh_code", "continuation_timeout",
              "timeout", "connection_timeout", "configuration_timeout", "no_ice_candidates", "encoder_stalled",
-             "sdp_exchange", "invalid_answer", "channel_closed", "disconnected", "audio_backlog",
+             "sdp_exchange", "invalid_answer", "channel_closed", "disconnected", "audio_backlog", "audio_writer_stalled",
              "first_frame_unreadable", "no_pixel_change", "no_outbound_media", "cleanup"}
     if error:
         safe = isinstance(error, str) and (error in known or re.fullmatch(r"http_[0-9]{3}", error))
@@ -295,7 +295,7 @@ def main():
         try:
             tests = ["media"] if args.qwen else [
                 "encoder", "pixels", "bad_pixels", "early_pixels", "playback", "unavailable",
-                "media", "vp8", "early", "missing", "backlog", "disconnect"]
+                "audio-catchup", "audio-stall", "audio-stop", "media", "vp8", "early", "missing", "backlog", "disconnect"]
             if native:
                 tests = ["native-return" if args.native_return else "native-task" if task else "native"]
             if args.qwen_continuation or args.continuation:

@@ -84,6 +84,12 @@ The second black move arrived about one second after the first white move, befor
 
 Recording SHA-256 `9631406e3bcbcc3d3161afd8fbb756e091f3b392c49a173615a9eaafb707237f`. The recording used the [tested source tree](https://github.com/Wimen/groundfly/tree/882567b71b00d477f503dbfedff10899f61e4dbc/src) before later browser changes.
 
+### Voice continuity
+
+In [a four-utterance Windows trial](https://github.com/Wimen/groundfly/actions/runs/50293955963), the assistant waited, showed an independent note and ended just the task. On the same peer it then circled a new random target 1.60 s after speech ended. The test window verified zero clicks and writes.
+
+[A separate browser trial](https://github.com/Wimen/groundfly/actions/runs/50293933859) lost its peer to `audio_backlog` after Edge launched. The original peer used the same error for excess queued audio and a blocked encoder. The trace cannot distinguish these causes. A [local WebRTC replay](../tests/browser/webrtc.js) reproduced the first failure using the microphone's catch-up rate. The regression check compares every byte and timestamp across 24 blocks. Separate checks cover a stalled writer, immediate stop with a pending acknowledgement and a sender that ignores backpressure.
+
 ## Offline checks
 
 Use the .NET 10 SDK, Python 3 and Playwright with Edge on Windows or Chromium on Linux. After restoring dependencies, run [test-rtc.ps1](../scripts/test-rtc.ps1) with PowerShell 7.4 or later for the local media suite. The following commands run individual checks from the repository root. They require no provider key.

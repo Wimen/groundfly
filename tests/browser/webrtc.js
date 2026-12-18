@@ -338,7 +338,7 @@
             }
             emit({type: 'session.updated'});
             if (test === 'disconnect') return setTimeout(() => txt.close(), 150);
-            if (test === 'backlog' || test === 'bad_pixels' || test === 'encoder' || duplex) return;
+            if (['backlog', 'audio-catchup', 'audio-stall', 'audio-stop', 'bad_pixels', 'encoder'].includes(test) || duplex) return;
             const ctx = document.createElement('canvas').getContext('2d', {willReadFrequently: true});
             sampler = setInterval(async () => {
                 analyser.getFloatTimeDomainData(samples);
@@ -547,6 +547,60 @@
         stop();
     }
 
+    // Keep the actual RTCPeerConnection, generator and audio writer. A
+    // single native sender waits for each ACK and may catch up at twice
+    // real time after launching an app. It must not flood the encoder.
+    async function checkAudio() {
+        const write = WritableStreamDefaultWriter.prototype.write;
+        const audio = sender.getSenders().find(s => s.track?.kind === 'audio').track;
+        let previous = -Infinity, count = 0;
+        const samples = pcm.padEnd(1280 * 24, '\0');
+        WritableStreamDefaultWriter.prototype.write = function(frame) {
+            if (!(frame instanceof AudioData)) return write.call(this, frame);
+            if (test === 'audio-stall') return new Promise(() => {});
+            if (test === 'audio-stop') return write.call(this, frame);
+            const bytes = new Uint8Array(1280);
+            frame.copyTo(bytes, {planeIndex: 0});
+            if (frame.numberOfFrames !== 640 || frame.timestamp < previous + 39999 ||
+                String.fromCharCode(...bytes) !== samples.slice(count * 1280, (count + 1) * 1280))
+                return stop('audio_corrupted');
+            previous = frame.timestamp;
+            count++;
+            return write.call(this, frame);
+        };
+        const submit = n => microphone(btoa(samples.slice(n * 1280, (n + 1) * 1280)));
+        if (test === 'audio-stall') {
+            await submit(0);
+            return stop('stalled_ack');
+        }
+        if (test === 'audio-stop') {
+            let accepted = false;
+            microphone(btoa(samples.slice(0, 6400))).then(() => accepted = true);
+            // A 200 ms block must not block control, and ending the peer
+            // must retire its pending acknowledgement.
+            await event({type: 'response.cancel'});
+            if (accepted) return stop('blocked_control');
+            post({type: 'stop'});
+            await wait(175);
+            if (accepted || !out.closed || audio.readyState !== 'ended') return stop('late_audio_ack');
+            out.stopDuringPacing = true;
+            return stop();
+        }
+        const start = now();
+        for (let index = 0; index < 24; ++index) {
+            await submit(index);
+            if (sender.connectionState !== 'connected' || audio.readyState !== 'live')
+                return stop('lost_track');
+            await wait(20);
+        }
+        out.pacedMs = now() - start;
+        out.audioBlocks = count;
+        if (count !== 24 || out.pacedMs < 800 || out.pacedMs > 2200 || acks.size)
+            return stop('audio_pacing');
+        await event({type: 'response.cancel'});
+        stop();
+    }
+
     async function receive(e) {
         // An invalid response can arrive as three back-to-back events.
         // Preserve the first failure instead of replacing its diagnosis.
@@ -579,6 +633,7 @@
             if (out.readyMs != null) return stop('duplicate_ack');
             out.readyMs = now();
             if (test === 'encoder') return encoder().catch(() => stop('encoder_check'));
+            if (test.startsWith('audio-')) return checkAudio().catch(() => stop('audio_check'));
             if (test === 'playback') return playback().catch(() => stop('playback_gate'));
             if (test === 'bad_pixels') return picture(initial);
             if (test === 'backlog') {
@@ -641,7 +696,7 @@
             out.closed = sender?.connectionState === 'closed';
             const reason = {missing: 'configuration_timeout', early: 'media_before_ready',
                             early_pixels: 'media_before_ready', bad_pixels: 'pixels',
-                            backlog: 'audio_backlog', disconnect: 'channel_closed',
+                            backlog: 'audio_backlog', 'audio-stall': 'audio_writer_stalled', disconnect: 'channel_closed',
                             unavailable: 'audio_output_unavailable'}[test];
             if (reason && packet.reason === reason && out.closed &&
                     (out.readyMs != null || !sender.getSenders().some(s => s.track))) return stop();

@@ -69,6 +69,8 @@ sequenceDiagram
 
 The WebRTC peer never sends manual audio or image buffer commits. A failed peer closes the session. The optional [connection check](../src/Groundfly.Core/QwenConnectionCheck.cs) opens a disposable peer with a built-in Mandarin clip and a random five-digit challenge. The dialog requires a completed, matching answer before it reports success. It opens no microphone, captures no screen and cannot run tools. It tests model access at that moment. It cannot establish device access or future service availability.
 
+After a brief desktop stall the native microphone can send two 40 ms blocks in 40 ms. If the track runs more than 80 ms ahead, the peer delays the next audio acknowledgement. This leaves control events, stop and screen updates independent. A stalled writer or a track more than 320 ms ahead still terminates the peer. Native code also rejects microphone blocks that are a second old. Neither side drops words to catch up.
+
 The [Qwen WebRTC guide](https://help.aliyun.com/zh/model-studio/omni-realtime-webrtc-access) describes the dedicated workspace host, signaling and DataChannel. The [WebRTC example](https://help.aliyun.com/zh/model-studio/best-practice-webrtc-omni-realtime) covers media order and video cadence. [Client events](https://help.aliyun.com/zh/model-studio/client-events) and [server events](https://help.aliyun.com/zh/model-studio/server-events) define tool output and continuation.
 
 ## Accessibility and pixels

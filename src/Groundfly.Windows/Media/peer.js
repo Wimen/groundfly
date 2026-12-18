@@ -9,6 +9,7 @@
     const require = (ok, reason) => { if (!ok) throw new PeerFault(reason); };
     let pc, audio, video, mic, screen, events, created, deadline, pendingImage, speaker, barrier;
     let phase = 'idle', paused = false, switching = false, audioUntil = 0;
+    const audioAcks = new Set();
     const closed = () => phase === 'closed';
 
     function dispose(feed) {
@@ -21,6 +22,8 @@
         if (closed()) return;
         phase = 'closed';
         clearTimeout(deadline);
+        for (const timer of audioAcks) clearTimeout(timer);
+        audioAcks.clear();
         host.removeEventListener('message', command);
         pendingImage = null;
         if (barrier) finishBarrier(barrier, true);
@@ -273,16 +276,31 @@
         require(data.length > 0 && data.length <= 10240 && data.length % 2 === 0, 'pcm');
         const now = performance.now();
         const start = Math.max(audioUntil, now);
-        audioUntil = start + data.length / 32;
-        if (audioUntil - now > 320) return end('audio_backlog');
+        const until = start + data.length / 32;
+        if (until - now > 320) return end('audio_backlog');
+        audioUntil = until;
         const samples = new AudioData({format: 's16', sampleRate: 16000, numberOfChannels: 1,
             numberOfFrames: data.length / 2, timestamp: Math.round(start * 1000), data});
         // Do not let a stalled encoder drain an old instruction seconds later.
-        const timer = setTimeout(() => end('audio_backlog'), 320);
+        const timer = setTimeout(() => end('audio_writer_stalled'), 320);
         try { await mic.writer.write(samples); }
         finally { clearTimeout(timer); samples.close(); }
-        if (performance.now() - now > 320) return end('audio_backlog');
-        if (!closed()) ack(id);
+        if (performance.now() - now > 320) return end('audio_writer_stalled');
+        if (closed()) return;
+        // The native sender waits for one ACK per block. After a short
+        // desktop stall it can send 40 ms blocks every 20 ms. Backpressure
+        // the next block before the 320 ms hard limit, without dropping or
+        // resampling speech. Event, video and stop traffic stay independent.
+        const wait = until - performance.now() - 80;
+        if (wait <= 0) return ack(id);
+        // A boundary between two sources can have a final block and a
+        // first block in flight at once. Each ticket owns its own ACK.
+        if (audioAcks.size >= 8) return end('audio_backlog');
+        const credit = setTimeout(() => {
+            audioAcks.delete(credit);
+            if (!closed()) ack(id);
+        }, Math.ceil(wait));
+        audioAcks.add(credit);
     }
     function beginImage(id) {
         if (paused || switching) {

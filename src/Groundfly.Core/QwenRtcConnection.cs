@@ -33,6 +33,7 @@ public sealed class QwenRtcConnection : IQwenLiveConnection, IQwenSpokenConnecti
     Task? pump;
     const int Created=1, Configuring=2, Ready=3;
     int id, phase, disposed;
+    volatile bool audioBacklog;
     readonly Lock videoGate=new();
     readonly CancellationTokenSource videoEnd=new();
     Task? suspension;
@@ -107,6 +108,11 @@ public sealed class QwenRtcConnection : IQwenLiveConnection, IQwenSpokenConnecti
                         if (Str(e,"json") is not { Length:>0 and <=1_048_576 } json || !events.Writer.TryWrite(json))
                             throw new InvalidDataException("Invalid RTC event or queue full");
                         break;
+                    case "failed" when Str(e,"reason") is "audio_backlog" or "audio_writer_stalled":
+                        // A local writer deadline can terminate either half of
+                        // the peer first. Preserve only this known category.
+                        audioBacklog=true;
+                        return;
                     default:
                         throw new IOException("RTC peer stopped");
                 }
@@ -125,7 +131,13 @@ public sealed class QwenRtcConnection : IQwenLiveConnection, IQwenSpokenConnecti
 
     public async Task<string> ReceiveAsync(CancellationToken token)
     {
-        string json = await events.Reader.ReadAsync(token).ConfigureAwait(false);
+        string json;
+        try { json = await events.Reader.ReadAsync(token).ConfigureAwait(false); }
+        catch (ChannelClosedException) when (audioBacklog && !token.IsCancellationRequested)
+        {
+            throw new AudioDelayException();
+        }
+        if (audioBacklog && !token.IsCancellationRequested) throw new AudioDelayException();
         life.Token.ThrowIfCancellationRequested();
         using var packet = JsonDocument.Parse(json,new JsonDocumentOptions { AllowDuplicateProperties=false });
         // An unsolicited or out-of-order update cannot authorize capture.
@@ -225,6 +237,8 @@ public sealed class QwenRtcConnection : IQwenLiveConnection, IQwenSpokenConnecti
         using var stop = video ? CancellationTokenSource.CreateLinkedTokenSource(life.Token,ct,detached)
             : CancellationTokenSource.CreateLinkedTokenSource(life.Token,ct);
         stop.CancelAfter(TimeSpan.FromSeconds(4));
+        if (audioBacklog && !ct.IsCancellationRequested && !detached.IsCancellationRequested)
+            throw new AudioDelayException();
         stop.Token.ThrowIfCancellationRequested();
         var seq=Interlocked.Increment(ref id);
         var pending=new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -245,6 +259,11 @@ public sealed class QwenRtcConnection : IQwenLiveConnection, IQwenSpokenConnecti
         {
             // A late ack for a frame being detached is consumed by the pump.
             throw;
+        }
+        catch (OperationCanceledException) when (audioBacklog && !ct.IsCancellationRequested)
+        {
+            writes.TryRemove(seq,out _);
+            throw new AudioDelayException();
         }
         catch
         {

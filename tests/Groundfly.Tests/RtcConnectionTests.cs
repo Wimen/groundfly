@@ -340,6 +340,26 @@ static class RtcConnectionTests
             await spoken.SilenceAsync(ct);
             check(spoken.Playback && audible.Types[^1]=="silence" && !audible.Leaked,"local playback cut never carries media or credentials");
         }
+        foreach (var reason in new[] { "audio_backlog", "audio_writer_stalled" })
+        {
+            var stalled=new Peer();
+            await using var session=await QwenRtcConnection.OpenAsync(stalled,(s,_)=>Task.FromResult(s),ct);
+            await session.ReceiveAsync(ct);
+            await session.SendAsync("""{"type":"session.update"}""",ct);
+            await session.ReceiveAsync(ct);
+            var pending=session.SendVideoAsync(new(new byte[]{255,216,255,217},1,1),ct);
+            var read=session.ReceiveAsync(ct);
+            stalled.Report(new {type="failed",reason,message="private data"});
+            check(await Throws<AudioDelayException>(()=>pending) && await Throws<AudioDelayException>(()=>read) &&
+                await Throws<AudioDelayException>(()=>session.SendAudioAsync(new(new byte[2],0),ct)) &&
+                !stalled.Types.Contains("audio"),
+                $"RTC {reason} reaches both media and the event loop without forwarding another sample");
+            using var cancel=new CancellationTokenSource();
+            cancel.Cancel();
+            check(await Throws<OperationCanceledException>(()=>session.SendAudioAsync(new(new byte[2],0),cancel.Token)) &&
+                await Throws<OperationCanceledException>(()=>session.ReceiveAsync(cancel.Token)),
+                $"explicit cancellation still wins over a simultaneous RTC {reason}");
+        }
         var lost=new Peer();
         await using var closed=await QwenRtcConnection.OpenAsync(lost,(s,_)=>Task.FromResult(s),ct);
         await closed.ReceiveAsync(ct);

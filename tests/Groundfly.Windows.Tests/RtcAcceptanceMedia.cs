@@ -28,6 +28,9 @@ internal sealed partial class RtcAcceptance
         JsonElement desktopConfig;
         internal bool Restored => Volatile.Read(ref acks)==3 && Volatile.Read(ref updates)==3 &&
             Volatile.Read(ref sessions)==1 && Volatile.Read(ref offers)==1 && Volatile.Read(ref answers)==1;
+        internal void LogAsidePeer() =>
+            test.Log($"aside_peer offers={offers} answers={answers} sessions={sessions} updates={updates} "+
+                $"acks={acks} restored={Restored}");
         public ValueTask DisposeAsync()=>host.DisposeAsync();
 
         // Compare local schema values only. Never emit instructions, media,

@@ -57,3 +57,50 @@ jobs:
             Remove-Item Env:DASHSCOPE_API_KEY,Env:DASHSCOPE_BASE_URL -ErrorAction SilentlyContinue
           }
           if ($result -ne 0) { throw 'Native voice verification failed' }
+  voice-aside:
+    # Temporary read-only four-utterance trial. Requires an explicit dispatch
+    # on this branch and uses the same concurrency group as the main trial.
+    if: github.repository == 'Wimen/groundfly' && github.ref == 'refs/heads/test/voice-aside' && github.run_attempt == 1 && inputs.allow_billing && inputs.task && inputs.silent == 'off'
+    runs-on: windows-latest
+    timeout-minutes: 7
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73
+        with:
+          dotnet-version: '10.0.x'
+      - name: Build the isolated read-only fixture
+        run: dotnet build tests/Groundfly.Windows.Tests -c Release
+      - name: Hold, show a note, end only the task and circle a new label
+        timeout-minutes: 2
+        env:
+          DASHSCOPE_API_KEY: ${{ secrets.DASHSCOPE_API_KEY }}
+          DASHSCOPE_BASE_URL: ${{ vars.DASHSCOPE_BASE_URL || secrets.DASHSCOPE_BASE_URL }}
+          GROUNDFLY_RTC_WINDOW_LIVE: '1'
+          GROUNDFLY_RTC_ASIDE: '1'
+          GROUNDFLY_RTC_VISUAL_FOLLOWUP: '0'
+          GROUNDFLY_RTC_TASK_TRIAL: '1'
+          GROUNDFLY_RTC_SILENT: 'off'
+        shell: pwsh
+        run: |
+          if (!$env:DASHSCOPE_API_KEY -or !$env:DASHSCOPE_BASE_URL) { throw 'Missing live configuration' }
+          $driver = 'tests/Groundfly.Windows.Tests/bin/Release/net10.0-windows/Groundfly.Windows.Tests.exe'
+          if (!(Test-Path -LiteralPath $driver -PathType Leaf)) { throw 'Missing test driver' }
+          try {
+            & $driver --rtc-window-live
+            $result = $LASTEXITCODE
+          } finally {
+            Remove-Item Env:DASHSCOPE_API_KEY,Env:DASHSCOPE_BASE_URL -ErrorAction SilentlyContinue
+          }
+          if ($result -ne 0) { throw 'Native voice aside verification failed' }
+      - name: Keep isolated client and WPF layer renders only
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: voice-aside-renders
+          path: |
+            artifacts/voice-aside/note.png
+            artifacts/voice-aside/circle.png
+          if-no-files-found: ignore
+          retention-days: 3

@@ -40,6 +40,13 @@ internal sealed partial class RtcAcceptance
             if(body.TryGetProperty("action",out var value) && value.GetString() is { } kind &&
                 kind is "collaborate" or "type" or "await_user" or "wait" or "finish" or "blocked"
                     or "resume" or "stop" or "pause" or "revise" or "query" or "end_task" or "point") action=kind;
+            if(aside && action=="query")
+            {
+                bool onScreen=body.TryGetProperty("screen_note",out var text) && text.ValueKind==JsonValueKind.String;
+                bool reply=body.TryGetProperty("reply",out _);
+                bool exact=onScreen && ExpectedNote(text.GetString());
+                Log($"aside_response screen_note={onScreen} reply={reply} expected_text={exact}");
+            }
         }
         catch (Exception) { /* Observation only. The real parser owns validation. */ }
         lock(taskCalls)

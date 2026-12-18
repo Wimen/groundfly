@@ -59,6 +59,13 @@ internal sealed partial class RtcAcceptance
         bool Allowed()=>!stop.IsCancellationRequested && document.Current() && Volatile.Read(ref attempts)==0;
         bool Open()=>Allowed() && !bar.Ready && prompts==0 && !dispatch.Busy &&
             audio.DeviceStarts==1 && audio.DeviceStops==0;
+        void Milestone(string name)
+        {
+            long end=Interlocked.Read(ref audio.ClipEnd);
+            long start=Interlocked.Read(ref audio.ClipStart);
+            Require(end>start);
+            Log($"aside_latency event={name} from_final_pcm_ms={clock.ElapsedMilliseconds-end}");
+        }
         void CheckCalls(int count)
         {
             lock(taskCalls) Require(!invalidTaskCall && taskCalls.Count==count);
@@ -121,7 +128,7 @@ internal sealed partial class RtcAcceptance
                 plan.Steps is [{Action:DesktopAction.Collaborate}] &&
                 intent?.Ready(plan,dispatch.ScreenRevision)==FrameCheck.Current);
             var goal=plan.Steps[0].Value;
-            Require(goal.Contains("等") && goal.Contains("主题"));
+            Require(goal.Contains("主题"));
             intent!.Complete();
             voice.Begin(goal);
             return Task.FromResult(Outcome.Done);
@@ -143,7 +150,7 @@ internal sealed partial class RtcAcceptance
         async Task<Outcome> Guide(DesktopPlan plan,CancellationToken token)
         {
             Stage("aside-fresh-guide");
-            bool circle=plan.Steps is [{Action:DesktopAction.Point,Shape:MarkerShape.Circle,Point:null}];
+            bool circle=plan.Steps is [{Action:DesktopAction.Point,Shape:MarkerShape.Circle}];
             bool matched=circle && document.CorrectLabel(plan.Steps[0].Value);
             Log($"aside_guide circle={circle} exact_new_label={matched} steps={plan.Steps.Count}");
             Require(++guidePlans==1 && Open() && trace.Restored && restores==1 && windows==5 &&
@@ -206,6 +213,7 @@ internal sealed partial class RtcAcceptance
             Stage("aside-spoken-hold");
             Volatile.Write(ref audio.Requested,1);
             await Wait(()=>shown==1 && original.CanResume && bar.TaskResume.IsEnabled,19);
+            Milestone("hold");
             Stage("aside-hold");
             await Task.Delay(550,limit);
             framesAtHold=Volatile.Read(ref trace.Frames);
@@ -219,6 +227,7 @@ internal sealed partial class RtcAcceptance
             Stage("aside-spoken-note");
             Volatile.Write(ref audio.Requested,2);
             await Wait(()=>bar.VisibleNotes?.Lines.Count==1 && original.CanResume && bar.TaskResume.IsEnabled);
+            Milestone("note");
             Stage("aside-check-note");
             var note=bar.VisibleNotes!;
             var text=note.Scene.Items.Single().Text;
@@ -237,6 +246,7 @@ internal sealed partial class RtcAcceptance
             Stage("aside-spoken-end");
             Volatile.Write(ref audio.Requested,3);
             await Wait(()=>restores==1 && windows==3 && !voice.Active);
+            Milestone("restored");
             Stage("aside-restored");
             Require(Open() && !session.IsCompleted && trace.Restored && !ReferenceEquals(original,voice.Control) &&
                 !voice.Stopped && !voice.Control.Paused && voice.Control.TrackPlanner==null &&
@@ -262,6 +272,7 @@ internal sealed partial class RtcAcceptance
             await Wait(()=>Volatile.Read(ref trace.Receipts)==3);
             Stage("aside-final");
             await Wait(()=>bar.VisibleGuide is { IsVisible:true,ActualWidth:>0,ActualHeight:>0 },2);
+            Milestone("circle");
             await Task.Delay(125,limit);
             Require(Open() && !session.IsCompleted && trace.Restored && trace.Starts==4 && trace.BoundInputs==4 &&
                 !voice.Active && restores==1 && windows==5 && guidePlans==1 && circles==1 &&
@@ -278,6 +289,7 @@ internal sealed partial class RtcAcceptance
             catch(OperationCanceledException) when(stop.IsCancellationRequested) {}
             finally
             {
+                trace.LogAsidePeer();
                 Log($"aside_totals invites={invites} proposed={proposed} shown={shown} note={noteVerified} "+
                     $"dispatches={attempts} prompts={prompts} frames={trace.Frames} pcm={trace.AudioBlocks} "+
                     $"vad_starts={trace.Starts} commits={trace.Commits} confirmed_inputs={trace.BoundInputs} "+

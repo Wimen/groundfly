@@ -16,7 +16,10 @@ public static partial class Collaboration
     // authority. Only an already published video frame may leave this boundary.
     public enum EvidenceSource { Control, Video }
     public readonly record struct Evidence(EvidenceSource Source,string Detail);
-    public delegate Task<Evidence> ReadChange(QwenVideoFrame video,string focus,Action check,CancellationToken ct);
+    // While a dispatched action still owns the handoff the model may
+    // inspect its effect, but it cannot send another application input.
+    public readonly record struct ReadFocus(string Text, bool OutcomeOnly);
+    public delegate Task<Evidence> ReadChange(QwenVideoFrame video,ReadFocus focus,Action check,CancellationToken ct);
     // A checkpoint is only valid where a fresh read contains the complete
     // task state. In particular, a cleared text editor is not a checkpoint.
     public sealed record View(byte[] Image,string Facts,bool CompleteState=false,bool UserResumed=false)
@@ -82,6 +85,7 @@ public static partial class Collaboration
         internal bool CompleteState { get; }
         internal bool ChangedAfterDrawing { get; init; }
         internal bool ParticipantActed { get; init; }
+        internal bool OutcomeOnly => Receipt=="Dispatched" && !ParticipantActed;
         internal bool HasSearchPage { get; }
         internal bool Monitored { get; init; }
         // No input or uncertain delivery can be recovered from prose.

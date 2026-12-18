@@ -26,7 +26,7 @@ internal sealed class TaskScreenReader
         ex is TimeoutException or WebSocketException or InvalidDataException or IOException;
 
     internal async Task<Collaboration.Evidence> ReadAsync(CollaborationView? before,CollaborationView scene,
-        QwenVideoFrame video,string focus,Action check,CancellationToken ct,bool canvas=false)
+        QwenVideoFrame video,Collaboration.ReadFocus focus,Action check,CancellationToken ct,bool canvas=false)
     {
         check();
         if (scene.Stamp.Revision!=video.Revision) throw new InvalidDataException("Stale published view");
@@ -42,10 +42,13 @@ internal sealed class TaskScreenReader
         try
         {
             using var session=new ProviderSession(profile);
-            var jpeg=await Task.Run(()=>WindowFrame.PublishedJpeg(video),limit.Token).WaitAsync(limit.Token);
+            // Both operations belong to this validated, current frame.
+            // Only the transport handshake runs before encoding completes.
+            var encode=Task.Run(()=>WindowFrame.PublishedJpeg(video),limit.Token);
+            await Task.WhenAll(session.ConnectAsync(limit.Token),encode).WaitAsync(limit.Token);
             check();
-            await session.ConnectAsync(limit.Token);
-            var text=await QwenImageObserver.ReadAsync(session.Wire,jpeg,focus,check,limit.Token,canvas);
+            var text=await QwenImageObserver.ReadAsync(session.Wire,await encode,focus.Text,check,limit.Token,
+                canvas,focus.OutcomeOnly);
             check();
             return new(Collaboration.EvidenceSource.Video,text);
         }

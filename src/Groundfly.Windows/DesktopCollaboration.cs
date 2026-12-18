@@ -220,6 +220,9 @@ public partial class DesktopBar
         {
             if (observer==null) return;
             ForgetBaseline();
+            // Bound canvases always need actual pixels. Avoid scanning
+            // unrelated controls that the reader will deliberately ignore.
+            if (visualHistory.Surface!=null) return;
             baseline=CancellationTokenSource.CreateLinkedTokenSource(ct);
             _=observer.RememberAsync(view,baseline.Token);
         }
@@ -558,7 +561,7 @@ public partial class DesktopBar
             var image=restrict!=null ? restrict(seen) : seen.Frame!.Jpeg;
             bool monitored=restrict==null && !seen.Target.Background;
             var scene=seen;
-            async Task<Collaboration.Evidence> Changed(QwenVideoFrame video,string focus,
+            async Task<Collaboration.Evidence> Changed(QwenVideoFrame video,Collaboration.ReadFocus focus,
                 Action current,CancellationToken active)
             {
                 current();

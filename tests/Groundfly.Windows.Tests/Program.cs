@@ -57,6 +57,7 @@ static partial class Program
         if (args is ["--rtc-host"]) return RtcHostTests.Run().GetAwaiter().GetResult();
         if (args is ["--accessibility-fixture"]) return ChromiumAccessibilityTests.Fixture();
         if (args is ["--accessibility-checks"]) return ChromiumAccessibilityTests.Run();
+        if (args is ["--canvas-grid",var gridPid,var ox,var oy,var step]) return CanvasProbe.Grid(int.Parse(gridPid),int.Parse(ox),int.Parse(oy),int.Parse(step));
         if (args is ["--canvas-read",var processId,var px,var py]) return CanvasProbe.Inspect(int.Parse(processId),int.Parse(px),int.Parse(py));
         if (args is ["--dispatch-checks"])
         {

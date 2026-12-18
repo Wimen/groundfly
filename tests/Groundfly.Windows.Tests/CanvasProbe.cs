@@ -65,6 +65,41 @@ internal static class CanvasProbe
         catch (Exception e) { Console.WriteLine($" Probe {e.GetType().Name} {e.HResult:X8} at {e.TargetSite?.Name}"); }
     }
 
+    internal static int Grid(int pid,int x,int y,int step)
+    {
+        CultureInfo.CurrentCulture=CultureInfo.InvariantCulture;
+        using var source=new CancellationTokenSource(TimeSpan.FromSeconds(25));
+        return Task.Run(() =>
+        {
+            var ct=source.Token;
+            var hwnd=GetForegroundWindow();
+            if (GetWindowThreadProcessId(hwnd,out int actual)==0 || actual!=pid) return 2;
+            var target=DesktopTarget.ForDesktop(hwnd);
+            if (!BrowserWindow.IsBrowser(target,true)) return 3;
+            var screen=DesktopScreen.Current();
+            if (screen is not { Count:1 }) return 4;
+            var r=screen.Bounds;
+            var view=CollaborationView.Read(target,0,false,true,ct);
+            bool passed=true;
+            string[] cases=["interactive canvas","static image","link","button","clipped canvas","covered corner"];
+            for (int index=0;index<cases.Length;index++)
+            {
+                int cx=x+step*(index%3),cy=y+step*(index/3);
+                var p=new ImagePoint((int)Math.Round((cx-r.X)*1000/(r.Width-1)),(int)Math.Round((cy-r.Y)*1000/(r.Height-1)));
+                var command=new DesktopCommand(DesktopAction.Click,"canvas",Point:p);
+                var bound=VisualClick.Bind(view,command,ct);
+                var hit=AutomationElement.FromPoint(new Point(cx,cy));
+                Console.WriteLine($"Fixture {cases[index]} pixel={cx},{cy} role={hit.Current.ControlType.ProgrammaticName} box={hit.Current.BoundingRectangle} permitted={bound!=null}");
+                if ((bound!=null)!=(index==0))
+                {
+                    Diagnose(target,new Point(cx,cy),ct);
+                    passed=false;
+                }
+            }
+            return passed ? 0 : 1;
+        }).GetAwaiter().GetResult();
+    }
+
     internal static int Inspect(int pid,int x,int y)
     {
         CultureInfo.CurrentCulture=CultureInfo.InvariantCulture;

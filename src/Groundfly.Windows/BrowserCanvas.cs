@@ -1,4 +1,6 @@
 using System.Runtime.InteropServices;
+using System.Security.Cryptography;
+using System.Text;
 using System.Windows;
 using System.Windows.Automation;
 using static Groundfly.Windows.Native;
@@ -12,6 +14,34 @@ internal sealed record BrowserCanvas(string Document,string Element,Rect Viewpor
 {
     static string? Id(AutomationElement element) =>
         element.GetRuntimeId() is { Length: >0 and <=64 } id ? string.Join(',',id) : null;
+
+    // A document can retain its runtime ID during same-tab navigation. Keep
+    // a local digest only. Browser settings and other internal pages do not
+    // authorize a web canvas action.
+    static string? WebDocument(AutomationElement element)
+    {
+        if (Id(element) is not { } id ||
+            element.GetCurrentPropertyValue(ValuePattern.ValueProperty,true) is not string { Length:>0 and <=8192 } url ||
+            !Uri.TryCreate(url,UriKind.Absolute,out var address) || address.Scheme is not ("https" or "http"))
+            return null;
+        return id+":"+Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(url)));
+    }
+
+    // Some providers expose the full element rectangle even if a document
+    // has clipped or covered one side. Verify the same hit identity near
+    // every corner. Insets tolerate a small rounded border.
+    static bool Edges(Rect surface,string element,CancellationToken ct)
+    {
+        double inset=Math.Clamp(Math.Min(surface.Width,surface.Height)*0.05,8,16);
+        foreach (double x in new[] { surface.Left+inset,surface.Right-inset })
+        foreach (double y in new[] { surface.Top+inset,surface.Bottom-inset })
+        {
+            ct.ThrowIfCancellationRequested();
+            var hit=AutomationElement.FromPoint(new Point(x,y));
+            if (hit==null || Id(hit)!=element) return false;
+        }
+        return true;
+    }
 
     internal static BrowserCanvas? At(ControlScope scope,Point at,CancellationToken ct)
     {
@@ -45,10 +75,10 @@ internal sealed record BrowserCanvas(string Document,string Element,Rect Viewpor
             var type=parent.ControlType;
             if (type==ControlType.Document)
             {
-                if (document!=null || Id(hit) is not { } id) return null;
+                if (document!=null || WebDocument(hit) is not { } id) return null;
                 document=id;
                 viewport=parent.BoundingRectangle;
-                if (!viewport.Contains(surface)) return null;
+                if (!viewport.Contains(surface) || !Edges(surface,element,ct)) return null;
             }
             else if (type==ControlType.ToolBar || type==ControlType.Menu || type==ControlType.MenuBar ||
                 type==ControlType.Button || type==ControlType.Hyperlink || type==ControlType.Edit ||

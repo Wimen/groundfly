@@ -202,7 +202,7 @@ public partial class DesktopBar
         EditorDraft? draft=null;
         bool mayRebase=false;
         bool desktopVideo=control.TrackPlanner!=null && restrict==null;
-        uint? lastVisualInput=null;
+        using var participant=new CanvasHandoff();
         var visualHistory=new VisualHistory();
         var browser=desktopVideo && observer!=null ? new TaskBrowser(goal) : null;
         if (observer!=null && control.TrackPlanner==null) throw new InvalidOperationException("Missing task peer");
@@ -260,6 +260,7 @@ public partial class DesktopBar
             {
                 if (ct.IsCancellationRequested || request!=source || !IsVisible) return;
                 ForgetBaseline();
+                if (observed!=control.Revision || control.Paused) participant.Clear();
                 bool paused=control.Paused;
                 if (spoken)
                 {
@@ -388,6 +389,7 @@ public partial class DesktopBar
                 browser?.Retire();
                 // A manual Continue can give the non-activating strip focus.
                 // The only permissible return is to our same task window.
+                participant.Clear();
                 observed=control.Revision;
                 control.CheckObservation(observed);
                 mayRebase=true;
@@ -400,6 +402,7 @@ public partial class DesktopBar
                 seen=null;
             }
             var next=await Read(cancel);
+            CollaborationView? first=null;
             if (seen!=null && !next.Equivalent(seen))
             {
                 if (waitingForUser && !Interrupted())
@@ -414,7 +417,12 @@ public partial class DesktopBar
                 {
                     await Task.Delay(editing ? 350 : 115,cancel);
                     var stable=await Read(cancel);
-                    if ((!editing || next.Tick==stable.Tick) && next.Equivalent(stable)) { next=stable; break; }
+                    if ((!editing && !participant.Active || next.Tick==stable.Tick) && next.Equivalent(stable))
+                    {
+                        first=next;
+                        next=stable;
+                        break;
+                    }
                     next=stable;
                     if (!editing && retry==9) throw new LocalMiss("画面仍在变化，请稍后再试。");
                 }
@@ -428,10 +436,20 @@ public partial class DesktopBar
                 ObserveDrawings(next,seen==null || !ReferenceEquals(next.Frame,seen.Frame) && !next.Equivalent(seen));
             seen=next;
             Current();
+            int? handoff=null;
+            if (participant.Active)
+            {
+                handoff=await participant.ObserveAsync(first,seen,cancel);
+                Current();
+            }
             visualHistory.Observe(seen.Frame?.Scope,seen.Stamp.Title,seen.Layout);
             // Keep the normal local change check available after a question.
             // Explicit pauses never enter this observation path.
-            if (control.RestoringWait && waitingForUser) RememberBaseline(seen);
+            if (control.RestoringWait && waitingForUser)
+            {
+                participant.Restore(seen,visualHistory.Surface);
+                RememberBaseline(seen);
+            }
             var image=restrict!=null ? restrict(seen) : seen.Frame!.Jpeg;
             bool monitored=restrict==null && !seen.Target.Background;
             var scene=seen;
@@ -470,7 +488,7 @@ public partial class DesktopBar
             }
             return new(image,seen.Facts+visualHistory.Facts()+browser?.Facts)
             {
-                ParticipantInput=lastVisualInput!=null && seen.Tick!=null && seen.Tick!=lastVisualInput,
+                ParticipantAfterDispatch=handoff,
                 ShowDrawing=monitored ? (command,active)=>ShowTaskDrawing(scene,command,StillCurrent,active) : null,
                 ReadChangedView=observer==null ? null : Changed,
                 Conflict=Conflict,
@@ -508,6 +526,7 @@ public partial class DesktopBar
                     break;
                 case "wait":
                     TaskStatus("等你操作",step.Value);
+                    participant.Restore(seen!,visualHistory.Surface);
                     RememberBaseline(seen!);
                     Comment(step.Value);
                     break;
@@ -539,6 +558,7 @@ public partial class DesktopBar
 
         async Task<Outcome> Act(Collaboration.Decision step,CancellationToken cancel)
         {
+            participant.Clear();
             Current();
             if (Interrupted()) return Outcome.Stale;
             var view=seen!;
@@ -715,7 +735,7 @@ public partial class DesktopBar
                     if (VisualChange.Observed(view,first,second,canvas.Surface,canvas.Area,sent) &&
                         !Interrupted() && !limit.IsCancellationRequested && dispatch.ScreenRevision==second.Stamp.Revision)
                     {
-                        lastVisualInput=sent;
+                        participant.Arm(second,canvas.Canvas);
                         visualHistory.Record(view.Frame!.Scope!.Value,view.Stamp.Title!.Value,view.Layout!,
                             canvas.Canvas,command.Point!.Value);
                         RequireFreshReview=false;

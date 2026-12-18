@@ -8,6 +8,7 @@ internal static class VisualChangeTests
 {
     internal static void Run()
     {
+        ParticipantGestures();
         var desktop=new Rect(0,0,1024,768);
         var layout=new DesktopScreen.Layout(desktop,(1,desktop));
         var scope=new ControlScope(1,2,3,true,desktop,new Rect(0,84,1024,660),96);
@@ -51,6 +52,9 @@ internal static class VisualChangeTests
             {
                 if (VisualChange.Changed(before,a,b,client,surface,area)!=expected)
                     throw new InvalidOperationException($"Visual change: {name} at {scale}x");
+                // There is no proposed coordinate for another participant.
+                if (VisualChange.LocalChange(before,a,b,client,surface)!=(expected || name=="far away"))
+                    throw new InvalidOperationException($"Participant change: {name} at {scale}x");
             }
             Test("stable local edit",Block(),Block(),true);
             Test("low JPEG variation",Block(),Block(color:0x0C3690),true);
@@ -70,9 +74,46 @@ internal static class VisualChangeTests
             Test("redraw",Page(),Page());
             BitmapSource Separate()=>Sample((x,y)=>Math.Abs(x)<9 && Math.Abs(y)<7 || x>88 ? edit : fill);
             Test("outside canvas changes ignored",Separate(),Separate(),true);
+            BitmapSource Split()=>Sample((x,y)=>Math.Abs(Math.Abs(x)-45)<9 && Math.Abs(y)<7 ? edit : fill);
+            Test("separate regions",Split(),Split());
             if (VisualChange.Changed(before,Block(),Block(),client,surface,new Rect(-2000,20,34,34)))
                 throw new InvalidOperationException("Accepted an off-client point");
         }
         Console.WriteLine("PASS / stable canvas change, three scales, negative origin, transient, caret, hover and redraw");
+    }
+
+    static void ParticipantGestures()
+    {
+        void Expect(CanvasHandoff.Gesture signal,string label,uint? tick=502,uint now=901,bool expected=false)
+        {
+            if (signal.Recent(tick,now)!=expected)
+                throw new InvalidOperationException("Canvas handoff: "+label);
+        }
+        var gesture=new CanvasHandoff.Gesture(400);
+        Expect(gesture,"motion or animation alone");
+        gesture.Signal(false,1,502);
+        Expect(gesture,"unpaired release");
+        gesture.Signal(true,1,396);
+        gesture.Signal(false,1,501);
+        Expect(gesture,"pre-dispatch press");
+        gesture.Signal(true,1,490);
+        gesture.Signal(false,2,501);
+        Expect(gesture,"sibling capture");
+        gesture.Signal(true,1,490);
+        Expect(gesture,"press without release");
+        gesture.Signal(false,1,502);
+        Expect(gesture,"missing input stamp",null);
+        Expect(gesture,"own input stamp",400);
+        Expect(gesture,"later unrelated motion",4500,4800);
+        Expect(gesture,"paired capture",expected:true);
+        Expect(gesture,"batch followed by immediate pointer parking",506,expected:true);
+        gesture.Signal(true,1,703);
+        Expect(gesture,"new press invalidates older release");
+        gesture.Signal(false,1,4200);
+        Expect(gesture,"long capture",4200,4300);
+        var wrapped=new CanvasHandoff.Gesture(uint.MaxValue-150);
+        wrapped.Signal(true,1,uint.MaxValue-75);
+        wrapped.Signal(false,1,10);
+        Expect(wrapped,"tick wrap",11,220,true);
     }
 }

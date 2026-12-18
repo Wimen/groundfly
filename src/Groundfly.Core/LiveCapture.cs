@@ -770,7 +770,8 @@ internal sealed class LiveMedia : IDisposable
                     (output.SeparateTracks || version != lastVersion || revision != lastRevision || !jpeg.AsSpan().SequenceEqual(lastFrame)))
                 {
                     var frame = new FrameWrite(started, captured, sampleMs, input.ScreenRevision, revision, observation);
-                    if (await output.SendVideoAsync(new(jpeg,started,revision) { Pixels=pixels },version,frame,ct))
+                    var video = new QwenVideoFrame(jpeg,started,revision) { Pixels=pixels };
+                    if (await output.SendVideoAsync(video,version,frame,ct))
                     {
                         lastFrame = jpeg;
                         lastVersion = version;
@@ -779,7 +780,7 @@ internal sealed class LiveMedia : IDisposable
                         uploaded = true;
                         reports.Publish(frame);
                         if (input.ScreenRevision==null || revision==input.ScreenRevision())
-                            input.TaskVoice?.Control.TrackPlanner?.FrameWritten(started);
+                            input.TaskVoice?.Control.TrackPlanner?.FrameWritten(video);
                     }
                     else if (ReadyForImage(version))
                     {

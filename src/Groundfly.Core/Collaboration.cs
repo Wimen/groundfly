@@ -12,10 +12,16 @@ public static partial class Collaboration
     public const int MaxFrames=36, MaxActions=16, Seconds=180;
     public enum Stop { Finished, Blocked, Invalid, Unverified, Limit, Unchanged }
     public readonly record struct Report(Stop Reason, int Frames, int Actions, int Waits);
+    // Evidence for a silent continuation. It has no tool, target or dispatch
+    // authority. Only an already published video frame may leave this boundary.
+    public enum EvidenceSource { Control, Video }
+    public readonly record struct Evidence(EvidenceSource Source,string Detail);
+    public delegate Task<Evidence> ReadChange(QwenVideoFrame video,string focus,Action check,CancellationToken ct);
     // A checkpoint is only valid where a fresh read contains the complete
     // task state. In particular, a cleared text editor is not a checkpoint.
     public sealed record View(byte[] Image,string Facts,bool CompleteState=false,bool UserResumed=false)
     {
+        public ReadChange? ReadChangedView { get; init; }
         // A read-only check can veto a contradiction, never replace the proposal.
         public Func<Decision,string?>? Conflict { get; init; }
         // The host can compare the bound surface while inference is in
@@ -44,6 +50,7 @@ public static partial class Collaboration
     }
 
     internal sealed class ChangedBeforeRequest : Exception { }
+    internal sealed class MovedBeforeReceipt : Exception { }
 
     public enum Phase { Observed, Proposed, Withheld, Presented, Waiting, Verified, Uncertain, Ended }
     public readonly record struct Transition(int Frame,Phase Stage,long ObservedAt,long At,int Verified);
@@ -52,6 +59,8 @@ public static partial class Collaboration
     {
         public int Number { get; }
         internal long Intervention { get; init; }
+        internal ReadChange? ReadChangedView { get; init; }
+        internal CancellationToken Moved { get; init; }
         public bool Reconsidering => Receipt=="Rejected";
         internal bool CompleteState { get; }
         internal bool AfterVerifiedAction => CompleteState && Receipt=="Done" && last?.Command!=null;
@@ -147,7 +156,7 @@ public static partial class Collaboration
         View? prior=null;
         string receipt="Start";
         string? conflict=null;
-        int objections=0;
+        int objections=0, retiredReads=0;
         long? lastRevision=null;
         bool refreshView=false;
         while (frames<MaxFrames)
@@ -183,9 +192,13 @@ public static partial class Collaboration
             var facts=conflict==null ? current.Facts : current.Facts+" 上次建议没有执行。核对结果："+conflict;
             observedAt=captureStart;
             frames++;
+            using var moved=current.ReadChangedView==null ? null : new CancellationTokenSource();
             var turn=new Turn(session,frames,goal,facts,last,receipt,current.CompleteState,update,
                 progress.Snapshot(frames,waits))
-                { Intervention=revision,CanCheck=current.Conflict!=null || current.StillCurrent!=null };
+            {
+                Intervention=revision,CanCheck=current.Conflict!=null || current.StillCurrent!=null,
+                ReadChangedView=current.ReadChangedView,Moved=moved?.Token ?? default
+            };
             Stage(Phase.Observed);
             refreshView=false;
             Decision? step;
@@ -200,7 +213,19 @@ public static partial class Collaboration
                     // tool call and cannot be rebound to the next surface.
                     fresh=false;
                 }
+                if (!fresh) moved?.Cancel();
                 step=await proposal.WaitAsync(token);
+                retiredReads=0;
+            }
+            catch (MovedBeforeReceipt) when (moved?.IsCancellationRequested==true)
+            {
+                // The old call is still pending. Re-sample without sending
+                // an obsolete description or consuming a second call ID.
+                Stage(Phase.Withheld);
+                if (++retiredReads>=3) return End(Stop.Unchanged);
+                --frames;
+                refreshView=true;
+                continue;
             }
             catch (Exception ex) when (ex is ChangedBeforeRequest or TaskIntervention.Superseded &&
                 control?.Current(revision)==false)

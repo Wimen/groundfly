@@ -88,8 +88,14 @@ internal sealed record CollaborationView(DesktopTarget Target, WindowFrame? Fram
         return OnlyCaret(Frame.Preview,other.Frame.Preview);
     }
 
-    internal static bool OnlyCaret(BitmapSource a, BitmapSource b)
+    internal static bool OnlyCaret(BitmapSource a, BitmapSource b) =>
+        TryDifference(a,b,4,66,out _);
+
+    // The same threshold that wakes a wait must identify the changed area.
+    // A caret check keeps its early exit, even on a dense desktop.
+    internal static bool TryDifference(BitmapSource a,BitmapSource b,int maxWidth,int maxHeight,out Int32Rect area)
     {
+        area=Int32Rect.Empty;
         if (a.PixelWidth!=b.PixelWidth || a.PixelHeight!=b.PixelHeight) return false;
         int width=a.PixelWidth, height=a.PixelHeight;
         var bytes=System.Buffers.ArrayPool<byte>.Shared;
@@ -101,16 +107,17 @@ internal sealed record CollaborationView(DesktopTarget Target, WindowFrame? Fram
                 new FormatConvertedBitmap(image,PixelFormats.Bgr32,null,0).CopyPixels(pixels,image.PixelWidth*4,0);
             Read(a,left);
             Read(b,right);
-            int x0=width,x1=-1,y0=height;
+            int x0=width,x1=-1,y0=height,y1=-1;
             for (int i=0;i<length;i+=4)
             {
                 // JPEG quantization can smear a one-pixel caret across an 8x8 block.
                 if (Math.Abs(left[i]-right[i])<48 && Math.Abs(left[i+1]-right[i+1])<48 &&
                     Math.Abs(left[i+2]-right[i+2])<48) continue;
                 int x=i/4%width,y=i/4/width;
-                x0=Math.Min(x0,x); x1=Math.Max(x1,x); y0=Math.Min(y0,y);
-                if (x1-x0>3 || y-y0>65) return false;
+                x0=Math.Min(x0,x); x1=Math.Max(x1,x); y0=Math.Min(y0,y); y1=y;
+                if (x1-x0>=maxWidth || y1-y0>=maxHeight) return false;
             }
+            if (x1>=0) area=new(x0,y0,x1-x0+1,y1-y0+1);
             return true;
         }
         finally { bytes.Return(left,clearArray:true); bytes.Return(right,clearArray:true); }

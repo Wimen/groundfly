@@ -280,10 +280,12 @@ public partial class DesktopBar
                 resumeStamp=control.Revision;
                 CloseOverlay();
                 if (control.EndingTask) TaskStatus("正在结束任务",dispatch.Busy ? "正在核对最后一步" : "");
-                else if (control.RepeatSpokenChoice)
-                    TaskStatus("还没选中网页","请再说一次要打开的标题",wrap:true);
                 else if (control.NeedsSpokenChoice && browser is { BoundPage:true,HasResults:false })
                     TaskStatus("这屏没有可选标题","说「往下看」，或滚动后说「继续」",wrap:true);
+                else if (control.RepeatSpokenChoice)
+                    TaskStatus("还没打开网页","请再说一次要打开的标题或序号",wrap:true);
+                else if (control.RepeatControl)
+                    TaskStatus("这次没听明白","请再说一次，或按 Esc 结束",wrap:true);
                 else if (control.NeedsSpokenChoice && explicitWait!=null)
                     TaskStatus(explicitWait,"请重新说出要打开的标题",wrap:true);
                 else if (control.NeedsSpokenChoice)

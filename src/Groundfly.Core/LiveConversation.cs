@@ -42,7 +42,8 @@ internal sealed class LiveConversation<T>(
     long? taskSpeechStart, speechEndSample;
     bool? imageAtStop;
     Task? taskRun;
-    bool endedByVoice, unsafeReturn;
+    bool endedByVoice;
+    volatile bool unsafeReturn;
     TaskCompletionSource? controlReady;
     Action? renewListening;
 
@@ -368,7 +369,8 @@ internal sealed class LiveConversation<T>(
         {
             // Return this invitation with the first fresh observation. The
             // next tool remains on this peer throughout the entire task.
-            active.Control.TrackPlanner=trackTask=new(active.Goal,active.Control,media,callId!,IdleResponse);
+            active.Control.TrackPlanner=trackTask=new(active.Goal,active.Control,media,callId!,IdleResponse,
+                ()=>!unsafeReturn && !endedByVoice && interruptedResponse==null && drainDeadline==null);
             callId=null;
             return result;
         }
@@ -752,6 +754,8 @@ internal sealed class LiveConversation<T>(
                         await media.SendAsync(QwenTurn.Receipt(idForTask,
                             state=="ignored" ? Outcome.Rejected : Outcome.Done,true),ct);
                     }
+                    else if (completed.CallId==null && IsTextOnly(end) && voice.Control.NeedsSpokenChoice)
+                        voice.ChoiceWithoutControl();
                     break;
                 }
                 if (summary || IsTextOnly(end))

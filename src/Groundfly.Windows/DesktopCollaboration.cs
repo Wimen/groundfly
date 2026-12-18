@@ -278,6 +278,12 @@ public partial class DesktopBar
                 resumeStamp=control.Revision;
                 CloseOverlay();
                 if (control.EndingTask) TaskStatus("正在结束任务",dispatch.Busy ? "正在核对最后一步" : "");
+                else if (control.RepeatSpokenChoice)
+                    TaskStatus("还没选中网页","请再说一次要打开的标题",wrap:true);
+                else if (control.NeedsSpokenChoice && explicitWait!=null)
+                    TaskStatus(explicitWait,"请重新说出要打开的标题",wrap:true);
+                else if (control.NeedsSpokenChoice)
+                    TaskStatus("还没打开网页","说出想打开的标题，或说「继续」",wrap:true);
                 else if (paused)
                 {
                     TaskStatus(explicitWait??"协作已暂停",spoken ? "说「继续」或直接改口" : "点「继续」后重新查看",wrap:true);
@@ -454,6 +460,12 @@ public partial class DesktopBar
                     // an up-to-date view and only IDs still bound to it.
                     next=await Read(cancel);
                     browser.Recheck(next);
+                    if (browser.Reordered())
+                    {
+                        explicitWait="搜索结果有变化";
+                        control.RecheckSelection(observed);
+                        control.CheckObservation(observed);
+                    }
                     if (browser.ReadingResults && !browser.HasResults && browser.Next==null)
                     {
                         explicitWait=browser.BoundPage ? "没找到可核对的链接，请打开你想用的页面" : "还没看清搜索页，请确认当前标签页";
@@ -514,7 +526,7 @@ public partial class DesktopBar
             {
                 if (TaskBrowser.Handles(step.Command))
                     return browser==null ? "当前会话无法进行网页搜索。" : browser.Conflict(step.Command!,scene);
-                if (browser?.BoundPage==true && !step.RequiresResume && !step.Terminal &&
+                if (browser?.BoundPage==true && !step.RequiresResume && step.Action!="blocked" &&
                     !(step.Command is { Action:DesktopAction.Scroll,Value:"down" } && browser.Next!=null))
                     return browser.Evidence;
                 if (step.Command?.Point is not { } point) return null;
@@ -526,6 +538,7 @@ public partial class DesktopBar
             }
             return new(image,seen.Facts+visualHistory.Facts()+browser?.Facts)
             {
+                ResultTitles=browser?.Titles,
                 ParticipantAfterDispatch=handoff,
                 ShowDrawing=monitored ? (command,active)=>ShowTaskDrawing(scene,command,StillCurrent,active) : null,
                 ReadChangedView=observer==null ? null : Changed,
@@ -876,7 +889,7 @@ public partial class DesktopBar
             {
                 Current();
                 if (taskGuide==null) CloseOverlay();
-                TaskStatus(turn.Reconsidering ? "再看一下" :
+                TaskStatus(turn.Reconsidering ? "再看一下" : browser?.HasResults==true ? "正在查看搜索结果" :
                     participant.Active ? "正在核对画面" : waitingForUser ? "正在看你的操作" : "正在看屏幕","");
                 return propose(turn,jpeg,Current,cancel);
             },Act,Display,ct,control);

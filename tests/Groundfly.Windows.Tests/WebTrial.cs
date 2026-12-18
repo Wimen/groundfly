@@ -15,8 +15,8 @@ static partial class Program
     internal static byte[][] WebClips()
     {
         var open=LoadFixture("WebAudio/browser.wav","C1A75F8A111AB2D539A8090A8B5293048A42A42A895B750D7DB73DC204175D6D");
-        // 找一个双人五子棋网站陪我玩一把，我先下黑棋，你下白棋。
-        var ask=LoadFixture("WebAudio/search.wav","31B4E9D5407D13F8C67943DDE4BF7F277A47160E002E2440A5739E4ECCC7A5CA");
+        // 找个五子棋网站跟我玩一把五子棋。
+        var ask=LoadFixture("WebAudio/search.wav","67FFE175EF6FE51B20BE454BA5337300F2B538C330865185DA36BB16A805907B");
         return [open,ask];
     }
 }
@@ -268,9 +268,10 @@ internal sealed partial class RtcAcceptance
                 VerifyEdge();
                 Stage(plans==0?"choose-query":"choose-result");
                 using var facts=JsonDocument.Parse(turn.Text);
-                var view=facts.RootElement.GetProperty("facts").GetString() ?? "";
+                bool listed=facts.RootElement.TryGetProperty("search_results",out var rows);
+                var view=listed ? string.Join(" ",rows.EnumerateArray().Select(row=>row.GetProperty("title").GetString())) : "";
                 if (plans>0) Log($"title_topics keyword={view.Contains("五子棋")} two={view.Contains("双人")} play={view.Contains("玩")} known={view.Contains("Plyyard",StringComparison.OrdinalIgnoreCase)}");
-                Log($"visible_rows={Regex.Matches(view,"\"id\":\"r[0-9]+\"").Count} reconsider={turn.Reconsidering}");
+                Log($"visible_rows={(listed ? rows.GetArrayLength() : 0)} reconsider={turn.Reconsidering}");
                 var answer=await planner.ProposeAsync(turn,jpeg,current,cancel);
                 current();
                 VerifyEdge();

@@ -24,9 +24,10 @@ internal static partial class BrowserSearch
             surface==scope && tick!=null && tick==input && Environment.TickCount64-sampled<=30000 &&
             Rows.All(r=>r.Current(surface,input));
 
-        internal bool Matches(ResultPage other) => identity==other.identity && Bounds==other.Bounds &&
-            ScrollPosition.Aligned(Scroll,other.Scroll) && Rows.Length==other.Rows.Length &&
-            Rows.Select((r,i)=>r.Matches(other.Rows[i])).All(same=>same);
+        internal bool SameChoices(ResultPage other) => identity==other.identity && Rows.Length==other.Rows.Length &&
+            Rows.Select((r,i)=>r.SameLink(other.Rows[i])).All(same=>same);
+        internal bool Matches(ResultPage other) => SameChoices(other) && Bounds==other.Bounds &&
+            ScrollPosition.Aligned(Scroll,other.Scroll) && Rows.Select((r,i)=>r.Bounds==other.Rows[i].Bounds).All(same=>same);
         internal bool Owns(string page,Rect bounds) => identity==page && Bounds==bounds;
     }
 

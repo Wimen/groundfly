@@ -1,4 +1,3 @@
-using System.Globalization;
 using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text;
@@ -22,8 +21,8 @@ internal static partial class BrowserSearch
         internal Rect Bounds { get; } = bounds;
         internal bool Current(ControlScope current, uint? input) =>
             current == scope && input == tick && Environment.TickCount64 - seenAt <= 30000;
-        internal bool Matches(Result other) => Title == other.Title && Bounds == other.Bounds &&
-            identity == other.identity;
+        internal bool Matches(Result other) => SameLink(other) && Bounds == other.Bounds;
+        internal bool SameLink(Result other) => Title == other.Title && identity == other.identity;
     }
 
     // UIA elements are used on the calling worker only. No COM reference or
@@ -98,8 +97,7 @@ internal static partial class BrowserSearch
                 !Visible(link,document) || PageUrl(link) is not { } destination ||
                 !link.TryGetCurrentPattern(InvokePattern.Pattern,out _) || page == destination) continue;
             var title = link.Current.Name.Trim();
-            if (title.Length is < 2 or > 160 || title.Any(c => char.IsControl(c) ||
-                char.GetUnicodeCategory(c) == UnicodeCategory.Format)) continue;
+            if (title.Length<2 || !DesktopCommand.Literal(title,160)) continue;
             var proof = Fingerprint(tab,document,page,link,destination);
             rows.Add(new(new(title,destination.IdnHost,link.Current.BoundingRectangle,browser.Scope,browser.Tick,proof),
                 link,destination));

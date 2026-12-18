@@ -168,19 +168,31 @@ internal sealed class BrowserResultFixture(CancellationToken ct) : IDisposable
         var searchScope=view.Frame!.Scope!.Value;
         lookup.Complete(new(DesktopAction.WebSearch,"weekly report"),searchScope,original.Stamp);
         await lookup.ReadAsync(view,ct);
+        if (lookup.Titles is not ["Public weather report","Public weather news"] ||
+            lookup.Facts.Contains("Public weather",StringComparison.Ordinal) || lookup.Evidence.Length>160)
+            throw new InvalidOperationException("Titles must be ordered data, separate from result guidance");
         var current=CollaborationView.Read(target,1,false,true,ct);
         if (!await lookup.SameResults(view,current,ct) ||
             await lookup.SameResults(view,current with {Tick=current.Tick+1},ct) ||
             await lookup.SameResults(view,current with {Stamp=new(2,current.Stamp.Title)},ct))
             throw new InvalidOperationException("Search result history must remain in the same browser observation");
         lookup.Resume(null);
+        if (lookup.Titles!=null) throw new InvalidOperationException("Stale search titles survived handback");
         if (await lookup.SameResults(view,current,ct)) throw new InvalidOperationException("Old IDs survived handback");
         lookup.Resume("open the second one");
         var second=new DesktopCommand(DesktopAction.OpenResult,"r2");
         if (lookup.Find(second,searchScope,current.Tick)!=null) throw new InvalidOperationException("Retained result ID");
         await lookup.ReadAsync(current,ct);
-        if (lookup.Find(second,searchScope,current.Tick)?.Title!="Public weather news" || lookup.Allows("weekly report"))
+        if (lookup.Reordered() || lookup.Find(second,searchScope,current.Tick)?.Title!="Public weather news" ||
+            lookup.Allows("weekly report"))
             throw new InvalidOperationException("Voice correction lost the page or granted an old search");
+        BrowserSearch.ResultPage SameDocument(BrowserSearch.Result[] visible) =>
+            new(original.Stamp,searchScope,current.Tick,original.Bounds,original.Scroll,visible);
+        var item=rows[0];
+        var otherLink=new BrowserSearch.Result(item.Title,item.Domain,item.Bounds,searchScope,current.Tick,"other");
+        if (!original.SameChoices(SameDocument(rows)) || original.SameChoices(SameDocument([rows[1],rows[0]])) ||
+            original.SameChoices(SameDocument([otherLink,rows[1]])) || original.SameChoices(SameDocument([rows[1]])))
+            throw new InvalidOperationException("A new result, order or destination reused the old selection");
         Console.WriteLine("PASS / stable result identity and invalidation on input, revision or handback");
 
         var dispatch=new DesktopDispatch();

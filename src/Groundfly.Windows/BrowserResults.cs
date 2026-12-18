@@ -13,11 +13,12 @@ internal static partial class BrowserSearch
     // Only Title is intended for a model. Treat it as untrusted page content.
     // The result object stays local. In particular a URL from a model cannot
     // stand in for either the captured link or the current browser document.
-    internal sealed class Result(string title, Rect bounds, ControlScope scope, uint? tick, string proof)
+    internal sealed class Result(string title, string domain, Rect bounds, ControlScope scope, uint? tick, string proof)
     {
         readonly long seenAt = Environment.TickCount64;
         readonly string identity = proof;
         internal string Title { get; } = title;
+        internal string Domain { get; } = domain;
         internal Rect Bounds { get; } = bounds;
         internal bool Current(ControlScope current, uint? input) =>
             current == scope && input == tick && Environment.TickCount64 - seenAt <= 30000;
@@ -100,7 +101,8 @@ internal static partial class BrowserSearch
             if (title.Length is < 2 or > 160 || title.Any(c => char.IsControl(c) ||
                 char.GetUnicodeCategory(c) == UnicodeCategory.Format)) continue;
             var proof = Fingerprint(tab,document,page,link,destination);
-            rows.Add(new(new(title,link.Current.BoundingRectangle,browser.Scope,browser.Tick,proof),link,destination));
+            rows.Add(new(new(title,destination.IdnHost,link.Current.BoundingRectangle,browser.Scope,browser.Tick,proof),
+                link,destination));
         }
         browser.Check();
         if (!browser.Selected(tab) || browser.Page() is not { } active || !Automation.Compare(active,document) ||
@@ -113,23 +115,37 @@ internal static partial class BrowserSearch
     internal static Result[] Results(DesktopTarget target, CancellationToken ct, string? expectedQuery = null) =>
         ReadPage(target,ct,expectedQuery)?.Rows ?? [];
 
-    internal static ResultPage? ReadPage(DesktopTarget target, CancellationToken ct, string? expectedQuery)
+    internal static ResultPage? ReadPage(DesktopTarget target, CancellationToken ct, string? expectedQuery) =>
+        Inspect(target,ct,expectedQuery,null).Found;
+
+    // A readable, different document is distinct from an inaccessible or
+    // still-changing one. A transient UIA failure must not grant a handoff.
+    internal readonly record struct Inspection(ResultPage? Found,bool Left=false);
+    internal static Inspection Inspect(DesktopTarget target,CancellationToken ct,string? expectedQuery,string? expectedStamp)
     {
         var browser = new Browser(target,ct);
         try
         {
-            if (browser.Tab() is not { } tab || browser.Page() is not { } doc || PageUrl(doc) is not { } page ||
-                page.Query.Length == 0 || expectedQuery != null && !SearchPage(page,expectedQuery)) return null;
-            var position=Position(doc);
-            if (Read(browser,tab,doc,page,ct) is not { } links) return null;
+            if (browser.Tab() is not { } tab || browser.Page() is not { } doc || PageUrl(doc) is not { } page)
+                return default;
             var stamp=PageStamp(tab,doc,page);
+            if (expectedStamp!=null && stamp!=expectedStamp)
+            {
+                bool moved=browser.Selected(tab) && browser.Page() is { } active && Automation.Compare(doc,active) &&
+                    PageUrl(active)?.AbsoluteUri==page.AbsoluteUri;
+                browser.Check();
+                return new(null,moved);
+            }
+            if (page.Query.Length==0 || expectedQuery!=null && !SearchPage(page,expectedQuery)) return default;
+            var position=Position(doc);
+            if (Read(browser,tab,doc,page,ct) is not { } links) return default;
             var after=Position(doc);
-            if (!ScrollPosition.Aligned(position,after)) return null;
+            if (!ScrollPosition.Aligned(position,after)) return default;
             browser.Check();
-            return new(stamp,browser.Scope,browser.Tick,doc.Current.BoundingRectangle,after,
-                links.Select(c=>c.Result).ToArray());
+            return new(new(stamp,browser.Scope,browser.Tick,doc.Current.BoundingRectangle,after,
+                links.Select(c=>c.Result).ToArray()));
         }
-        catch (Exception ex) when (ex is ElementNotAvailableException or COMException) { return null; }
+        catch (Exception ex) when (ex is ElementNotAvailableException or COMException) { return default; }
     }
 
     internal static Applied Open(DesktopTarget target, Result choice, DesktopDispatch.Ticket ticket,InputPermit permit)
@@ -159,23 +175,36 @@ internal static partial class BrowserSearch
 
         // A result may open a new tab or navigate in place. A redirect to
         // another URL is not proof that the requested content was reached.
-        Uri? previous = null;
+        string? previous=null;
+        Uri? landed=null;
         long since = 0;
         if (browser.Until(10000,() =>
         {
+            var prior=previous;
+            previous=null;
+            landed=null;
             if (browser.Tab() is not { } selected ||
                 (!Automation.Compare(tab,selected) && !browser.Preserved(tab)) ||
                 browser.Page() is not { } current || Automation.Compare(doc,current) ||
-                PageUrl(current) is not { } next || next == page || string.IsNullOrWhiteSpace(current.Current.Name))
-                return false;
-            if (previous?.AbsoluteUri != next.AbsoluteUri) { previous = next; since = Environment.TickCount64; }
-            return Environment.TickCount64 - since >= 350;
+                PageUrl(current) is not { } next || next.AbsoluteUri==page.AbsoluteUri ||
+                string.IsNullOrWhiteSpace(current.Current.Name)) return false;
+            string stamp=PageStamp(selected,current,next);
+            if (!browser.Selected(selected) || PageUrl(current)?.AbsoluteUri!=next.AbsoluteUri) return false;
+            previous=stamp;
+            landed=next;
+            if (prior!=stamp) since=Environment.TickCount64;
+            // Do not bless the first nonempty title from an intermediate
+            // redirect. Wait longer for a different URL before handing back.
+            return Environment.TickCount64-since >= (Exact(next,match.Destination) ? 900 : 1700);
         }))
         {
-            if (previous == match.Destination)
+            if (landed!=null && Exact(landed,match.Destination))
                 return new(Outcome.Done,"已打开所选搜索结果。") { GestureTick=browser.Tick };
             return new(Outcome.Unverified,"网页已跳转，请核对打开的页面。") { GestureTick=browser.Tick,CanReview=true };
         }
         return new(Outcome.Unverified,"已点击搜索结果，尚未核对打开的页面。") { GestureTick=browser.Tick };
     }
+
+    // URI.Equals drops the fragment, even when it is the application route.
+    internal static bool Exact(Uri current,Uri expected) => current.AbsoluteUri==expected.AbsoluteUri;
 }

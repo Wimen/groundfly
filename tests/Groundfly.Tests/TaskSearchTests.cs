@@ -4,6 +4,41 @@ using static Groundfly.Core.Collaboration;
 
 static partial class CollaborationTests
 {
+    static async Task RedirectHandoff(Action<bool,string> check)
+    {
+        using var stop=new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        foreach (bool pause in new[]{true,false})
+        {
+            var control=new TaskIntervention();
+            int views=0, opens=0;
+            var run=RunAsync("find a report",_=>Task.FromResult(new View(Image(++views),"surface")),
+                (turn,_,_)=>
+                {
+                    if (turn.Number==1) return Task.FromResult(TaskTools.Live.Decode(Step("open_result","r1")));
+                    using var state=JsonDocument.Parse(turn.Text);
+                    var progress=state.RootElement.GetProperty("progress");
+                    check(views==2 && turn.Receipt=="HandedBack" && progress.GetProperty("handed_back").GetInt32()==1 &&
+                        progress.GetProperty("verified").GetArrayLength()==0,
+                        "a confirmed handback requires new observation and never certifies a redirect");
+                    return Task.FromResult(TaskTools.Live.Decode(Finish));
+                },(step,_)=>
+                {
+                    if (++opens!=1 || step.Action!="open_result") throw new InvalidOperationException();
+                    if (pause) control.Hold(control.Revision);
+                    return Task.FromResult(Outcome.Pointed);
+                },_=>{},stop.Token,control);
+            if (pause)
+            {
+                await Task.Delay(60,stop.Token);
+                check(control.Paused && !run.IsCompleted && views==1 && control.Resume(control.Revision),
+                    "a redirect cannot continue before the user hands the new page back");
+            }
+            var report=await run.WaitAsync(stop.Token);
+            check(report.Reason==(pause ? Stop.Finished : Stop.Unverified) && opens==1 && report.Actions==0,
+                "a redirect never triggers an automatic retry or verified write");
+        }
+    }
+
     static void SearchScope(Action<bool,string> check)
     {
         var live=TaskTools.Live;

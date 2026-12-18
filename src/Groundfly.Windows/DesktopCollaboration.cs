@@ -456,7 +456,7 @@ public partial class DesktopBar
                     browser.Recheck(next);
                     if (browser.ReadingResults && !browser.HasResults && browser.Next==null)
                     {
-                        explicitWait="没找到可核对的链接，请打开你想用的页面";
+                        explicitWait=browser.BoundPage ? "没找到可核对的链接，请打开你想用的页面" : "还没看清搜索页，请确认当前标签页";
                         control.Hold(observed);
                         control.CheckObservation(observed);
                     }
@@ -588,7 +588,7 @@ public partial class DesktopBar
                 case "blocked": TaskStatus("协作已停止",step.Value+" · 调整后请重新开始"); break;
                 case "open_result":
                     var row=seen?.Frame?.Scope is { } scope ? browser?.Find(step.Command!,scope,seen.Tick) : null;
-                    TaskStatus("打开搜索结果",row?.Title ?? StopHint());
+                    TaskStatus(row==null ? "打开搜索结果" : "打开 "+row.Domain,row?.Title ?? StopHint());
                     break;
                 case "click" when step.Command?.Point!=null: TaskStatus("正在定位",step.Value); break;
                 default: TaskStatus(step.Command!.Label,"按 Esc 可随时结束"); break;
@@ -802,6 +802,24 @@ public partial class DesktopBar
             }
             // A claimed UIA call may outlive this bar. Record uncertainty
             // before any visibility, cancellation or foreground check.
+            if (command.Action==DesktopAction.OpenResult &&
+                receipt is { Outcome:Outcome.Unverified, CanReview:true, GestureTick:{ } navigationTick } &&
+                !Interrupted() && navigationTick==LastInputTick() && !limit.IsCancellationRequested &&
+                target==selected && selected.Handle==GetForegroundWindow() && request==source && IsVisible)
+            {
+                // A stable redirect is neither a verified destination nor a
+                // reason to repeat the open. The user must hand the new page
+                // back. No old result IDs survive, even during the hold.
+                browser!.Retire();
+                explicitWait="网页已跳转，请确认当前页面";
+                if (control.Hold(observed))
+                {
+                    draft=null;
+                    CollaborationReceipt?.Invoke(step,receipt);
+                    return Outcome.Pointed;
+                }
+                explicitWait=null;
+            }
             if (receipt.Outcome==Outcome.Unverified) RequireFreshReview=true;
             Check();
             if (canvas!=null && receipt is { Outcome:Outcome.Unverified,CanReview:true,GestureTick:{ } sent } &&
@@ -834,7 +852,7 @@ public partial class DesktopBar
                 }
             }
             mayRebase=false;
-            if (web && receipt.Outcome==Outcome.Done) browser!.Complete(command,match.Scope!.Value);
+            if (web && receipt.Outcome==Outcome.Done) browser!.Complete(command,match.Scope!.Value,receipt.SearchStamp);
             else if (command.Action is not DesktopAction.Scroll) browser?.Retire();
             draft=receipt.Outcome==Outcome.Done ? match.Edit?.Verified(match) : null;
             CollaborationReceipt?.Invoke(step,receipt);

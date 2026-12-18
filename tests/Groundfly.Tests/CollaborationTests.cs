@@ -19,6 +19,7 @@ static partial class CollaborationTests
         await Binding(check);
         await ScreenEvidence(check);
         await Handoffs(check);
+        await RedirectHandoff(check);
         await ParticipantTiming(check);
         await EarlyResponse(check);
         await Drawings(check);

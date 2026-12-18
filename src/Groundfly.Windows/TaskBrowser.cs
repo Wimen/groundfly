@@ -13,6 +13,7 @@ internal sealed class TaskBrowser(string goal)
 {
     static readonly JsonSerializerOptions Json=new(){Encoder=JavaScriptEncoder.Create(UnicodeRanges.All)};
     string? query;
+    string? origin;
     ControlScope? searched;
     BrowserSearch.ResultPage? page;
     BrowserSearch.Result[] Rows => page?.Rows ?? [];
@@ -44,17 +45,12 @@ internal sealed class TaskBrowser(string goal)
 
     internal void Resume(string? correction)
     {
-        // Never carry an actionable row ID across an interruption. On a
-        // plain resume re-read the page and verify the same query again.
+        // A correction can choose among these results or request a new
+        // search. In either case revoke all rows and read the document again.
         page=null;
         foreground=false;
-        if (correction==null)
-        {
-            retry=query!=null;
-            handback=retry;
-            return;
-        }
-        Retire();
+        handback=retry=query!=null;
+        if (correction==null) return;
         request=correction;
         used=false;
     }
@@ -70,12 +66,13 @@ internal sealed class TaskBrowser(string goal)
         foreground=false;
         page=null;
         query=null;
+        origin=null;
         searched=null;
         retry=handback=false;
         advances=0;
     }
 
-    internal void Complete(DesktopCommand command,ControlScope scope)
+    internal void Complete(DesktopCommand command,ControlScope scope,string? searchStamp)
     {
         if (command is { Action:DesktopAction.Scroll,Value:"down" } && scope==searched && Next!=null)
         {
@@ -89,6 +86,7 @@ internal sealed class TaskBrowser(string goal)
         if (command.Action!=DesktopAction.WebSearch) return;
         searched=scope;
         query=command.Value;
+        origin=searchStamp;
         retry=true;
     }
 
@@ -97,11 +95,12 @@ internal sealed class TaskBrowser(string goal)
         page=null;
         foreground=current.Frame?.Scope!=null && !used && BrowserWindow.IsBrowser(current.Target,chromiumOnly:true);
         if (query==null) return;
-        if (current.Frame?.Scope is not { } scope || scope!=searched || current.Tick==null)
+        if (current.Frame?.Scope is not { } scope || current.Tick==null || scope!=searched)
         {
-            Retire();
+            if (handback && current.Target.Handle!=searched?.Handle) Retire();
             return;
         }
+        if (origin is not { } stamp) return;
         foreground=true;
         bool first=retry;
         bool resumed=handback;
@@ -115,12 +114,21 @@ internal sealed class TaskBrowser(string goal)
         {
             for (int n=0;;n++)
             {
-                var observed=await Task.Run(()=>BrowserSearch.ReadPage(current.Target,token,words),token)
+                var sample=await Task.Run(()=>BrowserSearch.Inspect(current.Target,token,words,stamp),token)
                     .WaitAsync(token);
-                if (observed is { Rows.Length:>0 } || !first || n==5)
+                if (sample.Left)
                 {
-                    if (observed?.Current(scope,current.Tick)==true) page=observed;
-                    else if (resumed && observed==null) Retire();
+                    if (resumed) Retire();
+                    return;
+                }
+                if (sample.Found is { } observed && observed.Current(scope,current.Tick))
+                {
+                    page=observed;
+                    if (HasResults || Next!=null && n>=1) return;
+                }
+                else page=null;
+                if (!first || n==5)
+                {
                     return;
                 }
                 await Task.Delay(220,token);
@@ -152,7 +160,8 @@ internal sealed class TaskBrowser(string goal)
         var token=limit.Token;
         try
         {
-            var observed=await Task.Run(()=>BrowserSearch.ReadPage(after.Target,token,words),token).WaitAsync(token);
+            var observed=(await Task.Run(()=>BrowserSearch.Inspect(after.Target,token,words,expected.Stamp),
+                token).WaitAsync(token)).Found;
             return page==expected && query==words && observed?.Current(scope,after.Tick)==true &&
                 expected.Matches(observed);
         }

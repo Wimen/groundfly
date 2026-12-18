@@ -444,7 +444,7 @@ public static partial class Collaboration
             if (outcome==Outcome.Stale) { receipt="Stale"; Stage(Phase.Withheld); continue; }
             // A human action never counts as our own verified write. Wait
             // for explicit handback, then let a fresh view settle the step.
-            if (outcome==Outcome.Pointed && step.Action=="click" &&
+            if (outcome==Outcome.Pointed && step.Action is "click" or "open_result" &&
                 control!=null && control.Revision!=revision)
             {
                 receipt="HandedBack";

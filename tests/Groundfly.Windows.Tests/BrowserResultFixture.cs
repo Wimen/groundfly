@@ -94,6 +94,9 @@ internal sealed class BrowserResultFixture(CancellationToken ct) : IDisposable
 
     static void Queries()
     {
+        if (BrowserSearch.Exact(new("https://reader.test/#/results"),new("https://reader.test/#/unrelated")) ||
+            !BrowserSearch.Exact(new("https://reader.test/#/results"),new("https://reader.test/#/results")))
+            throw new InvalidOperationException("Destination verification must include the application route");
         foreach (string query in new[]{"景点 天气","Native browser test","Road trip 2027","程序设计"})
             if (!BrowserSearch.ValidQuery(query)) throw new InvalidOperationException("Search words rejected");
         foreach (string query in new[]{"","x","42","localhost:8080","https://example.org/search", "example.org",
@@ -161,7 +164,9 @@ internal sealed class BrowserResultFixture(CancellationToken ct) : IDisposable
 
         var lookup=new TaskBrowser("weekly report");
         var view=CollaborationView.Read(target,1,false,true,ct);
-        lookup.Complete(new(DesktopAction.WebSearch,"weekly report"),view.Frame!.Scope!.Value);
+        var original=BrowserSearch.ReadPage(target,ct,"weekly report") ?? throw new InvalidOperationException();
+        var searchScope=view.Frame!.Scope!.Value;
+        lookup.Complete(new(DesktopAction.WebSearch,"weekly report"),searchScope,original.Stamp);
         await lookup.ReadAsync(view,ct);
         var current=CollaborationView.Read(target,1,false,true,ct);
         if (!await lookup.SameResults(view,current,ct) ||
@@ -170,6 +175,12 @@ internal sealed class BrowserResultFixture(CancellationToken ct) : IDisposable
             throw new InvalidOperationException("Search result history must remain in the same browser observation");
         lookup.Resume(null);
         if (await lookup.SameResults(view,current,ct)) throw new InvalidOperationException("Old IDs survived handback");
+        lookup.Resume("open the second one");
+        var second=new DesktopCommand(DesktopAction.OpenResult,"r2");
+        if (lookup.Find(second,searchScope,current.Tick)!=null) throw new InvalidOperationException("Retained result ID");
+        await lookup.ReadAsync(current,ct);
+        if (lookup.Find(second,searchScope,current.Tick)?.Title!="Public weather news" || lookup.Allows("weekly report"))
+            throw new InvalidOperationException("Voice correction lost the page or granted an old search");
         Console.WriteLine("PASS / stable result identity and invalidation on input, revision or handback");
 
         var dispatch=new DesktopDispatch();
@@ -235,6 +246,17 @@ internal sealed class BrowserResultFixture(CancellationToken ct) : IDisposable
         var page=await Task.Run(()=>BrowserSearch.ReadPage(target,ct,"weekly report"),ct);
         if (page is not { Rows.Length:0,Scroll.CanAdvance:true })
             throw new InvalidOperationException($"Empty search viewport was not measurable, rows={page?.Rows.Length} offset={page?.Scroll?.Offset}");
+        if (!BrowserSearch.Inspect(target,ct,"weekly report",original.Stamp).Left ||
+            BrowserSearch.Inspect(target,ct,"weekly report",page.Stamp).Left)
+            throw new InvalidOperationException("Reloading identical search words must retire the original document");
+        await lookup.ReadAsync(CollaborationView.Read(target,dispatch.ScreenRevision,false,true,ct),ct);
+        if (!lookup.ReadingResults || lookup.BoundPage)
+            throw new InvalidOperationException("A different document silently acquired the previous search");
+        lookup.Resume(null);
+        await lookup.ReadAsync(CollaborationView.Read(target,dispatch.ScreenRevision,false,true,ct),ct);
+        if (lookup.ReadingResults || lookup.BoundPage)
+            throw new InvalidOperationException("Explicit handback failed to retire a changed document");
+        Console.WriteLine("PASS / corrected selection re-read and different document with the same query rejected");
         var paused=Permit();
         var vetoed=await dispatch.RunAsync(t=>BrowserSearch.NextPage(target,page,t,paused),ct,
             onClaim:()=>control.PauseForSpeech(),expectedRevision:paused.ObservedScreen);

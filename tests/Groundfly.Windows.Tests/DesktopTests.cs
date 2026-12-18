@@ -455,6 +455,19 @@ static class DesktopTests
                 var stop = Center(bar.Voice);
                 var wing = Center(bar.Orb);
                 if (available == 488) await SaveWindow(bar, "layout-listening");
+                const string reply = "会议定在周三下午三点，会议室在二楼。";
+                bar.Hint.Text = reply;
+                await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+                if (bar.LiveState.IsVisible || bar.Waveform.IsVisible || !bar.Hint.IsVisible ||
+                    bar.Hint.FontSize != 15 || !bar.StopShortcut.IsVisible || !bar.SharingNotice.IsVisible ||
+                    !Bounds(bar.Capsule).Contains(Bounds(bar.Hint)) || bar.Hint.Text != reply ||
+                    (Center(bar.Voice) - stop).Length > 1 || (Center(bar.Orb) - wing).Length > 1)
+                    throw new InvalidOperationException("A plain reply should replace the listening header and keep its stop control");
+                if (available != 396) await SaveWindow(bar, available == 488 ? "layout-answer" : "layout-answer-narrow");
+                bar.Hint.Text = "";
+                await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+                if (!bar.LiveState.IsVisible || bar.Hint.IsVisible || bar.LiveState.Text != "正在听")
+                    throw new InvalidOperationException("The next turn must restore the listening indicator");
                 bar.LiveState.Text = "预览中";
                 bar.ActionLabel.Text = "在「会议主题」输入 项目复盘";
                 bar.Hint.Text = "请核对目标和操作内容。";

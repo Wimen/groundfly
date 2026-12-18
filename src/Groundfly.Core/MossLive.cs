@@ -539,7 +539,7 @@ public sealed partial class MossTurn
                     if (rid == run && authorized && current == null && calls.Pending == null &&
                         e.Field("text") is { } answer && DesktopCommand.Literal(answer,256))
                     {
-                        if (!single) input.Status("MOSS · " + answer);
+                        if (!single) input.Status(answer);
                         else if (!chart) singleAnswer = answer;
                     }
                     break;

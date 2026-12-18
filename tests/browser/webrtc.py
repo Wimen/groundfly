@@ -246,7 +246,7 @@ def main():
     arm.add_argument("--second-speech", action="store_true", help="replay the fixture on the same audio track instead of response.create")
     arm.add_argument("--refresh-tools", action="store_true", help="wait for an in-band task tool update before the new frame")
     parser.add_argument("--vad", choices=("semantic_vad", "server_vad"), help="continuation detector (default semantic_vad)")
-    parser.add_argument("--probe",choices=["baseline","late","post","state","speech","late-speech","stale","state-stale"],help="Run a single observation timing probe")
+    parser.add_argument("--probe",choices=["ax","pixels","text","baseline","late","post","state","speech","late-speech","stale","state-stale"],help="Run a single observation timing probe")
     args = parser.parse_args()
     if args.probe:
         if args.probe in ("stale","state-stale") and args.qwen_continuation:
@@ -325,8 +325,10 @@ def main():
                 if exchange:
                     page.expose_function("exchangeOffer", exchange)
                 if args.probe:
+                    import supplement
+                    side,observer=supplement.bind(page,args.probe,base_url,key,live)
                     page.evaluate("(p)=> { window.probePolicy=Object.freeze(p) }",
-                                  {"beforeMs":4500 if args.probe in ("late","state","late-speech","stale","state-stale") else 0,
+                                  {"source":args.probe,"beforeMs":4500 if args.probe in ("late","state","late-speech","stale","state-stale") else 0,
                                    "afterMs":4500 if args.probe=="post" else 0,"fact":args.probe in ("state","state-stale")})
                 if test.startswith("continuation"):
                     page.evaluate(HERE.joinpath("continuation.js").read_text(encoding="utf-8"))
@@ -337,7 +339,7 @@ def main():
                                    "secondSpeech": args.second_speech, "refreshTools": args.refresh_tools, "vad": vad})
                     page.add_script_tag(content=script)
                     result = (task_window(browser, page, child, window) if task
-                              else page.evaluate("() => window.probeResult"))
+                              else supplement.wait_for_fixture(page,observer) if args.probe and observer else page.evaluate("() => window.probeResult"))
                     if child and result.get("pass"):
                         try:
                             result["pass"] = result["conversation"] = child.wait(timeout=4) == 0
@@ -349,13 +351,14 @@ def main():
                     result = continuation_report(test, result, live, second_speech=args.second_speech,
                                                  refresh_tools=args.refresh_tools, vad=vad)
                 if args.probe:
-                    data={k:v for k,v in counters.items() if re.fullmatch(r"(?:commits|starts|responses|userItems|implicitReplies|fact|exposure|triggerAt|rtcp(?:RttMs|Lost|Reports)|(?:sent|encoded|audio|bytes|keyFrames)AfterChange|(?:first|next)(?:Total|_(?:text|audio|video|image|cached)_tokens))",k)
+                    data={k:v for k,v in counters.items() if re.fullmatch(r"(?:commits|starts|responses|sideCorrect|userItems|implicitReplies|fact|exposure|triggerAt|rtcp(?:RttMs|Lost|Reports)|(?:sent|encoded|audio|bytes|keyFrames)AfterChange|(?:first|next)(?:Total|_(?:text|audio|video|image|cached)_tokens))",k)
                           and type(v) is int and 0<=v<100000000}
                     result["probe"]=data
                     result["arm"]=args.probe
-                    result["textFact"]=args.probe in ("state","state-stale")
+                    result["side"]=side
+                    result["textFact"]=args.probe in ("state","state-stale","ax","pixels")
                     result["videoOnlyCorrect"]=not result["textFact"] and result.get("freshVideo",False)
-                    if not result.get("error") and args.probe not in ("baseline","speech") and (data.get("exposure",0)<4400 or data.get("sentAfterChange",0)<5):
+                    if not result.get("error") and args.probe not in ("baseline","speech","ax","pixels","text") and (data.get("exposure",0)<4400 or data.get("sentAfterChange",0)<5):
                         result.update({"pass":False,"error":"exposure_too_short"})
                 print(json.dumps(result, sort_keys=True), flush=True)
                 if not result.get("pass"):

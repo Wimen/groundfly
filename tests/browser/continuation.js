@@ -1,7 +1,7 @@
 // Draw a new random label only after the first confirmed tool. Both arms
 // submit identical tool output after the new pixels reach outbound RTP.
 () => {
-    const {beforeMs=0, afterMs=0, fact=false} = window.probePolicy || {};
+    const {source,beforeMs=0, afterMs=0, fact=false} = window.probePolicy || {};
     const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
     const extra = {};
     const counter = (key, value) => { if (Number.isSafeInteger(value) && value>=0 && value<1e8) extra[key] = value; };
@@ -49,6 +49,11 @@
     // In one separate control only, deliver the visible label as text.
     // This simulates a local accessibility fact, not a video-only success.
     const button = document.createElement('button');
+    if (source==='ax') {
+        button.style.cssText="position:absolute;top:20px;left:20px;width:576px;height:184px;font:bold 90px Arial;color:white;background:#1255cf";
+        document.body.append(button);
+    }
+    let mockReceipt;
     const report = () => {
         const visible = button.textContent;
         if(!/^[A-Z][0-9]{6}$/.test(visible)) throw new Error("bad test label");
@@ -76,6 +81,7 @@
             for (const k of Object.keys(s)) counter(k+'AfterChange',s[k]-baseline[k]);
         };
         const first = label();
+        button.textContent=first;
         let picture = image(first), fresh, before, phase = 'first';
         let speech, committed, response, call, previous, firstCall, deadline, text, firstSpeech;
         out.responseCreate = false;
@@ -113,9 +119,16 @@
             out.encodedMs = now();
             if (beforeMs) await delay(beforeMs);
             if (!quiet()) return stop("unexpected_speech");
-            const body = fact ? report() : receipt;
-            if (!fact && body.includes(fresh)) throw new Error('test leaked');
-            extra.fact=fact ? 1 : 0;
+            let body = fact ? report() : receipt;
+            if (source==='ax' || source==='pixels') {
+                const name=await window.observeFixture(source==='ax'?null:picture);
+                if (!name || !/^[A-Z][0-9]{6}$/.test(name)) return stop('source_error');
+                extra.sideCorrect=+(name===fresh);
+                body=JSON.stringify({...JSON.parse(receipt),facts:[{role:'button',name,color:'blue',visible:true}]});
+            }
+            mockReceipt=body;
+            if (!fact && source!=="ax" && source!=="pixels" && body.includes(fresh)) throw new Error('test leaked');
+            extra.fact=+(body!==receipt);
             await send({type: 'conversation.item.create',
                 item: {type: 'function_call_output', call_id: firstCall, output: body}});
             out.receipt = true;
@@ -133,6 +146,8 @@
                 committed = false;
                 return replay();
             }
+            if(source==='text') await send({type:'conversation.item.create',item:{type:'message',role:'user',
+                content:[{type:'input_text', text:'再看当前画面，读取刚更新后的按钮编号。'}]}});
             out.responseCreate = true;
             await send({type: 'response.create'});
         }
@@ -313,7 +328,7 @@
                 return emit({type: 'session.updated', session});
             }
             if (type === 'conversation.item.create' && original && !updated &&
-                item?.type === 'function_call_output' && item.call_id === 'initial-tool' && item.output === (fact?report():receipt)) {
+                item?.type === 'function_call_output' && item.call_id === 'initial-tool' && item.output === mockReceipt) {
                 if (refreshTools && !refreshed) return stop('unexpected_update');
                 // Check the decoded surface at the receipt, before either
                 // continuation trigger. The sender cannot supply the answer.
@@ -321,6 +336,7 @@
                 if (!updated || updated === original) return stop('no_pixel_change');
                 return;
             }
+            if (source==='text' && type==='conversation.item.create' && item?.type==='message' && updated) return;
             if (type !== 'response.create' || secondSpeech || !updated || requested) return stop('unexpected_control');
             requested = true;
             if (test === 'continuation-silent') return;

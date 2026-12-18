@@ -27,6 +27,13 @@ internal sealed class TaskBrowser(string goal)
         !foreground ? "" : !used ? " 浏览器已在前台。可按用户要求用 web_search 搜索。" :
         query!=null ? " 搜索页暂未读到可打开的结果标题。" : "";
     internal bool HasResults => rows.Length>0;
+    internal bool ReadingResults => query!=null;
+
+    internal void Recheck(CollaborationView current)
+    {
+        if (current.Frame?.Scope is not { } scope || scope!=searched || current.Tick==null ||
+            rows.Any(row=>!row.Current(scope,current.Tick))) Retire();
+    }
 
     internal void Retire()
     {

@@ -156,6 +156,7 @@ internal sealed partial class RtcAcceptance
             bool foreground=Destination(turn).Matches(GetForegroundWindow());
             Log($"turn={turn} actual={result.Outcome} claimed={attempts} foreground={foreground} "+
                 $"speech_end_to_verified_ms={SinceSpeech()}");
+            Log(AppFlags(Destination(turn),start,ct));
             Require(result.Outcome==Outcome.Done && foreground && turn==previews && turn==attempts);
         }
         void Reply(QwenReply reply)

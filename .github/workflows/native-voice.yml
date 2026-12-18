@@ -20,9 +20,30 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: groundfly-native-voice
+  group: ${{ inputs.allow_billing && 'groundfly-native-voice' || 'groundfly-offline-edge' }}
   cancel-in-progress: false
 jobs:
+  offline-edge:
+    if: github.repository == 'Wimen/groundfly' && github.ref == 'refs/heads/test/native-app-open' && github.run_attempt == 1 && !inputs.allow_billing && inputs.silent == 'control'
+    runs-on: windows-latest
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73
+        with:
+          dotnet-version: '10.0.x'
+      - name: Build the diagnostic driver without any model credentials
+        run: |
+          if ((git rev-parse HEAD:src) -ne '2f0059a9f39eb0de7d9b3d423ac0204923762d39') { throw 'Source mismatch' }
+          dotnet build tests/Groundfly.Windows.Tests -c Release
+      - name: Inspect Edge launch on a clean Windows runner with no model calls
+        env:
+          GROUNDFLY_EDGE_ONLY: '1'
+        run: |
+          & 'tests/Groundfly.Windows.Tests/bin/Release/net10.0-windows/Groundfly.Windows.Tests.exe' --edge-only
+          exit $LASTEXITCODE
   voice:
     if: github.repository == 'Wimen/groundfly' && github.ref == 'refs/heads/test/native-app-open' && github.run_attempt == 1 && inputs.allow_billing
     runs-on: windows-latest

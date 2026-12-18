@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.IO;
 using System.Windows.Automation;
+using System.Runtime.InteropServices;
 using Groundfly.Windows;
 using Groundfly.Core;
 using static Groundfly.Windows.Native;
@@ -78,6 +79,14 @@ internal sealed partial class RtcAcceptance
         return p.HasExited && p.ExitCode==0 ? 0 : 1;
     }
 
+    static class SurfaceProbe
+    {
+        internal delegate bool Visit(nint child,nint data);
+        [DllImport("user32.dll")] internal static extern bool EnumChildWindows(nint root,Visit cb,nint data);
+        [DllImport("user32.dll")] internal static extern nint WindowFromPoint(WindowNavigation.Point point);
+        [DllImport("user32.dll",CharSet=CharSet.Unicode)] internal static extern int GetClassName(nint handle,System.Text.StringBuilder s,int count);
+        [DllImport("user32.dll")] internal static extern nint GetAncestor(nint handle,uint which);
+    }
     static void InspectOuter(DesktopTarget target)
     {
         var root=AutomationElement.FromHandle(target.Handle);
@@ -98,6 +107,33 @@ internal sealed partial class RtcAcceptance
                 {
                     if(leaf.Current.ControlType==ControlType.Document) hit=leaf;
                     leaf=TreeWalker.RawViewWalker.GetParent(leaf);
+                }
+                if(hit!=null)
+                {
+                    var view=hit.Current.BoundingRectangle;
+                    var selected=SurfaceProbe.WindowFromPoint(new(){X=(int)(view.Left+view.Width*.5),Y=(int)(view.Top+view.Height*.5)});
+                    GetWindowRect(selected,out var box);
+                    bool same=GetWindowThreadProcessId(selected,out int spid)!=0 && spid==scope.Pid;
+                    var center=new System.Windows.Point(view.Left+view.Width*.5,view.Top+view.Height*.5);
+                    var at=AutomationElement.FromPoint(center);
+                    bool verified=at!=null && CanvasNode.At(center,at.Current.BoundingRectangle,out var real) && real==selected;
+                    int count=0,renderers=0,hits=0;
+                    SurfaceProbe.EnumChildWindows(target.Handle,(hwnd,data)=>{
+                        count++;
+                        var text=new System.Text.StringBuilder(80);
+                        SurfaceProbe.GetClassName(hwnd,text,text.Capacity);
+                        if(text.ToString()=="Chrome_RenderWidgetHostHWND" && IsWindowVisible(hwnd))
+                        {
+                            GetWindowRect(hwnd,out var dim);
+                            GetWindowThreadProcessId(hwnd,out var pid);
+                            renderers++;
+                            if(renderers<10) Console.WriteLine($"target child matches={selected==hwnd} bounds={dim.Rect==view} owner={pid==scope.Pid} root={SurfaceProbe.GetAncestor(hwnd,2)==scope.Handle} available={InputSurface.Available(hwnd)}");
+                        }
+                        return count<256;
+                    },0);
+                    foreach(var x in new[]{.12,.5,.88}) foreach(var y in new[]{.12,.5,.88})
+                        if(SurfaceProbe.WindowFromPoint(new(){X=(int)(view.Left+view.Width*x),Y=(int)(view.Top+view.Height*y)})==selected) hits++;
+                    Console.WriteLine($"target child_total={count} renderers={renderers} root={selected==scope.Handle} geometry={box.Rect==view} same_pid={same} canvas={verified} hits={hits}");
                 }
                 var ids=new HashSet<string>();
                 Console.WriteLine($"target renderer={valid && active!=0} atPoint={hit!=null} ownroot={leaf!=null}");

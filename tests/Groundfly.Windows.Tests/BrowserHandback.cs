@@ -54,9 +54,25 @@ internal sealed partial class BrowserResultFixture
             var screen=layout.Bounds;
             var point=new ImagePoint((int)Math.Round((center.X-screen.Left)*1000/(screen.Width-1)),
                 (int)Math.Round((center.Y-screen.Top)*1000/(screen.Height-1)));
-            if (CollaborationView.Project(scope,layout,1,point) is not { } area || !bounds.Contains(area) ||
-                !CanvasNode.At(center,bounds) || (BrowserCanvas.At(scope,center,ct)!=null)==stacked)
+            var projected=CollaborationView.Project(scope,layout,1,point);
+            var tag=CanvasNode.At(center,bounds);
+            var canvas=BrowserCanvas.At(scope,center,ct);
+            if (projected is not { } area || !bounds.Contains(area) || !tag || (canvas!=null)==stacked)
+            {
+                Console.WriteLine($"FIXTURE stacked={stacked} tag={tag} point={point} area={projected} center={center} " +
+                    $"fits={BrowserCanvas.Fits(scope,bounds,center)} bounds={bounds} ready={canvas!=null}");
+                var walker=TreeWalker.RawViewWalker;
+                var at=AutomationElement.FromPoint(center);
+                for(int i=0;i<12 && at!=null && !Automation.Compare(at,root);i++,at=walker.GetParent(at))
+                {
+                    var p=at.Current;
+                    var siblings=new[]{walker.GetPreviousSibling(at),walker.GetNextSibling(at)};
+                    Console.WriteLine($"FIXTURE ancestor={i} type={p.ControlType.ProgrammaticName} process={p.ProcessId==scope.Pid} " +
+                        $"visible={!p.IsOffscreen} enabled={p.IsEnabled} bounds={p.BoundingRectangle} " +
+                        $"previous={siblings[0]?.Current.ControlType.ProgrammaticName} next={siblings[1]?.Current.ControlType.ProgrammaticName}");
+                }
                 throw new InvalidOperationException($"Unexpected browser binding for stacked={stacked}");
+            }
             return point;
         },ct);
     }

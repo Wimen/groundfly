@@ -28,6 +28,32 @@ Groundfly [0.1.0](https://github.com/Wimen/groundfly/releases/tag/v0.1.0) uses Q
 
 The native two-turn trial measured **1.69 s to preview**, **2.89 s to verified text** and **1.53 s to the second marker** from the last audio block of each request. These are individual observations after connection. This test uses the application’s media, planner, preview, input and readback components. It supplies synthetic audio and the window of a dedicated child process, so it does not exercise a headset or record a whole desktop.
 
+## Live voice and app identity
+
+[Windows validation for c7dc494](https://github.com/Wimen/groundfly/actions/runs/50347298318) passed 1,966 Core checks, the desktop tests and a standard-user installation. The installed app opened its voice strip, exposed settings and exited without restarting. The test also checked in-place installation, shortcut cleanup and uninstallation while retaining user data. This unsigned development build shares the release version number. Its installer ZIP has SHA-256 `eff594a88da18f96d46738e3f67cbb4586f1528d77573172664fd76da95cc676`. The enclosed `Groundfly-Setup.exe` has SHA-256 `fdbc5d63b715ed3e19a1be28be0a5d3a9fd17c769c8f23ffa4a487f9fa90b241`.
+
+These checks use a development build on isolated Windows runners. Each trial injects three synthetic utterances into the microphone path on one WebRTC connection. Time starts at the last spoken audio block and ends at the local foreground receipt. The test verifies the window handle, process ID, process start time and new frames after each turn. It does not test acoustic echo or a physical microphone.
+
+| Test | First request | Second request | Third request |
+| --- | --- | --- | --- |
+| [Media change alone](https://github.com/Wimen/groundfly/actions/runs/50345555611) | Edge 2.94 s | Notepad 2.52 s | Original Edge 2.59 s |
+| [Editor first](https://github.com/Wimen/groundfly/actions/runs/50347351382) | Notepad 2.70 s | Edge 3.50 s | Original Notepad 2.58 s |
+| [Browser first](https://github.com/Wimen/groundfly/actions/runs/50347692463) | Edge 2.68 s | Notepad 3.24 s | Original Edge 2.58 s |
+
+The [initial reverse trial](https://github.com/Wimen/groundfly/actions/runs/50346049738) stopped in the test driver. The third proposal used `switch` and an unrecognized name. No third input was issued. The driver never logs captions, so we cannot recover the exact original value. In the editor-first rerun, Omni switched back using a Chinese alias. In the browser-first rerun, it issued three open requests and the last one reused the original Edge window. [The browser suite](https://github.com/Wimen/groundfly/actions/runs/50347303388) separately checks several aliases and ensures a missing window cannot turn a switch into a launch.
+
+### A tool can arrive before a media error
+
+In [a failed launch](https://github.com/Wimen/groundfly/actions/runs/50344647075), a new frame was submitted between the speech commit and the end of the reply. The driver saw an `OpenApp` proposal at 17,185 ms and recorded `image_precedes_audio` at 17,193 ms. There was no native input. [A second launch](https://github.com/Wimen/groundfly/actions/runs/50340305939) and [a task continuation](https://github.com/Wimen/groundfly/actions/runs/50340771468) also failed with this error. A local timestamp cannot establish when the remote service received the two tracks.
+
+[The publication checks](../tests/Groundfly.Tests/QwenTrackTests.cs) verify that audio and local observation continue during inference. A pending response temporarily prevents new desktop video submissions. The first eligible frame after the response must come from a new capture. Control messages and interruption remain independent. The app still stops on a provider error. [The desktop suite](https://github.com/Wimen/groundfly/actions/runs/50347308925) checks startup with the first microphone samples and a current frame, manual cancellation and native Windows text size changes with restoration.
+
+### Page controls after landing
+
+[The live-page read](https://github.com/Wimen/groundfly/actions/runs/50344331834) checked the first viewport of two public pages three times each in a fresh Edge profile. Each home page read found two eligible links to the play page. On the play page Edge exposed four combo boxes, but there were no eligible alternative values. A link to the page cannot establish the game mode. This probe used no credentials, automation port or clicks.
+
+[The native interaction suite](https://github.com/Wimen/groundfly/actions/runs/50342871246) used an isolated page. It confirmed a link, restored Edge focus and checked the destination. F8, speech and closing the bar each revoked a pending approval. [A diagnostic comparison](https://github.com/Wimen/groundfly/actions/runs/50342384574) reproduced a changing native tab caption with an unchanged document title. The client now checks the tab ID, document ID, document title and full URL separately.
+
 ## Finding a site by voice
 
 **Development build** · [46-second recording](voice/voice-search.mp4) · [Windows run](https://github.com/Wimen/groundfly/actions/runs/50280868013) · [Source used in this trial](https://github.com/Wimen/groundfly/tree/1ea42db9cd0787ab0fd411c46b56239d4ca9f932/src)
@@ -63,6 +89,37 @@ In [a three-turn run](https://github.com/Wimen/groundfly/actions/runs/5029008359
 The original trial driver logged the second-turn permission check before applying the spoken third-turn grant. The final receipts and independent document reads establish what happened. [An earlier attempt](https://github.com/Wimen/groundfly/actions/runs/50289707093) ended with a provider image error before dispatch. [Two](https://github.com/Wimen/groundfly/actions/runs/50285753917) [other trials](https://github.com/Wimen/groundfly/actions/runs/50286123062) reached a matching address without the expected title. A [separate read-only check](https://github.com/Wimen/groundfly/actions/runs/50287144025) found a verification screen. A matching URL alone cannot prove the requested page is usable.
 
 [Windows checks](https://github.com/Wimen/groundfly/actions/runs/50291602658) cover interstitials, empty viewports and a return to the same browser after focus changes. On [a page with overlapping canvases](https://github.com/Wimen/groundfly/actions/runs/50277609531), Windows accessibility did not establish which surface accepted input. The read-only probe found no eligible input target in 20 samples. Reaching that page does not establish that an automatic game can start.
+
+## Playing through early replies
+
+[Watch the 142-second recording](voice/voice-early-turns.mp4) · [Live Windows run](https://github.com/Wimen/groundfly/actions/runs/50347389998) · [Test driver](https://github.com/Wimen/groundfly/blob/0963ff89189f74cd90778da55f6c6580b47b20c9/tests/Groundfly.Windows.Tests/WebTrial.cs#L294-L307) · [Application source](https://github.com/Wimen/groundfly/tree/c7dc4945197c8bc0e7fa82d6e03476f46bde0c4a/src)
+
+**Can a user play before the assistant invites them again?** In this trial the simulated user released the next black stone 1.03 s and 1.14 s after the observer saw the first and third white moves. Groundfly accepted both early turns, rechecked the changed board and kept playing. Seven white moves took a median **7.10 s** from black release to first appearance in the site history. This is one complete game on one website.
+
+| Recording | What happened |
+| --- | --- |
+| 00:00 | The first synthetic request asked to open the browser. Edge reached the foreground 3.74 s after speech ended. |
+| 00:07 | The second request asked to search for Gomoku, let the user pick a site and play white. Groundfly verified the search in 6.54 s and handed control to the user. |
+| 00:22 | The test participant chose a visible Bing result and set up local play on [Play Gomoku Online](https://playgomokuonline.com/zh-hans/). During this hold, the microphone remained open and no screen frames were published. |
+| 00:31 | The third and final request said the board was ready. About nine seconds later a note beside the board invited black to start. No further speech prompted play. |
+| 02:20 | The website declared black the winner. The bar reported the result. The original peer stayed open, the microphone remained active and the runner observed four more video frames. |
+
+| Black (native test input) | White (Omni tool call) | Black release to white observed |
+| --- | --- | --- |
+| H8 | I6 | 6.11 s |
+| G8, early | I8 | 7.76 s |
+| F8 | G7 | 12.99 s |
+| J8, early | K7 | 6.70 s |
+| H7 | J5 | 6.95 s |
+| H9 | K4 | 7.71 s |
+| H6 | M7 | 7.10 s |
+| H10 | Black won | 15 moves |
+
+On the third reply Groundfly withheld an overlapping target. A fresh model decision chose a different point. The delay is visible in the recording. A separate [trial with a retry limit](https://github.com/Wimen/groundfly/actions/runs/50345095108) stopped after two white moves when the next target still conflicted. In [another run](https://github.com/Wimen/groundfly/actions/runs/50344060472), a text reply without an action left the assistant waiting. The client never turns that prose into a click.
+
+The driver supplied the user side of the interaction. Black used a fixed priority list, skipping occupied cells. A separate observer read the website history to verify each move. Neither supplied positions or rules to Groundfly. The original WebRTC session chose white. A read-only Qwen image request could describe a changed board, without receiving the move list or any input tools. Descriptions can miss a stone. Successful turn-taking does not measure playing strength or demonstrate autonomous site setup.
+
+The Windows runner and the development build share the same `src` tree, `bdab87a1b41e5a07ee33a65037debae515f23d7c`. The driver injects synthetic speech into the microphone path. This is a recording of Edge and Groundfly over a neutral background with 912 timed samples (median interval 160 ms, maximum 355 ms). The audio starts at 0.350, 7.469 and 31.069 s. The video preserves elapsed time and masks the temporary query string in the address bar. SHA-256 `05820f366a0c7ac12dee611b6c4feac51fd2ce08251732dd9fd0f4c041fbd0d3`.
 
 ## A full game after the user selects a site
 

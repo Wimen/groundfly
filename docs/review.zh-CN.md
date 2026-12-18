@@ -19,6 +19,14 @@
 | 任务上下文 | 同一连接保留目标、修正指令、已核对步骤和交接次数。任务结束后，工具配置恢复成功且没有相互冲突的语音时，可以接着对话。 | 当前上下文在内存中。断开后没有持久任务队列或跨会话工作笔记。 |
 | Windows 无障碍 | 对符合条件的 Chromium 和 Electron 前台窗口主动请求无障碍信息，再读控件树。用于定位、判断状态和回读。 | 部分自绘内容只提供像素。CDP 用于独立测试浏览器，日常使用无须开调试端口。 |
 
+## 从 Joyride 可以核对什么
+
+[Joyride 的会话处理](https://github.com/fundotinc/joyride/blob/d30f86292e4580c4727d304abb671d8a27bccb26/kernel/runtime/skydive/session.mjs#L196-L215)把动作批次和标注更新分开接收。[指令缓冲区](https://github.com/fundotinc/joyride/blob/d30f86292e4580c4727d304abb671d8a27bccb26/kernel/runtime/skydive/commands.mjs#L174-L232)先保存分片，等完整的 `ready` 到达再允许输入。语音模式下，[结束这一轮和挂断](https://github.com/fundotinc/joyride/blob/d30f86292e4580c4727d304abb671d8a27bccb26/kernel/runtime/skydive/commands.mjs#L349-L360)也分别处理。这份 Android 客户端代码能说明它怎样消费消息，无法证明官方客户端的全部行为或云端采用了几个模型。
+
+在 Groundfly 开发分支中，用户可以说「在这里留一句说明」而不触发鼠标，也可以只结束当前任务，接着发起下一件事。[这段 142 秒的实测](voice/voice-early-turns.mp4)里，用户有两次没等提示就落子。助手都接着下了，到终局报出结果后，仍在同一连接上收音。[七次应手](validation.md#playing-through-early-replies)的中位用时是 7.10 秒，其中一次因落点冲突重新判断，用了近 13 秒。测试参与者负责选站和设置双人模式。正式版 0.1.0 仍需要用户自己点击画布。
+
+Joyride 在 [H.264 中写入采集时间](https://github.com/fundotinc/joyride/blob/d30f86292e4580c4727d304abb671d8a27bccb26/kernel/service/src/inc/fun/joyride/skydive/SkydiveVideo.kt#L7-L25)，用服务端返回的时间核对具体画面。Qwen 的公开工具调用协议没有承诺逐动作回传这个时间。Groundfly 在用户接管后丢弃旧提议，重新取图、核对前台和本地变化。仅凭视频持续发送，不能推断模型已经看见刚才的操作。
+
 ## 增量指令与执行回执
 
 语音请求、草稿和实际输入分开记录。Qwen 在数据通道上发送工具参数片段，Groundfly 把它们映射到本地状态。一次语音可能提出多步操作。

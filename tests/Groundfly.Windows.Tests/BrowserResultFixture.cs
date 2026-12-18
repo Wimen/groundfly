@@ -9,7 +9,7 @@ using static Groundfly.Windows.Native;
 // Supply offline HTML responses solely to the test-owned Edge process.
 // No production path connects to DevTools. The synthetic .test pages receive
 // no requests from the network, script, cookies, credentials, or model input.
-internal sealed class BrowserResultFixture(CancellationToken ct) : IDisposable
+internal sealed partial class BrowserResultFixture(CancellationToken ct) : IDisposable
 {
     const string Search = "https://reader.test/search?q=weekly+report";
     const string Report = "https://reader.test/report";

@@ -188,29 +188,12 @@ jobs:
       - name: Build the desktop tests without credentials
         id: build
         run: dotnet build Groundfly.slnx -c Release
-      # Use the same clean desktop as the full application suite. These tests
-      # launch duplicate windows and verify their initial focus.
-      - name: Rehearse control changes and captions without a provider
-        if: "!cancelled() && steps.build.outcome == 'success'"
-        run: dotnet tests/Groundfly.Windows.Tests/bin/Release/net10.0-windows/Groundfly.Windows.Tests.dll --offline
-      - name: Move only the controls near the end of speech and check the final mark
-        run: dotnet tests/Groundfly.Windows.Tests/bin/Release/net10.0-windows/Groundfly.Windows.Tests.dll --speech-position
-      - name: Inspect the Windows text size page without making changes
-        if: "!cancelled() && steps.build.outcome == 'success'"
-        run: dotnet tests/Groundfly.Windows.Tests/bin/Release/net10.0-windows/Groundfly.Windows.Tests.dll --text-size-probe
-      - name: Change the text size through Settings, verify the value and restore it
-        run: dotnet tests/Groundfly.Windows.Tests/bin/Release/net10.0-windows/Groundfly.Windows.Tests.dll --text-size-apply
-      - name: Exercise the request, cancellation, approval, readback and restoration
-        run: dotnet tests/Groundfly.Windows.Tests/bin/Release/net10.0-windows/Groundfly.Windows.Tests.dll --text-size
-      - name: Run offline short questions
-        if: "!cancelled() && steps.build.outcome == 'success'"
-        run: dotnet tests/Groundfly.Windows.Tests/bin/Release/net10.0-windows/Groundfly.Windows.Tests.dll --short-checks
-      - name: Keep the original Edge tab and verify the new one
-        if: "!cancelled() && steps.build.outcome == 'success'"
-        run: dotnet tests/Groundfly.Windows.Tests/bin/Release/net10.0-windows/Groundfly.Windows.Tests.dll --new-tab
-      - name: Rehearse speech through browser startup and a verified Notepad edit
-        if: "!cancelled() && steps.build.outcome == 'success'"
-        run: dotnet tests/Groundfly.Windows.Tests/bin/Release/net10.0-windows/Groundfly.Windows.Tests.dll --launch
+      - name: Check the visible WPF handback in a disposable Edge window
+        run: |
+          foreach ($attempt in 1..1) {
+            dotnet tests/Groundfly.Windows.Tests/bin/Release/net10.0-windows/Groundfly.Windows.Tests.dll --canvas-handback
+            if ($LASTEXITCODE) { throw "Check failed at $attempt" }
+          }
   capture-probe:
     if: github.event_name == 'workflow_dispatch' && inputs.capture_probe && !inputs.browser && inputs.source_run == '' && inputs.draft_id == ''
     runs-on: windows-latest

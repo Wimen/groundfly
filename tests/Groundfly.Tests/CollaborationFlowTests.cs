@@ -105,6 +105,12 @@ static partial class CollaborationTests
             proposals[3].Contains("Stale") && proposals[3].Contains("下一行改成周四复核") &&
             proposals.All(p=>!p.Contains(first) && !p.Contains(human) && !p.Contains("旧句")),
             "interrupt, revise and verify in one editing task without replay or echo of old text");
+        var observed=proposals.Select(p=>JsonSerializer.Deserialize<JsonElement>(p)).ToArray();
+        check(observed[2].GetProperty("hold_released").GetBoolean() &&
+            observed.Count(p=>p.TryGetProperty("hold_released",out _))==1 &&
+            observed[2].GetProperty("progress").GetProperty("verified").GetArrayLength()==1 &&
+            !proposals[2].Contains("等你补充"),
+            "only the observation following a released voice hold signals the handback, without claiming a user edit");
         check(progress.GetProperty("version").GetInt32()==5 && progress.GetProperty("waits").GetInt32()==1 &&
             progress.GetProperty("verified").EnumerateArray().Select(s=>s.GetString()).SequenceEqual(["type","new_line"]) &&
             trace.Count(t=>t.Stage==Phase.Withheld)==1 && trace.Count(t=>t.Stage==Phase.Verified)==2 &&

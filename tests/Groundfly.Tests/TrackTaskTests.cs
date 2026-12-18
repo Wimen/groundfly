@@ -46,6 +46,7 @@ static partial class ConversationTests
         await TrackInputChecks(check);
         await TaskReturnChecks(check);
         await TaskAsideChecks(check);
+        await PositionOnTracks(check);
     }
 
     static async Task ContinueOnTracks(string scenario,Action<bool,string> check)
@@ -182,7 +183,8 @@ static partial class ConversationTests
                     "only fresh evidence is bound to the original pending call: "+scenario);
             }
             if (!turns.TryDequeue(out var turn) || !JsonElement.DeepEquals(observation,turn.Data) ||
-                output.EnumerateObject().Count()!=(supplemented ? 3 : 2) || last.CaptureStarted<turn.Started ||
+                output.GetProperty("next_tool").GetString()!=PlanTool ||
+                output.EnumerateObject().Count()!=(supplemented ? 4 : 3) || last.CaptureStarted<turn.Started ||
                 !last.Jpeg.Span.SequenceEqual(Image(100+(pixels??frame))) ||
                 observation.GetProperty("frame").GetInt32()!=frame || observation.GetProperty("goal").GetString()!=request ||
                 observation.GetProperty("facts").GetString()!="surface-"+(pixels??frame) ||

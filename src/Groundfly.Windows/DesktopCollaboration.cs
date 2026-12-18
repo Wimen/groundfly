@@ -285,6 +285,8 @@ public partial class DesktopBar
                     TaskStatus("没找准位置，这次没点","请接手这一步，然后说「继续」",wrap:true);
                     TaskResume.IsEnabled=control.CanResume;
                 }
+                else if (control.NeedsSpokenChoice && explicitWait==null && browser?.BoundPage!=true)
+                    TaskStatus("这次没收到下一步",control.RepeatControl ? "请再说一次，或按 Esc 结束" : "说「继续」或告诉我下一步",wrap:true);
                 else if (control.NeedsSpokenChoice && browser is { BoundPage:true,HasResults:false })
                     TaskStatus("这屏没有可选标题","说「往下看」，或滚动后说「继续」",wrap:true);
                 else if (control.RepeatSpokenChoice)

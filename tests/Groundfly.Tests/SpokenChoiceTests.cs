@@ -13,6 +13,8 @@ static partial class ConversationTests
         var peer=new TaskPeer();
         var wire=peer.Tracks.Events;
         int reads=0,actions=0,returns=0,moved=0;
+        bool chosen=scenario.StartsWith("page-",StringComparison.Ordinal);
+        bool waitsOnPage=scenario is "page-after-wait" or "page-after-hold";
         bool invalid=scenario is "partial" or "overlap" or "wrong-id" or "duplicate";
         bool empty=scenario is "empty-viewport" or "empty-end";
         bool changed=scenario=="reshuffle" || scenario=="empty-viewport";
@@ -36,7 +38,7 @@ static partial class ConversationTests
                     ResultTitles=actions!=1 ? null : empty && n==2 ? [] : changed && n>3 ? ["New",title] : [title,"Old"],
                     Conflict=step=>actions==1 && step.Action=="finish" ? "Choose a page first" : null,
                     StillCurrent=_=>Task.FromResult(Volatile.Read(ref moved)==0),
-                    ReadChangedView=(_,_,_,_)=>Task.FromResult(new Evidence(EvidenceSource.Control,"Visible choices"))
+                    ReadChangedView=(_,_,_,_)=>Task.FromResult(new Evidence(EvidenceSource.Control,"Visible choices "+n))
                 });
             },(turn,image,cancel)=>planner.ProposeAsync(turn,image,cancel.ThrowIfCancellationRequested,cancel),
             (decision,_)=>
@@ -85,6 +87,12 @@ static partial class ConversationTests
             if (frame==0) return default;
             if (view.GetProperty("frame").GetInt32()!=frame || view.GetProperty("goal").GetString()!=goal)
                 throw new Exception("Lost observation chronology in "+scenario);
+            if (data.GetProperty("next_tool").GetString()!=PlanTool)
+                throw new Exception("Missing next tool for "+id);
+            if (id=="retry" && (!data.GetProperty("current_view").GetProperty("detail").GetString()!.EndsWith(" "+reads) ||
+                !(view.TryGetProperty("hold_released",out var flag) || data.TryGetProperty("hold_released",out flag)) ||
+                !flag.GetBoolean()))
+                throw new Exception("Missing fresh view after a text omission");
             await Next("response.create");
             return view;
         }
@@ -215,8 +223,59 @@ static partial class ConversationTests
                     Proposal(wire,"visit",args:"""{"steps":[{"action":"open_result","value":"r2"}]}""");
                     var opened=await Receipt("visit","Done",3+count+(scenario=="reject"?1:0));
                     if (opened.TryGetProperty("search_results",out _)) return false;
-                    Proposal(wire,"finish",args:"""{"steps":[{"action":"finish","value":"Page open"}]}""");
-                    await Receipt("finish","Done");
+                    if (chosen)
+                    {
+                        int last=4;
+                        if (waitsOnPage)
+                        {
+                            if (scenario=="page-after-hold")
+                            {
+                                Proposal(wire,"hold",args:"""{"steps":[{"action":"await_user","value":"Tell me when ready"}]}""");
+                                await wire.WaitUntil(()=>control.CanResume || run.IsCompleted,ct);
+                                if (!control.CanResume || actions!=2 || !peer.Outgoing.IsEmpty) return false;
+                                Speak("resume","""{"action":"resume"}""");
+                                await Receipt("resume","Resumed",++last);
+                            }
+                            else
+                            {
+                                Proposal(wire,"wait",args:"""{"steps":[{"action":"wait","value":"Show me the next page"}]}""");
+                                await Receipt("wait","Changed",++last);
+                            }
+                        }
+                        Text("page-text");
+                        await wire.WaitUntil(()=>control.NeedsSpokenChoice || run.IsCompleted,ct);
+                        if (!control.NeedsSpokenChoice || control.CanResume || control.Resume(control.Revision) ||
+                            !control.Paused || control.TrackPlanner!.Capture || actions!=2 || !peer.Outgoing.IsEmpty)
+                            return false;
+                        if (scenario=="page-end")
+                        {
+                            Speak("stop","""{"action":"end_task"}""");
+                            await Receipt("stop","Stopped");
+                        }
+                        else
+                        {
+                            Speak("retry","""{"action":"resume"}""");
+                            var held=await Receipt("retry","Resumed",++last);
+                            if (held.TryGetProperty("search_results",out _) || held.TryGetProperty("user_update",out _) ||
+                                held.GetProperty("progress").GetProperty("verified").GetArrayLength()!=2 ||
+                                held.GetProperty("previous").GetString()!=(waitsOnPage?"Resumed":"Done")) return false;
+                            if (scenario=="page-twice")
+                            {
+                                Text("second-miss");
+                                await wire.WaitUntil(()=>control.NeedsSpokenChoice || run.IsCompleted,ct);
+                                if (!control.NeedsSpokenChoice || control.CanResume || !peer.Outgoing.IsEmpty) return false;
+                                Speak("revised","""{"action":"revise","instruction":"Check the title"}""");
+                                var revised=await Receipt("revised","Resumed",++last);
+                                if (revised.GetProperty("user_update").GetString()!="Check the title" || actions!=2)
+                                    return false;
+                            }
+                        }
+                    }
+                    if (scenario!="page-end")
+                    {
+                        Proposal(wire,"finish",args:"""{"steps":[{"action":"finish","value":"Page open"}]}""");
+                        await Receipt("finish","Done");
+                    }
                 }
             }
             await Next("session.update");
@@ -225,6 +284,10 @@ static partial class ConversationTests
             if (returns!=1 || !peer.Outgoing.IsEmpty || wire.MicClosed || run.IsCompleted) return false;
             return scenario switch
             {
+                "page-end"=>result is {Reason:Stop.Cancelled,Actions:2,Waits:2} && actions==2,
+                "page-continue"=>result is {Reason:Stop.Finished,Actions:2,Waits:2} && actions==2,
+                "page-twice" or "page-after-wait" or "page-after-hold"=>
+                    result is {Reason:Stop.Finished,Actions:2,Waits:3} && actions==2,
                 "moved"=>result is {Reason:Stop.Invalid,Actions:1,Waits:0} && actions==1,
                 "end" or "empty-end"=>result is {Reason:Stop.Cancelled,Actions:1,Waits:1} && actions==1,
                 _=>result is {Reason:Stop.Finished,Actions:2} && actions==2 && result.Value.Waits==(scenario=="twice"?2:1)

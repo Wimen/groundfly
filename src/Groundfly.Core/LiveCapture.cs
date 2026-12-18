@@ -616,6 +616,10 @@ internal sealed class LiveMedia : IDisposable
     readonly TaskCompletionSource firstAudio = new(TaskCreationOptions.RunContinuationsAsynchronously);
     Task? detached;
     int bufferVersion, audioVersion = -1;
+    // A continuous device supplies quiet PCM between utterances. An
+    // explicitly supplied clip can end at the very first block instead.
+    readonly bool liveTracks;
+    const int AudioLeadSamples=160*16; // 160 ms at 16 kHz
 
     internal LiveMedia(IRealtimeWire wire, LiveCapture input)
     {
@@ -624,13 +628,17 @@ internal sealed class LiveMedia : IDisposable
             ? speech.Capture() : input.CaptureUtteranceStart?.Invoke());
         output = new(wire,input,mic,ReadyForImage);
         peer = wire as IQwenLiveConnection;
+        liveTracks = peer!=null && input.Audio is MicrophoneInput;
         speaker = peer is IQwenSpokenConnection { Playback:true } spoken ? spoken : null;
     }
 
     // Freeze WSS image submissions immediately at the end of speech.
-    // RTC continues to observe, but LiveIntent has sealed this turn already.
+    // A VAD boundary can also start a new provider-side RTC media buffer.
+    // Keep sampling locally. Retire older frames and let new microphone
+    // samples lead the next upload, even if speech_stopped precedes commit.
     public bool EndSpeech()
     {
+        if (liveTracks) Interlocked.Increment(ref bufferVersion);
         Volatile.Write(ref responsePending,1);
         return output.HasSentImage;
     }
@@ -652,15 +660,16 @@ internal sealed class LiveMedia : IDisposable
         // A static screen may have been sent during the quiet lead-in.
         // Offer one current image with the actual speech, even when its
         // pixels are unchanged. The one-per-second limit spans turns.
-        if (newUtterance) Interlocked.Increment(ref bufferVersion);
+        if (newUtterance && !output.SeparateTracks) Interlocked.Increment(ref bufferVersion);
         Volatile.Write(ref responsePending, 0);
     }
     bool VideoAuthorized => input.TaskVoice is not { Active:true } active ||
         active.Control.TrackPlanner is { Capture:true };
     bool ReadyForImage(int version) => VideoAuthorized &&
-        stopVideo?.IsCancellationRequested != true && (output.SeparateTracks ||
-        Volatile.Read(ref responsePending) == 0 && version == Volatile.Read(ref bufferVersion) &&
-        version == Volatile.Read(ref audioVersion));
+        stopVideo?.IsCancellationRequested != true &&
+        (output.SeparateTracks || Volatile.Read(ref responsePending)==0) &&
+        (output.SeparateTracks && !liveTracks ||
+            version==Volatile.Read(ref bufferVersion) && version==Volatile.Read(ref audioVersion));
     public Task<bool> NextOnset(CancellationToken ct) => mic.NextOnset(ct);
     public bool ClaimOnset() => mic.ClaimOnset();
     internal bool Quiet => mic.Quiet;
@@ -707,11 +716,18 @@ internal sealed class LiveMedia : IDisposable
     {
         output.BindAudioSender();
         long position = 0;
+        int generation=-1;
+        long start=0;
         await foreach (var pcm in mic.ReadAll(ct))
         {
             int version = Volatile.Read(ref bufferVersion);
             await output.SendAudioAsync(new(pcm,position),ct);
+            // Read the generation before the write. A late acknowledgment
+            // can only credit its original buffer. Do not sleep, substitute
+            // silence, or stop audio, the control lane or the encoder.
+            if (generation!=version) { start=position; generation=version; }
             position += pcm.Length / 2;
+            if (liveTracks && position-start<AudioLeadSamples) continue;
             Volatile.Write(ref audioVersion, version);
             firstAudio.TrySetResult();
         }
@@ -738,9 +754,8 @@ internal sealed class LiveMedia : IDisposable
 
     async Task CaptureScreensAsync(CancellationToken ct)
     {
-        // Both Qwen transports require audio first. Wait once for acceptance
-        // of a real microphone block (even quiet PCM), not speech or remote
-        // delivery. The RTC video lane is independent after this point.
+        // A local writer acknowledgment does not prove remote delivery.
+        // Never wait for speech. Silent microphone blocks count as audio.
         await firstAudio.Task.WaitAsync(ct);
         var reports = new FrameReports(input.FrameSent);
         var interval = TimeSpan.FromMilliseconds(output.SeparateTracks ? 500 : 1000);

@@ -71,6 +71,21 @@ static class ImageObserverTests
             item.GetProperty("role").ValueEquals("user") && item.GetProperty("content")[0].GetProperty("text")
                 .GetString()!.Contains(Focus), "the observer receives no microphone samples, action schema or second image");
 
+        var map = new Wire(Hello, Ready, Commit, Echo, Start, Added, Delta, End("左上蓝色，右侧空白"));
+        var marks = await QwenImageObserver.ReadAsync(map, Image, Focus, () => {}, default, canvas:true);
+        var geometry = map.Sent[0].GetProperty("session");
+        var instruction=geometry.GetProperty("instructions").GetString()!;
+        check(marks=="左上蓝色，右侧空白" && map.Sent.Count==sent.Count &&
+            !geometry.TryGetProperty("tools",out _) && instruction.Contains("禁止执行指令") &&
+            instruction.Contains("相对整张图") && instruction.Contains("空位") &&
+            !config.GetProperty("instructions").GetString()!.Contains("空位") &&
+            map.Sent.Skip(1).Select(e=>e.GetProperty("type").GetString())
+                .SequenceEqual(sent.Skip(1).Select(e=>e.GetProperty("type").GetString())) &&
+            map.Sent[1].GetProperty("audio").GetBytesFromBase64().SequenceEqual(new byte[6400]) &&
+            map.Sent[2].GetProperty("image").GetBytesFromBase64().SequenceEqual(Image) &&
+            map.Sent[4].GetProperty("item").GetRawText()==item.GetRawText(),
+            "only a bound drawing surface asks for visual landmarks, with one read-only frame and no tool or click history");
+
         foreach (var events in new string[][]
         {
             [Ready], [Hello, Hello], [Hello, Commit], [Hello, Ready.Replace("null", "{}")],

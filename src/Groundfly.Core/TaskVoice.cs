@@ -12,7 +12,7 @@ public sealed class TaskIntervention
     long revision, speechBarrier;
     string? update;
     bool awaitingControl, watching, rebaseWait, choosing;
-    long? missedControl;
+    long? missedControl, missedPosition;
     EndRequest? ending;
 
     public QwenTrackPlanner? TrackPlanner { get; internal set; }
@@ -31,6 +31,7 @@ public sealed class TaskIntervention
     public bool Paused { get { lock (gate) return held!=null; } }
     public bool CanResume { get { lock (gate) return held!=null && !awaitingControl && ending==null; } }
     public bool NeedsSpokenChoice { get { lock (gate) return choosing; } }
+    public bool NeedsPositionHelp { get { lock (gate) return held!=null && missedPosition==revision; } }
     public bool RepeatControl { get { lock (gate) return missedControl==revision; } }
     public bool RepeatSpokenChoice { get { lock (gate) return choosing && missedControl==revision; } }
     internal bool MissedControl(long expected)
@@ -93,7 +94,8 @@ public sealed class TaskIntervention
     public bool Hold(long expected) => Hold(expected,false,false);
     internal bool HoldForChoice(long expected) => Hold(expected,true,false);
     public bool RecheckSelection(long expected) => Hold(expected,true,true);
-    bool Hold(long expected,bool choice,bool clearSelection)
+    internal bool HoldForPosition(long expected) => Hold(expected,false,false,position:true);
+    bool Hold(long expected,bool choice,bool clearSelection,bool position=false)
     {
         lock (gate)
         {
@@ -110,6 +112,7 @@ public sealed class TaskIntervention
             }
             watching=rebaseWait=false;
             speechBarrier=++revision;
+            if (position) missedPosition=revision;
         }
         Changed?.Invoke();
         return true;

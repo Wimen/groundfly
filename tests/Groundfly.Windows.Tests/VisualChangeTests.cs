@@ -27,6 +27,20 @@ internal static class VisualChangeTests
             history.Conflict(new(512,362))!=null || !history.Facts().Contains("(310,412)") ||
             history.Facts().Contains("document") || history.Facts().Contains("drawing"))
             throw new InvalidOperationException("Pointer history lost its scope or exposed a native identifier");
+        var offset=new VisualHistory();
+        offset.Record(scope,9,layout,canvas,new(531,527),new Rect(540,395,21,22));
+        if (offset.Conflict(new(546,527))==null || offset.Conflict(new(566,527))!=null ||
+            offset.Conflict(new(546,486))!=null || offset.Facts().Contains("546"))
+            throw new InvalidOperationException("A nearby proposal ignored the changed region or leaked its coordinates");
+        var facts=offset.Facts();
+        offset.Protect(canvas,new(473,389,21,21));
+        offset.Protect(canvas with { Renderer=8 },new(409,392,19,19));
+        if (offset.Conflict(new(471,526))==null || offset.Conflict(new(410,526))!=null ||
+            offset.Facts()!=facts)
+            throw new InvalidOperationException("An unrelated surface vetoed a click or exposed protected locations");
+        offset.Observe(scope,11,layout);
+        if (offset.Conflict(new(546,527))!=null || offset.Conflict(new(471,526))!=null)
+            throw new InvalidOperationException("A stale visual region survived a document change");
         history.Observe(scope,10,layout);
         if (history.Facts()!="" || history.Conflict(new(512,333))!=null)
             throw new InvalidOperationException("Old pointer survived a tab change");
@@ -64,6 +78,17 @@ internal static class VisualChangeTests
                     throw new InvalidOperationException($"Participant change: {name} at {scale}x");
             }
             Test("stable local edit",Block(),Block(),true);
+            // At all tested scales the pointer can miss the visual center.
+            // A separate changed patch must not expand the excluded area.
+            BitmapSource Pair()=>Sample((x,y)=>(Math.Abs(x-3)<9 && Math.Abs(y)<7) ||
+                (Math.Abs(x+16)<3 && Math.Abs(y)<3) ? edit : fill);
+            if (!VisualChange.Changed(before,Pair(),Pair(),client,surface,area,out var patch) ||
+                !patch.Contains(client.X+118*scale,client.Y+94*scale) ||
+                patch.Contains(client.X+92*scale,client.Y+94*scale) ||
+                patch.Width>18*scale || patch.Height>14*scale ||
+                VisualChange.Changed(before,Block(),before,client,surface,area,out var transient) ||
+                !transient.IsEmpty)
+                throw new InvalidOperationException($"Visual exclusion must follow only the persistent component at {scale}x");
             foreach (var (down,up) in new[]{(false,false),(false,true),(true,false)})
             {
                 // A passive animation can produce the same solid patch.

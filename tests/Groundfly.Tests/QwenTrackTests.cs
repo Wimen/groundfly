@@ -113,6 +113,7 @@ static partial class ConversationTests
         await CancelTrackWarmup(check,ct);
         await TrackSingle(check,ct);
         await TrackWarmup(check,ct);
+        await LiveAudioBoundary(check);
         await IndependentTracks(check,ct);
         await TrackHandoff(check,ct);
         await TrackDisconnect(check,ct);
@@ -228,6 +229,67 @@ static partial class ConversationTests
             "one quiet PCM block unlocks both initial and replacement video frames without waiting for speech");
         check(revoked && peer.Detaches == 1 && peer.Attempts == 4 && input.Timeline!.Latest?.Sequence == 4 &&
             events.MicClosed, "a permission loss during capture cannot publish or bind another static track frame");
+    }
+
+    // Continuous microphone input has PCM after a VAD commit. A still or
+    // finite recording should continue to work with one quiet block.
+    static async Task LiveAudioBoundary(Action<bool,string> check)
+    {
+        using var stop=new CancellationTokenSource(TimeSpan.FromSeconds(8));
+        var ct=stop.Token;
+        var peer=new TrackPeer();
+        var device=new Device();
+        var sampled=new ConcurrentQueue<bool>();
+        int captured=0;
+        var hold=new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release=new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var source=Source(peer.Events,_=>{}) with
+        {
+            Audio=device, Observed=sent=>sampled.Enqueue(sent),
+            CanSendAudioOffThread=()=>true, ReadMicrophoneOffThread=true,
+            Snapshot=async token=>
+            {
+                int n=Interlocked.Increment(ref captured);
+                if (n==2) { hold.TrySetResult(); await release.Task.WaitAsync(token); }
+                return [255,216,(byte)n,255,217];
+            }
+        };
+        using var media=new LiveMedia(peer,source);
+        var pump=media.ListenAsync(ct);
+        var send=media.AudioAsync(ct);
+        var screen=media.ScreensAsync(ct);
+        async Task Blocks(int count)
+        {
+            int expected=peer.Audio.Count+count;
+            for(int i=0;i<count;i++) device.Push(Quiet);
+            await peer.Events.WaitUntil(()=>peer.Audio.Count==expected,ct);
+        }
+        try
+        {
+            await Blocks(3);
+            check(peer.Video.IsEmpty && Volatile.Read(ref captured)==0,
+                "a continuous microphone leaves a short audio lead before the first video frame");
+            await Blocks(1);
+            await hold.Task.WaitAsync(ct);
+            check(media.EndSpeech() && peer.Video.Count==1, "the utterance seals the first submitted picture");
+            await Blocks(3);
+            media.NewAudioBuffer(null);
+            await Blocks(3);
+            release.TrySetResult();
+            await peer.Events.WaitUntil(()=>sampled.Count>=3,ct);
+            check(peer.Video.Count==1 && sampled.Skip(1).All(ok=>!ok),
+                "an in-flight frame and PCM from before commit cannot release the next video buffer");
+            await Blocks(1);
+            await peer.Events.WaitUntil(()=>peer.Video.Count>=2,ct);
+            check(peer.Video.ElementAt(1).Jpeg.Span[2]>=4 && peer.Audio.Count==11,
+                "local observation and audio continue as a new picture replaces the withheld one before response.done");
+        }
+        finally
+        {
+            stop.Cancel();
+            try { await Task.WhenAll(pump,send,screen); }
+            catch(OperationCanceledException) when(ct.IsCancellationRequested) { }
+        }
     }
 
     static async Task IndependentTracks(Action<bool,string> check, CancellationToken ct)

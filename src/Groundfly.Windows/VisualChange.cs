@@ -12,8 +12,9 @@ namespace Groundfly.Windows;
 internal static class VisualChange
 {
     internal static bool Observed(CollaborationView before,CollaborationView first,CollaborationView second,
-        Rect surface,Rect area,uint gestureTick)
+        Rect surface,Rect area,uint gestureTick,out Rect changed)
     {
+        changed=Rect.Empty;
         var target=before.Target;
         if (target.Background || !target.Desktop || before.Tick is not { } prior || prior==gestureTick ||
             first.Tick!=gestureTick || second.Tick!=gestureTick || first.Target!=target || second.Target!=target ||
@@ -32,23 +33,35 @@ internal static class VisualChange
             Math.Abs(cursor.Y-area.Top-area.Height/2)<=2 &&
             GetForegroundWindow()==target.Handle && LastInputTick()==gestureTick;
 
-        return Current() && Changed(a.Preview,b.Preview,c.Preview,scope.Client,surface,area) && Current();
+        if (!Current() || !Changed(a.Preview,b.Preview,c.Preview,scope.Client,surface,area,out var region) ||
+            !Current()) return false;
+        changed=region;
+        return true;
     }
 
     // PrintWindow excludes the OS pointer. Work in the same downscaled
     // client previews as the collaboration observer, never the video mosaic.
     internal static bool Changed(BitmapSource before,BitmapSource first,BitmapSource second,
-        Rect client,Rect surface,Rect area) => Compare(before,first,second,client,surface,area);
+        Rect client,Rect surface,Rect area) => Changed(before,first,second,client,surface,area,out _);
+
+    internal static bool Changed(BitmapSource before,BitmapSource first,BitmapSource second,
+        Rect client,Rect surface,Rect area,out Rect changed) =>
+        Compare(before,first,second,client,surface,area,out changed);
 
     // A scoped capture event carries no user coordinates. Look for one
-    // dominant, stable patch on the same canvas instead. Never return a
-    // location or use this comparison to target an input.
+    // dominant stable patch. Its bounds may only veto a proposed click,
+    // not generate one. Never include these bounds in an observation.
     internal static bool LocalChange(BitmapSource before,BitmapSource first,BitmapSource second,
-        Rect client,Rect surface) => Compare(before,first,second,client,surface,null);
+        Rect client,Rect surface) => LocalChange(before,first,second,client,surface,out _);
+
+    internal static bool LocalChange(BitmapSource before,BitmapSource first,BitmapSource second,
+        Rect client,Rect surface,out Rect changed) =>
+        Compare(before,first,second,client,surface,null,out changed);
 
     static bool Compare(BitmapSource before,BitmapSource first,BitmapSource second,
-        Rect client,Rect surface,Rect? expected)
+        Rect client,Rect surface,Rect? expected,out Rect changed)
     {
+        changed=Rect.Empty;
         int w=before.PixelWidth,h=before.PixelHeight;
         if (w is <1 or >1280 || h is <1 or >900 || first.PixelWidth!=w || first.PixelHeight!=h ||
             second.PixelWidth!=w || second.PixelHeight!=h || client.IsEmpty || !client.Contains(surface) ||
@@ -78,13 +91,22 @@ internal static class VisualChange
             Read(first,height*stride);
             Read(second,2*height*stride);
             if (expected==null && !Center(pixels,width,height,out x,out y)) return false;
-            return Persistent(pixels,width,height,x,y,radius,expected==null);
+            if (!Persistent(pixels,width,height,x,y,radius,expected==null,out var region)) return false;
+            // A local region is derived from screen pixels alone. It cannot
+            // identify the user's input coordinates or authorize a gesture.
+            if (!region.IsEmpty)
+            {
+                changed=new Rect(client.Left+(left+x-radius+region.X)/sx,
+                    client.Top+(top+y-radius+region.Y)/sy,region.Width/sx,region.Height/sy);
+                changed.Intersect(surface);
+            }
+            return true;
         }
         finally { buffers.Return(pixels,clearArray:true); }
     }
 
     // Median positions tolerate small remote effects such as the previous
-    // selection losing its highlight. Only the boolean result leaves Compare.
+    // selection losing its highlight. This is only used for a participant.
     static bool Center(byte[] pixels,int width,int height,out int x,out int y)
     {
         x=y=0;
@@ -109,8 +131,9 @@ internal static class VisualChange
         return x>=3 && y>=3 && x<width-3 && y<height-3;
     }
 
-    static bool Persistent(byte[] pixels,int width,int height,int x,int y,int radius,bool inferred)
+    static bool Persistent(byte[] pixels,int width,int height,int x,int y,int radius,bool inferred,out Rect region)
     {
+        region=Rect.Empty;
         int plane=width*height*4,side=radius*2+1;
         Span<byte> mask=stackalloc byte[side*side];
         mask.Clear();
@@ -145,8 +168,45 @@ internal static class VisualChange
             int filled=0;
             for (int dy=-2;dy<=2;dy++)
             for (int dx=-2;dx<=2;dx++) filled+=mask[(cy+dy)*side+cx+dx];
-            if (filled>=22) return true;
+            if (filled<22) continue;
+            region=Component(mask,side,cx,cy);
+            return true;
         }
         return false;
+    }
+
+    // A click may change a compact area offset from the pointer. Remember
+    // only that connected patch, not a remote repaint, pixel data or a
+    // suggested alternative location. This can only veto a later click.
+    static Rect Component(Span<byte> mask,int side,int cx,int cy)
+    {
+        int seed=cy*side+cx;
+        if (mask[seed]==0)
+        {
+            // The 5x5 proof permits three missing pixels. Find one of
+            // its solid inner neighbors even if the center was missing.
+            for (int y=cy-1;y<=cy+1 && mask[seed]==0;y++)
+            for (int x=cx-1;x<=cx+1;x++)
+                if (mask[y*side+x]!=0) { seed=y*side+x; break; }
+        }
+        Span<int> stack=stackalloc int[side*side];
+        int n=0,left=side,top=side,right=-1,bottom=-1;
+        stack[n++]=seed;
+        mask[seed]=0;
+        while (n!=0)
+        {
+            int i=stack[--n],x=i%side,y=i/side;
+            left=Math.Min(left,x); right=Math.Max(right,x);
+            top=Math.Min(top,y); bottom=Math.Max(bottom,y);
+            for (int row=Math.Max(0,y-1);row<=Math.Min(side-1,y+1);row++)
+            for (int col=Math.Max(0,x-1);col<=Math.Min(side-1,x+1);col++)
+            {
+                int k=row*side+col;
+                if (mask[k]==0) continue;
+                mask[k]=0;
+                stack[n++]=k;
+            }
+        }
+        return new Rect(left,top,right-left+1,bottom-top+1);
     }
 }

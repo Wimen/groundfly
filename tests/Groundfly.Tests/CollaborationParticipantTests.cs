@@ -78,6 +78,80 @@ static partial class CollaborationTests
                 "one fresh participant observation belongs to exactly one outstanding dispatch: "+at);
         }
         await LateCanvasProof(check,stop.Token);
+        await RepeatedAim(check);
+    }
+
+    static async Task RepeatedAim(Action<bool,string> check)
+    {
+        foreach (string kind in new[]{"manual","replace","cancel","still waiting","unverified","no proof"})
+        {
+            using var budget=new CancellationTokenSource(TimeSpan.FromSeconds(5));
+            var ct=budget.Token;
+            var control=new TaskIntervention();
+            int reads=0,claims=0,presented=0;
+            var hold=new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            Turn? previous=null;
+            Decision? last=null;
+            var run=RunAsync("轮流做标记",_=>
+            {
+                int n=++reads;
+                return Task.FromResult(new View(Image(n),"surface")
+                {
+                    ParticipantAfterDispatch=n==2 && kind!="still waiting" ? 1 : null,
+                    Conflict=d=>d.Action=="click" && n>1 ? "已有图形" : null,
+                    StillCurrent=_=>Task.FromResult(true),
+                    ReadChangedView=kind=="no proof" && n>1 ? null :
+                        (_,_,_,_)=>throw new Exception("Unexpected screen read")
+                });
+            },(turn,image,token)=>
+            {
+                if (previous!=null && !turn.Follows(previous,last!)) throw new Exception("Wrong held proposal owner");
+                previous=turn;
+                if (reads==5 && (turn.Receipt!="Rejected" || turn.Intervention<=0 ||
+                    !turn.Text.Contains("用户已重新交回") || turn.Text.Contains("蓝色圆点") ||
+                    (kind=="replace")!=turn.Text.Contains("看右边")))
+                    throw new Exception("A handback lost its rejection, bound to an old frame, or copied the old command");
+                return Task.FromResult(last=turn.Tools.Decode(reads==5 ? Finish : Visual));
+            },(step,token)=>
+            {
+                claims++;
+                return Task.FromResult(kind=="unverified" ? Outcome.Unverified : Outcome.Dispatched);
+            },step=>{if (!step.Terminal) presented++;},ct,control,
+            phase=>{if (phase.Stage==Phase.Waiting) hold.TrySetResult();});
+            if (kind is "still waiting" or "unverified" or "no proof")
+            {
+                var early=await run.WaitAsync(ct);
+                check(!control.Paused && claims==1 && presented==1 && early.Waits==0 &&
+                    early.Reason==(kind=="unverified" ? Stop.Unverified : Stop.Invalid),
+                    "a positioning pause cannot bypass pending or missing dispatch evidence: "+kind);
+                continue;
+            }
+            await hold.Task.WaitAsync(ct);
+            long pause=control.Revision;
+            await Task.Delay(60,ct);
+            check(control.NeedsPositionHelp && control.CanResume && !control.NeedsSpokenChoice &&
+                !run.IsCompleted && reads==4 && claims==1 && presented==1 && !control.Resume(pause-1),
+                "withheld clicks pause reads without presenting or resending a target: "+kind);
+            if (kind=="cancel")
+            {
+                budget.Cancel();
+                try { await run; throw new Exception("Cancellation didn't stop the position hold"); }
+                catch (OperationCanceledException) when (ct.IsCancellationRequested) { }
+                check(reads==4 && claims==1,"closing a position hold grants no new observation");
+                continue;
+            }
+            if (kind=="replace")
+            {
+                long newer=control.Pause();
+                if (control.NeedsPositionHelp || control.Resume(pause) || !control.Resume(newer,"看右边"))
+                    throw new Exception("Older hold overrode a manual takeover");
+            }
+            else if (!control.Resume(pause)) throw new Exception("Could not release position hold");
+            var result=await run.WaitAsync(ct);
+            check(!control.NeedsPositionHelp && reads==5 && claims==1 && presented==1 &&
+                result==new Report(Stop.Finished,5,0,1),
+                "handback keeps one task and obtains a new decision without claiming an edit: "+kind);
+        }
     }
 
     // An older response can still be draining when the release is matched

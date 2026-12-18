@@ -190,6 +190,8 @@ internal sealed partial class RtcAcceptance
                             test.CheckOpenProposal(packet.RootElement.GetProperty("response"),Starts,BoundInputs,Receipts);
                         if(test.taskTrial && kind=="session.created") Require(Interlocked.Increment(ref sessions)==1);
                         if(test.taskTrial && kind=="session.updated") Acknowledged(packet.RootElement);
+                        if(test.openTrial && kind=="error")
+                            test.Log("open rejection class="+OpenRejection(packet.RootElement));
                         if(test.taskTrial && kind=="error")
                             test.Log("task rejection class="+Rejection(packet.RootElement));
                         if(test.taskTrial && kind=="response.function_call_arguments.done")
@@ -203,6 +205,28 @@ internal sealed partial class RtcAcceptance
 
         // Classify locally, even when a provider embeds the input or a call ID
         // in its explanation. Only these fixed labels may leave the process.
+        static string OpenRejection(JsonElement packet)
+        {
+            // Some signaling gateways return the error at the top level or
+            // place a structured provider reason in a nested field.
+            bool nested=packet.TryGetProperty("error",out var error);
+            var detail=(nested ? error : packet).ToString().ToLowerInvariant().Replace('_',' ');
+            bool Has(params string[] patterns)=>patterns.Any(s=>detail.Contains(s,StringComparison.Ordinal));
+            string category=Has("quota","throttl","balance","concurrency","limit exceed","rate limit","billing",
+                    "insufficient","欠费","限流","arrear","额度","payment") ? "quota_or_limit" :
+                Has("moderation","inappropriate","sensitive","safety","inspection","content filter","policy") ? "content_filter" :
+                Has("auth","workspace","permission","forbidden","access denied") ? "permission" :
+                Has("timeout","timed out","deadline","超时") ? "timeout" :
+                Has("webrtc","connection","socket","network","closed","transport","peer","disconnect") ? "transport" :
+                Has("internal","service unavailable","server error","overload","busy","backend","upstream") ? "service" :
+                Has("image","video","resolution","frame","jpeg") ? "vision" :
+                Has("audio","vad","pcm","voice","speech","silence") ? "audio" :
+                Has("input","output","decod","encode","transcod","codec") ? "media" :
+                Has("model","inference","generat","algorithm") ? "inference" :
+                Has("session","expired") ? "session" : Rejection(packet);
+            return (nested ? "nested_" : "envelope_")+category;
+        }
+
         static string Rejection(JsonElement packet)
         {
             if(!packet.TryGetProperty("error",out var error)) return "unknown";

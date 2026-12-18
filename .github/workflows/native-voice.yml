@@ -1,5 +1,5 @@
 name: Native WebRTC voice check
-run-name: Test one voice task across search, a user-selected board and a live game
+run-name: ${{ inputs.allow_billing && 'Voice across search, participant handback and a live game' || 'Check test participant on real Edge without a model' }}
 on:
   workflow_dispatch:
     inputs:
@@ -15,7 +15,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   voice:
-    if: github.repository == 'Wimen/groundfly' && github.ref == 'refs/heads/test/web-trial' && github.run_attempt == 1 && inputs.allow_billing
+    if: github.repository == 'Wimen/groundfly' && github.ref == 'refs/heads/test/web-trial' && github.run_attempt == 1
     runs-on: windows-latest
     timeout-minutes: 10
     steps:
@@ -34,7 +34,14 @@ jobs:
           python -m pip install --only-binary=:all: --require-hashes -r tests/browser/match-requirements.txt
           if ($LASTEXITCODE) { throw 'Missing Windows test dependencies' }
           dotnet build tests/Groundfly.Windows.Tests -c Release
+      - name: Rehearse the participant only, without any credentials
+        if: "!inputs.allow_billing"
+        timeout-minutes: 3
+        env:
+          GROUNDFLY_WEB_APPROVED: '1'
+        run: tests/Groundfly.Windows.Tests/bin/Release/net10.0-windows/Groundfly.Windows.Tests.exe --participant
       - name: Verify the browser, spoken handback and participant turns
+        if: inputs.allow_billing
         timeout-minutes: 5
         env:
           DASHSCOPE_API_KEY: ${{ secrets.DASHSCOPE_API_KEY }}

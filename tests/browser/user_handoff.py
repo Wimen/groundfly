@@ -399,6 +399,16 @@ def play(board, hwnd, args, log, end):
 ORIGIN = "https://playgomokuonline.com/zh-hans/"
 
 
+def native_focus(page):
+    # Playwright enables focus emulation for every CDP target when attaching.
+    # Turn it off even for background tabs before checking foreground state.
+    session=page.context.new_cdp_session(page)
+    try:
+        session.send("Emulation.setFocusEmulationEnabled",{"enabled":False})
+    finally:
+        session.detach()
+
+
 def active(ctx):
     visible = [p for p in ctx.pages if not p.is_closed() and
                p.evaluate("document.visibilityState === 'visible' && document.hasFocus()")]
@@ -421,6 +431,7 @@ def choice(ctx, args, log):
     require(a.scheme == "https" and a.hostname in ("www.bing.com", "cn.bing.com", "bing.com") and
             a.path.rstrip('/') == "/search" and phrase in (["五子棋"], ["五子棋网站"]), "search result unavailable")
     p.set_default_timeout(5500)
+    log("search_document_verified")
     row = p.locator("h2 a, h3 a").filter(has_text=re.compile("五子棋"))
     target = None
     for scroll in range(6):
@@ -433,6 +444,8 @@ def choice(ctx, args, log):
                             el.contains(document.elementFromPoint(r.left+r.width/2,r.top+r.height/2))
                       }""", ORIGIN)]
         require(len(candidates)<=1, "ambiguous participant choice")
+        log("search_read",scroll=scroll,eligible=len(candidates),headings=row.count(),
+            same_host=sum(r.evaluate("el=>el.hostname==='playgomokuonline.com'") for r in row.all()))
         if candidates:
             target=candidates[0]
             break
@@ -452,6 +465,7 @@ def choice(ctx, args, log):
             break
     require(len(match)==1,"reviewed homepage not reached")
     p=match[0]
+    native_focus(p)
     p.set_default_timeout(7500)
     p.wait_for_load_state("domcontentloaded")
     guard_page(p,args.pid,args.hwnd)
@@ -551,6 +565,13 @@ def main():
                 finally:
                     session.detach()
                 ctx=browser.contexts[0]
+                def count():
+                    return sum(p.evaluate("document.hasFocus() && !document.hidden") for p in ctx.pages)
+                log("connected",pages=len(ctx.pages),active=count())
+                for page in ctx.pages:
+                    native_focus(page)
+                ctx.pages[0].wait_for_timeout(420)
+                log("native_visibility",active=count())
                 page=choice(ctx,a,log)
                 surface=Board(page,a,log)
                 require(prepare(surface)==a.hwnd,"window changed")

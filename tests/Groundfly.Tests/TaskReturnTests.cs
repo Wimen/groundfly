@@ -7,6 +7,27 @@ static partial class ConversationTests
 {
     static async Task TaskReturnChecks(Action<bool,string> check)
     {
+        using (var stop=new CancellationTokenSource(TimeSpan.FromSeconds(3)))
+        using (var retired=new CancellationTokenSource())
+        {
+            var peer=new TaskPeer();
+            using var media=new LiveMedia(peer,Source(peer.Tracks.Events,_=>{}));
+            var planner=new QwenTrackPlanner("choose",new(),media,"pending",()=>true);
+            planner.Start();
+            var first=new Turn(new object(),1,"choose","search",null,"Initial") { Moved=retired.Token };
+            byte[] jpeg=[255,216,255,217];
+            int checkedTitle=0;
+            var delayed=planner.ProposeAsync(first,jpeg,()=>
+            {
+                if (++checkedTitle>1) throw new Exception("The old title is no longer valid");
+            },stop.Token);
+            retired.Cancel();
+            planner.FrameWritten(new(jpeg,System.Diagnostics.Stopwatch.GetTimestamp(),1));
+            try { await delayed; throw new Exception("Retired observation advanced"); }
+            catch (MovedBeforeReceipt) { }
+            check(checkedTitle==1 && planner.Capture && peer.Outgoing.IsEmpty,
+                "a view retired during fresh RTC capture preserves the pending call without sending a receipt");
+        }
         var window=new ListeningWindow(10);
         check(window.AfterTask(180_010)==TimeSpan.FromSeconds(60) &&
             window.AfterTask(299_010)==TimeSpan.FromSeconds(1) &&
@@ -50,7 +71,7 @@ static partial class ConversationTests
         var outcomes=await Task.WhenAll(recovery.Select(DiscardOnTracks));
         for (int i=0;i<recovery.Length;i++) check(outcomes[i],"non-action on an RTC continuation: "+recovery[i]);
         string[] choiceCases=["revise","resume","twice","end","partial","overlap","moved","wrong-id","duplicate",
-            "missed","reshuffle","reject"];
+            "missed","reshuffle","reject","empty-viewport","empty-end"];
         var choices=await Task.WhenAll(choiceCases.Select(SpokenChoice));
         for (int i=0;i<choiceCases.Length;i++) check(choices[i],"RTC visible selection after text: "+choiceCases[i]);
     }

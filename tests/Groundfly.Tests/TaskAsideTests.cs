@@ -67,6 +67,8 @@ static partial class ConversationTests
         bool hold=scenario is "query-hold" or "query-chain" or "end-hold";
         bool pending=scenario is "query-pending" or "end-pending" or "end-terminal";
         int polls=0,screen=1,writes=0,restores=0,ordinary=0;
+        bool returning=false;
+        int listening=0;
         var answers=new ConcurrentQueue<TaskIntervention.Answer>();
         var readback=new TaskCompletionSource<Outcome>(TaskCreationOptions.RunContinuationsAsynchronously);
         Report? result=null;
@@ -88,12 +90,18 @@ static partial class ConversationTests
                 return readback.Task.WaitAsync(active);
             },_=>{},token,control);
             result=report;
+            if (report.Reason==Stop.Cancelled) Volatile.Write(ref returning,true);
             await planner.CompleteAsync(report,token);
         });
         var capture=Source(wire,_=>{}) with
         {
             TaskOnTracks=true,TaskVoice=voice,CompleteEditsLocally=true,
-            ReturnToListening=()=>Interlocked.Increment(ref restores)==1
+            ReturnToListening=()=>Interlocked.Increment(ref restores)==1,
+            Phase=phase=>
+            {
+                if (phase==VoicePhase.Listening && Volatile.Read(ref returning))
+                    Interlocked.Increment(ref listening);
+            }
         };
         var run=new QwenTurn(peer).ConverseDesktopAsync(capture,(plan,_)=>
         {
@@ -255,15 +263,16 @@ static partial class ConversationTests
             var update=(await Next("session.update")).GetProperty("session");
             if (result?.Reason!=Stop.Cancelled || result?.Actions!=(write?1:0) || voice.Stopped || !voice.Active ||
                 !JsonElement.DeepEquals(original.GetProperty("tools"),update.GetProperty("tools")) ||
-                restores!=0 || wire.MicClosed || tracks.Detaches!=0) return false;
+                restores!=0 || listening!=0 || wire.MicClosed || tracks.Detaches!=0) return false;
             if (scenario=="end-bad-ack")
             {
                 wire.Reply("""{"type":"session.updated","session":{"tools":[]}}""");
                 await run.WaitAsync(ct);
-                return wire.MicClosed && restores==0 && ordinary==0 && peer.Outgoing.IsEmpty;
+                return wire.MicClosed && restores==0 && listening==0 && ordinary==0 && peer.Outgoing.IsEmpty;
             }
             wire.Reply(JsonSerializer.Serialize(new {type="session.updated",session=update}));
-            await wire.WaitUntil(()=>!voice.Active,ct);
+            await wire.WaitUntil(()=>!voice.Active && Volatile.Read(ref listening)>0,ct);
+            if (listening!=1 || restores!=1) return false;
             wire.Pcm.Writer.TryWrite(Sound);
             wire.Pcm.Writer.TryWrite(Sound);
             await wire.WaitUntil(()=>tracks.Audio.Count==3,ct);

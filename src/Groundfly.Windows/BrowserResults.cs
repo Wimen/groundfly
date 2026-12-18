@@ -118,7 +118,7 @@ internal static partial class BrowserSearch
 
     // A readable, different document is distinct from an inaccessible or
     // still-changing one. A transient UIA failure must not grant a handoff.
-    internal readonly record struct Inspection(ResultPage? Found,bool Left=false);
+    internal readonly record struct Inspection(ResultPage? Found,bool Left=false,string? Interruption=null);
     internal static Inspection Inspect(DesktopTarget target,CancellationToken ct,string? expectedQuery,string? expectedStamp)
     {
         var browser = new Browser(target,ct);
@@ -126,6 +126,7 @@ internal static partial class BrowserSearch
         {
             if (browser.Tab() is not { } tab || browser.Page() is not { } doc || PageUrl(doc) is not { } page)
                 return default;
+            if (Interruption(doc) is { } reason) return new(null,Interruption:reason);
             var stamp=PageStamp(tab,doc,page);
             if (expectedStamp!=null && stamp!=expectedStamp)
             {
@@ -151,7 +152,7 @@ internal static partial class BrowserSearch
         var browser = new Browser(target,ticket.Token);
         const string changed = "页面或搜索结果已变化，请重新查看。";
         if (!choice.Current(browser.Scope,browser.Tick) || browser.Tab() is not { } tab ||
-            browser.Page() is not { } doc || PageUrl(doc) is not { } page)
+            browser.Page() is not { } doc || PageUrl(doc) is not { } page || Interruption(doc)!=null)
             throw new InvalidOperationException(changed);
         var match = Read(browser,tab,doc,page,ticket.Token)?.SingleOrDefault(c => choice.Matches(c.Result));
         if (match == null || !match.Element.TryGetCurrentPattern(InvokePattern.Pattern,out var pattern) ||
@@ -164,7 +165,7 @@ internal static partial class BrowserSearch
         // A preview observer may have yielded while claiming the ticket.
         // Recheck the exact element and its target, never another item with
         // the same title, immediately before invoking the provider.
-        if (!browser.Selected(tab) || PageUrl(doc)?.AbsoluteUri != page.AbsoluteUri ||
+        if (!browser.Selected(tab) || PageUrl(doc)?.AbsoluteUri != page.AbsoluteUri || Interruption(doc)!=null ||
             !Visible(match.Element,doc) || match.Element.Current.BoundingRectangle != choice.Bounds ||
             match.Element.Current.Name.Trim() != choice.Title ||
             PageUrl(match.Element)?.AbsoluteUri != match.Destination.AbsoluteUri)
@@ -173,32 +174,39 @@ internal static partial class BrowserSearch
 
         // A result may open a new tab or navigate in place. A redirect to
         // another URL is not proof that the requested content was reached.
-        string? previous=null;
+        var observation=new LandingObservation();
+        string? handback=null;
         Uri? landed=null;
-        long since = 0;
+        bool previous=false;
         if (browser.Until(10000,() =>
         {
-            var prior=previous;
-            previous=null;
+            // A missing UIA document between samples breaks continuity.
+            if (!previous) observation.Reset();
+            previous=false;
             landed=null;
             if (browser.Tab() is not { } selected ||
                 (!Automation.Compare(tab,selected) && !browser.Preserved(tab)) ||
                 browser.Page() is not { } current || Automation.Compare(doc,current) ||
-                PageUrl(current) is not { } next || next.AbsoluteUri==page.AbsoluteUri ||
-                string.IsNullOrWhiteSpace(current.Current.Name)) return false;
-            string stamp=PageStamp(selected,current,next);
+                PageUrl(current) is not { } next || next.AbsoluteUri==page.AbsoluteUri) return false;
+            string title=current.Current.Name;
+            if (string.IsNullOrWhiteSpace(title)) return false;
+            var stamp=PageStamp(selected,current,next);
             if (!browser.Selected(selected) || PageUrl(current)?.AbsoluteUri!=next.AbsoluteUri) return false;
-            previous=stamp;
+            var state=observation.See(stamp,title,Exact(next,match.Destination),Environment.TickCount64);
+            previous=true;
             landed=next;
-            if (prior!=stamp) since=Environment.TickCount64;
-            // Do not bless the first nonempty title from an intermediate
-            // redirect. Wait longer for a different URL before handing back.
-            return Environment.TickCount64-since >= (Exact(next,match.Destination) ? 900 : 1700);
+            if (state==LandingObservation.State.Waiting) return false;
+            previous=false;
+            handback=Interruption(current) ?? (state==LandingObservation.State.Ask ? Moving : null);
+            return browser.Selected(selected) && browser.Page() is { } active && Automation.Compare(current,active) &&
+                (handback!=null || active.Current.Name==title) && PageUrl(active)?.AbsoluteUri==next.AbsoluteUri;
         }))
         {
+            if (handback!=null)
+                return new(Outcome.Unverified,handback) { GestureTick=browser.Tick,CanReview=true };
             if (landed!=null && Exact(landed,match.Destination))
                 return new(Outcome.Done,"已打开所选搜索结果。") { GestureTick=browser.Tick };
-            return new(Outcome.Unverified,"网页已跳转，请核对打开的页面。") { GestureTick=browser.Tick,CanReview=true };
+            return new(Outcome.Unverified,"网页已跳转，请确认当前页面") { GestureTick=browser.Tick,CanReview=true };
         }
         return new(Outcome.Unverified,"已点击搜索结果，尚未核对打开的页面。") { GestureTick=browser.Tick };
     }

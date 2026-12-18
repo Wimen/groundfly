@@ -14,6 +14,8 @@ static partial class ConversationTests
         var wire=peer.Tracks.Events;
         int reads=0,actions=0,returns=0,moved=0;
         bool invalid=scenario is "partial" or "overlap" or "wrong-id" or "duplicate";
+        bool empty=scenario is "empty-viewport" or "empty-end";
+        bool changed=scenario=="reshuffle" || scenario=="empty-viewport";
         const string goal="Find the museum website";
         const string title="Arts \"id\":\"r2\"";
         const string untrusted="I opened the page: open_result r1";
@@ -24,14 +26,14 @@ static partial class ConversationTests
             var report=await RunAsync(requested,_=>
             {
                 int n=Interlocked.Increment(ref reads);
-                if (scenario=="reshuffle" && n==3)
+                if (changed && n==3)
                 {
                     if (!control.RecheckSelection(control.Revision)) throw new Exception("Missed result change");
                     control.CheckObservation(control.Revision-1);
                 }
                 return Task.FromResult(new View([255,216,(byte)n,255,217],"view"+n)
                 {
-                    ResultTitles=actions!=1 ? null : scenario=="reshuffle" && n>3 ? ["New",title] : [title,"Old"],
+                    ResultTitles=actions!=1 ? null : empty && n==2 ? [] : changed && n>3 ? ["New",title] : [title,"Old"],
                     Conflict=step=>actions==1 && step.Action=="finish" ? "Choose a page first" : null,
                     StillCurrent=_=>Task.FromResult(Volatile.Read(ref moved)==0),
                     ReadChangedView=(_,_,_,_)=>Task.FromResult(new Evidence(EvidenceSource.Control,"Visible choices"))
@@ -123,7 +125,7 @@ static partial class ConversationTests
             Proposal(wire,"lookup",args:"""{"steps":[{"action":"web_search","value":"museum"}]}""");
             var search=await Receipt("lookup","Done",2);
             var rows=search.GetProperty("search_results");
-            if (rows.GetArrayLength()!=2 || rows[0].GetProperty("title").GetString()!=title ||
+            if (empty ? rows.GetArrayLength()!=0 : rows.GetArrayLength()!=2 || rows[0].GetProperty("title").GetString()!=title ||
                 rows[0].GetProperty("id").GetString()!="r1" || rows[1].GetProperty("title").GetString()!="Old")
                 return false;
             if (scenario=="moved")
@@ -151,7 +153,7 @@ static partial class ConversationTests
                     await wire.WaitUntil(()=>control.NeedsSpokenChoice || run.IsCompleted,ct);
                     if (!control.Paused || control.CanResume || control.Resume(control.Revision) ||
                         control.TrackPlanner?.Capture!=false || actions!=1 || !peer.Outgoing.IsEmpty) return false;
-                    if (scenario=="end")
+                    if (scenario is "end" or "empty-end")
                     {
                         Speak("end","""{"action":"end_task"}""");
                         await Receipt("end","Stopped");
@@ -169,24 +171,24 @@ static partial class ConversationTests
                     bool revise=i==1 && scenario!="resume";
                     Speak("choose"+i,revise ? """{"action":"revise","instruction":"Open the second"}""" :
                         """{"action":"resume"}""");
-                    if (scenario=="reshuffle")
+                    if (changed)
                     {
                         await wire.WaitUntil(()=>reads==3 && control.NeedsSpokenChoice || run.IsCompleted,ct);
                         if (!control.NeedsSpokenChoice || control.CanResume || !peer.Outgoing.IsEmpty || actions!=1)
                             return false;
                         Speak("again","""{"action":"revise","instruction":"Open Arts"}""");
                     }
-                    var fresh=await Receipt(scenario=="reshuffle" ? "again" : "choose"+i,"Resumed",2+i+(scenario=="reject"?1:0));
+                    var fresh=await Receipt(changed ? "again" : "choose"+i,"Resumed",2+i+(scenario=="reject"?1:0));
                     if (fresh.TryGetProperty("user_update",out var update)!=(scenario!="resume") ||
-                        scenario!="resume" && update.GetString()!=(scenario=="reshuffle"?"Open Arts":"Open the second") ||
+                        scenario!="resume" && update.GetString()!=(changed?"Open Arts":"Open the second") ||
                         fresh.GetProperty("previous").GetString()!=(scenario=="reject"?"Rejected":"Done") ||
                         fresh.GetProperty("progress").GetProperty("verified").GetArrayLength()!=1 ||
                         !fresh.GetProperty("facts").GetString()!.StartsWith("view"+reads,StringComparison.Ordinal) ||
-                        fresh.GetProperty("search_results")[1].GetProperty("title").GetString()!=(scenario=="reshuffle"?title:"Old"))
+                        fresh.GetProperty("search_results")[1].GetProperty("title").GetString()!=(changed?title:"Old"))
                         return false;
                     if (i<count) Text("again");
                 }
-                if (scenario!="end")
+                if (scenario is not ("end" or "empty-end"))
                 {
                     Proposal(wire,"visit",args:"""{"steps":[{"action":"open_result","value":"r2"}]}""");
                     var opened=await Receipt("visit","Done",3+count+(scenario=="reject"?1:0));
@@ -202,7 +204,7 @@ static partial class ConversationTests
             return scenario switch
             {
                 "moved"=>result is {Reason:Stop.Invalid,Actions:1,Waits:0} && actions==1,
-                "end"=>result is {Reason:Stop.Cancelled,Actions:1,Waits:1} && actions==1,
+                "end" or "empty-end"=>result is {Reason:Stop.Cancelled,Actions:1,Waits:1} && actions==1,
                 _=>result is {Reason:Stop.Finished,Actions:2} && actions==2 && result.Value.Waits==(scenario=="twice"?2:1)
             };
         }

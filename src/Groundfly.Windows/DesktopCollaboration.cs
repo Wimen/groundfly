@@ -19,6 +19,7 @@ public partial class DesktopBar
     bool taskEscape,taskSkip;
     Func<nint,bool>? adoptDuringTask;
     TaskIntervention? taskControl;
+    bool awaitingVoiceReturn;
     long resumeStamp;
 
     void ResumeObservation(object sender,RoutedEventArgs e)
@@ -95,6 +96,7 @@ public partial class DesktopBar
 
     void TaskStatus(string title,string detail,bool wrap=false)
     {
+        awaitingVoiceReturn=false;
         System.Windows.Automation.AutomationProperties.SetHelpText(TaskTitle,"");
         TaskTitle.TextWrapping=wrap ? TextWrapping.Wrap : TextWrapping.NoWrap;
         TaskTitle.Text=title;
@@ -280,6 +282,8 @@ public partial class DesktopBar
                 if (control.EndingTask) TaskStatus("正在结束任务",dispatch.Busy ? "正在核对最后一步" : "");
                 else if (control.RepeatSpokenChoice)
                     TaskStatus("还没选中网页","请再说一次要打开的标题",wrap:true);
+                else if (control.NeedsSpokenChoice && browser is { BoundPage:true,HasResults:false })
+                    TaskStatus("这屏没有可选标题","说「往下看」，或滚动后说「继续」",wrap:true);
                 else if (control.NeedsSpokenChoice && explicitWait!=null)
                     TaskStatus(explicitWait,"请重新说出要打开的标题",wrap:true);
                 else if (control.NeedsSpokenChoice)
@@ -388,6 +392,13 @@ public partial class DesktopBar
         async Task<bool> StillCurrent(CancellationToken cancel)
         {
             if (Interrupted() || seen==null) return false;
+            // Browser titles can settle while an inference is outstanding.
+            // Retire its proposal, then re-read. Never authorize a write
+            // from a prior title, even when every client pixel is identical.
+            if (browser!=null && seen.Target==target && !dispatch.Busy &&
+                seen.Stamp.Revision==dispatch.ScreenRevision &&
+                seen.Stamp.Title!=WindowCatalog.TitleStamp(target) &&
+                BrowserWindow.IsBrowser(target,chromiumOnly:true)) return false;
             Current();
             var original=seen;
             try
@@ -426,7 +437,8 @@ public partial class DesktopBar
             var next=await Read(cancel);
             CollaborationView? first=null;
             bool same=seen!=null && await SameObservation(seen,next,cancel);
-            if (seen!=null && !same && (waitingForUser || browser?.ReadingResults!=true))
+            bool checkingPage=browser?.NeedsLandingCheck(next.Frame?.Scope)==true;
+            if (checkingPage || seen!=null && !same && (waitingForUser || browser?.ReadingResults!=true))
             {
                 if (waitingForUser && !Interrupted())
                 {
@@ -447,11 +459,48 @@ public partial class DesktopBar
                         break;
                     }
                     next=stable;
-                    if (!editing && retry==9) throw new LocalMiss("画面仍在变化，请稍后再试。");
+                    if (!editing && retry==9)
+                    {
+                        // A loading browser page must not end the voice
+                        // session. Require explicit handback and a stable
+                        // pair even after the next revision clears 'seen'.
+                        if (browser!=null && next.Frame?.Scope is { } movingScope &&
+                            BrowserWindow.IsBrowser(next.Target,chromiumOnly:true))
+                        {
+                            control.CheckObservation(observed);
+                            browser.HandBack(movingScope);
+                            var message=await browser.CheckLandingAsync(next,cancel);
+                            control.CheckObservation(observed);
+                            explicitWait=message ?? BrowserSearch.Moving;
+                            control.Hold(observed);
+                            control.CheckObservation(observed);
+                        }
+                        throw new LocalMiss("画面仍在变化，请稍后再试。");
+                    }
                 }
             }
             if (browser!=null && !waitingForUser)
             {
+                if (checkingPage)
+                {
+                    string? reason=await browser.CheckLandingAsync(next,cancel);
+                    control.CheckObservation(observed);
+                    if (reason==null)
+                    {
+                        var current=await Read(cancel);
+                        if (next.Tick!=current.Tick || !await SameObservation(next,current,cancel))
+                            reason=BrowserSearch.Moving;
+                        else next=current;
+                    }
+                    control.CheckObservation(observed);
+                    if (reason!=null)
+                    {
+                        explicitWait=reason;
+                        control.Hold(observed);
+                        control.CheckObservation(observed);
+                    }
+                    browser.AcceptLanding(next.Frame!.Scope!.Value);
+                }
                 bool searching=browser.ReadingResults;
                 await browser.ReadAsync(next,cancel);
                 if (searching)
@@ -468,7 +517,8 @@ public partial class DesktopBar
                     }
                     if (browser.ReadingResults && !browser.HasResults && browser.Next==null)
                     {
-                        explicitWait=browser.BoundPage ? "没找到可核对的链接，请打开你想用的页面" : "还没看清搜索页，请确认当前标签页";
+                        explicitWait=browser.Interruption ?? (browser.BoundPage ?
+                            "没找到可核对的链接，请打开你想用的页面" : "还没看清搜索页，请确认当前标签页");
                         control.Hold(observed);
                         control.CheckObservation(observed);
                     }
@@ -820,11 +870,10 @@ public partial class DesktopBar
                 !Interrupted() && navigationTick==LastInputTick() && !limit.IsCancellationRequested &&
                 target==selected && selected.Handle==GetForegroundWindow() && request==source && IsVisible)
             {
-                // A stable redirect is neither a verified destination nor a
-                // reason to repeat the open. The user must hand the new page
-                // back. No old result IDs survive, even during the hold.
-                browser!.Retire();
-                explicitWait="网页已跳转，请确认当前页面";
+                // Redirects and verification screens require handback.
+                // Do not repeat the open or retain the old result IDs.
+                browser!.HandBack(view.Frame!.Scope!.Value);
+                explicitWait=receipt.Message;
                 if (control.Hold(observed))
                 {
                     draft=null;
@@ -893,7 +942,13 @@ public partial class DesktopBar
                     participant.Active ? "正在核对画面" : waitingForUser ? "正在看你的操作" : "正在看屏幕","");
                 return propose(turn,jpeg,Current,cancel);
             },Act,Display,ct,control);
-            if (report.Reason==Collaboration.Stop.Cancelled) TaskStatus("任务已结束","可以说下一件事。");
+            if (report.Reason==Collaboration.Stop.Cancelled)
+            {
+                // The original desktop tools still need their acknowledgment.
+                // Speaking during that reset can close the connection.
+                TaskStatus("任务已结束","");
+                awaitingVoiceReturn=true;
+            }
             else if (report.Reason is not (Collaboration.Stop.Finished or Collaboration.Stop.Blocked))
                 TaskStatus("协作已停止",report.Reason switch
                 {

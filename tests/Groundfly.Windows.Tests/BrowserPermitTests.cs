@@ -7,6 +7,24 @@ internal static class BrowserPermitTests
 {
     internal static async Task Run()
     {
+        var observed=new BrowserSearch.LandingObservation();
+        for (int n=0;n<8;n++)
+            if (observed.See("tab","clock "+n,true,400*n)!=BrowserSearch.LandingObservation.State.Waiting)
+                throw new InvalidOperationException("A rotating title supplied a stable landing");
+        if (observed.See("tab","clock 8",true,3200)!=BrowserSearch.LandingObservation.State.Ask ||
+            observed.See("other","clock 8",true,3300)!=BrowserSearch.LandingObservation.State.Waiting)
+            throw new InvalidOperationException("A loading page was confused with another document");
+        observed.Reset();
+        if (observed.See("other","clock 8",false,5400)!=BrowserSearch.LandingObservation.State.Waiting ||
+            observed.See("other","clock 8",false,6400)!=BrowserSearch.LandingObservation.State.Waiting ||
+            observed.See("other","clock 8",false,7100)!=BrowserSearch.LandingObservation.State.Stable)
+            throw new InvalidOperationException("Readback did not require uninterrupted stability");
+        if (BrowserSearch.Interruption(" Just a moment... ")!=BrowserSearch.Verification ||
+            BrowserSearch.Interruption("请稍候…")!=BrowserSearch.Verification ||
+            BrowserSearch.Interruption("ACCESS DENIED")!=BrowserSearch.Unavailable ||
+            BrowserSearch.Interruption("Definitions of security check and human verification")!=null ||
+            BrowserSearch.Interruption("请稍候，我要确认订单")!=null)
+            throw new InvalidOperationException("A page title is a narrow signal, not instructions to follow");
         // The same viewport may be 50% of a short document or only 20%
         // after the page lazily appends content below it.
         BrowserSearch.ScrollPosition before=new(50,50), longer=new(12.5,20);

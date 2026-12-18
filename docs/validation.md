@@ -48,7 +48,21 @@ The recording shows the actual WPF surfaces over a neutral background until Edge
 
 **Failures matter.** In [one shorter request](https://github.com/Wimen/groundfly/actions/runs/50278820781) and [its repeat](https://github.com/Wimen/groundfly/actions/runs/50279558990), the model answered in text without issuing the selection tool. No page was opened. Later code separates result titles from instructions and can keep the task for a spoken choice. [Scripted RTC checks](../tests/Groundfly.Tests/SpokenChoiceTests.cs) cover corrections, repeated omissions, reordered choices, conflicting events and ending the task.
 
-The successful run ended at `wuziqi.xuecan.net`. That board uses HTML elements outside the tested single-canvas path. The next recording starts on a different site. The two experiments do not demonstrate a continuous search-to-game session.
+The recorded run ended at `wuziqi.xuecan.net`. That board uses HTML elements outside the tested single-canvas path. The next recording starts on a different site. The two experiments do not demonstrate a continuous search-to-game session.
+
+### Letting the user choose
+
+In [a three-turn run](https://github.com/Wimen/groundfly/actions/runs/50290083590) the same RTC peer and microphone stayed open. Times below start at the end of each synthetic utterance.
+
+| Request | Observed behavior |
+| --- | --- |
+| Open the browser | Edge came to the foreground in 4.04 s. |
+| Search for two-player Gomoku and let me choose | Omni scrolled once, received four visible titles and waited at 12.40 s. No result opened. |
+| Open the first one | The app read the results again. Omni requested `r1` at 4.12 s. The independent observer confirmed the address and subject twice by 7.72 s. |
+
+The original trial driver logged the second-turn permission check before applying the spoken third-turn grant. The final receipts and independent document reads establish what happened. [An earlier attempt](https://github.com/Wimen/groundfly/actions/runs/50289707093) ended with a provider image error before dispatch. [Two](https://github.com/Wimen/groundfly/actions/runs/50285753917) [other trials](https://github.com/Wimen/groundfly/actions/runs/50286123062) reached a matching address without the expected title. A [separate read-only check](https://github.com/Wimen/groundfly/actions/runs/50287144025) found a verification screen. A matching URL alone cannot prove the requested page is usable.
+
+[Windows checks](https://github.com/Wimen/groundfly/actions/runs/50291602658) cover interstitials, empty viewports and a return to the same browser after focus changes. On [a page with overlapping canvases](https://github.com/Wimen/groundfly/actions/runs/50277609531), Windows accessibility did not establish which surface accepted input. The app left the move to the user. Reaching that page does not establish that an automatic game can start.
 
 ## Turn-taking on a live page
 

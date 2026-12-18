@@ -1,0 +1,93 @@
+using System.Diagnostics;
+using System.IO;
+using System.Text.Json;
+using Groundfly.Windows;
+
+// Offline. No endpoint, provider client, speech capture, desktop capture,
+// peer start/offer or signaling. Do not log paths, process ids or raw events.
+internal sealed partial class RtcAcceptance
+{
+    internal static async Task<int> LocalPreparationOnly()
+    {
+        var probe=new RtcAcceptance();
+        try
+        {
+            Require(OperatingSystem.IsWindows() && Environment.Is64BitProcess && Env("GITHUB_ACTIONS")=="true" &&
+                Env("GITHUB_REPOSITORY")=="Wimen/groundfly" && Env("RUNNER_ENVIRONMENT")=="github-hosted" &&
+                Env("RUNNER_OS")=="Windows" && Env("GITHUB_WORKFLOW")=="Native WebRTC voice check" &&
+                Env("GITHUB_REF")=="refs/heads/test/native-app-open" && Env("GITHUB_RUN_ATTEMPT")=="1" &&
+                Env("GITHUB_EVENT_NAME")=="workflow_dispatch" && Env("GROUNDFLY_LOCAL_READY_ONLY")=="1" &&
+                Env("DASHSCOPE_API_KEY")==null && Env("DASHSCOPE_BASE_URL")==null && Env("MOSS_API_KEY")==null);
+            foreach(string key in Environment.GetEnvironmentVariables().Keys)
+                if(!Allowed.Contains(key)) Environment.SetEnvironmentVariable(key,null);
+            using var limit=new CancellationTokenSource(TimeSpan.FromSeconds(125));
+            await probe.MeasureLocalOnly(limit.Token);
+            return 0;
+        }
+        catch(Exception ex) { probe.Failure(ex); return 1; }
+    }
+
+    sealed record Usage(int Pid,long Private,long Working,long CpuMs);
+    static List<Usage> Children()
+    {
+        List<Usage> all=[];
+        foreach(var child in Process.GetProcessesByName("msedgewebview2"))
+        using(child)
+        {
+            try { all.Add(new(child.Id,child.PrivateMemorySize64,child.WorkingSet64,(long)child.TotalProcessorTime.TotalMilliseconds)); }
+            catch(Exception ex) when(ex is InvalidOperationException or System.ComponentModel.Win32Exception) { }
+        }
+        return all;
+    }
+
+    async Task MeasureLocalOnly(CancellationToken ct)
+    {
+        var original=Children().Select(x=>x.Pid).ToHashSet();
+        var profiles=Directory.GetDirectories(Path.GetTempPath(),"groundfly-peer-*").ToHashSet(StringComparer.OrdinalIgnoreCase);
+        List<Usage> Extra()=>Children().Where(x=>!original.Contains(x.Pid)).ToList();
+        int Profiles()=>Directory.GetDirectories(Path.GetTempPath(),"groundfly-peer-*").Count(x=>!profiles.Contains(x));
+        static async Task Ready(RtcHost host,CancellationToken token)
+        {
+            using var packet=JsonDocument.Parse(await host.ReceiveAsync(token));
+            Require(packet.RootElement.GetProperty("type").ValueEquals("ready") && packet.RootElement.EnumerateObject().Count()==1);
+        }
+        async Task VerifyCleanup(string label,long start)
+        {
+            long limit=clock.ElapsedMilliseconds+7500;
+            while(clock.ElapsedMilliseconds<limit && (Profiles()!=0 || Extra().Count!=0)) await Task.Delay(150,ct);
+            Log($"cleanup={label} elapsed_ms={clock.ElapsedMilliseconds-start} profiles={Profiles()} webview_processes={Extra().Count}");
+            Require(Profiles()==0 && Extra().Count==0);
+        }
+        async Task Idle(RtcHost host)
+        {
+            await Task.Delay(850,ct);
+            var before=Extra();
+            var start=clock.ElapsedMilliseconds;
+            using var quiet=CancellationTokenSource.CreateLinkedTokenSource(ct);
+            quiet.CancelAfter(TimeSpan.FromSeconds(3));
+            try { await host.ReceiveAsync(quiet.Token); throw new InvalidOperationException(); }
+            catch(OperationCanceledException) when(!ct.IsCancellationRequested && quiet.IsCancellationRequested) {}
+            var after=Extra();
+            var cpu=after.Sum(x=>Math.Max(0,x.CpuMs-(before.FirstOrDefault(y=>y.Pid==x.Pid)?.CpuMs ?? 0)));
+            Log($"idle_ms={clock.ElapsedMilliseconds-start} cpu_ms={cpu} children={after.Count} private_mib={after.Sum(x=>x.Private)/1048576} "+
+                $"working_sets_mib={after.Sum(x=>x.Working)/1048576} profiles={Profiles()} no_extra_message=True");
+            Require(Profiles()==1 && after.Count>0);
+        }
+        foreach(string run in new[]{"cold","repeat","repeat2"})
+        {
+            Stage("create-"+run);
+            long stop=0;
+            long start=clock.ElapsedMilliseconds;
+            var host=await RtcHost.CreateAsync(ct);
+            await using(host)
+            {
+                await Ready(host,ct);
+                Log($"ready={run} elapsed_ms={clock.ElapsedMilliseconds-start} profiles={Profiles()}");
+                if(run=="repeat2") await Idle(host);
+                stop=clock.ElapsedMilliseconds;
+            }
+            await VerifyCleanup(run,stop);
+        }
+        Log("PASS local ready timing, no RTC start command, sampled no extra events, clean shutdown");
+    }
+}

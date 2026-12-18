@@ -1,5 +1,5 @@
 name: Native WebRTC voice check
-run-name: Verify real voice launch, foreground and reuse on a fresh Windows desktop
+run-name: ${{ inputs.allow_billing && 'Verify voice launch and native reuse' || 'Measure local Windows runtime without model access' }}
 on:
   workflow_dispatch:
     inputs:
@@ -9,7 +9,7 @@ on:
         required: true
         default: false
       task:
-        description: Start with Notepad instead of the default browser
+        description: Live starts with Notepad. Offline with silent off tests local preparation only.
         type: boolean
         default: false
       silent:
@@ -23,6 +23,27 @@ concurrency:
   group: ${{ inputs.allow_billing && 'groundfly-native-voice' || 'groundfly-offline-edge' }}
   cancel-in-progress: false
 jobs:
+  offline-preparation:
+    if: github.repository == 'Wimen/groundfly' && github.ref == 'refs/heads/test/native-app-open' && github.run_attempt == 1 && !inputs.allow_billing && inputs.task && inputs.silent == 'off'
+    runs-on: windows-latest
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73
+        with:
+          dotnet-version: '10.0.x'
+      - name: Build the local-only timing driver
+        run: |
+          if ((git rev-parse HEAD:src) -ne 'd312484144dfb343ac486ce728bbe2121c196f13') { throw 'Source mismatch' }
+          dotnet build tests/Groundfly.Windows.Tests -c Release
+      - name: Measure private controllers without media, signaling or credentials
+        env:
+          GROUNDFLY_LOCAL_READY_ONLY: '1'
+        run: |
+          & 'tests/Groundfly.Windows.Tests/bin/Release/net10.0-windows/Groundfly.Windows.Tests.exe' --rtc-local-only
+          exit $LASTEXITCODE
   offline-edge:
     if: github.repository == 'Wimen/groundfly' && github.ref == 'refs/heads/test/native-app-open' && github.run_attempt == 1 && !inputs.allow_billing && inputs.silent == 'control'
     runs-on: windows-latest

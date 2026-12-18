@@ -115,8 +115,12 @@ internal static partial class BrowserSearch
         return false;
     }
 
-    static string Caption(AutomationElement tab,AutomationElement doc) =>
-        Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(tab.Current.Name+'\0'+doc.Current.Name)));
+    // PageStamp already binds the selected tab's runtime ID, the document
+    // runtime ID and the complete URI. Edge may update the accessible name
+    // of its native tab after the document title and all controls settle.
+    // Bind to the document's own title, not transient browser chrome.
+    static string Caption(AutomationElement doc) =>
+        Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(doc.Current.Name)));
 
     sealed record PageLink(Entry Row,AutomationElement Node,Uri Destination,InvokePattern Invoke);
 
@@ -137,16 +141,6 @@ internal static partial class BrowserSearch
         return new(row,link,destination,invoke);
     }
 
-    static Catalog? MissingCatalog(string reason)
-    {
-#if GROUNDFLY_FIXTURES
-        // Fixed stages only. Never include page names, URLs or provider text.
-        if (Environment.GetEnvironmentVariable("RUNNER_ENVIRONMENT")=="github-hosted")
-            Console.WriteLine("FIXTURE page check "+reason);
-#endif
-        return null;
-    }
-
     // A catalog exists only under a receipt for an exact, stable landing.
     // The query-bearing search document has its own stricter heading reader.
     internal static Catalog? ReadCatalog(DesktopTarget target,CancellationToken ct,string expectedStamp)
@@ -154,15 +148,15 @@ internal static partial class BrowserSearch
         try
         {
             var browser=new Browser(target,ct);
-            if (browser.Tab() is not { } tab) return MissingCatalog("tab");
-            if (browser.Page() is not { } doc) return MissingCatalog("document");
+            if (browser.Tab() is not { } tab) return null;
+            if (browser.Page() is not { } doc) return null;
             if (PageUrl(doc) is not { } page || PageStamp(tab,doc,page)!=expectedStamp)
-                return MissingCatalog("different-document");
+                return null;
             return ReadCatalog(browser,tab,doc,page,ct);
         }
         catch (Exception ex) when (ex is InvalidOperationException or ElementNotAvailableException or
             ElementNotEnabledException or COMException or NotSupportedException or ArgumentException)
-        { return MissingCatalog(ex is DesktopDispatch.InputChanged ? "input" : ex.GetType().Name); }
+        { return null; }
     }
 
     static Catalog? ReadCatalog(Browser browser,AutomationElement tab,AutomationElement doc,Uri page,
@@ -173,16 +167,16 @@ internal static partial class BrowserSearch
     {
         links=[];
         var stamp=PageStamp(tab,doc,page);
-        if (!PageCurrent(browser,tab,doc,stamp)) return MissingCatalog("preflight");
-        var title=Caption(tab,doc);
+        if (!PageCurrent(browser,tab,doc,stamp)) return null;
+        var title=Caption(doc);
         var bounds=doc.Current.BoundingRectangle;
         var position=Position(doc);
         var options=ReadOptions(browser,doc,ct);
-        if (options==null || options.Length>PageLimit) return MissingCatalog("options");
+        if (options==null || options.Length>PageLimit) return null;
         var anchors=doc.FindAll(TreeScope.Descendants,new AndCondition(
             new PropertyCondition(AutomationElement.ControlTypeProperty,ControlType.Hyperlink),
             new PropertyCondition(AutomationElement.IsOffscreenProperty,false)));
-        if (anchors.Count>64) return MissingCatalog("anchors");
+        if (anchors.Count>64) return null;
         foreach (AutomationElement node in anchors)
         {
             ct.ThrowIfCancellationRequested();
@@ -192,8 +186,8 @@ internal static partial class BrowserSearch
             .Where(g=>g.Count()==1).Select(g=>g.Single().Row)
             .OrderBy(e=>e.Bounds.Top).ThenBy(e=>e.Bounds.Left).Take(PageLimit-options.Length);
         Entry[] rows=[..options,..unique];
-        if (!PageCurrent(browser,tab,doc,stamp) || title!=Caption(tab,doc) || doc.Current.BoundingRectangle!=bounds ||
-            !ScrollPosition.Aligned(position,Position(doc))) return MissingCatalog("page-changed");
+        if (!PageCurrent(browser,tab,doc,stamp) || title!=Caption(doc) || doc.Current.BoundingRectangle!=bounds ||
+            !ScrollPosition.Aligned(position,Position(doc))) return null;
         browser.Check();
         return new(stamp,page.IdnHost,title,browser.Scope,browser.Tick,bounds,position,rows);
     }
@@ -222,7 +216,7 @@ internal static partial class BrowserSearch
             !expected.Matches(current) || checkedLinks.SingleOrDefault(link=>choice.Matches(link.Row)) is not { } fresh ||
             !Automation.Compare(match.Node,fresh.Node) || !Exact(match.Destination,fresh.Destination) ||
             !Visible(fresh.Node,doc) || fresh.Node.Current.BoundingRectangle!=choice.Bounds ||
-            fresh.Node.Current.Name.Trim()!=choice.Label || !expected.SameTitle(Caption(tab,doc)) ||
+            fresh.Node.Current.Name.Trim()!=choice.Label || !expected.SameTitle(Caption(doc)) ||
             !browser.Selected(tab) || PageUrl(doc)?.AbsoluteUri!=page.AbsoluteUri ||
             PageUrl(fresh.Node)?.AbsoluteUri!=fresh.Destination.AbsoluteUri || !expected.Current(browser.Scope,browser.Tick))
             return new(Outcome.Stale,"页面已变化，未点击链接。");

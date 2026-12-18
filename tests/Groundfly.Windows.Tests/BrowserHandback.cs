@@ -94,6 +94,7 @@ internal sealed partial class BrowserResultFixture
             await fixture.Serve(Report,Drawing.Replace("#2174b6","#228b44"));
             await Task.Delay(950,ct);
         },ct);
+        await DesktopFollowTests.PageApproval(target,ct);
     }
 }
 

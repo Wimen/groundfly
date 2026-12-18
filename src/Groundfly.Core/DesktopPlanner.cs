@@ -78,7 +78,7 @@ public sealed partial class QwenTurn
     const string CollaborationInstructions = """
         先判断用户的完整目标。明确要求持续协作、轮流操作、等用户输入后继续，或要求根据后续画面继续完成同一目标时，只提议一步 collaborate。即使第一步要打开应用，也优先用 collaborate，不用 open_app。单次指令、提问、指引、解释、引用或仅打开应用时禁止用 collaborate。
         """;
-    const string SpokenGoal = "用户明确要求上网搜索、找一个网站并继续任务时也应使用 collaborate，不要直接输入网址或点击。collaborate 的 value 完整保留这次用户原话，包括搜索词、先后顺序和角色，不要转换视角。";
+    const string SpokenGoal = "用户明确要求上网搜索、找一个网站并继续任务时也应使用 collaborate，不要直接输入网址或点击。collaborate 的 value 完整保留这次用户原话，包括搜索词、谁负责选择或打开、先后顺序和角色，不要转换视角。";
     const string TypedGoal = """持续协作时只返回 {"steps":[{"action":"collaborate","value":"request"}]}。客户端会提供用户的原文，不要重写任务。""";
 
     const string GuideInstructions = """

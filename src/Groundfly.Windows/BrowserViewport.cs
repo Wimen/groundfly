@@ -13,12 +13,20 @@ internal static class BrowserViewport
 {
     [DllImport("user32.dll")] static extern nint WindowFromPoint(WindowNavigation.Point point);
 
+    // A background child can retain its size but report the client
+    // origin instead of its content offset. This can exclude a duplicate
+    // from consideration. It cannot identify the foreground document.
+    internal static bool Duplicate(Rect client,Rect viewport,Rect other) =>
+        other==viewport || other.Size==viewport.Size && other.Location==client.Location &&
+        viewport.Width>=client.Width*.8 && viewport.Height>=client.Height*.6;
+
     internal static bool Covers(Rect client,Rect viewport,Rect other)
     {
         if (client.IsEmpty || !client.Contains(viewport) || viewport.Width<220 || viewport.Height<220)
             return false;
         var visible=Rect.Intersect(client,other);
-        return visible.IsEmpty || visible.Width<=0 || visible.Height<=0 || viewport.Contains(visible);
+        return visible.IsEmpty || visible.Width<=0 || visible.Height<=0 || viewport.Contains(visible) ||
+            Duplicate(client,viewport,other);
     }
 
     // Query the native Z order at the center, sides and corners. Surface
@@ -42,25 +50,23 @@ internal static class BrowserViewport
     {
         renderer=0;
         if (GetForegroundWindow()!=scope.Handle || !scope.Desktop || windows.Count<2) return false;
-        var bounds=new Rect[windows.Count];
-        int largest=0;
-        for(int i=0;i<windows.Count;i++)
+        var client=scope.Client;
+        if (client.IsEmpty || client.Width<220 || client.Height<220) return false;
+        var owner=WindowFromPoint(new() { X=(int)(client.Left+client.Width/2), Y=(int)(client.Top+client.Height/2) });
+        if (owner==0 || !windows.Contains(owner) || !InputSurface.Available(owner) ||
+            !GetWindowRect(owner,out var box) || box.Right<=box.Left || box.Bottom<=box.Top) return false;
+        var viewport=box.Rect;
+        foreach(var hwnd in windows)
         {
-            if (!GetWindowRect(windows[i],out var box) || box.Right<box.Left || box.Bottom<box.Top) return false;
-            bounds[i]=box.Rect;
-            if (bounds[i].Width*bounds[i].Height>bounds[largest].Width*bounds[largest].Height) largest=i;
+            if (!GetWindowRect(hwnd,out var bounds) || bounds.Right<bounds.Left || bounds.Bottom<bounds.Top ||
+                !Covers(client,viewport,bounds.Rect)) return false;
         }
-        var viewport=bounds[largest];
-        if (!bounds.All(box=>Covers(scope.Client,viewport,box))) return false;
-        var owner=Owner(viewport);
-        if (owner==0 || !InputSurface.Available(owner)) return false;
-        for(int i=0;i<windows.Count;i++)
-            if (windows[i]==owner && bounds[i]==viewport && GetForegroundWindow()==scope.Handle)
-            {
-                renderer=owner;
-                return true;
-            }
-        return false;
+        if (Owner(viewport)!=owner || GetForegroundWindow()!=scope.Handle ||
+            !GetWindowRect(owner,out var fresh) || fresh.Right<=fresh.Left || fresh.Bottom<=fresh.Top ||
+            fresh.Rect!=viewport || !IsWindowVisible(owner) || GetWindowThreadProcessId(owner,out int pid)==0 ||
+            pid!=scope.Pid) return false;
+        renderer=owner;
+        return true;
     }
 
     // Resolve UIA duplicates only by the current hit path. No selection
@@ -74,7 +80,7 @@ internal static class BrowserViewport
             return null;
         var viewport=box.Rect;
         if (!scope.Client.Contains(viewport) || Owner(viewport)!=renderer ||
-            !InputSurface.Available(renderer) || documents.Any(d=>d.Current.BoundingRectangle!=viewport))
+            !InputSurface.Available(renderer) || documents.Any(d=>!Duplicate(scope.Client,viewport,d.Current.BoundingRectangle)))
             return null;
         var point=new Point(viewport.Left+viewport.Width/2,viewport.Top+viewport.Height/2);
         var node=AutomationElement.FromPoint(point);

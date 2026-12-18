@@ -40,8 +40,8 @@ internal sealed class TaskBrowser(string goal)
     internal BrowserSearch.ResultPage? Next => advances<2 && page?.Scroll is { CanAdvance:true } ? page : null;
     internal bool ReadingResults => query!=null;
     internal string Evidence => !HasResults ?
-        "仍在搜索结果页。没有可用编号。向下查看请调用 propose_steps，参数为 {\"steps\":[{\"action\":\"scroll\",\"value\":\"down\"}]}。需要协助时用 await_user。" :
-        "搜索结果已显示，尚未打开链接。用户要进入网站时，调用 propose_steps 选择 open_result，value 用本轮 search_results 的 id。"+
+        "仍在搜索结果页。没有可用编号。用户自己选或打开时用 await_user。交给你找时用 scroll down 查找标题。" :
+        "搜索结果已显示，尚未打开链接。用户自己选或打开时用 await_user 等他。交给你选择或已指明结果时，用 open_result 和本轮 search_results 的 id。"+
         (Next!=null ? "不合适用 scroll 下翻或 await_user 请用户选择。" : "不合适用 await_user 请用户选择。");
     internal bool Allows(string words) => !used && TaskSearch.FromRequest(request,words);
 

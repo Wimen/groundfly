@@ -36,14 +36,17 @@ jobs:
           dotnet-version: '10.0.x'
       - name: Build the local-only timing driver
         run: |
-          if ((git rev-parse HEAD:src) -ne 'dc877c4e8fcee629998dce4eed2edb60cdfdd1aa') { throw 'Source mismatch' }
+          if ((git rev-parse HEAD:src) -ne '8510ffcfbd54ecf53cf90f6e43a16ad8b01dff14') { throw 'Source mismatch' }
           dotnet build tests/Groundfly.Windows.Tests -c Release
       - name: Measure private controllers without media, signaling or credentials
         env:
           GROUNDFLY_LOCAL_READY_ONLY: '1'
         run: |
-          & 'tests/Groundfly.Windows.Tests/bin/Release/net10.0-windows/Groundfly.Windows.Tests.exe' --rtc-local-only
-          exit $LASTEXITCODE
+          foreach ($stage in @('timing','fresh','profile-only','approved','local-offers')) {
+            $env:GROUNDFLY_LOCAL_STAGE = $stage
+            & 'tests/Groundfly.Windows.Tests/bin/Release/net10.0-windows/Groundfly.Windows.Tests.exe' --rtc-local-only
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
   offline-edge:
     if: github.repository == 'Wimen/groundfly' && github.ref == 'refs/heads/test/native-app-open' && github.run_attempt == 1 && !inputs.allow_billing && inputs.silent == 'control'
     runs-on: windows-latest
@@ -57,7 +60,7 @@ jobs:
           dotnet-version: '10.0.x'
       - name: Build the diagnostic driver without any model credentials
         run: |
-          if ((git rev-parse HEAD:src) -ne 'dc877c4e8fcee629998dce4eed2edb60cdfdd1aa') { throw 'Source mismatch' }
+          if ((git rev-parse HEAD:src) -ne '8510ffcfbd54ecf53cf90f6e43a16ad8b01dff14') { throw 'Source mismatch' }
           dotnet build tests/Groundfly.Windows.Tests -c Release
       - name: Inspect Edge launch on a clean Windows runner with no model calls
         env:
@@ -78,7 +81,7 @@ jobs:
           dotnet-version: '10.0.x'
       - name: Verify source matches the candidate and build the separate driver
         run: |
-          if ((git rev-parse HEAD:src) -ne 'dc877c4e8fcee629998dce4eed2edb60cdfdd1aa') { throw 'Source mismatch' }
+          if ((git rev-parse HEAD:src) -ne '8510ffcfbd54ecf53cf90f6e43a16ad8b01dff14') { throw 'Source mismatch' }
           dotnet build tests/Groundfly.Windows.Tests -c Release
       - name: Send three synthetic microphone requests and verify the actual Windows foreground after each
         timeout-minutes: 2

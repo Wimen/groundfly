@@ -19,8 +19,14 @@ static class RtcHostTests
             var canceled = new CancellationToken(true);
             await Reject<OperationCanceledException>(RtcHost.CreateAsync(canceled));
             var cancelledCleanup = ObserveCleanup("pre-cancelled",NewFolders());
-            stage = "isolated startup";
-            var host = await RtcHost.CreateAsync(token);
+            stage = "single-use local preparation";
+            var preparation = new RtcPreparation();
+            var ready = preparation.Prepare(false);
+            if (!ReferenceEquals(ready,preparation.Prepare(false)) || !await ready.WaitAsync(token))
+                throw new InvalidOperationException();
+            var host = await preparation.TakeAsync(false,token);
+            await preparation.StopAsync(closing:true);
+            if (!host.Matches(false) || await preparation.Prepare(false)) throw new InvalidOperationException();
             var sendOnly = NewFolders();
             Task<string> pending;
             await using (host)

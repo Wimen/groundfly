@@ -1,6 +1,9 @@
 using System.Diagnostics;
 using System.IO;
 using System.Text.Json;
+using System.Windows;
+using System.Reflection;
+using Groundfly.Core;
 using Groundfly.Windows;
 
 // Offline. No endpoint, provider client, speech capture, desktop capture,
@@ -12,6 +15,7 @@ internal sealed partial class RtcAcceptance
         var probe=new RtcAcceptance();
         try
         {
+            var mode = Env("GROUNDFLY_LOCAL_STAGE");
             Require(OperatingSystem.IsWindows() && Environment.Is64BitProcess && Env("GITHUB_ACTIONS")=="true" &&
                 Env("GITHUB_REPOSITORY")=="Wimen/groundfly" && Env("RUNNER_ENVIRONMENT")=="github-hosted" &&
                 Env("RUNNER_OS")=="Windows" && Env("GITHUB_WORKFLOW")=="Native WebRTC voice check" &&
@@ -20,6 +24,9 @@ internal sealed partial class RtcAcceptance
                 Env("DASHSCOPE_API_KEY")==null && Env("DASHSCOPE_BASE_URL")==null && Env("MOSS_API_KEY")==null);
             foreach(string key in Environment.GetEnvironmentVariables().Keys)
                 if(!Allowed.Contains(key)) Environment.SetEnvironmentVariable(key,null);
+            if(mode is "approved" or "profile-only" or "fresh") return probe.AppQuit(mode);
+            if(mode=="local-offers") return await RtcHostTests.Run();
+            Require(mode=="timing");
             using var limit=new CancellationTokenSource(TimeSpan.FromSeconds(125));
             await probe.MeasureLocalOnly(limit.Token);
             return 0;
@@ -42,7 +49,6 @@ internal sealed partial class RtcAcceptance
 
     async Task MeasureLocalOnly(CancellationToken ct)
     {
-        RtcHost.Probe=step=>Log($"native-stage={step} child_processes={Children().Count}");
         var original=Children().Select(x=>x.Pid).ToHashSet();
         var profiles=Directory.GetDirectories(Path.GetTempPath(),"groundfly-peer-*").ToHashSet(StringComparer.OrdinalIgnoreCase);
         List<Usage> Extra()=>Children().Where(x=>!original.Contains(x.Pid)).ToList();
@@ -74,6 +80,14 @@ internal sealed partial class RtcAcceptance
                 $"working_sets_mib={after.Sum(x=>x.Working)/1048576} profiles={Profiles()} no_extra_message=True");
             Require(Profiles()==1 && after.Count>0);
         }
+        Stage("environment-guard");
+        foreach(string name in new[]{"DASHSCOPE_API_KEY","MOSS_API_KEY"})
+        {
+            Environment.SetEnvironmentVariable(name,"local-marker");
+            try { Require(!await new RtcPreparation().Prepare(false)); }
+            finally { Environment.SetEnvironmentVariable(name,null); }
+        }
+        Require(Extra().Count==0 && Profiles()==0);
         Stage("prepare-before-first-use");
         var preparation=new RtcPreparation();
         long begin=clock.ElapsedMilliseconds;
@@ -81,7 +95,7 @@ internal sealed partial class RtcAcceptance
         Require(ReferenceEquals(ready,preparation.Prepare(false)));
         Require(await ready.WaitAsync(ct));
         Log($"local_preroll_ready_ms={clock.ElapsedMilliseconds-begin} profiles={Profiles()}");
-        await Task.Delay(650,ct);
+        for(int i=0;i<4;i++) { await CheckSockets(Extra()); await Task.Delay(220,ct); }
         long claim=clock.ElapsedMilliseconds;
         var claimed=await preparation.TakeAsync(false,ct);
         await using(claimed)
@@ -123,6 +137,19 @@ internal sealed partial class RtcAcceptance
         await canceled.StopAsync(closing:true).WaitAsync(ct);
         await VerifyCleanup("cancel-before-claim",begin);
 
+        Stage("mismatched-playback");
+        var stale = new RtcPreparation();
+        Require(await stale.Prepare(false).WaitAsync(ct));
+        var other = await stale.TakeAsync(true,ct);
+        await using (other)
+        {
+            await Ready(other,ct);
+            await stale.StopAsync(closing:true).WaitAsync(ct);
+            Require(other.Matches(true) && !other.Matches(false) && Profiles()==1);
+            begin=clock.ElapsedMilliseconds;
+        }
+        await VerifyCleanup("mismatched-playback",begin);
+
         foreach(string run in new[]{"cold-after-use","repeat"})
         {
             Stage("create-"+run);
@@ -139,5 +166,83 @@ internal sealed partial class RtcAcceptance
             await VerifyCleanup(run,stop);
         }
         Log("PASS local ready timing, no RTC start command, sampled no extra events, clean shutdown");
+    }
+    static async Task CheckSockets(List<Usage> webviews)
+    {
+        Require(webviews.Count>0);
+        var matching=webviews.Select(v=>v.Pid).Append(Environment.ProcessId).ToHashSet();
+        using var netstat=Process.Start(new ProcessStartInfo(Path.Combine(Environment.SystemDirectory,"netstat.exe"),"-ano")
+        {
+            CreateNoWindow=true,UseShellExecute=false,RedirectStandardOutput=true
+        }) ?? throw new InvalidOperationException();
+        string lines=await netstat.StandardOutput.ReadToEndAsync();
+        await netstat.WaitForExitAsync();
+        Require(netstat.ExitCode==0);
+        int tcp=0,udp=0;
+        foreach(var row in lines.Split('\n'))
+        {
+            var cells=row.Split((char[]?)null,StringSplitOptions.RemoveEmptyEntries);
+            if(cells.Length<4 || !int.TryParse(cells[^1],out int pid) || !matching.Contains(pid)) continue;
+            if(cells[0]=="TCP" && cells[3]!="LISTENING") ++tcp;
+            if(cells[0]=="UDP") ++udp;
+        }
+        Console.WriteLine($"rtc-window idle TCP_non_listeners={tcp} UDP_bindings={udp}");
+        Require(tcp==0 && udp==0);
+    }
+
+    int AppQuit(string mode)
+    {
+        Stage("desktop-quit-"+mode);
+        var original=Children().Select(x=>x.Pid).ToHashSet();
+        var profiles=Directory.GetDirectories(Path.GetTempPath(),"groundfly-peer-*").ToHashSet(StringComparer.OrdinalIgnoreCase);
+        List<Usage> Extra()=>Children().Where(x=>!original.Contains(x.Pid)).ToList();
+        int Profiles()=>Directory.GetDirectories(Path.GetTempPath(),"groundfly-peer-*").Count(x=>!profiles.Contains(x));
+        Require(QuickStartWindow.MarkSeen() && !ProfileStore.IsSaved && !VoiceGrant.Exists);
+        if(mode!="fresh")
+        {
+            var record=new CloudProfile("sk-isolated-desktop-only",new DashScopeOptions(
+                baseUrl:"https://llm-example.cn-beijing.maas.aliyuncs.com/compatible-mode/v1"));
+            Require(ProfileStore.Save(record));
+            var area=new Rect(0,0,1280,720);
+            if(mode=="approved") Require(VoiceGrant.Remember(record,new DesktopScreen.Layout(area,(1,area)),Permission.Guide));
+        }
+        var app=new Application { ShutdownMode=ShutdownMode.OnMainWindowClose };
+        bool ok=false;
+        long start=0;
+        app.Startup+=async (_,_) =>
+        {
+            try
+            {
+                var manager=new DesktopHost();
+                Require(manager.Start());
+                if(mode=="approved")
+                {
+                    var flags=BindingFlags.Instance|BindingFlags.NonPublic;
+                    var reservation=(RtcPreparation)typeof(DesktopHost).GetField("preparation",flags)!.GetValue(manager)!;
+                    var host=(RtcHost)typeof(RtcPreparation).GetField("waiting",flags)!.GetValue(reservation)!;
+                    Require(await host.Ready.WaitAsync(TimeSpan.FromSeconds(20)));
+                    Require(Profiles()==1 && Extra().Count>0);
+                    await CheckSockets(Extra());
+                }
+                else
+                {
+                    await Task.Delay(950);
+                    Require(Profiles()==0 && Extra().Count==0);
+                }
+                Log($"dock_mode={mode} profiles={Profiles()} child_processes={Extra().Count}");
+                ok=true;
+            }
+            catch(Exception ex) { Failure(ex); }
+            finally
+            {
+                start=clock.ElapsedMilliseconds;
+                if(app.MainWindow!=null) app.MainWindow.Close();
+                else app.Shutdown(1);
+            }
+        };
+        int result=app.Run();
+        Log($"after_exit={mode} elapsed_ms={clock.ElapsedMilliseconds-start} profiles={Profiles()} child_processes={Extra().Count}");
+        Require(ok && result==0 && Profiles()==0 && Extra().Count==0);
+        return result;
     }
 }

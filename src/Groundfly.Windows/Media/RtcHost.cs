@@ -22,7 +22,6 @@ internal sealed class MediaStartupException(bool missing=false) : IOException("M
 // signaling and interprets the envelope protocol. No host objects are exposed.
 internal sealed class RtcHost : QwenRtcConnection.IRawPeer
 {
-    internal static Action<string>? Probe;
     const string Page = "https://peer.groundfly.invalid/";
     const int MaxEnvelope = 2_097_152, MaxQueuedChars = 4_194_304, MaxItems = 64;
     static readonly Lazy<bool> Loader = new(SelectLoader);
@@ -227,7 +226,6 @@ internal sealed class RtcHost : QwenRtcConnection.IRawPeer
         var released = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         try
         {
-            Probe?.Invoke("check-loader");
             if (closing.Task.IsCompleted || HasDebugOverride() || !Loader.Value) return;
             // No WS_VISIBLE on the owner. Keep the child controller active
             // without a taskbar entry, a focusable window or any device access.
@@ -241,7 +239,6 @@ internal sealed class RtcHost : QwenRtcConnection.IRawPeer
             // Keep this exact temporary directory pinned against a rename or
             // replacement until its contents have been removed.
             owner = PinDirectory(folder.FullName);
-            Probe?.Invoke("create-environment");
             env = await CoreWebView2Environment.CreateAsync(null,folder.FullName,new CoreWebView2EnvironmentOptions
             {
                 AllowSingleSignOnUsingOSPrimaryAccount = false,
@@ -254,21 +251,17 @@ internal sealed class RtcHost : QwenRtcConnection.IRawPeer
                 ExclusiveUserDataFolderAccess = true,
                 IsCustomCrashReportingEnabled = true
             });
-            Probe?.Invoke("environment-ready");
             if (closing.Task.IsCompleted || !string.Equals(Path.TrimEndingDirectorySeparator(env.UserDataFolder),
                 folder.FullName,StringComparison.OrdinalIgnoreCase)) return;
             env.BrowserProcessExited += (_,_) => { released.TrySetResult(); Retire(); };
             var options = env.CreateCoreWebView2ControllerOptions();
             options.IsInPrivateModeEnabled = true;
-            Probe?.Invoke("create-controller");
             controller = await env.CreateCoreWebView2ControllerAsync(window.Handle,options);
-            Probe?.Invoke("controller-ready");
             if (closing.Task.IsCompleted || !controller.CoreWebView2.Profile.IsInPrivateModeEnabled) return;
             controller.AllowExternalDrop = false;
             controller.Bounds = new System.Drawing.Rectangle(0,0,8,8);
             controller.IsVisible = true;
             page = controller.CoreWebView2;
-            Probe?.Invoke("load-private-page");
             LoadPeer(page,env);
             await closing.Task;
         }
@@ -295,7 +288,6 @@ internal sealed class RtcHost : QwenRtcConnection.IRawPeer
                 catch (Exception) { /* A failed renderer may no longer answer. */ }
             }
             page = null;
-            Probe?.Invoke("close-controller");
             try { controller?.Close(); } catch (Exception) { }
             try
             {
@@ -304,12 +296,10 @@ internal sealed class RtcHost : QwenRtcConnection.IRawPeer
                 // public five-second disposal deadline has already elapsed.
                 if (controller != null)
                 {
-                    Probe?.Invoke("await-browser-release");
                     cleanup = "waiting-for-browser";
                     try { await released.Task.WaitAsync(TimeSpan.FromSeconds(8)); }
                     catch (TimeoutException) { cleanup = "browser-timeout"; }
                 }
-                Probe?.Invoke("private-cleanup");
                 if (folder != null && owner != null && (controller == null || released.Task.IsCompleted))
                     await RemovePrivateFolder(folder,owner);
             }

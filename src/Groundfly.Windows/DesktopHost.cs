@@ -10,6 +10,7 @@ internal sealed class DesktopHost
 {
     const int Summon = 0x4746, Setup = 0x4747;
     readonly DesktopDispatch dispatch = new();
+    readonly RtcPreparation preparation = new();
     readonly FloatingDock dock;
     DesktopBar? bar;
     ConnectionDialog? settings;
@@ -45,6 +46,7 @@ internal sealed class DesktopHost
             dock.Closing += (_,_) =>
             {
                 quitting = true;
+                _ = preparation.StopAsync(closing:true);
                 if (shortcutAvailable) UnregisterHotKey(hwnd,Summon);
                 if (setup) UnregisterHotKey(hwnd,Setup);
             };
@@ -71,13 +73,25 @@ internal sealed class DesktopHost
     {
         CloudProfile.Override = SavedProfile(Environment.GetEnvironmentVariable,ProfileStore.Load);
         Application.Current.MainWindow = dock;
+        // Only after the dock is gone, give the independent STA a bounded
+        // grace period to remove an unclaimed private profile.
+        Application.Current.Exit += (_,_) => preparation.StopAsync(closing:true).Wait(TimeSpan.FromSeconds(4));
         ShowDock();
         seenQuickStart = QuickStartWindow.Seen;
 #if GROUNDFLY_FIXTURES
         if (typedFixture) return true;
 #endif
         if (!seenQuickStart) ShowQuickStart();
+        if (VoiceGrant.Exists) PrepareLocalVoice();
         return true;
+    }
+
+    // This local reservation receives no profile, endpoint, media or key.
+    // Never start another controller just because the user stopped speaking.
+    void PrepareLocalVoice()
+    {
+        if (!quitting && dock.VoiceReady && CloudProfile.Override is { UseRtc:true } saved)
+            _ = preparation.Prepare(saved.Playback);
     }
 
     internal void Identify()
@@ -124,6 +138,7 @@ internal sealed class DesktopHost
     {
         if (bar != null || settings != null || quitting) return;
         ClearQuickStart(clicked);
+        _ = preparation.StopAsync();
         settings = new ConnectionDialog
         {
             FirstRun = CloudProfile.ForDesktop() == null,
@@ -131,13 +146,15 @@ internal sealed class DesktopHost
             ShowInTaskbar = true, Topmost = true
         };
         dock.Hide();
-        try { settings.ShowDialog(); }
+        bool saved = false;
+        try { saved = settings.ShowDialog()==true; }
         finally
         {
             settings = null;
             // Save, cancellation and removal all return to the same dock.
             // None of them start a microphone or desktop share.
             ShowDock();
+            if (saved) PrepareLocalVoice();
         }
     }
 
@@ -172,7 +189,9 @@ internal sealed class DesktopHost
         ClearQuickStart(clicked);
         try
         {
-            var current = new DesktopBar(DesktopTarget.ForDesktop(foreground),dock.Anchor,dispatch);
+            if (!compose) PrepareLocalVoice();
+            var current = new DesktopBar(DesktopTarget.ForDesktop(foreground),dock.Anchor,dispatch)
+                { VoicePreparation = compose ? null : preparation };
 #if GROUNDFLY_FIXTURES
             if (compose)
             {
@@ -185,6 +204,7 @@ internal sealed class DesktopHost
             current.Closed += (_,_) =>
             {
                 bar = null;
+                _ = preparation.StopAsync();
                 ShowDock();
                 if (!quitting && current.DockNotice is { } notice) dock.ShowNotice(notice);
             };
@@ -196,6 +216,7 @@ internal sealed class DesktopHost
         }
         catch (Exception)
         {
+            _ = preparation.StopAsync();
             bar?.Close();
             bar = null;
             ShowDock();

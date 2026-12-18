@@ -54,6 +54,7 @@ public partial class DesktopBar
     // belongs to the separate test harness, including during cold startup,
     // a rejected permission and a failed connection.
     bool voiceEntry;
+    internal RtcPreparation? VoicePreparation { get; init; }
     internal void PrepareVoiceEntry()
     {
         voiceEntry=true;
@@ -550,7 +551,7 @@ public partial class DesktopBar
                 // A typed request has no microphone or VAD boundary. Only that
                 // explicit mode may open the manual-input transport.
                 using var manual = typed ? new ProviderSession(profile) : null;
-                await using var rtc = typed ? null : await DesktopMedia.ConnectAsync(profile,omni.Token,mode == ShareMode.Live);
+                await using var rtc = typed ? null : await DesktopMedia.ConnectAsync(profile,omni.Token,mode == ShareMode.Live,VoicePreparation);
                 if (manual != null) await manual.ConnectAsync(omni.Token);
                 ct.ThrowIfCancellationRequested();
                 if (request != source || (!IsActive && !Following) || !FrameCurrent(frame)) throw new InvalidOperationException();

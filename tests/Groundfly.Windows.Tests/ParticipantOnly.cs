@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.IO;
+using System.Windows.Automation;
 using Groundfly.Windows;
 using Groundfly.Core;
 using static Groundfly.Windows.Native;
@@ -33,6 +34,12 @@ internal sealed partial class RtcAcceptance
         Require(outcome.Outcome==Outcome.Done && searches==1);
         await Task.Delay(2950,ct);
         Require(edge.Owns(target.Handle) && GetForegroundWindow()==target.Handle);
+        var state=new TaskBrowser("五子棋");
+        var view=CollaborationView.Read(target,dispatch.ScreenRevision,false,true,ct);
+        Require(outcome.SearchStamp!=null);
+        state.Complete(new(DesktopAction.WebSearch,"五子棋"),view.Frame!.Scope!.Value,outcome.SearchStamp);
+        await state.ReadAsync(view,ct);
+        Console.WriteLine($"search_before_user rows={state.Titles?.Length} active={state.ReadingResults} bound={state.BoundPage}");
         int port=await edge.ObserverPortAsync(ct);
         var info=new ProcessStartInfo("python") { UseShellExecute=false, CreateNoWindow=true };
         foreach(var value in new[] { "-B","tests/browser/user_handoff.py",port.ToString(),
@@ -43,6 +50,24 @@ internal sealed partial class RtcAcceptance
             while(!p.HasExited && !File.Exists("handoff/ready") && !File.Exists("handoff/failed")) await Task.Delay(90,ct);
             if(p.HasExited || File.Exists("handoff/failed") || !await Task.Run(()=>IsBoard(target),ct)) return 1;
             Console.WriteLine("PASS / participant chose a real search result and prepared a board without a move");
+            await Task.Delay(2700,ct);
+            Require(edge.Owns(target.Handle) && GetForegroundWindow()==target.Handle);
+            for(int n=0;n<2;n++)
+            {
+                var sample=CollaborationView.Read(target,dispatch.ScreenRevision,false,true,ct);
+                var scope=sample.Frame!.Scope!.Value;
+                var result=await Task.Run(()=>BrowserSearch.Inspect(target,ct,"五子棋",outcome.SearchStamp),ct);
+                var check=await Task.Run(()=>BrowserSearch.CheckLanding(target,scope,sample.Tick,ct),ct);
+                var delay=Stopwatch.StartNew();
+                state.Resume(null);
+                await state.ReadAsync(sample,ct);
+                state.Recheck(sample);
+                Console.WriteLine($"resume sample={n} duration_ms={delay.ElapsedMilliseconds} scope_equal={scope==view.Frame!.Scope} tick={sample.Tick!=null} left={result.Left} found={result.Found!=null} blocked={result.Interruption!=null} pending={check!=null} reading={state.ReadingResults} bound={state.BoundPage}");
+                await Task.Run(()=>InspectOuter(target),ct);
+                if(!state.ReadingResults) break;
+            }
+            Require(!state.ReadingResults && !state.BoundPage && !state.Reordered());
+            Console.WriteLine("PASS / an explicit handback retires the old browser search");
         }
         finally
         {
@@ -51,5 +76,33 @@ internal sealed partial class RtcAcceptance
             catch(TimeoutException) { p.Kill(entireProcessTree:true); }
         }
         return p.HasExited && p.ExitCode==0 ? 0 : 1;
+    }
+
+    static void InspectOuter(DesktopTarget target)
+    {
+        var root=AutomationElement.FromHandle(target.Handle);
+        foreach(var (kind,prop,val) in new[]{(ControlType.TabItem,SelectionItemPattern.IsSelectedProperty,true),
+            (ControlType.Document,AutomationElement.IsOffscreenProperty,false)})
+        {
+            var matches=root.FindAll(TreeScope.Descendants,new AndCondition(new PropertyCondition(AutomationElement.ControlTypeProperty,kind),
+                new PropertyCondition(prop,val)));
+            Console.WriteLine($"targets role={kind.ProgrammaticName} count={matches.Count}");
+            foreach(AutomationElement item in matches.Cast<AutomationElement>().Take(5))
+            {
+                var info=item.Current;
+                var node=item;
+                int depth=0;
+                string status="deep";
+                for(;depth<32;depth++)
+                {
+                    var next=TreeWalker.RawViewWalker.GetParent(node);
+                    if(next==null) { status="none"; break; }
+                    if(next.Current.ControlType==ControlType.Document) { status="inside"; break; }
+                    if(Automation.Compare(root,next)) { status="outer"; break; }
+                    node=next;
+                }
+                Console.WriteLine($"target active={!info.IsOffscreen} same_pid={info.ProcessId==target.Pid} enabled={info.IsEnabled} level={depth} parent={status} width={(int)info.BoundingRectangle.Width} height={(int)info.BoundingRectangle.Height}");
+            }
+        }
     }
 }

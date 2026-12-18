@@ -1,5 +1,5 @@
 name: Windows validation
-run-name: Verify the installed 034f432 to 3b6e647 update as a standard user
+run-name: Verify the installed 034f432 to 3cc5dbd update as a standard user
 on:
   workflow_dispatch:
     inputs:
@@ -12,7 +12,7 @@ permissions:
   actions: read
 jobs:
   reinstall:
-    if: github.repository == 'Wimen/groundfly' && github.ref == 'refs/heads/test/check-transport' && github.run_attempt == 1 && inputs.source_run == '50252637966'
+    if: github.repository == 'Wimen/groundfly' && github.ref == 'refs/heads/test/check-transport' && github.run_attempt == 1 && inputs.source_run == '50259493174'
     runs-on: windows-latest
     timeout-minutes: 7
     steps:
@@ -22,11 +22,11 @@ jobs:
       - name: Verify the release currently in use and the new successful main build
         env:
           GH_TOKEN: ${{ github.token }}
-          RUN_ID: '50252637966'
+          RUN_ID: '50259493174'
         shell: bash
         run: |
           set -euo pipefail
-          test "$(gh api repos/Wimen/groundfly/actions/runs/$RUN_ID --jq .head_sha)" = 3b6e6476079d2f058d5b2bdafca05955c8f01e48
+          test "$(gh api repos/Wimen/groundfly/actions/runs/$RUN_ID --jq .head_sha)" = 3cc5dbd249a3f4ebf000f2c363d97016fe38560f
           python scripts/fetch_windows_build.py --installer
           gh api -H "Accept: application/octet-stream" repos/Wimen/groundfly/releases/assets/899591869 > old.zip
           echo '50564536c7fde74e09284c72ac447a6ff9278095a6aef7c944f333fa9ecbe084  old.zip' | sha256sum -c -

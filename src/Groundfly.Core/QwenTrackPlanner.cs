@@ -113,7 +113,7 @@ public sealed class QwenTrackPlanner
     // Reading is useful after waiting, handing control back, moving to a
     // different surface or retiring a proposal. Never poll the model at rest.
     bool NeedsView(Collaboration.Turn turn) => turn.ReadChangedView!=null && accepted!=null &&
-        (turn.Receipt is "Changed" or "Resumed" or "HandedBack" or "Stale" or "Rejected" ||
+        (turn.ChangedAfterDrawing || turn.Receipt is "Changed" or "Resumed" or "HandedBack" or "Stale" or "Rejected" ||
             turn.Receipt=="Done" && accepted.Command?.Action is DesktopAction.Switch or DesktopAction.OpenApp
                 or DesktopAction.Scroll or DesktopAction.Click);
 

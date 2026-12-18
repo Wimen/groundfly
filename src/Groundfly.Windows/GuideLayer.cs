@@ -200,7 +200,7 @@ internal sealed class GuideLayer(IReadOnlyList<DesktopMatch> marks, IReadOnlyLis
             bool arrow = cmd.Shape == MarkerShape.Arrow;
             var target = arrow ? DesktopMarker.Focus(Local(mark.Bounds), mark.IsCheckbox) : targets[i];
             var note = edit?.Text ?? cmd.Note;
-            var copy = (mark.Id.Length == 0 ? "约在这里 · " : "") + (note ?? cmd.Value);
+            var copy = note ?? (mark.Id.Length == 0 ? "约在这里 · " : "") + cmd.Value;
             int ordinal = edit?.Number ?? (marks.Count > 1 ? i + 1 : 0);
             // Preserve the caption before falling back to a number. A large
             // label in a narrow row can grow only as far as the row permits.

@@ -7,12 +7,8 @@ using static Groundfly.Windows.Native;
 internal static class BrowserSearchTests
 {
     const string Query="双人五子棋网页版";
-    internal static async Task<int> Run()
+    internal static async Task<DesktopTarget> Launch(IsolatedEdge edge,CancellationToken ct)
     {
-        if (!DayRecorder.Allowed || Environment.GetEnvironmentVariable("GITHUB_REPOSITORY")!="Wimen/groundfly") return 2;
-        using var stop=new CancellationTokenSource(TimeSpan.FromSeconds(50));
-        var ct=stop.Token;
-        await using var edge=new IsolatedEdge();
         var app=BrowserLaunch.Resolve("edge",ct) ?? throw new InvalidOperationException();
         app.Open();
         nint current;
@@ -23,6 +19,16 @@ internal static class BrowserSearchTests
         } while (!edge.Owns(current) || !app.Matches(current));
         var browser=DesktopTarget.ForDesktop(current);
         await Task.Delay(1400,ct);
+        return browser;
+    }
+    internal static async Task<int> Run()
+    {
+        if (!DayRecorder.Allowed || Environment.GetEnvironmentVariable("GITHUB_REPOSITORY")!="Wimen/groundfly") return 2;
+        using var stop=new CancellationTokenSource(TimeSpan.FromSeconds(50));
+        var ct=stop.Token;
+        await using var edge=new IsolatedEdge();
+        var browser=await Launch(edge,ct);
+        var current=browser.Handle;
         var dispatch=new DesktopDispatch();
         var clock=Stopwatch.StartNew();
         var result=await dispatch.RunAsync(ticket=>BrowserSearch.Search(browser,Query,ticket),ct);
@@ -32,13 +38,26 @@ internal static class BrowserSearchTests
         clock.Restart();
         var candidates=await Task.Run(()=>BrowserSearch.Results(browser,ct,Query),ct);
         Console.WriteLine($"SEARCH candidates={candidates.Length} keyword={candidates.Count(c=>c.Title.Contains("五子棋"))} elapsed_ms={clock.ElapsedMilliseconds}");
+        if (candidates.Length==0)
+        {
+            var unbound=await Task.Run(()=>BrowserSearch.Results(browser,ct),ct);
+            Console.WriteLine($"SEARCH headings before query verification={unbound.Length}");
+        }
         var root=AutomationElement.FromHandle(current);
         AutomationElement[] Get(ControlType kind) => root.FindAll(TreeScope.Descendants,
             new PropertyCondition(AutomationElement.ControlTypeProperty,kind)).Cast<AutomationElement>().ToArray();
         foreach (var d in Get(ControlType.Document).Take(5)) {
             var v=d.GetCurrentPropertyValue(ValuePattern.ValueProperty,true) as string;
             if (Uri.TryCreate(v,UriKind.Absolute,out var uri))
+            {
+                foreach (var part in uri.Query.Split('&'))
+                {
+                    var term=Uri.UnescapeDataString(part[(part.IndexOf('=')+1)..].Replace('+',' '));
+                    if (term.Contains(Query))
+                        Console.WriteLine($"SEARCH term exact={term==Query} prefixed={term=="? "+Query} compact={term=="?"+Query} extra={term.Length-Query.Length}");
+                }
                 Console.WriteLine($"SEARCH page protocol={uri.Scheme} bing={uri.Host.EndsWith(".bing.com")} path={uri.AbsolutePath=="/search"} query={Uri.UnescapeDataString(uri.Query).Contains(Query)} visible={!d.Current.IsOffscreen}");
+            }
             else Console.WriteLine("SEARCH no document URL");
         }
         var links=Get(ControlType.Hyperlink);

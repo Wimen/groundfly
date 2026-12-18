@@ -26,7 +26,10 @@ internal static partial class BrowserSearch
             int equals = pair.IndexOf('=');
             if (equals <= 0) continue;
             var term = Uri.UnescapeDataString(pair[(equals+1)..].Replace('+',' '));
-            if (term.Equals(query,StringComparison.OrdinalIgnoreCase)) return true;
+            // Chromium providers can retain the literal forced-search
+            // prefix in the submitted value. Do not accept arbitrary partials.
+            if (term.Equals(query,StringComparison.OrdinalIgnoreCase) ||
+                term.Equals("? " + query,StringComparison.OrdinalIgnoreCase)) return true;
         }
         return false;
     }

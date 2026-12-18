@@ -74,6 +74,11 @@ static partial class Program
             SystemTextSizeTests.DiagnoseAsync().GetAwaiter().GetResult();
             return 0;
         }
+        if (args is ["--search-results"])
+        {
+            BrowserResultFixture.Run().GetAwaiter().GetResult();
+            return 0;
+        }
         if (args is ["--search-check"]) return BrowserSearchTests.Run().GetAwaiter().GetResult();
         if (args is ["--new-tab"])
         {

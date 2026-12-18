@@ -1,0 +1,162 @@
+using System.Net.Http;
+using System.Net.WebSockets;
+using System.Text;
+using System.Text.Json;
+using Groundfly.Core;
+using Groundfly.Windows;
+using static Groundfly.Windows.Native;
+
+// Supply two offline HTML responses solely to the test-owned Edge process.
+// No production path connects to DevTools. The synthetic .test pages receive
+// no requests from the network, script, cookies, credentials, or model input.
+internal sealed class BrowserResultFixture(CancellationToken ct) : IDisposable
+{
+    const string Search = "https://reader.test/search?q=weekly+report";
+    const string Report = "https://reader.test/report";
+    const string Html = """
+        <!doctype html><meta charset="utf-8"><title>Weekly report results</title>
+        <link rel="icon" href="data:,">
+        <h1>Results</h1><a href="/navigation">Navigation</a>
+        <h2><a href="/report">Public weather report</a></h2>
+        <a href="/news"><h3>Public weather news</h3></a>
+        <h2><a href="/copy">Duplicate</a></h2><h2><a href="/other">Duplicate</a></h2>
+        <h2><a href="about:blank">Local link</a></h2>
+        <h2 hidden><a href="/hidden">Hidden heading</a></h2>
+        <input aria-label="Address and search bar">
+        <div role="tab" aria-selected="true">Page tab</div>
+        """;
+
+    readonly ClientWebSocket socket = new();
+    int id;
+    public void Dispose() => socket.Dispose();
+
+    async Task<int> Send(string method, object data)
+    {
+        int next=++id;
+        byte[] bytes=JsonSerializer.SerializeToUtf8Bytes(new { id=next,method,@params=data });
+        await socket.SendAsync(new ArraySegment<byte>(bytes),WebSocketMessageType.Text,true,ct);
+        return next;
+    }
+
+    async Task<JsonElement> Read(Func<JsonElement,bool> need)
+    {
+        var storage = new byte[32768];
+        while (true)
+        {
+            int used=0;
+            while (true)
+            {
+                if (used>=storage.Length) throw new InvalidOperationException("Unexpected test event size");
+                var part=await socket.ReceiveAsync(new ArraySegment<byte>(storage,used,storage.Length-used),ct);
+                if (part.MessageType!=WebSocketMessageType.Text) throw new InvalidOperationException("Unexpected test event");
+                used+=part.Count;
+                if (part.EndOfMessage) break;
+            }
+            using var parsed=JsonDocument.Parse(new ReadOnlyMemory<byte>(storage,0,used));
+            var packet=parsed.RootElement;
+            if (packet.TryGetProperty("error",out _)) throw new InvalidOperationException("Offline browser event failed");
+            if (need(packet)) return packet.Clone();
+        }
+    }
+
+    async Task Start(IsolatedEdge edge)
+    {
+        int port=await edge.ObserverPortAsync(ct);
+        using var client=new HttpClient(new SocketsHttpHandler { UseProxy=false,AllowAutoRedirect=false });
+        using var list=JsonDocument.Parse(await client.GetStringAsync($"http://127.0.0.1:{port}/json/list",ct));
+        var tab=list.RootElement.EnumerateArray().Single(t=>t.GetProperty("type").GetString()=="page" &&
+            t.GetProperty("url").GetString()=="about:blank");
+        var endpoint=new Uri(tab.GetProperty("webSocketDebuggerUrl").GetString()!);
+        if (endpoint.Scheme!="ws" || endpoint.Host!="127.0.0.1" || endpoint.Port!=port ||
+            !endpoint.AbsolutePath.StartsWith("/devtools/page/",StringComparison.Ordinal))
+            throw new InvalidOperationException("Unexpected local test endpoint");
+        socket.Options.Proxy=null;
+        await socket.ConnectAsync(endpoint,ct);
+        int ack=await Send("Fetch.enable",new { patterns=new[]{new { urlPattern="https://reader.test/*" }} });
+        await Read(e=>e.TryGetProperty("id",out var i) && i.GetInt32()==ack);
+        await Send("Page.navigate",new { url=Search });
+        await Serve(Search,Html);
+    }
+
+    async Task Serve(string expected, string html)
+    {
+        var paused=await Read(e=>e.TryGetProperty("method",out var key) && key.GetString()=="Fetch.requestPaused");
+        var envelope=paused.GetProperty("params");
+        if (envelope.GetProperty("request").GetProperty("url").GetString()!=expected)
+            throw new InvalidOperationException("Wrong browser request");
+        int ack=await Send("Fetch.fulfillRequest",new {
+            requestId=envelope.GetProperty("requestId").GetString(),responseCode=200,
+            responseHeaders=new[] {new {name="Content-Type",value="text/html; charset=UTF-8"}},
+            body=Convert.ToBase64String(Encoding.UTF8.GetBytes(html))
+        });
+        await Read(e=>e.TryGetProperty("id",out var i) && i.GetInt32()==ack);
+    }
+
+    static void Queries()
+    {
+        foreach (string query in new[]{"景点 天气","Native browser test","Road trip 2027","程序设计"})
+            if (!BrowserSearch.ValidQuery(query)) throw new InvalidOperationException("Search words rejected");
+        foreach (string query in new[]{"","x","42","localhost:8080","https://example.org/search", "example.org",
+            "file:///c:/path","edge://settings","browser.exe","C:\\test","？网址","a\nb","a\tb","a  b","%20",
+            "cmd","PowerShell GetHelp","pwsh","query→here","新闻。com","news;exit","notes|more","姓名@email",
+            "name#fragment","名前！","outside\u202Ename", " space","space ",new string('x',73)})
+            if (BrowserSearch.ValidQuery(query)) throw new InvalidOperationException("Invalid search accepted");
+        foreach (string address in new[]{"https://reader.test/?q=weekly+report",
+            "https://reader.test/find?start=4&term=weekly%20report&more=yes"})
+            if (!BrowserSearch.SearchPage(new(address),"weekly report"))
+                throw new InvalidOperationException("Query not verified");
+        foreach (string address in new[]{"http://reader.test/?q=weekly+report","https://127.0.0.1/?q=weekly+report",
+            "https://server.local/?q=weekly+report","https://account@reader.test/?q=weekly+report",
+            "https://reader.test/?q=another+weekly+report","https://reader.test/#q=weekly+report"})
+            if (BrowserSearch.SearchPage(new(address),"weekly report"))
+                throw new InvalidOperationException("Invalid search proof accepted");
+        Console.WriteLine("PASS / public query validation and full query-value readback");
+    }
+
+    internal static async Task Run()
+    {
+        Queries();
+        if (!DayRecorder.Allowed) throw new InvalidOperationException("Requires a disposable test desktop");
+        using var stop=new CancellationTokenSource(TimeSpan.FromSeconds(50));
+        var ct=stop.Token;
+        await using var edge=new IsolatedEdge(observe:true);
+        var target=await BrowserSearchTests.Launch(edge,ct);
+        using var fixture=new BrowserResultFixture(ct);
+        Console.WriteLine("FIXTURE starting offline responses");
+        await fixture.Start(edge);
+        await Task.Delay(1100,ct);
+        Console.WriteLine("FIXTURE reading headings");
+        var rows=await Task.Run(()=>BrowserSearch.Results(target,ct,"weekly report"),ct);
+        Console.WriteLine($"FIXTURE titles={rows.Length} direct={rows.Count(r=>r.Title=="Public weather report")} nested={rows.Count(r=>r.Title=="Public weather news")}");
+        if (rows.Length!=2 || !rows.Select(r=>r.Title).SequenceEqual(["Public weather report","Public weather news"]) ||
+            BrowserSearch.Results(target,ct,"other terms").Length!=0)
+            throw new InvalidOperationException("Unexpected headings or search context");
+
+        var dispatch=new DesktopDispatch();
+        int claims=0;
+        async Task Reject(DesktopDispatch.PreviewInput? input)
+        {
+            try
+            {
+                await dispatch.RunAsync(t=>BrowserSearch.Open(target,rows[0],t),ct,
+                    onClaim:()=>claims++,previewInput:input);
+            }
+            catch (InvalidOperationException) { return; }
+            throw new InvalidOperationException("Invalid browser choice was dispatched");
+        }
+        await Reject(new(1,()=>2));
+        Console.WriteLine("FIXTURE stale preview rejected");
+        var action=dispatch.RunAsync(t=>BrowserSearch.Open(target,rows[0],t),ct,onClaim:()=>claims++);
+        var landing=fixture.Serve(Report,"<!doctype html><title>Public weather report</title><link rel=icon href='data:,'><h1>Weather</h1>");
+        if (await Task.WhenAny(action,landing)==action && (await action).Outcome!=Outcome.Done)
+            throw new InvalidOperationException("No verified document change");
+        await landing;
+        Console.WriteLine("FIXTURE selected document requested");
+        var result=await action;
+        Console.WriteLine($"FIXTURE opened={result.Outcome} claims={claims}");
+        await Reject(null);
+        if (result.Outcome!=Outcome.Done || claims!=1 || !edge.Owns(GetForegroundWindow()))
+            throw new InvalidOperationException("Browser navigation was not verified");
+        Console.WriteLine("PASS / native Edge UIA search headings, verified click, stale preview and stale result refused");
+    }
+}

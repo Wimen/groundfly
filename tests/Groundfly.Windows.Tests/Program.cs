@@ -52,6 +52,7 @@ static partial class Program
     {
         using var profileIsolation = ProfileStore.UseTemporaryDirectoryForTests();
         if (args is ["--verify-grant"]) return VoiceGrantTests.VerifyInChild(profileIsolation.Folder);
+        if (args is ["--presentation-probe"]) return PresentationProbe.Run();
         if (args is ["--check-path"]) return CheckConnection.Run();
         if (args is ["--rtc-window-live"]) return RtcAcceptance.Run();
         if (args is ["--rtc-window-live","--fixture"]) return RtcAcceptance.Fixture();
@@ -144,7 +145,7 @@ static partial class Program
             return DesktopTests.Run(args[0] == "--speech-position-live", spokenVision: true, change: VisionChange.PositionOnly);
         if (args is ["--vision"] or ["--vision-live"]) return DesktopTests.Run(args[0] == "--vision-live", true);
         if (args is ["--desktop"] or ["--desktop-text-live"]) return DesktopTests.Run(args[0] == "--desktop-text-live");
-        if (args is not (["--chart-workspace"] or ["--excel-installed"] or ["--offline"] or ["--live"] or ["--correction"] or ["--correction-live"])) return 2;
+        if (args is not (["--only-settings"] or ["--chart-workspace"] or ["--excel-installed"] or ["--offline"] or ["--live"] or ["--correction"] or ["--correction-live"])) return 2;
         var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
         var window = new MainWindow(smoke: args[0] != "--excel-installed", previewMs: args[0] switch
         {
@@ -162,6 +163,13 @@ static partial class Program
                 {
                     if (args[0] == "--chart-workspace") await ChartWorkspaceTests.Run(window);
                     else await ChartWorkspaceTests.Installed(window);
+                    app.Shutdown(0);
+                    return;
+                }
+                if (args[0] == "--only-settings")
+                {
+                    await SettingsTests.Run(window);
+                    await ProviderSettingsTests.Run(window);
                     app.Shutdown(0);
                     return;
                 }

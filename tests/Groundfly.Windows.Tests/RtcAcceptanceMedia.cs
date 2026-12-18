@@ -193,6 +193,8 @@ internal sealed partial class RtcAcceptance
                                 Require(Starts<=2 && Starts==Volatile.Read(ref test.webTurn));
                             if(kind=="response.done" && Volatile.Read(ref test.webTask)==0)
                                 test.CheckWebProposal(packet.RootElement.GetProperty("response"),Starts,BoundInputs,Receipts);
+                            else if(kind=="response.done")
+                                test.CheckWebTask(packet.RootElement.GetProperty("response"));
                             if(kind=="error") test.Log("server_error="+Rejection(packet.RootElement));
                         }
                         if(test.taskTrial && kind=="session.created") Require(Interlocked.Increment(ref sessions)==1);

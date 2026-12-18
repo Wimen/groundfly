@@ -27,7 +27,7 @@ jobs:
           dotnet-version: '10.0.x'
       - name: Build the isolated test driver
         run: |
-          if ((git rev-parse HEAD:src) -ne '75e3ecd73064faeb2b76786c762e1f6f9c1db5ce') { throw 'Wrong app' }
+          if ((git rev-parse HEAD:src) -ne '3f156f31af55d80782e56e3ded9c992a2f578ed2') { throw 'Wrong app' }
           dotnet build tests/Groundfly.Windows.Tests -c Release
       - name: Speak twice on the same peer and verify the model-selected site without retaining the desktop
         timeout-minutes: 3

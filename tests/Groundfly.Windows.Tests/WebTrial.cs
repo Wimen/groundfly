@@ -75,6 +75,37 @@ internal sealed partial class RtcAcceptance
             Interlocked.Increment(ref webOffers)==turn);
     }
 
+    void CheckWebTask(JsonElement response)
+    {
+        static string? S(JsonElement node,string key) => RealtimeResponse.Str(node,key);
+        var status=S(response,"status");
+        var kind=status is "completed" or "cancelled" or "incomplete" or "failed" ? status : "other";
+        if (!response.TryGetProperty("output",out var outputs) || outputs.ValueKind!=JsonValueKind.Array)
+        { Log($"web_response={kind} missing_output"); return; }
+        Log($"web_response={kind} outputs={outputs.GetArrayLength()}");
+        foreach (var item in outputs.EnumerateArray())
+        {
+            if(S(item,"type")=="message")
+            {
+                Log("web_response_message");
+                continue;
+            }
+            if(S(item,"name")!="propose_steps" || S(item,"arguments") is not { } raw)
+            { Log("web_response_no_step"); continue; }
+            try
+            {
+                using var doc=JsonDocument.Parse(raw);
+                var steps=doc.RootElement.GetProperty("steps");
+                string tag=steps.GetArrayLength()==1 ? S(steps[0],"action") switch {
+                    "open_result"=>"row","web_search"=>"search","click"=>"click","open_app"=>"open",
+                    "wait"=>"wait","await_user"=>"hold","blocked"=>"blocked","finish"=>"done",_=>"other"
+                } : "multiple";
+                Log($"web_step={tag} valid={Collaboration.TaskTools.Live.Decode(raw)!=null}");
+            }
+            catch (Exception) { Log("web_step=malformed"); }
+        }
+    }
+
     async Task StartWeb(CloudProfile profile)
     {
         Stage("clean-desktop");

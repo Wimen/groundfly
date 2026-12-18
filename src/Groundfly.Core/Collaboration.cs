@@ -24,6 +24,10 @@ public static partial class Collaboration
         // A visual reaction alone (e.g. animation) cannot grant a second
         // pointer action. This is local evidence, never sent to the model.
         public bool ParticipantInput { get; init; }
+        // The host saw another participant's input and a stable local
+        // change after this completed visual dispatch. One-based, scoped
+        // to this task. Never accept a dispatch number from a tool.
+        public int? ParticipantAfterDispatch { get; init; }
         // An overlay belongs to this observation. It never reaches the
         // application executor, even on a host without a drawing surface.
         public Func<DesktopCommand,CancellationToken,Task<Outcome>>? ShowDrawing { get; init; }
@@ -174,7 +178,7 @@ public static partial class Collaboration
         // A verified control edit and a batch of mouse messages are different
         // evidence. Allow one visual input per handoff. Even a second tool
         // with a different point needs a new turn from the participant.
-        bool needsHandoff=false;
+        long? pendingHandoff=null;
         while (frames<MaxFrames)
         {
             token.ThrowIfCancellationRequested();
@@ -200,6 +204,9 @@ public static partial class Collaboration
             if (control?.TakeWaitBaseline(revision)==true)
             {
                 if (last?.Action!="wait" || receipt!="Changed") return End(Stop.Invalid);
+                // The host has discarded pre-question evidence and is now
+                // watching for a new change against this exact baseline.
+                if (pendingHandoff!=null && current.ParticipantAfterDispatch==null) pendingHandoff=revision;
                 prior=current;
                 lastRevision=revision;
                 refreshView=false;
@@ -220,6 +227,13 @@ public static partial class Collaboration
             }
             control?.Watch(revision,false);
             var facts=conflict==null ? current.Facts : current.Facts+" 上次建议没有执行。核对结果："+conflict;
+            // A user can act during post-click readback, before a wait
+            // even exists. A general input tick is insufficient here.
+            // Consume the proof only after this observation stays fresh.
+            bool participant=pendingHandoff==revision && current.ParticipantAfterDispatch==progress.Dispatched &&
+                current.StillCurrent!=null && current.ReadChangedView!=null &&
+                (last?.Waiting!=true || prior!=null && !current.Image.AsSpan().SequenceEqual(prior.Image));
+            if (participant) facts+=" 上次点击后还观察到参与者操作及局部画面变化。请核对当前步骤。";
             observedAt=captureStart;
             frames++;
             using var moved=current.ReadChangedView==null ? null : new CancellationTokenSource();
@@ -228,7 +242,7 @@ public static partial class Collaboration
             {
                 Intervention=revision,CanCheck=current.Conflict!=null || current.StillCurrent!=null || current.ShowDrawing!=null,
                 ChangedAfterDrawing=receipt=="Displayed" && prior!=null &&
-                    (interrupted || current.Facts!=prior.Facts || !current.Image.AsSpan().SequenceEqual(prior.Image)),
+                    (interrupted || participant || current.Facts!=prior.Facts || !current.Image.AsSpan().SequenceEqual(prior.Image)),
                 ReadChangedView=current.ReadChangedView,Moved=moved?.Token ?? default
             };
             Stage(Phase.Observed);
@@ -278,7 +292,7 @@ public static partial class Collaboration
             bool repeat=receipt=="Displayed" && !turn.ChangedAfterDrawing && step.IsDrawing &&
                 step.Command==last?.Command && step.Action!="annotation";
             bool handoff=last?.Waiting==true && prior!=null &&
-                (receipt=="Resumed" || receipt=="Changed" && current.ParticipantInput &&
+                (receipt=="Resumed" || receipt=="Changed" && current.ParticipantInput && current.ParticipantAfterDispatch==null &&
                     !current.Image.AsSpan().SequenceEqual(prior.Image));
             prior=current;
             last=step;
@@ -313,12 +327,12 @@ public static partial class Collaboration
                 continue;
             }
             control?.Consume(revision);
-            if (handoff) needsHandoff=false;
+            if (handoff || participant) pendingHandoff=null;
             // Only unissued proposals can be reconsidered on an unchanged
             // screen. The new frame still spends budget and gets a new ID.
             conflict=step.Action=="blocked" ? null : current.Conflict?.Invoke(step);
             if (repeat) conflict="这条标注已显示。请等待用户或继续下一步。";
-            if (needsHandoff && !step.Terminal && !step.IsDrawing && !step.Waiting)
+            if (pendingHandoff!=null && !step.Terminal && !step.IsDrawing && !step.Waiting)
                 conflict="上一次点击已经发出。请先核对最新画面，等待对方操作或结束，不要重复点击。";
             if (conflict==null && control!=null && turn.CanCheck && verifiedEdit!=null &&
                 step.Command==verifiedEdit)
@@ -399,7 +413,11 @@ public static partial class Collaboration
                 // Do not poll or upload during an explicit hold. A later
                 // revision wakes Ready and forces a new image even if equal.
                 if (step.RequiresResume) control!.Hold(revision);
-                else control?.Watch(revision,true);
+                else
+                {
+                    if (pendingHandoff!=null && current.ParticipantAfterDispatch==null) pendingHandoff=revision;
+                    control?.Watch(revision,true);
+                }
                 Stage(Phase.Waiting);
                 receipt="Changed";
                 continue;
@@ -441,7 +459,7 @@ public static partial class Collaboration
                 // Local appearance changed. Only a new observation can tell
                 // the planner whether that change met the user's goal.
                 progress.Dispatched++;
-                needsHandoff=true;
+                pendingHandoff=revision;
                 verifiedEdit=null;
                 receipt="Dispatched";
                 refreshView=true;

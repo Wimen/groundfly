@@ -8,6 +8,25 @@ internal static class VisualChangeTests
 {
     internal static void Run()
     {
+        var desktop=new Rect(0,0,1024,768);
+        var layout=new DesktopScreen.Layout(desktop,(1,desktop));
+        var scope=new ControlScope(1,2,3,true,desktop,new Rect(0,84,1024,660),96);
+        var canvas=new BrowserCanvas("document","drawing",scope.Client,new Rect(160,120,500,400));
+        var history=new VisualHistory();
+        history.Record(scope,9,layout,canvas,new(512,333));
+        history.Record(scope,9,layout,canvas,new(310,412));
+        if (history.Conflict(new(512,333))==null || history.Conflict(new(509,335))==null ||
+            history.Conflict(new(512,362))!=null || !history.Facts().Contains("(310,412)") ||
+            history.Facts().Contains("document") || history.Facts().Contains("drawing"))
+            throw new InvalidOperationException("Pointer history lost its scope or exposed a native identifier");
+        history.Observe(scope,10,layout);
+        if (history.Facts()!="" || history.Conflict(new(512,333))!=null)
+            throw new InvalidOperationException("Old pointer survived a tab change");
+        history.Record(scope,10,layout,canvas,new(310,412));
+        history.Record(scope,10,layout,canvas with { Element="other" },new(250,230));
+        if (history.Conflict(new(310,412))!=null) throw new InvalidOperationException("Canvas identity changed");
+        history.Observe(scope with { Pid=3 },10,layout);
+        if (history.Facts()!="") throw new InvalidOperationException("Old pointer survived a process change");
         const int w=216,h=188;
         const int fill=0xBDCADA,edit=0x083799;
         BitmapSource Sample(Func<int,int,int>? draw=null)

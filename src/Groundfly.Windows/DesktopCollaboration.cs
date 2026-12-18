@@ -203,6 +203,7 @@ public partial class DesktopBar
         bool mayRebase=false;
         bool desktopVideo=control.TrackPlanner!=null && restrict==null;
         uint? lastVisualInput=null;
+        var visualHistory=new VisualHistory();
         if (observer!=null && control.TrackPlanner==null) throw new InvalidOperationException("Missing task peer");
         CancellationTokenSource? baseline=null;
         void ForgetBaseline()
@@ -424,6 +425,7 @@ public partial class DesktopBar
                 ObserveDrawings(next,seen==null || !ReferenceEquals(next.Frame,seen.Frame) && !next.Equivalent(seen));
             seen=next;
             Current();
+            visualHistory.Observe(seen.Frame?.Scope,seen.Stamp.Title,seen.Layout);
             // Keep the normal local change check available after a question.
             // Explicit pauses never enter this observation path.
             if (control.RestoringWait && waitingForUser) RememberBaseline(seen);
@@ -455,10 +457,11 @@ public partial class DesktopBar
                 if (step.Command?.Point is not { } point) return null;
                 if (!desktopVideo || scene.Frame?.Scope is not { } scope)
                     return "当前画面无法标注。请使用控件名称，或等待用户操作。";
-                return CollaborationView.Project(scope,scene.Layout,scene.Stamp.Revision,point)==null
-                    ? "所选位置不在前台应用的可见区域。请重新查看完整画面，或等待用户操作。" : null;
+                if (CollaborationView.Project(scope,scene.Layout,scene.Stamp.Revision,point)==null)
+                    return "所选位置不在前台应用的可见区域。请重新查看完整画面，或等待用户操作。";
+                return step.Action=="click" ? visualHistory.Conflict(point) : null;
             }
-            return new(image,seen.Facts)
+            return new(image,seen.Facts+visualHistory.Facts())
             {
                 ParticipantInput=lastVisualInput!=null && seen.Tick!=null && seen.Tick!=lastVisualInput,
                 ShowDrawing=monitored ? (command,active)=>ShowTaskDrawing(scene,command,StillCurrent,active) : null,
@@ -687,6 +690,8 @@ public partial class DesktopBar
                         !Interrupted() && !limit.IsCancellationRequested && dispatch.ScreenRevision==second.Stamp.Revision)
                     {
                         lastVisualInput=sent;
+                        visualHistory.Record(view.Frame!.Scope!.Value,view.Stamp.Title!.Value,view.Layout!,
+                            canvas.Canvas,command.Point!.Value);
                         RequireFreshReview=false;
                         receipt=new(Outcome.Dispatched,"点击处的画面已变化。");
                     }

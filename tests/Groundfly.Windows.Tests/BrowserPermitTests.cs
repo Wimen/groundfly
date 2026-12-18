@@ -7,6 +7,15 @@ internal static class BrowserPermitTests
 {
     internal static async Task Run()
     {
+        // The same viewport may be 50% of a short document or only 20%
+        // after the page lazily appends content below it.
+        BrowserSearch.ScrollPosition before=new(50,50), longer=new(12.5,20);
+        if (!BrowserSearch.ScrollPosition.Aligned(before,longer) ||
+            BrowserSearch.ScrollPosition.Aligned(null,longer) ||
+            BrowserSearch.ScrollPosition.Aligned(before,new(50,20)) ||
+            BrowserSearch.ScrollPosition.Aligned(new(0,97.70),new(0.57,19.55)) ||
+            new BrowserSearch.ScrollPosition(100,20).CanAdvance)
+            throw new InvalidOperationException("An expanding result page was mistaken for a verified scroll");
         var task=new TaskBrowser("查找博物馆");
         var owner=new TaskIntervention();
         if (!task.Allows("博物馆") || task.Allows("书店"))

@@ -219,5 +219,45 @@ internal sealed class BrowserResultFixture(CancellationToken ct) : IDisposable
         if (result.Outcome!=Outcome.Done || claims!=1 || !edge.Owns(GetForegroundWindow()))
             throw new InvalidOperationException("Browser navigation was not verified");
         Console.WriteLine("PASS / native Edge UIA search headings, verified click, stale preview and stale result refused");
+
+        // A full-height result card can hide every selectable heading. It
+        // is still the same verified top-level document, not a blank check
+        // to send PageDown to whichever control happens to have focus.
+        await fixture.Send("Page.navigate",new { url=Search });
+        await fixture.Serve(Search,"""
+            <!doctype html><meta charset="utf-8"><title>Long search results</title>
+            <link rel="icon" href="data:,">
+            <div style="height:105vh">Summary</div>
+            <h2><a href="/report">Public weather report</a></h2>
+            <div style="height:135vh"></div>
+            """);
+        await Task.Delay(650,ct);
+        var page=await Task.Run(()=>BrowserSearch.ReadPage(target,ct,"weekly report"),ct);
+        if (page is not { Rows.Length:0,Scroll.CanAdvance:true })
+            throw new InvalidOperationException($"Empty search viewport was not measurable, rows={page?.Rows.Length} offset={page?.Scroll?.Offset}");
+        var paused=Permit();
+        var vetoed=await dispatch.RunAsync(t=>BrowserSearch.NextPage(target,page,t,paused),ct,
+            onClaim:()=>control.PauseForSpeech(),expectedRevision:paused.ObservedScreen);
+        if (vetoed.Outcome!=Outcome.Unverified || !control.Paused || !control.Resume(control.Revision) ||
+            BrowserSearch.ReadPage(target,ct,"weekly report") is not { } stable || !page.Matches(stable))
+            throw new InvalidOperationException("A paused scroll changed the viewport");
+        var advance=Permit();
+        var scrolled=await dispatch.RunAsync(t=>BrowserSearch.NextPage(target,stable,t,advance),ct,
+            expectedRevision:advance.ObservedScreen);
+        var next=await Task.Run(()=>BrowserSearch.ReadPage(target,ct,"weekly report"),ct);
+        Console.WriteLine($"FIXTURE scroll={scrolled.Outcome} offset={next?.Scroll?.Offset:F3} headings={next?.Rows.Length}");
+        if (scrolled.Outcome!=Outcome.Done || next is not { Rows:[{Title:"Public weather report"}] } ||
+            stable.Matches(next) || next.Rows[0].Matches(rows[0]))
+            throw new InvalidOperationException("A new viewport must have independent result identities");
+        var repeat=Permit();
+        try
+        {
+            await dispatch.RunAsync(t=>BrowserSearch.NextPage(target,stable,t,repeat),ct,
+                onClaim:()=>claims++,expectedRevision:repeat.ObservedScreen);
+            throw new Exception("The previous scroll position was replayed");
+        }
+        catch (DesktopDispatch.InputChanged) { }
+        if (claims!=1) throw new InvalidOperationException("Stale scroll acquired input");
+        Console.WriteLine("PASS / empty search viewport, speech veto, verified document scroll and stale position refusal");
     }
 }

@@ -15,8 +15,8 @@ static partial class Program
     internal static byte[][] WebClips()
     {
         var open=LoadFixture("WebAudio/browser.wav","C1A75F8A111AB2D539A8090A8B5293048A42A42A895B750D7DB73DC204175D6D");
-        // 找个五子棋网站跟我玩一把五子棋。
-        var ask=LoadFixture("WebAudio/search.wav","67FFE175EF6FE51B20BE454BA5337300F2B538C330865185DA36BB16A805907B");
+        // 帮我搜索双人五子棋，找到之后让我来选择。
+        var ask=LoadFixture("WebAudio/search.wav","58E0C3C491466C47CAE074B140B50748C9948EA0F4B07740CC40255F9816A91F");
         // 那就打开第一个吧。 Only after a text-only response with visible titles.
         var choose=LoadFixture("WebAudio/choose.wav","7428E55ACEDC3C56489A4B20A9AB4A0243D35384C35EE8FE25F035676FAC3BD1");
         return [open,ask,choose];
@@ -178,7 +178,7 @@ internal sealed partial class RtcAcceptance
         int proposals=0,local=0,plans=0,searches=0,opens=0,confirmed=0,previews=0;
         long speechEnd()=>Interlocked.Read(ref mic.ClipEnd);
         long elapsed()=>clock.ElapsedMilliseconds-speechEnd();
-        bool failed=false,launched=false,landed=false;
+        bool failed=false,launched=false,landed=false,offered=false;
         int scrolls=0,retired=0;
         int clarification=0;
         TaskIntervention? pendingSelection=null;
@@ -262,6 +262,12 @@ internal sealed partial class RtcAcceptance
             var planner=control.TrackPlanner ?? throw new InvalidOperationException();
             control.Changed+=()=>
             {
+                if (control.Paused && offered && webTurn==2 && !control.NeedsSpokenChoice && control.CanResume)
+                {
+                    Log("offered_choice=True mic_open="+(mic.DeviceStops==0));
+                    Interlocked.CompareExchange(ref pendingSelection,control,null);
+                    return;
+                }
                 if(!control.NeedsSpokenChoice) return;
                 Log("retained_choice=True mic_open="+(mic.DeviceStops==0)+" can_resume="+control.CanResume);
                 if (control.RepeatSpokenChoice) { failed=true; return; }
@@ -297,9 +303,13 @@ internal sealed partial class RtcAcceptance
                 var answer=await planner.ProposeAsync(turn,jpeg,current,cancel);
                 current();
                 VerifyEdge();
+                if (answer?.RequiresResume==true && listed && webTurn==2 && !offered && confirmed>=1)
+                {
+                    offered=true;
+                    return answer;
+                }
                 bool ok=plans==0 ? answer is { Action:"web_search" } && WebScope.Query(answer.Value)
-                    : answer is { Action:"open_result" } && WebScope.Row(answer.Value) ||
-                        answer is { Action:"scroll",Value:"down" } && scrolls<2;
+                    : answer is { Action:"scroll",Value:"down" } && scrolls<2;
                 Log($"task_step={plans+1} proposal={answer?.Action ?? "none"} allowed={ok} after_ms={elapsed()}");
                 if(webTurn==3) ok=answer is { Action:"open_result",Value:"r1" };
                 if(!ok) { failed=true; throw new InvalidOperationException(); }
@@ -364,12 +374,13 @@ internal sealed partial class RtcAcceptance
             Stage("speak-search-and-collaborate");
             Volatile.Write(ref webTurn,2);
             Volatile.Write(ref mic.Requested,2);
-            await WaitUntil(()=>landed && confirmed==2+scrolls || Volatile.Read(ref pendingSelection)!=null,60);
+            await WaitUntil(()=>Volatile.Read(ref pendingSelection)!=null,60);
             if (Volatile.Read(ref pendingSelection) is { } held)
             {
                 await Task.Delay(1250,ct);
-                Require(!landed && !failed && searches==1 && opens==0 && held.NeedsSpokenChoice &&
-                    !held.CanResume && held.Paused && mic.DeviceStarts==1 && mic.DeviceStops==0 &&
+                Require(!landed && !failed && searches==1 && opens==0 &&
+                    (held.NeedsSpokenChoice && !held.CanResume || offered && held.CanResume) &&
+                    held.Paused && mic.DeviceStarts==1 && mic.DeviceStops==0 &&
                     trace.Starts==2 && trace.BoundInputs==2 && plans==confirmed);
                 VerifyEdge();
                 Stage("spoken-selection");

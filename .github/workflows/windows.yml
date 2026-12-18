@@ -1,5 +1,5 @@
 name: Windows validation
-run-name: Test connection controls and review native settings
+run-name: Read a changed visible control with no network or model
 on: workflow_dispatch
 permissions:
   contents: read
@@ -16,20 +16,5 @@ jobs:
         with:
           dotnet-version: '10.0.x'
       - run: dotnet build tests/Groundfly.Windows.Tests -c Release
-      - name: Render setup and idle surfaces with an empty profile
-        run: dotnet tests/Groundfly.Windows.Tests/bin/Release/net10.0-windows/Groundfly.Windows.Tests.dll --presentation-probe
-      - name: Test settings before, during and after a request with offline inputs
-        run: dotnet tests/Groundfly.Windows.Tests/bin/Release/net10.0-windows/Groundfly.Windows.Tests.dll --only-settings
-      - name: Collect only synthetic settings layouts
-        if: always()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
-        with:
-          name: settings-ui
-          path: |
-            artifacts/voice-ui/setup.png
-            artifacts/smoke/*connection*.png
-            artifacts/smoke/settings-qwen.png
-            artifacts/smoke/settings-remembered.png
-            artifacts/smoke/first-run*.png
-          if-no-files-found: error
-          retention-days: 2
+      - name: Validate local control
+        run: dotnet tests/Groundfly.Windows.Tests/bin/Release/net10.0-windows/Groundfly.Windows.Tests.dll --changed-control

@@ -54,6 +54,7 @@ static partial class Program
         if (args is ["--verify-grant"]) return VoiceGrantTests.VerifyInChild(profileIsolation.Folder);
         if (args is ["--presentation-probe"]) return PresentationProbe.Run();
         if (args is ["--check-path"]) return CheckConnection.Run();
+        if (args is ["--changed-control"]) return RtcAcceptance.LocalChanged();
         if (args is ["--rtc-window-live"]) return RtcAcceptance.Run();
         if (args is ["--rtc-window-live","--fixture"]) return RtcAcceptance.Fixture();
         if (args is ["--rtc-host"]) return RtcHostTests.Run().GetAwaiter().GetResult();

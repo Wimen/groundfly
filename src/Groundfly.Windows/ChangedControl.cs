@@ -27,7 +27,7 @@ internal sealed class ChangedControl
             try { token.ThrowIfCancellationRequested(); return inspect(token); }
             catch (Exception ex) when (ex is OperationCanceledException or COMException or ElementNotAvailableException
                 or ElementNotEnabledException or InvalidOperationException or Win32Exception or TimeoutException
-                or UnauthorizedAccessException or NotSupportedException or ArgumentException) { return null; }
+                or UnauthorizedAccessException or NotSupportedException or ArgumentException) { Console.WriteLine("PROBE worker="+ex.GetType().Name);return null; }
             finally { Volatile.Write(ref busy,0); }
         });
         try { return await work.WaitAsync(token).ConfigureAwait(false); }
@@ -68,7 +68,7 @@ internal sealed class ChangedControl
             if (view.Frame is not { Scope:{ } scope } frame || !Current(view)) return null;
             var table=ControlReader.Read(view.Target,true,token);
             if (table.Scope!=scope || !Current(view)) return null;
-            var rows=table.ObservationRows();
+            var rows=table.ObservationRows(); Console.WriteLine($"PROBE baseline complete={table.Complete} rows={rows.Length}");
             if (rows.Length==0) return null;
             var checks=new Dictionary<LocalControl,bool>();
             foreach (var row in rows.Where(r => r.Role==ControlType.CheckBox).Take(12))
@@ -114,20 +114,20 @@ internal sealed class ChangedControl
     internal async Task<string?> ReadAsync(CollaborationView? before,CollaborationView after,CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
-        var task=Interlocked.Exchange(ref pending,null);
+        var task=Interlocked.Exchange(ref pending,null); Console.WriteLine($"PROBE read status={task?.Status} valid={task?.IsCompletedSuccessfully==true && task.Result!=null}");
         if (task?.IsCompletedSuccessfully!=true || task.Result is not { } sample ||
             !sample.Frame.TryGetTarget(out var first) || before==null || !ReferenceEquals(first,before.Frame) ||
             before.Target!=after.Target || before.Stamp!=after.Stamp || after.Frame is not { Scope:{ } scope } frame ||
             (before.Layout==null ? after.Layout!=null : !before.Layout.SameAs(after.Layout))) return null;
         var result=await ProbeAsync<string>(token =>
         {
-            if (!Current(after)) return null;
+            Console.WriteLine($"PROBE current={Current(after)}"); if (!Current(after)) return null;
             var area=Difference(first,frame);
-            if (Unique(sample.Rows,area) is not { } old) return null;
+            Console.WriteLine($"PROBE overlap={Unique(sample.Rows,area)!=null}"); if (Unique(sample.Rows,area) is not { } old) return null;
             var table=ControlReader.Read(after.Target,true,token);
-            if (table.Scope!=scope || Unique(table.ObservationRows(),area) is not { } row ||
+            Console.WriteLine($"PROBE fresh_hits={Unique(table.ObservationRows(),area)!=null}"); if (table.Scope!=scope || Unique(table.ObservationRows(),area) is not { } row ||
                 !Hit(scope,row,Center(area),out var current) || !Current(after)) return null;
-            return Detail(old,sample.Checks.TryGetValue(old,out var state) ? state : null,row,current);
+            Console.WriteLine($"PROBE matched={old.Id.SequenceEqual(row.Id)} bounds={old.Bounds==row.Bounds} name={old.Name!=row.Name}"); return Detail(old,sample.Checks.TryGetValue(old,out var state) ? state : null,row,current);
         },ct).ConfigureAwait(false);
         ct.ThrowIfCancellationRequested();
         return result;

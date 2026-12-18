@@ -15,7 +15,7 @@ internal static partial class BrowserSearch
         if (text is not { Length: >= 2 and <= 72 } || text.Trim() != text || text.Contains("  ") ||
             !text.Any(char.IsLetter) || text.Any(c => c != ' ' && !char.IsLetterOrDigit(c))) return false;
         return text.Split(' ',2)[0].ToLowerInvariant() is not
-            ("cmd" or "powershell" or "pwsh" or "bash" or "wscript" or "cscript" or "mshta" or "javascript");
+            ("cmd" or "powershell" or "pwsh" or "bash" or "wscript" or "cscript" or "mshta" or "javascript" or "localhost");
     }
 
     internal static bool SearchPage(Uri page, string query)
@@ -26,20 +26,23 @@ internal static partial class BrowserSearch
             int equals = pair.IndexOf('=');
             if (equals <= 0) continue;
             var term = Uri.UnescapeDataString(pair[(equals+1)..].Replace('+',' '));
-            // Chromium providers can retain the literal forced-search
-            // prefix in the submitted value. Do not accept arbitrary partials.
-            if (term.Equals(query,StringComparison.OrdinalIgnoreCase) ||
-                term.Equals("? " + query,StringComparison.OrdinalIgnoreCase)) return true;
+            if (term.Equals(query,StringComparison.OrdinalIgnoreCase)) return true;
         }
         return false;
     }
 
     // Accept only absolute browser-observed HTTPS documents. Never navigate
     // to a string supplied by the caller, a model or an accessibility label.
-    static bool PublicPage(Uri page) => page.IsAbsoluteUri && page.Scheme == Uri.UriSchemeHttps &&
-        page.HostNameType == UriHostNameType.Dns && page.IsDefaultPort && page.UserInfo.Length == 0 &&
-        !page.IsLoopback && page.Host.TrimEnd('.').Contains('.') &&
-        !page.Host.TrimEnd('.').EndsWith(".local",StringComparison.OrdinalIgnoreCase);
+    static bool PublicPage(Uri page)
+    {
+        if (!page.IsAbsoluteUri || page.Scheme != Uri.UriSchemeHttps || !page.IsDefaultPort ||
+            page.HostNameType != UriHostNameType.Dns || page.UserInfo.Length != 0 || page.IsLoopback)
+            return false;
+        var host = page.IdnHost.TrimEnd('.');
+        return host.Contains('.') && !host.EndsWith(".local",StringComparison.OrdinalIgnoreCase) &&
+            !host.EndsWith(".localhost",StringComparison.OrdinalIgnoreCase) &&
+            !host.EndsWith(".internal",StringComparison.OrdinalIgnoreCase);
+    }
 
     static Uri? PageUrl(AutomationElement element) =>
         element.GetCurrentPropertyValue(ValuePattern.ValueProperty,true) is string { Length: <= 8192 } value &&

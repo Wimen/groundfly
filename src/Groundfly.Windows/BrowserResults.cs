@@ -131,13 +131,18 @@ internal static partial class BrowserSearch
             throw new InvalidOperationException(changed);
         var match = Read(browser,tab,doc,page,ticket.Token).SingleOrDefault(c => choice.Matches(c.Result));
         if (match == null || !match.Element.TryGetCurrentPattern(InvokePattern.Pattern,out var pattern) ||
-            pattern is not InvokePattern click || !Visible(match.Element,doc) ||
-            match.Element.Current.Name.Trim() != choice.Title ||
-            PageUrl(match.Element)?.AbsoluteUri != match.Destination.AbsoluteUri ||
-            match.Element.Current.BoundingRectangle != choice.Bounds || !choice.Current(browser.Scope,browser.Tick))
+            pattern is not InvokePattern click || !choice.Current(browser.Scope,browser.Tick))
             throw new InvalidOperationException(changed);
         browser.Check();
         ticket.Claim();
+        // A preview observer may have yielded while claiming the ticket.
+        // Recheck the exact element and its target, never another item with
+        // the same title, immediately before invoking the provider.
+        if (!browser.Selected(tab) || PageUrl(doc)?.AbsoluteUri != page.AbsoluteUri ||
+            !Visible(match.Element,doc) || match.Element.Current.BoundingRectangle != choice.Bounds ||
+            match.Element.Current.Name.Trim() != choice.Title ||
+            PageUrl(match.Element)?.AbsoluteUri != match.Destination.AbsoluteUri)
+            return new(Outcome.Unverified,"页面已变化，未点击搜索结果。");
         browser.Check();
         click.Invoke();
 

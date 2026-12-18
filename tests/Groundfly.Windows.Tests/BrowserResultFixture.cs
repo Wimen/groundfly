@@ -107,7 +107,8 @@ internal sealed class BrowserResultFixture(CancellationToken ct) : IDisposable
                 throw new InvalidOperationException("Query not verified");
         foreach (string address in new[]{"http://reader.test/?q=weekly+report","https://127.0.0.1/?q=weekly+report",
             "https://server.local/?q=weekly+report","https://account@reader.test/?q=weekly+report",
-            "https://reader.test/?q=another+weekly+report","https://reader.test/#q=weekly+report"})
+            "https://reader.test/?q=another+weekly+report","https://reader.test/#q=weekly+report",
+            "https://site.localhost/?q=weekly+report","https://reader.test/?q=%3F+weekly+report"})
             if (BrowserSearch.SearchPage(new(address),"weekly report"))
                 throw new InvalidOperationException("Invalid search proof accepted");
         Console.WriteLine("PASS / public query validation and full query-value readback");

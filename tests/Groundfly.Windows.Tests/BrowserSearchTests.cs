@@ -38,49 +38,37 @@ internal static class BrowserSearchTests
         clock.Restart();
         var candidates=await Task.Run(()=>BrowserSearch.Results(browser,ct,Query),ct);
         Console.WriteLine($"SEARCH candidates={candidates.Length} keyword={candidates.Count(c=>c.Title.Contains("五子棋"))} elapsed_ms={clock.ElapsedMilliseconds}");
-        if (candidates.Length==0)
-        {
-            var unbound=await Task.Run(()=>BrowserSearch.Results(browser,ct),ct);
-            Console.WriteLine($"SEARCH headings before query verification={unbound.Length}");
-        }
+        if (result.Outcome!=Outcome.Done || candidates.Length==0) return 8;
+        // Temporary public trial. A human already reviewed this root. Only
+        // allow an incidental live organic result for that destination, never
+        // pass the URL as input, force it into results or choose another site.
         var root=AutomationElement.FromHandle(current);
-        AutomationElement[] Get(ControlType kind) => root.FindAll(TreeScope.Descendants,
-            new PropertyCondition(AutomationElement.ControlTypeProperty,kind)).Cast<AutomationElement>().ToArray();
-        foreach (var d in Get(ControlType.Document).Take(5)) {
-            var v=d.GetCurrentPropertyValue(ValuePattern.ValueProperty,true) as string;
-            if (Uri.TryCreate(v,UriKind.Absolute,out var uri))
-            {
-                foreach (var part in uri.Query.Split('&'))
-                {
-                    var term=Uri.UnescapeDataString(part[(part.IndexOf('=')+1)..].Replace('+',' '));
-                    if (term.Contains(Query))
-                        Console.WriteLine($"SEARCH term exact={term==Query} prefixed={term=="? "+Query} compact={term=="?"+Query} extra={term.Length-Query.Length}");
-                }
-                Console.WriteLine($"SEARCH page protocol={uri.Scheme} bing={uri.Host.EndsWith(".bing.com")} path={uri.AbsolutePath=="/search"} query={Uri.UnescapeDataString(uri.Query).Contains(Query)} visible={!d.Current.IsOffscreen}");
-            }
-            else Console.WriteLine("SEARCH no document URL");
-        }
-        var links=Get(ControlType.Hyperlink);
-        Console.WriteLine($"SEARCH links={links.Length} visible={links.Count(l=>!l.Current.IsOffscreen)}");
-        foreach(var element in links.Where(e=>!e.Current.IsOffscreen && e.Current.Name.Contains("五子棋")).Take(10))
+        var links=root.FindAll(TreeScope.Descendants,
+            new PropertyCondition(AutomationElement.ControlTypeProperty,ControlType.Hyperlink));
+        const string allowed="https://wuziqi.xuecan.net/";
+        var reviewed=links.Cast<AutomationElement>().Where(e=>!e.Current.IsOffscreen &&
+            e.GetCurrentPropertyValue(ValuePattern.ValueProperty,true) is string url && url==allowed).ToArray();
+        var choices=candidates.Where(c=>reviewed.Any(e=>e.Current.BoundingRectangle==c.Bounds &&
+            e.Current.Name.Trim()==c.Title)).ToArray();
+        if (choices.Length!=1)
         {
-            bool invoke=element.TryGetCurrentPattern(InvokePattern.Pattern,out _);
-            var href=element.GetCurrentPropertyValue(ValuePattern.ValueProperty,true) as string;
-            var ancestor=element;
-            var levels=new List<string>();
-            for (int i=0;i<5 && ancestor!=null; i++) {
-                var heading=ancestor.GetCurrentPropertyValue(AutomationElement.HeadingLevelProperty,true);
-                levels.Add(ancestor.Current.ControlType.ProgrammaticName[12..]+"="+(heading.ToString()));
-                ancestor=TreeWalker.RawViewWalker.GetParent(ancestor);
-            }
-            var hit=element.TryGetClickablePoint(out var pt);
-            bool contains=Get(ControlType.Document).Any(d=>d.Current.BoundingRectangle.Contains(element.Current.BoundingRectangle));
-            string host=Uri.TryCreate(href,UriKind.Absolute,out var link)?link.Host:"none";
-            if (contains && Uri.CheckHostName(host)==UriHostNameType.Dns && host.Length<64)
-                Console.WriteLine($"SEARCH public result host={host}");
-            Console.WriteLine($"SEARCH probe parentPID={element.Current.ProcessId==browser.Pid} clickable={hit} contains={contains} bing={host.EndsWith(".bing.com")}");
-            Console.WriteLine($"SEARCH link name={element.Current.Name.Length} keyword={element.Current.Name.Contains("五子棋")} invoke={invoke} https={href?.StartsWith("https:")} chain={string.Join('/',levels)}");
+            Console.WriteLine("SEARCH no unique reviewed organic page this time; skipped public click");
+            return 0;
         }
-        return result.Outcome==Outcome.Done && candidates.Length>0 ? 0 : 8;
+        clock.Restart();
+        int claims=0;
+        var opened=await dispatch.RunAsync(ticket=>BrowserSearch.Open(browser,choices.Single(),ticket),ct,
+            onClaim:()=>claims++);
+        Console.WriteLine($"SEARCH opened={opened.Outcome} claims={claims} elapsed_ms={clock.ElapsedMilliseconds}");
+        await Task.Delay(700,ct);
+        var docs=root.FindAll(TreeScope.Descendants,
+            new PropertyCondition(AutomationElement.ControlTypeProperty,ControlType.Document));
+        bool confirmed=docs.Cast<AutomationElement>().Any(d=>!d.Current.IsOffscreen &&
+            d.GetCurrentPropertyValue(ValuePattern.ValueProperty,true) is string url && url==allowed &&
+            d.Current.Name.Contains("五子棋"));
+        Console.WriteLine($"SEARCH independent content match={confirmed} foreground={edge.Owns(GetForegroundWindow())}");
+        if (!confirmed || claims!=1 || opened.Outcome!=Outcome.Done || !edge.Owns(GetForegroundWindow())) return 9;
+        Console.WriteLine("PASS / verified an actual organic result with native UIA, one click, same browser");
+        return 0;
     }
 }

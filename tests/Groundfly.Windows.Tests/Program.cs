@@ -79,6 +79,7 @@ static partial class Program
             BrowserResultFixture.Run().GetAwaiter().GetResult();
             return 0;
         }
+        if (args is ["--stock-edge"]) return StockEdge.Run().GetAwaiter().GetResult();
         if (args is ["--search-check"]) return BrowserSearchTests.Run().GetAwaiter().GetResult();
         if (args is ["--new-tab"])
         {

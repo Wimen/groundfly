@@ -123,7 +123,9 @@ internal static class BrowserControls
     {
         var original=SelectedTab(root) ?? throw new InvalidOperationException("无法确认浏览器当前标签页。");
         NewTabKey(target,ref tick,ct);
-        long deadline=Environment.TickCount64+5000;
+        // A fresh Edge profile can select its second tab seconds before UIA
+        // exposes the start page. Only poll the existing tab after Ctrl+T.
+        long deadline=Environment.TickCount64+14_000;
         while (Environment.TickCount64<deadline)
         {
             Pause(80,ct);

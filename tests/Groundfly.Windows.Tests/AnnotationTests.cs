@@ -27,6 +27,7 @@ static class AnnotationTests
             Render(true, 1.5);
             CheckEdges();
             CheckTaskCaptions();
+            CheckPersistentNotes();
             foreach (var scale in new[] { 1, 1.25, 1.5 }) CheckPlacement(scale);
         }
         finally { PointerTrail.MotionPreference = old; }
@@ -138,6 +139,67 @@ static class AnnotationTests
         if (slots.Length==0 || slots[0].Left<=focus.Right ||
             slots.Any(r=>r.IntersectsWith(control)||r.IntersectsWith(focus)||!available.Contains(r)))
             throw new InvalidOperationException("Caption covered the subject, bar or viewport edge");
+    }
+
+    static void CheckPersistentNotes()
+    {
+        var frame=new Rect(-1420,-175,1230,630);
+        var scope=new ControlScope(1,2,3,true,frame,frame,144);
+        var image=BitmapSource.Create(820,420,96,96,PixelFormats.Gray8,null,
+            Enumerable.Repeat((byte)245,820*420).ToArray(),820);
+        var view=new WindowFrame([],image,frame){Scope=scope};
+        var cue=new TaskCue("我等你。",view,frame,Rect.Empty);
+        var changes=new List<bool>();
+        cue.PlacementChanged+=current=>changes.Add(!current.ScreenBounds.IsEmpty);
+        void CueAt(Rect exclude)
+        {
+            cue.Avoid(exclude);
+            cue.Measure(Size);
+            cue.Arrange(new Rect(Size));
+            cue.UpdateLayout();
+            new RenderTargetBitmap(1230,630,144,144,PixelFormats.Pbgra32).Render(cue);
+        }
+        CueAt(Rect.Empty);
+        CueAt(frame);
+        CueAt(frame);
+        CueAt(Rect.Empty);
+        if (!changes.SequenceEqual([true,false,true]) || cue.IsHitTestVisible || cue.FirstPaint==0)
+            throw new InvalidOperationException("The bar must restore the full answer when the margin is unavailable");
+        var one=AnnotationScene.Note("你先填，我来核对。");
+        var layer=new AnchoredNotes(view,one);
+        Rect Screen(Rect r)=>new(frame.Left+r.Left*1.5,frame.Top+r.Top*1.5,r.Width*1.5,r.Height*1.5);
+        var bar=new Rect(200,5,350,70);
+        layer.Avoid(Screen(bar));
+        void RenderLines(int count)
+        {
+            layer.Measure(Size);
+            layer.Arrange(new Rect(Size));
+            layer.UpdateLayout();
+            var surface=new RenderTargetBitmap(1230,630,144,144,PixelFormats.Pbgra32);
+            surface.Render(layer);
+            if (layer.IsHitTestVisible || layer.Focusable || layer.Lines.Count!=count ||
+                layer.Lines.Any(line=>bar.IntersectsWith(line.Bounds) || !new Rect(Size).Contains(line.Bounds) ||
+                    layer.Lines.Any(other=>other.Id!=line.Id && line.Bounds.IntersectsWith(other.Bounds))))
+                throw new InvalidOperationException("Anchored notes clipped, overlapped or consumed a gesture");
+        }
+        RenderLines(1);
+        var original=layer.Lines[0];
+        var two=one.AppendNote("第二项我来。")!;
+        layer.Update(view,two);
+        RenderLines(2);
+        if (layer.Lines[0]!=original || layer.Lines[1].Bounds.Top<=original.Bounds.Bottom)
+            throw new InvalidOperationException("Adding a line displaced its predecessor");
+        layer.AvoidTargets([Screen(original.Bounds)]);
+        RenderLines(2);
+        if (layer.Lines.Any(line=>line.Bounds.IntersectsWith(original.Bounds)))
+            throw new InvalidOperationException("An anchored note covered a new preview");
+        var next=two.Edit(new DesktopCommand(DesktopAction.Annotation,"text")
+            {MarkNumber=1,Replacement="等你把日期填好。"})!;
+        layer.AvoidTargets([]);
+        layer.Update(view,next);
+        RenderLines(2);
+        if (layer.Lines[0].Id!=original.Id || layer.Scene.Items[1]!=two.Items[1])
+            throw new InvalidOperationException("An edit lost its identity or replaced a neighboring line");
     }
 
     static void CheckEdges()

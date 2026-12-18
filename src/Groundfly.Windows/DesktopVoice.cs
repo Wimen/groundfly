@@ -688,6 +688,25 @@ public partial class DesktopBar
         }
     }
 
+    // Presentation only. An unsuccessful reset must not replace a more
+    // specific readback warning or leave a stale invitation to speak.
+    internal void SettleTaskStrip(bool resumed)
+    {
+        if (!resumed)
+        {
+            if (awaitingVoiceReturn && CollaborationOpen && IsVisible)
+                TaskStatus("语音已结束","按 Esc 收起，再点翼标开始");
+            return;
+        }
+        awaitingVoiceReturn=false;
+        EndTaskKeys();
+        CloseOverlay();
+        TaskMic.Visibility=TaskStrip.Visibility=Visibility.Collapsed;
+        TaskMicLevel.Opacity=0;
+        TaskResume.IsEnabled=false;
+        ComposerCard.Visibility=Visibility.Visible;
+    }
+
     // Called only after the original desktop tool set has been acknowledged.
     // The same host, display grant, microphone and RTC peer must still exist.
     bool ResumeListening(WindowFrame approved,bool subtitles,CancellationTokenSource? owner,CancellationToken ct)
@@ -697,12 +716,7 @@ public partial class DesktopBar
             !ReferenceEquals(desktopFrame,approved) || !FrameCurrent(approved) || !DesktopScreen.CanInteract() ||
             !TaskForeground() || dispatch.Busy || RequireFreshReview || taskControl!=null) return false;
         var result=TaskDetail.Text;
-        EndTaskKeys();
-        CloseOverlay();
-        TaskMic.Visibility=TaskStrip.Visibility=Visibility.Collapsed;
-        TaskMicLevel.Opacity=0;
-        TaskResume.IsEnabled=false;
-        ComposerCard.Visibility=Visibility.Visible;
+        SettleTaskStrip(resumed:true);
         utterance?.Cancel();
         utterance=null;
         drawing=null;
@@ -1152,6 +1166,7 @@ public partial class DesktopBar
             else
                 await new QwenTurn(wire).ConverseDesktopAsync(capture,RunPlan,ct,guidance,detection);
             if (voiceInTask && taskVoice?.Stopped==true && IsVisible) Close();
+            else if (voiceInTask) SettleTaskStrip(resumed:false);
         }
         finally
         {

@@ -21,6 +21,10 @@ public static partial class Collaboration
     // task state. In particular, a cleared text editor is not a checkpoint.
     public sealed record View(byte[] Image,string Facts,bool CompleteState=false,bool UserResumed=false)
     {
+        // Null means no verified search page. An empty array means we are
+        // still on that page, with no selectable headings in the viewport.
+        // Link identities and invocation authority stay in the browser host.
+        public string[]? ResultTitles { get; init; }
         // A visual reaction alone (e.g. animation) cannot grant a second
         // pointer action. This is local evidence, never sent to the model.
         public bool ParticipantInput { get; init; }
@@ -63,6 +67,7 @@ public static partial class Collaboration
 
     internal sealed class ChangedBeforeRequest : Exception { }
     internal sealed class MovedBeforeReceipt : Exception { }
+    internal sealed class AwaitSpokenChoice : Exception { }
 
     public enum Phase { Observed, Proposed, Withheld, Presented, Waiting, Verified, Uncertain, Ended, Dispatched }
     public readonly record struct Transition(int Frame,Phase Stage,long ObservedAt,long At,int Verified);
@@ -77,6 +82,7 @@ public static partial class Collaboration
         internal bool CompleteState { get; }
         internal bool ChangedAfterDrawing { get; init; }
         internal bool ParticipantActed { get; init; }
+        internal bool HasSearchPage { get; }
         internal bool AfterVerifiedAction => CompleteState && Receipt=="Done" && last?.Command!=null;
         internal TaskTools Tools => TaskTools.Desktop;
         internal bool HasGoal(string requested) => goal==requested;
@@ -93,7 +99,7 @@ public static partial class Collaboration
         readonly object session;
         readonly string goal;
         readonly Decision? last;
-        internal Turn(object session,int number,string goal,string facts,Decision? last,string receipt,bool completeState=false,string? userUpdate=null,object? progress=null)
+        internal Turn(object session,int number,string goal,string facts,Decision? last,string receipt,bool completeState=false,string? userUpdate=null,object? progress=null,string[]? titles=null)
         {
             this.session=session;
             this.goal=goal;
@@ -112,8 +118,18 @@ public static partial class Collaboration
                 data["lastAction"]=new { action=last.Action,value=last.Value };
             if (progress!=null) data["progress"]=progress;
             if (userUpdate!=null) data["user_update"]=userUpdate;
+            HasSearchPage=titles!=null;
+            if (titles!=null)
+                data["search_results"]=titles.Select((title,i)=>new {id="r"+(i+1),title});
             Text=JsonSerializer.Serialize(data,Json);
         }
+
+        // The prior observation consumed its own response, but no tool was
+        // called. A new VAD control must supply a new ID and fresh pixels.
+        internal bool Revisits(Turn omitted) =>
+            omitted.HasSearchPage && ReferenceEquals(session,omitted.session) && goal==omitted.goal &&
+            Number==omitted.Number+1 && Number<=MaxFrames && Intervention>omitted.Intervention &&
+            ReferenceEquals(last,omitted.last) && Receipt==omitted.Receipt;
 
         internal bool Follows(Turn previous, Decision step) =>
             ReferenceEquals(previous.session,session) && previous.goal==goal && ReferenceEquals(last,step) &&
@@ -198,7 +214,9 @@ public static partial class Collaboration
             token.ThrowIfCancellationRequested();
             if (control?.Current(revision)==false) continue;
             QwenTurn.CheckImage(current.Image);
-            if (current.Facts.Length>4096) return End(Stop.Invalid);
+            if (current.Facts.Length>4096 || current.ResultTitles is { } titles &&
+                (titles.Length>10 || titles.Any(t=>!DesktopCommand.Literal(t,160))))
+                return End(Stop.Invalid);
             // A question during a visual wait is not permission to act.
             // Establish a new baseline, including edits made during speech,
             // and wait for a subsequent change before asking for a decision.
@@ -242,7 +260,7 @@ public static partial class Collaboration
             frames++;
             using var moved=current.ReadChangedView==null ? null : new CancellationTokenSource();
             var turn=new Turn(session,frames,goal,facts,last,receipt,current.CompleteState,update,
-                progress.Snapshot(frames,waits))
+                progress.Snapshot(frames,waits),current.ResultTitles)
             {
                 Intervention=revision,CanCheck=current.Conflict!=null || current.StillCurrent!=null || current.ShowDrawing!=null,
                 ParticipantActed=participant,
@@ -267,6 +285,15 @@ public static partial class Collaboration
                 if (!fresh) moved?.Cancel();
                 step=await proposal.WaitAsync(token);
                 retiredReads=0;
+            }
+            catch (AwaitSpokenChoice) when (control?.Current(revision)==false)
+            {
+                // Count this response against the observation budget, never
+                // as a proposal or an action. Only new speech can restart it.
+                waits++;
+                Stage(Phase.Waiting);
+                refreshView=true;
+                continue;
             }
             catch (MovedBeforeReceipt) when (moved?.IsCancellationRequested==true)
             {
@@ -444,7 +471,7 @@ public static partial class Collaboration
             if (outcome==Outcome.Stale) { receipt="Stale"; Stage(Phase.Withheld); continue; }
             // A human action never counts as our own verified write. Wait
             // for explicit handback, then let a fresh view settle the step.
-            if (outcome==Outcome.Pointed && step.Action=="click" &&
+            if (outcome==Outcome.Pointed && step.Action is "click" or "open_result" &&
                 control!=null && control.Revision!=revision)
             {
                 receipt="HandedBack";

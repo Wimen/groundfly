@@ -11,7 +11,8 @@ public sealed class TaskIntervention
     TaskCompletionSource? held;
     long revision, speechBarrier;
     string? update;
-    bool awaitingControl, watching, rebaseWait;
+    bool awaitingControl, watching, rebaseWait, choosing;
+    long? repeatChoice;
     EndRequest? ending;
 
     public QwenTrackPlanner? TrackPlanner { get; internal set; }
@@ -29,10 +30,27 @@ public sealed class TaskIntervention
     }
     public bool Paused { get { lock (gate) return held!=null; } }
     public bool CanResume { get { lock (gate) return held!=null && !awaitingControl && ending==null; } }
+    public bool NeedsSpokenChoice { get { lock (gate) return choosing; } }
+    public bool RepeatSpokenChoice { get { lock (gate) return choosing && repeatChoice==revision; } }
+    internal void MissedChoice(long expected)
+    {
+        lock (gate)
+        {
+            if (!choosing || !awaitingControl || held==null || expected!=revision || ending!=null) return;
+            repeatChoice=expected;
+        }
+        Changed?.Invoke();
+    }
     public bool RestoringWait { get { lock (gate) return held==null && watching && rebaseWait; } }
     public long Revision { get { lock (gate) return revision; } }
     internal long SpeechBarrier { get { lock (gate) return speechBarrier; } }
     public bool Current(long expected) { lock (gate) return held==null && revision==expected; }
+    // A revised request can replace the words allowed for a browser
+    // search. Never expose a pending or already superseded correction.
+    public string? PendingInstruction(long expected)
+    {
+        lock (gate) return held==null && revision==expected ? update : null;
+    }
     // Only a pre-dispatch check may signal a retired observation. Once a
     // native effect has been issued, its actual readback must be settled.
     internal sealed class Superseded : Exception { }
@@ -49,6 +67,7 @@ public sealed class TaskIntervention
         lock (gate)
         {
             held??=new(TaskCreationOptions.RunContinuationsAsynchronously);
+            if (!speech) choosing=false;
             value=++revision;
             if (!speech)
             {
@@ -68,12 +87,24 @@ public sealed class TaskIntervention
     }
     // A tool asking for an explicit hold must not overwrite a newer pause
     // or a correction that arrived between display and the state transition.
-    public bool Hold(long expected)
+    public bool Hold(long expected) => Hold(expected,false,false);
+    internal bool HoldForChoice(long expected) => Hold(expected,true,false);
+    public bool RecheckSelection(long expected) => Hold(expected,true,true);
+    bool Hold(long expected,bool choice,bool clearSelection)
     {
         lock (gate)
         {
-            if (revision!=expected || held!=null) return false;
+            if (revision!=expected || held!=null || choice && TrackPlanner==null) return false;
             held=new(TaskCreationOptions.RunContinuationsAsynchronously);
+            if (choice)
+            {
+                // There is no outstanding call for a button to answer. Only
+                // a new, attributed control may own a fresh observation.
+                choosing=awaitingControl=true;
+                // Keep a pending spoken choice through a text omission.
+                // Never reuse it after the host reports reordered results.
+                if (clearSelection) update=null;
+            }
             watching=rebaseWait=false;
             speechBarrier=++revision;
         }
@@ -106,7 +137,7 @@ public sealed class TaskIntervention
         {
             if (held==null || expected!=revision || ending!=null || !awaitingControl || TrackPlanner==null) return false;
             TrackPlanner.Handoff(spokenCall);
-            watching=rebaseWait=awaitingControl=false;
+            watching=rebaseWait=awaitingControl=choosing=false;
         }
         Changed?.Invoke();
         return true;
@@ -139,7 +170,7 @@ public sealed class TaskIntervention
             // Like pause, this call owns at most one future observation.
             // A subsequent spoken control replaces it without a second receipt.
             TrackPlanner.Handoff(spokenCall);
-            awaitingControl=false;
+            awaitingControl=choosing=false;
             if (watching)
             {
                 wake=held;
@@ -164,7 +195,7 @@ public sealed class TaskIntervention
         {
             if (held==null || expected!=revision || ending!=null || !awaitingControl || TrackPlanner==null) return false;
             ending=new(expected,spokenCall);
-            watching=rebaseWait=awaitingControl=false;
+            watching=rebaseWait=awaitingControl=choosing=false;
             wake=held;
         }
         // Keep input revoked. Let any issued operation finish its readback
@@ -181,7 +212,7 @@ public sealed class TaskIntervention
         lock (gate)
         {
             if (held==null || expected!=revision || ending!=null || awaitingControl && spokenCall==null) return false;
-            watching=rebaseWait=awaitingControl=false;
+            watching=rebaseWait=awaitingControl=choosing=false;
             // Publish ownership before the observer can see this hold lift.
             // A stale speech result must never claim the next observation.
             if (spokenCall!=null) TrackPlanner?.Handoff(spokenCall);
@@ -264,6 +295,12 @@ public sealed class TaskVoice(Func<string,TaskIntervention,CancellationToken,Tas
         if (matched==null) speech=Control.PauseForSpeech();
         else matched();
         Control.AwaitControl();
+    }
+    internal void ChoiceWithoutControl()
+    {
+        long stamp=speech;
+        speech=0;
+        if (stamp!=0) Control.MissedChoice(stamp);
     }
 
     // The microphone is already streaming. Only update the tool and its

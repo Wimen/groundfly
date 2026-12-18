@@ -45,6 +45,8 @@ public partial class DesktopBar
             handled=true;
             // F8 vetoes even a resume currently being decoded. Advance
             // the generation on every non-repeated manual intervention.
+            DropNotes();
+            RetireTaskGuide();
             if (taskControl is { } active) active.Pause();
             // Between the last receipt and the acknowledged tool reset,
             // the reader must still be able to veto returning to listening.
@@ -75,6 +77,7 @@ public partial class DesktopBar
 
     void BeginTaskStrip(nint host)
     {
+        DropNotes();
         taskHandle=host;
         HwndSource.FromHwnd(host).AddHook(TaskKey);
         taskEscape=RegisterHotKey(host,LeaveTaskKey,0x4000,0x1b);
@@ -198,6 +201,7 @@ public partial class DesktopBar
         EditorDraft? draft=null;
         bool mayRebase=false;
         bool desktopVideo=control.TrackPlanner!=null && restrict==null;
+        uint? lastVisualInput=null;
         if (observer!=null && control.TrackPlanner==null) throw new InvalidOperationException("Missing task peer");
         CancellationTokenSource? baseline=null;
         void ForgetBaseline()
@@ -230,6 +234,7 @@ public partial class DesktopBar
             // for explicit handback before the first new video observation.
             explicitWait=next.Background ? "切换应用后，说「继续」" : "已切换窗口，等你继续";
             control.Pause();
+            RetireTaskGuide();
             CloseOverlay();
             draft=null;
             mayRebase=false;
@@ -383,6 +388,8 @@ public partial class DesktopBar
             // proposal or explicit handback always gets a fresh observation.
             if (waitingForUser && seen!=null && next.Equivalent(seen)) next=seen with { Tick=next.Tick };
             var before=seen;
+            if (notes!=null || taskGuide!=null)
+                ObserveDrawings(next,seen==null || !ReferenceEquals(next.Frame,seen.Frame) && !next.Equivalent(seen));
             seen=next;
             Current();
             var image=restrict!=null ? restrict(seen) : seen.Frame!.Jpeg;
@@ -418,6 +425,8 @@ public partial class DesktopBar
             }
             return new(image,seen.Facts)
             {
+                ParticipantInput=lastVisualInput!=null && seen.Tick!=null && seen.Tick!=lastVisualInput,
+                ShowDrawing=monitored ? (command,active)=>ShowTaskDrawing(scene,command,StillCurrent,active) : null,
                 ReadChangedView=observer==null ? null : Changed,
                 Conflict=Conflict,
                 StillCurrent=monitored ? StillCurrent : null,
@@ -427,6 +436,7 @@ public partial class DesktopBar
 
         void Comment(string text,DesktopMatch? guide=null)
         {
+            if (guide==null && (notes!=null || taskGuide!=null && ring?.Tag==taskGuide.Layer)) return;
             if (seen?.Frame is not { Scope:{ } scope } frame) return;
             var caption=new TaskCue(text,frame,scope.Client,guide?.Bounds ?? Rect.Empty,guide);
             caption.Painted+=cue=>CuePainted?.Invoke(cue);
@@ -438,11 +448,15 @@ public partial class DesktopBar
             Check();
             if (Interrupted()) return;
             Current();
+            if (!step.IsDrawing && !step.Waiting) RetireTaskGuide();
             waitingForUser=step.Waiting;
             if (step.Waiting) mayRebase=true;
             ForgetBaseline();
             switch (step.Action)
             {
+                case "point": TaskStatus(step.Command!.Note ?? "看这里",StopHint()); break;
+                case "screen_note": TaskStatus(step.Value,StopHint()); break;
+                case "annotation": TaskStatus(step.Value=="clear" ? "已清除标注" : "已更新标注",StopHint()); break;
                 case "await_user":
                     explicitWait=step.Value;
                     TaskStatus(step.Value,spoken ? "说「继续」或点继续" : "点「继续」后重新查看");
@@ -490,6 +504,7 @@ public partial class DesktopBar
             if (command==null || command.Point!=null && (command.Action!=DesktopAction.Click || !spoken || !desktopVideo))
                 return Outcome.Rejected;
             DesktopMatch match;
+            VisualClick? canvas=null;
             bool launch=command.ChangesForeground;
             if (launch)
             {
@@ -532,7 +547,21 @@ public partial class DesktopBar
                 if (guide && (command.Action!=DesktopAction.Click || !spoken || control.TrackPlanner==null))
                     return Outcome.Rejected;
                 match=native.ReadOnly ? native : new WindowStepGuard(view.Frame,[],view.Stamp).Bind(native);
-                if (guide)
+                if (guide && command.Point!=null && observer!=null && desktopVideo && view.Stamp.Title!=null)
+                {
+                    using var bind=CancellationTokenSource.CreateLinkedTokenSource(cancel);
+                    bind.CancelAfter(1400);
+                    var lookup=bind.Token;
+                    try
+                    {
+                        canvas=await Task.Run(()=>VisualClick.Bind(view,command,lookup),lookup).WaitAsync(lookup);
+                    }
+                    catch (OperationCanceledException) when (!cancel.IsCancellationRequested) { }
+                    Current();
+                    if (tick!=LastInputTick()) return PauseAction(step,cancel);
+                    if (canvas!=null && canvas.Area!=match.Bounds) return Outcome.Rejected;
+                }
+                if (guide && canvas==null)
                 {
                     // The user owns the click. An unlabelled location or a
                     // button with arbitrary effects is never a dispatch ticket.
@@ -563,7 +592,9 @@ public partial class DesktopBar
             var expected=observed;
             var evidence=new DesktopDispatch.PreviewInput(tick,()=>!control.Current(expected) ? null : LastInputTick());
             int preview=PreviewTiming.For(command.Action,PreviewMs);
-            if (!launch) DrawOverlay(match.Frame,new DesktopMarker(MarkerShape.Box,match),[match]);
+            if (canvas!=null) TaskStatus(command.Value,StopHint());
+            if (!launch) DrawOverlay(match.Frame,new DesktopMarker(
+                canvas==null ? MarkerShape.Box : MarkerShape.Circle,match),[match]);
             long until=Environment.TickCount64+preview;
             while (until>Environment.TickCount64)
             {
@@ -592,7 +623,8 @@ public partial class DesktopBar
                     if (!view.Equivalent(fresh)) return Outcome.Stale;
                     Current();
                     if (Interrupted()) return Outcome.Stale;
-                    receipt=await dispatch.RunAsync(ticket=>selected.Commit(match,selected.Handle,tick,ticket),
+                    receipt=await dispatch.RunAsync(ticket=>canvas==null
+                            ? selected.Commit(match,selected.Handle,tick,ticket) : canvas.Send(ticket),
                         limit.Token,dispatchSession,DispatchStarted is { } started ? ()=>started(match) : null,
                         view.Stamp.Revision,evidence);
                 }
@@ -607,6 +639,33 @@ public partial class DesktopBar
             // before any visibility, cancellation or foreground check.
             if (receipt.Outcome==Outcome.Unverified) RequireFreshReview=true;
             Check();
+            if (canvas!=null && receipt is { Outcome:Outcome.Unverified,CanReview:true,GestureTick:{ } sent } &&
+                sent!=tick && !Interrupted() && LastInputTick()==sent && !limit.IsCancellationRequested)
+            {
+                // The input batch was accepted. Require independent stable
+                // pixels before giving the planner a new observation. Never
+                // resubmit a gesture whose outcome remains uncertain.
+                TaskStatus("正在核对画面",StopHint());
+                try
+                {
+                    await Task.Delay(210,limit.Token);
+                    var first=await Read(limit.Token);
+                    await Task.Delay(160,limit.Token);
+                    var second=await Read(limit.Token);
+                    if (VisualChange.Observed(view,first,second,canvas.Surface,canvas.Area,sent) &&
+                        !Interrupted() && !limit.IsCancellationRequested && dispatch.ScreenRevision==second.Stamp.Revision)
+                    {
+                        lastVisualInput=sent;
+                        RequireFreshReview=false;
+                        receipt=new(Outcome.Dispatched,"点击处的画面已变化。");
+                    }
+                }
+                catch (Exception e) when (!cancel.IsCancellationRequested && e is
+                    OperationCanceledException or CollaborationView.Moving or TimeoutException)
+                {
+                    // Keep the original uncertain receipt and review gate.
+                }
+            }
             mayRebase=false;
             draft=receipt.Outcome==Outcome.Done ? match.Edit?.Verified(match) : null;
             CollaborationReceipt?.Invoke(step,receipt);
@@ -628,7 +687,7 @@ public partial class DesktopBar
             var report=await Collaboration.RunAsync(goal,Observe,(turn,jpeg,cancel)=>
             {
                 Current();
-                CloseOverlay();
+                if (taskGuide==null) CloseOverlay();
                 TaskStatus(turn.Reconsidering ? "正在重新核对" : "正在查看当前窗口",StopHint());
                 return propose(turn,jpeg,Current,cancel);
             },Act,Display,ct,control);
@@ -644,6 +703,8 @@ public partial class DesktopBar
         }
         finally
         {
+            RetireTaskGuide();
+            DropNotes();
             adoptDuringTask=null;
             control.Changed-=OnControl;
             ForgetBaseline();

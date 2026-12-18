@@ -114,6 +114,11 @@ public static partial class InstantCommand
     internal static string? ApplicationName(string app)
     {
         if (app.Length > 64 || app.Contains(" -") || AppConflict().IsMatch(app)) return null;
+        return BrowserAlias(app) ?? (SafeLabel(app,64) ? app : null);
+    }
+
+    public static string? BrowserAlias(string app)
+    {
         // ASR may insert spaces around a Latin browser name or append
         // “浏览器”. Keep the exact Start-menu label for all other apps.
         var browser = app.ToLowerInvariant();
@@ -131,7 +136,7 @@ public static partial class InstantCommand
             "谷歌" when app.EndsWith("浏览器",StringComparison.Ordinal) => "chrome",
             "chrome" or "google chrome" or "谷歌chrome" or "谷歌 chrome" => "chrome",
             "firefox" or "mozilla firefox" or "火狐" => "firefox",
-            _ => SafeLabel(app,64) ? app : null
+            _ => null
         };
     }
 

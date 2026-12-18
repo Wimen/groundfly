@@ -192,6 +192,182 @@ def choose(rows):
     return next(cell for cell in BLACK if cell not in used)
 
 
+def windows_black(board, hwnd, rows, home, log, cell, x, y):
+    """One physical-pointer turn, scoped to this Playwright browser and its current canvas."""
+    import ctypes as c
+    from ctypes import wintypes as w
+
+    class Mouse(c.Structure):
+        _fields_ = [("x", w.LONG), ("y", w.LONG), ("data", w.DWORD),
+                    ("flags", w.DWORD), ("time", w.DWORD), ("extra", c.c_size_t)]
+
+    class Input(c.Structure):
+        # MOUSEINPUT is the largest member of the INPUT union.
+        _fields_ = [("kind", w.DWORD), ("mouse", Mouse)]
+
+    class Last(c.Structure):
+        _fields_ = [("size", w.UINT), ("time", w.DWORD)]
+
+    user = c.WinDLL("user32")
+    user.SendInput.argtypes = [w.UINT, c.POINTER(Input), c.c_int]
+    user.SendInput.restype = w.UINT
+    user.GetLastInputInfo.argtypes = [c.POINTER(Last)]
+    user.GetCursorPos.argtypes = [w.LPPOINT]
+    for fn in [user.IsWindowVisible, user.IsWindowEnabled, user.IsIconic, user.GetDpiForWindow]:
+        fn.argtypes = [w.HWND]
+    user.GetWindowRect.argtypes = user.GetClientRect.argtypes = [w.HWND, w.LPRECT]
+    user.ClientToScreen.argtypes = [w.HWND, w.LPPOINT]
+    user.WindowFromPoint.argtypes = [w.POINT]
+    user.WindowFromPoint.restype = w.HWND
+    user.GetAncestor.argtypes = [w.HWND, w.UINT]
+    user.GetAncestor.restype = w.HWND
+    user.GetWindowThreadProcessId.argtypes = [w.HWND, c.POINTER(w.DWORD)]
+    user.SetThreadDpiAwarenessContext.argtypes = [w.HANDLE]
+    user.SetThreadDpiAwarenessContext.restype = w.HANDLE
+
+    def tick():
+        value = Last(c.sizeof(Last), 0)
+        require(user.GetLastInputInfo(c.byref(value)), "missing Windows input timestamp")
+        return value.time
+
+    def cursor():
+        p = w.POINT()
+        require(user.GetCursorPos(c.byref(p)), "cannot confirm physical pointer")
+        return p.x, p.y
+
+    def geometry():
+        root, client, p = w.RECT(), w.RECT(), w.POINT()
+        require(foreground(board.process) == hwnd and user.IsWindowVisible(hwnd)
+                and user.IsWindowEnabled(hwnd) and not user.IsIconic(hwnd)
+                and user.GetWindowRect(hwnd, c.byref(root)) and user.GetClientRect(hwnd, c.byref(client))
+                and user.ClientToScreen(hwnd, c.byref(p)), "browser client unavailable")
+        require(user.GetSystemMetrics(80) == 1, "expected one isolated display")
+        return ((root.left, root.top, root.right, root.bottom), p.x, p.y, client.right, client.bottom,
+                user.GetDpiForWindow(hwnd), user.GetSystemMetrics(0), user.GetSystemMetrics(1))
+
+    def hit(point):
+        child = user.WindowFromPoint(w.POINT(*point))
+        pid = w.DWORD()
+        return (0 <= point[0] < sw and 0 <= point[1] < sh and child
+                and user.GetAncestor(child, 2) == hwnd and user.GetWindowThreadProcessId(child, c.byref(pid))
+                and pid.value == board.process)
+
+    def guard(*points):
+        require(geometry() == expected and all(hit(point) for point in points),
+                "another window covers the browser input")
+        require(all(not (user.GetAsyncKeyState(k) & 0x8000) for k in (1, 2, 4, 5, 6, 16, 17, 18, 91, 92)),
+                "held mouse button or modifier")
+        require(not marker(home / "stop") and permitted(home, len(rows) // 2 + 1), "user turn withdrawn")
+
+    def motion(point):
+        # Absolute input on the one verified display, aimed at the pixel center.
+        return Input(0, Mouse((point[0]*65536 + 32768)//sw, (point[1]*65536 + 32768)//sh,
+                              0, 0x8001, 0, 0))
+
+    def hover(point):
+        guard(point)
+        probe.evaluate("p => p.reset()")
+        event = motion(point)
+        require(user.SendInput(1, c.byref(event), c.sizeof(Input)) == 1, "mouse move rejected")
+        for _ in range(8):
+            board.page.wait_for_timeout(18)
+            sample = probe.evaluate("p => p.read()")
+            if sample and cursor() == point:
+                return sample
+        raise RuntimeError("page did not receive the intended physical movement")
+
+    def check_page():
+        board.check_session()
+        require(history(board.history.inner_text()) == rows and not terminal(board.page)
+                and board.page.get_by_text("黑方回合", exact=True).is_visible(),
+                "black turn changed before native input")
+        # No DOM edits. Only the game surface or document may have focus.
+        return board.canvas.evaluate("""(c,[x,y]) => {
+            const r = c.getBoundingClientRect(), v = visualViewport;
+            if (!document.hasFocus() || document.visibilityState !== 'visible' ||
+                ![document.body, document.documentElement, c].includes(document.activeElement) ||
+                document.elementFromPoint(x,y) !== c || !v || v.scale !== 1 ||
+                v.offsetLeft || v.offsetTop || r.width < 320 || r.left < 0 || r.top < 0 ||
+                r.right > innerWidth || r.bottom > innerHeight) return null;
+            const safe = (a,b) => {
+                const el = document.elementFromPoint(a,b);
+                return el && !el.closest('a,button,select,input,textarea,iframe,canvas,video,[role=button],[contenteditable]') &&
+                    getComputedStyle(el).cursor !== 'pointer';
+            };
+            for (const a of [24,innerWidth-36]) for (const b of [0.65,0.45,0.75].map(n=>Math.round(innerHeight*n))) {
+                if ((a < r.left-12 || a > r.right+12) &&
+                    [a-8,a,a+8].every(i=>[b-8,b,b+8].every(j=>safe(i,j))))
+                    return [innerWidth, innerHeight, devicePixelRatio, a,b, r.left,r.top,r.width,r.height,
+                            scrollX,scrollY,c.width,c.height];
+            }
+            return null;
+        }""", [x, y])
+
+    old = user.SetThreadDpiAwarenessContext(-4)
+    require(old, "cannot check physical display units")
+    probe = None
+    try:
+        view = check_page()
+        require(view, "focus, canvas or safe page margin unavailable")
+        width, height, scale, a, b, left, top, size_x, size_y, *_ = view
+        require(abs(left + size_x * (ord(cell[0])-64)/16 - x) < 0.5
+                and abs(top + size_y * int(cell[1:])/16 - y) < 0.5,
+                "board moved before native input")
+        expected = geometry()
+        _, ox, oy, cw, ch, dpi, sw, sh = expected
+        inset = (cw - width*scale)/2
+        require(0 < dpi <= 384 and abs(dpi/96 - scale) < 0.01 and -1 <= inset <= 24*scale
+                and 0 <= ch - height*scale <= 280*scale, "browser geometry or zoom mismatch")
+        before = tick()
+        park = round(ox + inset + a*scale), round(oy + ch - inset - (height-b)*scale)
+        if cursor() == park:
+            park = park[0], park[1] + round(4*scale)
+        # A passive trusted mousemove sample measures the actual content
+        # origin. No guessed browser-toolbar height can authorize a click.
+        probe = board.canvas.evaluate_handle("""c => {
+            let sample = null;
+            const watch = e => {
+                if (e.isTrusted) sample = [e.clientX, e.clientY, e.target === c, e.buttons];
+            };
+            window.addEventListener('mousemove', watch, {capture:true, passive:true});
+            return { read:()=>sample, reset:()=>{sample=null;},
+                     close:()=>window.removeEventListener('mousemove',watch,true) };
+        }""")
+        px, py, over, buttons = hover(park)
+        require(not over and not buttons and abs(px-a) <= 8 and abs(py-b) <= 8,
+                "could not confirm the clear page margin")
+        target = round(park[0] + (x-px)*scale), round(park[1] + (y-py)*scale)
+        tx, ty, over, buttons = hover(target)
+        aimed = tick()
+        require(over and not buttons and abs(tx-x) <= 2 and abs(ty-y) <= 2,
+                "system pointer did not hit the selected black intersection")
+        require(check_page() == view, "page changed during pointer movement")
+        log("black_input", cell=cell, source="SendInput", before_tick=before, hover_tick=aimed)
+        # A single batch releases the button and parks away from the board.
+        # Never send a second click, even if the site's response is uncertain.
+        events = (Input * 3)(Input(0, Mouse(0, 0, 0, 2, 0, 0)),
+                             Input(0, Mouse(0, 0, 0, 4, 0, 0)), motion(park))
+        guard(target, park)
+        require(cursor() == target and tick() == aimed, "pointer changed before black input")
+        sent = user.SendInput(3, events, c.sizeof(Input))
+        if sent == 1:
+            user.SendInput(1, c.byref(events[1]), c.sizeof(Input))  # release only
+        require(sent == 3, "incomplete native mouse input")
+        for _ in range(8):
+            board.page.wait_for_timeout(16)
+            if cursor() == park and tick() != before:
+                break
+        require(cursor() == park and tick() != before, "native input not observed or pointer displaced")
+        log("black_released", cell=cell, tick=tick())
+    finally:
+        user.SetThreadDpiAwarenessContext(old)
+        if probe is not None:
+            try:
+                probe.evaluate("p => p.close()")
+            finally:
+                probe.dispose()
+
+
 def place_black(board, hwnd, rows, home, log):
     from playwright.sync_api import expect
     page = board.page
@@ -211,9 +387,12 @@ def place_black(board, hwnd, rows, home, log):
             and page.get_by_text("黑方回合", exact=True).is_visible(), "turn changed before click")
     if marker(home / "stop"):
         return None
-    log("black_input", cell=cell)
-    page.mouse.click(x, y)  # The only gameplay input in this process.
-    page.mouse.move(8, 8)
+    if sys.platform == "win32":
+        windows_black(board, hwnd, rows, home, log, cell, x, y)
+    else:
+        log("black_input", cell=cell)
+        page.mouse.click(x, y)
+        page.mouse.move(8, 8)
     expected = rows + [f"{len(rows) + 1}. {cell} (Black)"]
     for _ in range(12):
         current = history(board.history.inner_text())

@@ -147,6 +147,7 @@ internal sealed partial class RtcAcceptance
             pointed=clock.ElapsedMilliseconds;
             finishAt=pointed+4400;
         };
+        bar.DispatchStarted+=_=>Note("claimed");
         bar.CollaborationReceipt+=(step,result)=>{ actions++; Note("receipt",result.Outcome.ToString()); };
         async Task RunTask(string goal,TaskIntervention control,CancellationToken cancel)
         {
@@ -161,8 +162,9 @@ internal sealed partial class RtcAcceptance
                 current();
                 Require(inFront());
                 Note("model",decision?.Action ?? "none");
+                if (decision?.Command?.Point is { } pt) Log($"proposed point x={pt.X} y={pt.Y}");
                 // Veto unrelated actions. Never change or fabricate a model proposal.
-                Require(decision==null || decision.Waiting || decision.Terminal ||
+                Require(decision==null || decision.Waiting || decision.Terminal || decision.IsDrawing ||
                     decision is { Action:"click", Command.Point:not null });
                 return decision;
             }

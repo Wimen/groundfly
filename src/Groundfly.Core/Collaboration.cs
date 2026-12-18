@@ -21,6 +21,12 @@ public static partial class Collaboration
     // task state. In particular, a cleared text editor is not a checkpoint.
     public sealed record View(byte[] Image,string Facts,bool CompleteState=false,bool UserResumed=false)
     {
+        // A visual reaction alone (e.g. animation) cannot grant a second
+        // pointer action. This is local evidence, never sent to the model.
+        public bool ParticipantInput { get; init; }
+        // An overlay belongs to this observation. It never reaches the
+        // application executor, even on a host without a drawing surface.
+        public Func<DesktopCommand,CancellationToken,Task<Outcome>>? ShowDrawing { get; init; }
         public ReadChange? ReadChangedView { get; init; }
         // A read-only check can veto a contradiction, never replace the proposal.
         public Func<Decision,string?>? Conflict { get; init; }
@@ -43,16 +49,18 @@ public static partial class Collaboration
         internal void Applied(Decision step) => verified.Add(step.Action);
         internal int Delegated { get; set; }
         internal int Satisfied { get; set; }
+        internal int Dispatched { get; set; }
         internal object Snapshot(int frame,int waits) => new
         {
-            version=frame, verified=verified.ToArray(), waits, handed_back=Delegated, already_satisfied=Satisfied
+            version=frame, verified=verified.ToArray(), waits, handed_back=Delegated, already_satisfied=Satisfied,
+            visual_inputs=Dispatched
         };
     }
 
     internal sealed class ChangedBeforeRequest : Exception { }
     internal sealed class MovedBeforeReceipt : Exception { }
 
-    public enum Phase { Observed, Proposed, Withheld, Presented, Waiting, Verified, Uncertain, Ended }
+    public enum Phase { Observed, Proposed, Withheld, Presented, Waiting, Verified, Uncertain, Ended, Dispatched }
     public readonly record struct Transition(int Frame,Phase Stage,long ObservedAt,long At,int Verified);
 
     public sealed class Turn
@@ -63,6 +71,7 @@ public static partial class Collaboration
         internal CancellationToken Moved { get; init; }
         public bool Reconsidering => Receipt=="Rejected";
         internal bool CompleteState { get; }
+        internal bool ChangedAfterDrawing { get; init; }
         internal bool AfterVerifiedAction => CompleteState && Receipt=="Done" && last?.Command!=null;
         internal TaskTools Tools => TaskTools.Desktop;
         internal bool HasGoal(string requested) => goal==requested;
@@ -105,7 +114,10 @@ public static partial class Collaboration
             ReferenceEquals(previous.session,session) && previous.goal==goal && ReferenceEquals(last,step) &&
             Number==previous.Number+1 && Number<=MaxFrames &&
             (previous.Refused!=null ? Receipt=="Rejected" && ReferenceEquals(previous.Refused,step) :
-                !step.Terminal && (step.Waiting ? Receipt is "Changed" or "Resumed" : Receipt is "Done" or "Stale" or "HandedBack" or "AlreadySatisfied"));
+                !step.Terminal && (step.Waiting ? Receipt is "Changed" or "Resumed" :
+                    step.IsDrawing ? Receipt is "Displayed" or "Stale" :
+                    Receipt is "Done" or "Stale" or "HandedBack" or "AlreadySatisfied" ||
+                    Receipt=="Dispatched" && step.Command is { Action:DesktopAction.Click, Point:not null }));
     }
 
     // At most one local comparison runs at a time. No transient frame
@@ -159,6 +171,10 @@ public static partial class Collaboration
         int objections=0, retiredReads=0;
         long? lastRevision=null;
         bool refreshView=false;
+        // A verified control edit and a batch of mouse messages are different
+        // evidence. Allow one visual input per handoff. Even a second tool
+        // with a different point needs a new turn from the participant.
+        bool needsHandoff=false;
         while (frames<MaxFrames)
         {
             token.ThrowIfCancellationRequested();
@@ -196,7 +212,9 @@ public static partial class Collaboration
             var turn=new Turn(session,frames,goal,facts,last,receipt,current.CompleteState,update,
                 progress.Snapshot(frames,waits))
             {
-                Intervention=revision,CanCheck=current.Conflict!=null || current.StillCurrent!=null,
+                Intervention=revision,CanCheck=current.Conflict!=null || current.StillCurrent!=null || current.ShowDrawing!=null,
+                ChangedAfterDrawing=receipt=="Displayed" && prior!=null &&
+                    (interrupted || current.Facts!=prior.Facts || !current.Image.AsSpan().SequenceEqual(prior.Image)),
                 ReadChangedView=current.ReadChangedView,Moved=moved?.Token ?? default
             };
             Stage(Phase.Observed);
@@ -240,6 +258,11 @@ public static partial class Collaboration
             token.ThrowIfCancellationRequested();
             if (step==null) return End(Stop.Invalid);
             Stage(Phase.Proposed);
+            bool repeat=receipt=="Displayed" && !turn.ChangedAfterDrawing && step.IsDrawing &&
+                step.Command==last?.Command && step.Action!="annotation";
+            bool handoff=last?.Waiting==true && prior!=null &&
+                (receipt=="Resumed" || receipt=="Changed" && current.ParticipantInput &&
+                    !current.Image.AsSpan().SequenceEqual(prior.Image));
             prior=current;
             last=step;
             lastRevision=revision;
@@ -273,9 +296,13 @@ public static partial class Collaboration
                 continue;
             }
             control?.Consume(revision);
+            if (handoff) needsHandoff=false;
             // Only unissued proposals can be reconsidered on an unchanged
             // screen. The new frame still spends budget and gets a new ID.
             conflict=step.Action=="blocked" ? null : current.Conflict?.Invoke(step);
+            if (repeat) conflict="这条标注已显示。请等待用户或继续下一步。";
+            if (needsHandoff && !step.Terminal && !step.IsDrawing && !step.Waiting)
+                conflict="上一次点击已经发出。请先核对最新画面，等待对方操作或结束，不要重复点击。";
             if (conflict==null && control!=null && turn.CanCheck && verifiedEdit!=null &&
                 step.Command==verifiedEdit)
                 conflict="相同输入已核对成功，本轮没有重复写入。请核对剩余目标，不确定时请用户接手。";
@@ -286,10 +313,42 @@ public static partial class Collaboration
                 Stage(Phase.Withheld);
                 continue;
             }
-            objections=0;
-            if (!step.Terminal && (frames>=MaxFrames || !step.Waiting && actions>=MaxActions)) return End(Stop.Limit);
-            // A point on a picture can be shown to the user, but has no
-            // independent control identity or automatic write receipt.
+            if (!step.IsDrawing) objections=0;
+            if (!step.Terminal && (frames>=MaxFrames || !step.Waiting && !step.IsDrawing &&
+                actions+progress.Dispatched>=MaxActions)) return End(Stop.Limit);
+            if (step.IsDrawing)
+            {
+                if (current.ShowDrawing==null) return End(Stop.Invalid);
+                Outcome result;
+                try { result=await current.ShowDrawing(step.Command!,token).WaitAsync(token); }
+                catch (TaskIntervention.Superseded) when (control?.Current(revision)==false) { result=Outcome.Stale; }
+                token.ThrowIfCancellationRequested();
+                if (result==Outcome.Stale || control?.Current(revision)==false)
+                {
+                    Stage(Phase.Withheld);
+                    receipt="Stale";
+                }
+                else if (result==Outcome.Pointed)
+                {
+                    objections=0;
+                    Stage(Phase.Presented);
+                    display(step);
+                    receipt="Displayed";
+                }
+                else
+                {
+                    if (result!=Outcome.Rejected || ++objections>2 || !turn.Reject(step)) return End(Stop.Invalid);
+                    conflict="未显示这条标注。请重新确认位置或标注编号，也可以直接等待用户。";
+                    Stage(Phase.Withheld);
+                    receipt="Rejected";
+                }
+                // Capture exclusion means a successful drawing does not
+                // change app pixels. The model still owes the next decision.
+                refreshView=true;
+                continue;
+            }
+            // The same coordinate can be presented as a guide or bound to
+            // a verified canvas by the host. It is never a verified edit.
             bool visual=step.Command?.Point!=null;
             if ((step.RequiresResume || visual) && control==null) return End(Stop.Invalid);
             if (step.Waiting && current.WaitStillCurrent!=null)
@@ -356,6 +415,19 @@ public static partial class Collaboration
                 progress.Satisfied++;
                 refreshView=true;
                 Stage(Phase.Withheld);
+                continue;
+            }
+            if (visual && step.Action=="click" && outcome==Outcome.Dispatched && current.ReadChangedView!=null &&
+                current.StillCurrent!=null && control?.Current(revision)==true)
+            {
+                // Local appearance changed. Only a new observation can tell
+                // the planner whether that change met the user's goal.
+                progress.Dispatched++;
+                needsHandoff=true;
+                verifiedEdit=null;
+                receipt="Dispatched";
+                refreshView=true;
+                Stage(Phase.Dispatched);
                 continue;
             }
             if (visual || outcome!=Outcome.Done)

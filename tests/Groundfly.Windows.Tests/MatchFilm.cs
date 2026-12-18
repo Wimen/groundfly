@@ -85,9 +85,10 @@ internal sealed class MatchFilm : IDisposable
             dc.DrawImage(client, new Rect(top.X, top.Y, scope.Client.Width, scope.Client.Height));
             // The overlay's content includes the real pointer trail when one
             // exists. Its transparent margins carry its desktop coordinates.
+            // AnchoredNotes occupy their own overlay. Include the entire
+            // product MarkLayer family, even while a task cue is also live.
             foreach (Window window in Application.Current.Windows)
-                if (window.Tag is DesktopMarker or GuideLayer or TaskCue or ScreenNote)
-                    Include(window);
+                if (window.Tag is MarkLayer) Include(window);
             if (!Include(bar)) return null;
 
             bool Include(Window window)

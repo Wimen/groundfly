@@ -71,24 +71,42 @@ def foreground(expected_pid, *, opening=False):
     pid = w.DWORD()
     name = c.create_unicode_buffer(32768)
     if opening:
-        candidates = []
+        candidates,diagnostics = [],[0]*6
         enum = c.WINFUNCTYPE(w.BOOL, w.HWND, w.LPARAM)
         user.IsWindowVisible.argtypes = [w.HWND]
+        user.GetWindowRect.argtypes=[w.HWND,c.POINTER(w.RECT)]
+        user.ShowWindow.argtypes=[w.HWND,c.c_int]
         @enum
         def scan(window, data):
-            owner = w.DWORD()
-            if (user.GetWindowThreadProcessId(window, c.byref(owner)) and owner.value == expected_pid and
-                    user.IsWindowVisible(window) and user.GetClassNameW(window, name, len(name)) and
-                    name.value == "Chrome_WidgetWin_1" and user.GetWindowTextW(window, name, len(name))):
-                candidates.append(window)
+            owner,rect = w.DWORD(),w.RECT()
+            diagnostics[0]+=1
+            if not user.GetWindowThreadProcessId(window, c.byref(owner)):
+                return True
+            chrome = user.GetClassNameW(window, name, 256) and name.value == "Chrome_WidgetWin_1"
+            diagnostics[1]+=int(bool(chrome))
+            if owner.value != expected_pid:
+                return True
+            diagnostics[2]+=1
+            if not chrome:
+                return True
+            diagnostics[3]+=1
+            if not user.GetWindowRect(window, c.byref(rect)) or rect.right-rect.left < 720 or rect.bottom-rect.top < 480:
+                return True
+            diagnostics[4]+=1
+            if user.IsWindowVisible(window):
+                diagnostics[5]+=1
+            candidates.append(window)
             return True
         user.EnumWindows.argtypes = [enum, w.LPARAM]
         user.EnumWindows(scan, 0)
-        require(len(candidates) == 1, f"Edge window count {len(candidates)}")
+        require(len(candidates) == 1, f"Edge HWND inventory {diagnostics}")
+        if not user.IsWindowVisible(candidates[0]):
+            user.ShowWindow(candidates[0],3)
+            raise RuntimeError("waiting for window visibility")
         hwnd = candidates[0]
-    require(hwnd and user.GetClassNameW(hwnd, name, len(name)) and
+    require(hwnd and user.GetClassNameW(hwnd, name, 256) and
             name.value == "Chrome_WidgetWin_1", "browser not foreground")
-    require(user.GetWindowTextW(hwnd, name, len(name)),
+    require(user.GetWindowTextW(hwnd, name, 2048),
             "browser title changed")
     require(user.GetWindowThreadProcessId(hwnd, c.byref(pid)) and pid.value == expected_pid, "unknown foreground owner")
     handle = kernel.OpenProcess(0x1000, False, pid.value)

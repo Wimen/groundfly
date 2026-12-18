@@ -77,5 +77,50 @@ static partial class CollaborationTests
                 notices==(allow || at=="stale proof" ? 1 : 0),
                 "one fresh participant observation belongs to exactly one outstanding dispatch: "+at);
         }
+        await LateCanvasProof(check,stop.Token);
+    }
+
+    // An older response can still be draining when the release is matched
+    // to two local captures. The next visible pixels may already include it.
+    static async Task LateCanvasProof(Action<bool,string> check,CancellationToken ct)
+    {
+        foreach (string mode in new[]{"late proof","retired wait","wait again","tick only","old dispatch"})
+        {
+            int reads=0,inputs=0;
+            List<int> observed=[];
+            var report=await RunAsync("轮流标记",_=>
+            {
+                int read=++reads;
+                bool haveProof=read>=3 || mode=="retired wait" && read==2;
+                return Task.FromResult(new View(Image(read is >=2 and <=4 ? 2 : read),"same")
+                {
+                    ParticipantInput=mode=="tick only" && read is 3 or 4,
+                    ParticipantAfterDispatch=!haveProof || mode=="tick only" ? null : mode=="old dispatch" ? 0 : 1,
+                    StillCurrent=_=>Task.FromResult(mode!="retired wait" || read!=2),
+                    ReadChangedView=(_,_,_,_)=>throw new Exception("Only the RTC planner conducts a read")
+                });
+            },(turn,_,_)=>
+            {
+                if (turn.ParticipantActed) observed.Add(reads);
+                return Task.FromResult(turn.Tools.Decode(reads switch
+                {
+                    1 => Visual,
+                    2 => Wait,
+                    3 when mode=="wait again" => Wait,
+                    3 => Visual.Replace("738","610"),
+                    _ => Finish
+                }));
+            },(_,_)=>{inputs++;return Task.FromResult(Outcome.Dispatched);},_=>{},ct,new TaskIntervention());
+            int[] expected=mode switch
+            {
+                "retired wait"=>[2,3],
+                "late proof" or "wait again"=>[3],
+                _=>[]
+            };
+            check(report.Reason==Stop.Finished && report.Actions==0 && observed.SequenceEqual(expected) &&
+                inputs==(mode is "late proof" or "retired wait" ? 2 : 1) &&
+                reads==(inputs==2 ? 4 : 5) && report.Waits==(mode=="retired wait" ? 0 : mode=="wait again" ? 2 : 1),
+                "same pixels can deliver an outstanding, newly confirmed participant change exactly once: "+mode);
+        }
     }
 }

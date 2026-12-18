@@ -219,7 +219,13 @@ public static partial class Collaboration
             bool resume=current.UserResumed && receipt=="Stale";
             if (interrupted && last?.Waiting==true && receipt=="Changed") receipt="Resumed";
             resume|=interrupted && (receipt=="Stale" || receipt=="Resumed");
-            if (!resume && !refreshView && conflict==null && prior!=null &&
+            // The capture/release confirmation can finish after the picture
+            // containing the edit has already been shown. Only the pending
+            // dispatch can wake once on that additional evidence. A plain
+            // input tick still requires a distinct post-wait picture below.
+            bool participant=pendingHandoff==revision && current.ParticipantAfterDispatch==progress.Dispatched &&
+                current.StillCurrent!=null && current.ReadChangedView!=null;
+            if (!participant && !resume && !refreshView && conflict==null && prior!=null &&
                 current.Facts==prior.Facts && current.Image.AsSpan().SequenceEqual(prior.Image))
             {
                 if (last?.Waiting!=true) return End(Stop.Unchanged);
@@ -231,9 +237,6 @@ public static partial class Collaboration
             // A user can act during post-click readback, before a wait
             // even exists. A general input tick is insufficient here.
             // Consume the proof only after this observation stays fresh.
-            bool participant=pendingHandoff==revision && current.ParticipantAfterDispatch==progress.Dispatched &&
-                current.StillCurrent!=null && current.ReadChangedView!=null &&
-                (last?.Waiting!=true || prior!=null && !current.Image.AsSpan().SequenceEqual(prior.Image));
             if (participant) facts+=" 顺序已确认：先是你的点击，之后又观察到参与者操作及局部画面变化。本帧已包含两次变化。请按 current_view 核对当前轮次与结束状态，不要再等待已经发生的那次操作。";
             observedAt=captureStart;
             frames++;

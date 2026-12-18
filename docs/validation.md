@@ -64,6 +64,28 @@ The original trial driver logged the second-turn permission check before applyin
 
 [Windows checks](https://github.com/Wimen/groundfly/actions/runs/50291602658) cover interstitials, empty viewports and a return to the same browser after focus changes. On [a page with overlapping canvases](https://github.com/Wimen/groundfly/actions/runs/50277609531), Windows accessibility did not establish which surface accepted input. The read-only probe found no eligible input target in 20 samples. Reaching that page does not establish that an automatic game can start.
 
+## A full game after the user selects a site
+
+[Watch the uncut 145 s session](voice/voice-game.mp4) · [Windows trial](https://github.com/Wimen/groundfly/actions/runs/50330898214) · [Driver](https://github.com/Wimen/groundfly/blob/a108058ac3cdec97144b67a596ecd1302c32f345/tests/Groundfly.Windows.Tests/WebTrial.cs) · [Test participant](https://github.com/Wimen/groundfly/blob/a108058ac3cdec97144b67a596ecd1302c32f345/tests/browser/user_handoff.py)
+
+The user explicitly asked to choose the site. Three synthetic requests shared one RTC peer. Edge came to the foreground 4.25 s after the first request. Groundfly verified a web search 8.79 s after the second and paused for the user. A test participant scrolled the results, selected a visible heading for a reviewed site and opened a two-player board. The mic stayed open and no video frames were sent during the hold. After “I opened the board, continue,” the first on-screen invitation appeared in 8.10 s. Play continued without further speech.
+
+| Black played by the test participant | White chosen by Omni | From black release to white visible in site history |
+| --- | --- | --- |
+| H8 | H7 | 6.32 s |
+| G8 | G7 | 18.12 s |
+| I8 | I7 | 19.15 s |
+| F8 | D7 | 13.62 s |
+| J8 | Groundfly reported black won | The site confirmed nine moves |
+
+Black followed a fixed script using native input. The separate site observer checked moves and the outcome. Neither supplied moves or game state to Groundfly. The app withheld five overlapping or repeated proposals before delivery. Median response time was 15.87 s across four white moves. This shows a completed game on one site with help during setup. Other runs stalled.
+
+**The workflow failed after the verdict.** The runner checked for a still-open microphone after the completed task. This driver invoked the desktop session directly, bypassing the outer voice owner that enables a return to listening. The final recording shows the game result but cannot establish that another request could start.
+
+The export combines Edge and the WPF bar on a neutral background with the original synthetic inputs aligned to the capture clock. The 927 samples have a median interval of 158 ms and a maximum gap of 824 ms. The export masks the search URL's tracking parameters. There are no cuts, added narration or speed changes.
+
+Recording SHA-256 `cab9d8322d8584e1f31367477f6fbe6f36554bccc9d3d104734bd87a78647952`. The app source tree is `7ff1ae36c4a51898c80cd0fa0678aaca33b42d38`, the same as in the next trial.
+
 ## One session from launch to a position handoff
 
 **Incomplete game** · [109-second recording](voice/voice-handback.mp4) · [Windows run](https://github.com/Wimen/groundfly/actions/runs/50329180693) · [App](https://github.com/Wimen/groundfly/tree/bcc5c91706bf5413a24c4a16ec17194c9ef43978/src) · [Driver](https://github.com/Wimen/groundfly/blob/9be0d741740dd42ba8b3f5a9582ef8a5267f5a8f/tests/Groundfly.Windows.Tests/WebTrial.cs) · [Simulated participant](https://github.com/Wimen/groundfly/blob/9be0d741740dd42ba8b3f5a9582ef8a5267f5a8f/tests/browser/user_handoff.py)

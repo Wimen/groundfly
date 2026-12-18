@@ -279,6 +279,7 @@ public partial class DesktopBar
                     System.Windows.Automation.AutomationProperties.SetName(TaskMic,paused ? "暂停看屏，仍在听" : "桌面语音协作中");
                 }
                 // Re-arm the manual control for this hold only.
+                DismissPage();
                 TaskResume.IsEnabled=false;
                 resumeStamp=control.Revision;
                 CloseOverlay();
@@ -297,7 +298,8 @@ public partial class DesktopBar
                 else if (control.RepeatControl)
                     TaskStatus("这次没听明白","请再说一次，或按 Esc 结束",wrap:true);
                 else if (control.NeedsSpokenChoice && explicitWait!=null)
-                    TaskStatus(explicitWait,"请重新说出要打开的标题",wrap:true);
+                    TaskStatus(explicitWait,explicitWait=="页面选项有变化" ?
+                        "请重新说出要选的内容" : "请重新说出要打开的标题",wrap:true);
                 else if (control.NeedsSpokenChoice)
                     TaskStatus("还没打开网页","说出想打开的标题，或说「继续」",wrap:true);
                 else if (paused)
@@ -435,7 +437,7 @@ public partial class DesktopBar
                 participant.Clear();
                 observed=control.Revision;
                 control.CheckObservation(observed);
-                if (browser?.ReadingResults==true) waitingForUser=false;
+                if (browser?.ReadingResults==true || browser?.ReadingPage==true && !control.RestoringWait) waitingForUser=false;
                 browser?.Resume(control.PendingInstruction(observed));
                 mayRebase=true;
                 if (!target.Background && GetForegroundWindow()==host)
@@ -491,6 +493,7 @@ public partial class DesktopBar
                     }
                 }
             }
+            if (waitingForUser) browser?.DiscardChoices();
             if (browser!=null && !waitingForUser)
             {
                 if (checkingPage)
@@ -513,17 +516,18 @@ public partial class DesktopBar
                     }
                     browser.AcceptLanding(next.Frame!.Scope!.Value);
                 }
-                bool searching=browser.ReadingResults;
+                bool linked=browser.ReadingPage;
+                bool searching=browser.ReadingResults || linked;
                 await browser.ReadAsync(next,cancel);
                 if (searching)
                 {
-                    // Reading result headings may outlast a redirect. Offer
+                    // Reading accessible controls may outlast a redirect. Offer
                     // an up-to-date view and only IDs still bound to it.
                     next=await Read(cancel);
                     browser.Recheck(next);
                     if (browser.Reordered())
                     {
-                        explicitWait="搜索结果有变化";
+                        explicitWait=linked ? "页面选项有变化" : "搜索结果有变化";
                         control.RecheckSelection(observed);
                         control.CheckObservation(observed);
                     }
@@ -601,6 +605,7 @@ public partial class DesktopBar
             return new(image,seen.Facts+visualHistory.Facts()+browser?.Facts)
             {
                 ResultTitles=browser?.Titles,
+                PageControls=browser?.PageControls,
                 ParticipantAfterDispatch=handoff,
                 ShowDrawing=monitored ? (command,active)=>ShowTaskDrawing(scene,command,StillCurrent,active) : null,
                 ReadChangedView=observer==null ? null : Changed,
@@ -661,6 +666,11 @@ public partial class DesktopBar
                     leaveResult=true;
                     break;
                 case "blocked": TaskStatus("协作已停止",step.Value+" · 调整后请重新开始"); break;
+                case "open_link":
+                case "choose_option":
+                    var page=seen?.Frame?.Scope is { } owner ? browser?.Pick(step.Command!,owner,seen.Tick) : null;
+                    TaskStatus(page?.Title ?? step.Command!.Label,page?.Domain ?? StopHint(),wrap:true);
+                    break;
                 case "open_result":
                     var row=seen?.Frame?.Scope is { } scope ? browser?.Find(step.Command!,scope,seen.Tick) : null;
                     TaskStatus(row==null ? "打开搜索结果" : "打开 "+row.Domain,row?.Title ?? StopHint());
@@ -696,6 +706,8 @@ public partial class DesktopBar
             DesktopMatch match;
             VisualClick? canvas=null;
             BrowserSearch.Result? result=null;
+            TaskBrowser.PageProposal? proposal=null;
+            TaskBrowser.PageProposal.Confirmation? confirmation=null;
             var scroll=command is { Action:DesktopAction.Scroll,Value:"down" } ? browser?.Next : null;
             bool web=TaskBrowser.Handles(command) || scroll!=null;
             bool launch=command.ChangesForeground;
@@ -723,10 +735,15 @@ public partial class DesktopBar
                         return PauseAction(step,cancel);
                     }
                 }
+                if (TaskBrowser.IsPageChoice(command))
+                {
+                    proposal=browser.Pick(command,scope,tick);
+                    if (proposal==null) return Outcome.Stale;
+                }
                 result=browser.Find(command,scope,tick);
                 if (command.Action==DesktopAction.OpenResult && result==null) return Outcome.Stale;
                 match=new(result==null ? command : command with {Target=result.Title},
-                    scope.Frame,result?.Bounds ?? scroll?.Bounds ?? scope.Client,[],Mechanism.Navigate)
+                    scope.Frame,proposal?.Row.Bounds ?? result?.Bounds ?? scroll?.Bounds ?? scope.Client,[],Mechanism.Navigate)
                     {Scope=scope,TaskStamp=view.Stamp};
             }
             else if (launch)
@@ -819,10 +836,23 @@ public partial class DesktopBar
             if (tick!=LastInputTick()) return PauseAction(step,cancel);
             if (Interrupted()) return Outcome.Stale;
             var expected=observed;
+            if (proposal!=null)
+            {
+                var approved=await ApprovePageAsync(proposal,match,selected,control,expected,source,cancel);
+                cancel.ThrowIfCancellationRequested();
+                if (Interrupted()) return Outcome.Stale;
+                if (approved is not uint approval || approval!=LastInputTick())
+                {
+                    explicitWait="尚未确认，请检查当前页面";
+                    return PauseAction(step,cancel);
+                }
+                tick=approval;
+                TaskStatus("正在核对",proposal.Title);
+            }
             var evidence=new DesktopDispatch.PreviewInput(tick,()=>!control.Current(expected) ? null : LastInputTick());
-            int preview=PreviewTiming.For(command.Action,PreviewMs);
+            int preview=proposal==null ? PreviewTiming.For(command.Action,PreviewMs) : 0;
             if (canvas!=null) TaskStatus(command.Value,StopHint());
-            if (!launch && command.Action!=DesktopAction.WebSearch) DrawOverlay(match.Frame,new DesktopMarker(
+            if (proposal==null && !launch && command.Action!=DesktopAction.WebSearch) DrawOverlay(match.Frame,new DesktopMarker(
                 canvas==null ? MarkerShape.Box : MarkerShape.Circle,match),[match]);
             long until=Environment.TickCount64+preview;
             while (until>Environment.TickCount64)
@@ -849,7 +879,17 @@ public partial class DesktopBar
                 {
                     var fresh=await Read(cancel);
                     if (!evidence.Current) return PauseAction(step,cancel);
-                    if (result!=null || scroll!=null)
+                    if (proposal!=null)
+                    {
+                        confirmation=await browser!.ConfirmAsync(proposal,view,fresh,tick,cancel);
+                        if (Interrupted()) return Outcome.Stale;
+                        if (confirmation==null || !evidence.Current)
+                        {
+                            explicitWait="页面已变化，请核对后继续";
+                            return PauseAction(step,cancel);
+                        }
+                    }
+                    else if (result!=null || scroll!=null)
                     {
                         if (!await browser!.SameResults(view,fresh,cancel)) return Outcome.Stale;
                     }
@@ -862,6 +902,11 @@ public partial class DesktopBar
                         {
                             DesktopAction.WebSearch=>BrowserSearch.Search(selected,command.Value,ticket,permit),
                             DesktopAction.OpenResult=>BrowserSearch.Open(selected,result!,ticket,permit),
+                            DesktopAction.OpenLink when confirmation!=null=>BrowserSearch.OpenLink(
+                                selected,confirmation.Current,confirmation.Choice,ticket,permit,confirmed:true),
+                            DesktopAction.ChooseOption when confirmation!=null=>BrowserSearch.ChooseOption(
+                                selected,confirmation.Current,confirmation.Choice,ticket,permit,confirmed:true),
+                            DesktopAction.OpenLink or DesktopAction.ChooseOption=>throw new DesktopDispatch.InputChanged(),
                             DesktopAction.Scroll when scroll!=null=>BrowserSearch.NextPage(selected,scroll,ticket,permit),
                             _=>canvas==null ? selected.Commit(match,selected.Handle,tick,ticket) : canvas.Send(ticket)
                         },
@@ -877,7 +922,7 @@ public partial class DesktopBar
             }
             // A claimed UIA call may outlive this bar. Record uncertainty
             // before any visibility, cancellation or foreground check.
-            if (command.Action==DesktopAction.OpenResult &&
+            if ((command.Action==DesktopAction.OpenResult || proposal!=null) &&
                 receipt is { Outcome:Outcome.Unverified, CanReview:true, GestureTick:{ } navigationTick } &&
                 !Interrupted() && navigationTick==LastInputTick() && !limit.IsCancellationRequested &&
                 target==selected && selected.Handle==GetForegroundWindow() && request==source && IsVisible)
@@ -926,7 +971,8 @@ public partial class DesktopBar
                 }
             }
             mayRebase=false;
-            if (web && receipt.Outcome==Outcome.Done) browser!.Complete(command,match.Scope!.Value,receipt.SearchStamp);
+            if (web && receipt.Outcome==Outcome.Done)
+                browser!.Complete(command,match.Scope!.Value,receipt.SearchStamp,receipt.LandingStamp);
             else if (command.Action is not DesktopAction.Scroll) browser?.Retire();
             draft=receipt.Outcome==Outcome.Done ? match.Edit?.Verified(match) : null;
             CollaborationReceipt?.Invoke(step,receipt);
@@ -983,6 +1029,7 @@ public partial class DesktopBar
             // F8 remains live while a spoken task hands the peer back.
             // ResumeListening or EndSharing releases it at the boundary.
             if (!voiceEntry || !voiceInTask || !sharing) EndTaskSkip();
+            DismissPage();
             TaskResume.IsEnabled=false;
             draft=null;
             if (!leaveResult) CloseOverlay();

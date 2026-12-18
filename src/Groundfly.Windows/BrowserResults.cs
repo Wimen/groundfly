@@ -171,12 +171,17 @@ internal static partial class BrowserSearch
             PageUrl(match.Element)?.AbsoluteUri != match.Destination.AbsoluteUri)
             return new(Outcome.Unverified,"页面已变化，未点击搜索结果。");
         browser.Write(click.Invoke,last:true);
+        return ReadLanding(browser,tab,doc,page,match.Destination,search:true);
+    }
 
+    static Applied ReadLanding(Browser browser,AutomationElement tab,AutomationElement doc,Uri page,
+        Uri destination,bool search)
+    {
         // A result may open a new tab or navigate in place. A redirect to
         // another URL is not proof that the requested content was reached.
         var observation=new LandingObservation();
         string? handback=null;
-        Uri? landed=null;
+        string? landed=null;
         bool previous=false;
         if (browser.Until(10000,() =>
         {
@@ -192,9 +197,9 @@ internal static partial class BrowserSearch
             if (string.IsNullOrWhiteSpace(title)) return false;
             var stamp=PageStamp(selected,current,next);
             if (!browser.Selected(selected) || PageUrl(current)?.AbsoluteUri!=next.AbsoluteUri) return false;
-            var state=observation.See(stamp,title,Exact(next,match.Destination),Environment.TickCount64);
+            var state=observation.See(stamp,title,Exact(next,destination),Environment.TickCount64);
             previous=true;
-            landed=next;
+            if (Exact(next,destination)) landed=stamp;
             if (state==LandingObservation.State.Waiting) return false;
             previous=false;
             handback=Interruption(current) ?? (state==LandingObservation.State.Ask ? Moving : null);
@@ -204,11 +209,12 @@ internal static partial class BrowserSearch
         {
             if (handback!=null)
                 return new(Outcome.Unverified,handback) { GestureTick=browser.Tick,CanReview=true };
-            if (landed!=null && Exact(landed,match.Destination))
-                return new(Outcome.Done,"已打开所选搜索结果。") { GestureTick=browser.Tick };
+            if (landed!=null)
+                return new(Outcome.Done,search ? "已打开所选搜索结果。" : "已打开所选链接。")
+                    { GestureTick=browser.Tick,LandingStamp=landed };
             return new(Outcome.Unverified,"网页已跳转，请确认当前页面") { GestureTick=browser.Tick,CanReview=true };
         }
-        return new(Outcome.Unverified,"已点击搜索结果，尚未核对打开的页面。") { GestureTick=browser.Tick };
+        return new(Outcome.Unverified,"已点击链接，尚未核对打开的页面。") { GestureTick=browser.Tick };
     }
 
     // URI.Equals drops the fragment, even when it is the application route.

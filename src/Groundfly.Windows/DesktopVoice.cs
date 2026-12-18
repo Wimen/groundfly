@@ -45,6 +45,7 @@ public partial class DesktopBar
     {
         utterance?.Cancel();
         dispatch.InvalidateScreen();
+        if (screens!=null && !voiceInTask && LiveState.Text=="正在听") RefreshListening();
     }
 
     bool firstSamples;
@@ -197,6 +198,24 @@ public partial class DesktopBar
 
     void SkipTurn(object sender, RoutedEventArgs e) => CancelLivePlan();
 
+    // The meter and video acknowledgement may reach the dispatcher in
+    // either order. Neither callback owns an in-flight answer or preview.
+    const string WaitingForView = "正在获取画面", EarlySpeech = "听到了，正在获取画面";
+    internal static string? ListeningStatus(VoicePhase phase,bool samples,bool currentView) => phase switch
+    {
+        VoicePhase.Starting or VoicePhase.Hearing or VoicePhase.Interrupted or VoicePhase.Listening =>
+            samples && currentView ? "正在听" :
+            phase==VoicePhase.Hearing ? EarlySpeech :
+            samples ? WaitingForView : "准备中",
+        _ => null
+    };
+
+    void RefreshListening()
+    {
+        if (ListeningStatus(phase,firstSamples,CurrentViewSent) is { } label)
+            ShowPhase(label,working:label!="正在听");
+    }
+
     void SetPhase(VoicePhase phase)
     {
         if (phase != VoicePhase.Thinking) RetireDraft();
@@ -204,9 +223,7 @@ public partial class DesktopBar
         if (phase is VoicePhase.Hearing or VoicePhase.Thinking or VoicePhase.Starting)
             Volatile.Write(ref localSkipUntil,0);
         ShowSkipControl();
-        if (phase == VoicePhase.Starting) ShowPhase("准备中", working: true);
-        if (phase is VoicePhase.Hearing or VoicePhase.Interrupted or VoicePhase.Listening)
-            ShowPhase(firstSamples ? "正在听" : "准备中", working: !firstSamples);
+        RefreshListening();
         if (phase == VoicePhase.Thinking) ShowPhase("思考中", working: true);
         if (phase == VoicePhase.Reviewing) ShowPhase("核对中", working: true);
         if (phase == VoicePhase.Interrupted)
@@ -232,7 +249,7 @@ public partial class DesktopBar
         if (!firstSamples)
         {
             firstSamples = true;
-            ShowPhase("正在听");
+            RefreshListening();
         }
         long until = Volatile.Read(ref localSkipUntil);
         if (until != 0)
@@ -245,7 +262,7 @@ public partial class DesktopBar
 
     string InterruptedHint => dispatch.Busy || RequireFreshReview
         ? "后续已停止，之前的操作可能已生效。请核对窗口。"
-        : "本轮已停止，仍在听";
+        : "本轮已停止";
 
     internal void CancelLivePlan()
     {
@@ -727,7 +744,7 @@ public partial class DesktopBar
         BeginFollowing(approved,subtitles,ct,afterTask:true);
         if (!Following) return false;
         SetCaption(null);
-        ShowSession("正在听",ShareMode.Live);
+        ShowSession(WaitingForView,ShareMode.Live);
         Hint.Text=result;
         FitDisplay(VisualTreeHelper.GetDpi(this).DpiScaleX);
         if (subtitles) _=LearnControlsAsync(ct);
@@ -1153,8 +1170,9 @@ public partial class DesktopBar
             },
             Observed = uploaded =>
             {
-                if (uploaded && CurrentViewSent && LiveState.Text == "正在看新画面" && firstSamples)
-                    ShowPhase("正在听");
+                if (uploaded && !voiceInTask && skipRequests==skips && !ct.IsCancellationRequested &&
+                    firstSamples && LiveState.Text is WaitingForView or EarlySpeech or "正在看新画面")
+                    RefreshListening();
             }
         };
         try

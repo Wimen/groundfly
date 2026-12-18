@@ -6,7 +6,7 @@ namespace Groundfly.Windows;
 
 // One live task can request a search. A row number belongs to exactly
 // one observation. Never look up an index on a later results page.
-internal sealed class TaskBrowser(string goal)
+internal sealed partial class TaskBrowser(string goal)
 {
     string? query;
     string? origin;
@@ -28,10 +28,11 @@ internal sealed class TaskBrowser(string goal)
     string request=goal;
 
     internal static bool Handles(DesktopCommand? command) =>
-        command?.Action is DesktopAction.WebSearch or DesktopAction.OpenResult;
+        command?.Action is DesktopAction.WebSearch or DesktopAction.OpenResult || IsPageChoice(command);
 
     internal string[]? Titles => page?.Rows.Select(row=>row.Title).ToArray();
     internal string Facts => HasResults ? " 当前还在搜索结果页。可见的标题及临时编号在 search_results。" :
+        catalog is { Rows.Length:>0 } ? " 当前页的可见链接和选项在 page_controls，需经用户确认。仅有当前值时，请用户手动选择。" :
         !foreground ? "" : !used ? " 浏览器已在前台。可按用户要求用 web_search 搜索。" :
         query!=null ? " 本屏没有可核对的标题，可以继续向下查看。" : "";
     internal bool HasResults => Rows.Length>0;
@@ -76,9 +77,11 @@ internal sealed class TaskBrowser(string goal)
     {
         // A correction can choose among these results or request a new
         // search. In either case revoke all rows and read the document again.
+        if (correction!=null) beforeChoices??=catalog;
         beforeHandback??=page;
         revisedSelection=beforeHandback!=null && correction!=null;
         page=null;
+        DiscardChoices();
         foreground=false;
         handback=retry=query!=null;
         if (correction==null) return;
@@ -88,6 +91,8 @@ internal sealed class TaskBrowser(string goal)
 
     internal void Recheck(CollaborationView current)
     {
+        if (catalog!=null && (current.Frame?.Scope is not { } owner || !catalog.Current(owner,current.Tick)))
+            DiscardChoices();
         if (current.Frame?.Scope is not { } scope || scope!=searched || current.Tick==null ||
             page?.Current(scope,current.Tick)==false) page=null;
     }
@@ -99,6 +104,13 @@ internal sealed class TaskBrowser(string goal)
         // A resample can happen after the first matching read but before
         // the spoken proposal is dispatched. Keep the same ordered set
         // bound until a verified scroll, selection or explicit re-choice.
+        if (beforeChoices!=null && (catalog==null || !beforeChoices.SameChoices(catalog)))
+        {
+            beforeChoices=null;
+            used=true;
+            request=string.Empty;
+            return true;
+        }
         if (!changedDocument && (page==null || beforeHandback==null || beforeHandback.SameChoices(page))) return false;
         changedDocument=false;
         beforeHandback=null;
@@ -112,6 +124,9 @@ internal sealed class TaskBrowser(string goal)
         foreground=false;
         Interruption=null;
         beforeHandback=page=null;
+        DiscardChoices();
+        landing=null;
+        beforeChoices=null;
         query=null;
         origin=null;
         searched=null;
@@ -128,7 +143,7 @@ internal sealed class TaskBrowser(string goal)
         changedDocument=pending;
     }
 
-    internal void Complete(DesktopCommand command,ControlScope scope,string? searchStamp)
+    internal void Complete(DesktopCommand command,ControlScope scope,string? searchStamp,string? landingStamp=null)
     {
         if (command is { Action:DesktopAction.Scroll,Value:"down" } && scope==searched && Next!=null)
         {
@@ -139,7 +154,12 @@ internal sealed class TaskBrowser(string goal)
         }
         Retire();
         used=true;
-        if (command.Action!=DesktopAction.WebSearch) return;
+        if (command.Action!=DesktopAction.WebSearch)
+        {
+            if ((command.Action==DesktopAction.OpenResult || IsPageChoice(command)) &&
+                !string.IsNullOrEmpty(landingStamp)) landing=(scope,landingStamp);
+            return;
+        }
         searched=scope;
         query=command.Value;
         origin=searchStamp;
@@ -151,7 +171,12 @@ internal sealed class TaskBrowser(string goal)
         page=null;
         Interruption=null;
         foreground=current.Frame?.Scope!=null && !used && BrowserWindow.IsBrowser(current.Target,chromiumOnly:true);
-        if (query==null) return;
+        DiscardChoices();
+        if (query==null)
+        {
+            await ReadPageAsync(current,ct);
+            return;
+        }
         if (handback && current.Target.Handle!=searched?.Handle)
         {
             LeftResults();
@@ -251,6 +276,8 @@ internal sealed class TaskBrowser(string goal)
             if (!Allows(command.Value)) return "只从用户最新要求中按原顺序摘录搜索词。不要增加词语或地址。";
             return null;
         }
+        if (IsPageChoice(command))
+            return Pick(command,scope,view.Tick)==null ? "当前没有这个可执行的选项或链接，请重新查看或请用户接手。" : null;
         return Find(command,scope,view.Tick)==null ? "当前没有这个搜索结果，请根据最新编号选择或请用户接手。" : null;
     }
 }

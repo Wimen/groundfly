@@ -79,7 +79,7 @@ internal sealed partial class RtcAcceptance
             await host.SendPixelsAsync(id,bgrx,width,height,stamp,ct).ConfigureAwait(false);
             int count=Interlocked.Increment(ref Frames);
             if(count==1) test.Log("first client pixels posted to WebView2");
-            if(test.webTrial && count<=36) test.Log($"outgoing_frame={count} pcm_blocks={Volatile.Read(ref AudioBlocks)}");
+            if(test.webTrial && count<=85) test.Log($"outgoing_frame={count} pcm_blocks={Volatile.Read(ref AudioBlocks)}");
         }
         public Task SendAsync(string envelope,CancellationToken ct)
         {

@@ -1,5 +1,5 @@
 name: Native WebRTC voice check
-run-name: Record one Windows voice trial on a real Edge board at 727a509
+run-name: Record one Windows voice trial on a real Edge board at 386b36d
 on:
   workflow_dispatch:
     inputs:
@@ -30,7 +30,7 @@ jobs:
           python-version: '3.12'
       - name: Verify product source and build the separate recording driver
         run: |
-          if ((git rev-parse HEAD:src) -ne '4b624cb3ec34fdfd142615d67aa168f5480b20c7') { throw 'Wrong app' }
+          if ((git rev-parse HEAD:src) -ne 'a627766a6cd275f00b5308cb294a80a383274882') { throw 'Wrong app' }
           python -m pip install --only-binary=:all: --require-hashes -r tests/browser/match-requirements.txt
           if ($LASTEXITCODE) { throw 'Missing Windows test dependencies' }
           dotnet build tests/Groundfly.Windows.Tests -c Release

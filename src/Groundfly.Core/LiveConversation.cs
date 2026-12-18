@@ -746,10 +746,9 @@ internal sealed class LiveConversation<T>(
                     {
                         var state=voice.Apply(directive,idForTask);
                         if (state=="stopped") { endedByVoice=true; break; }
-                        // The planner will answer this control call once, with
-                        // the fresh observation. A terminal ack here would
-                        // close the turn before the observation can be sent.
-                        if (trackTask!=null && state is ("resumed" or "revised" or "paused")) break;
+                        // The planner owns this call until a fresh observation
+                        // or a settled end-of-task receipt. Never answer twice.
+                        if (trackTask!=null && state is ("resumed" or "revised" or "paused" or "answered" or "ending")) break;
                         await media.SendAsync(QwenTurn.Receipt(idForTask,
                             state=="ignored" ? Outcome.Rejected : Outcome.Done,true),ct);
                     }

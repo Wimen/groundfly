@@ -93,8 +93,9 @@ public partial class DesktopBar
         FitDisplay(VisualTreeHelper.GetDpi(this).DpiScaleX);
     }
 
-    void TaskStatus(string title,string detail)
+    void TaskStatus(string title,string detail,bool wrap=false)
     {
+        TaskTitle.TextWrapping=wrap ? TextWrapping.Wrap : TextWrapping.NoWrap;
         TaskTitle.Text=title;
         TaskDetail.Text=detail;
         TaskDetail.Visibility=detail.Length>0 ? Visibility.Visible : Visibility.Collapsed;
@@ -202,6 +203,7 @@ public partial class DesktopBar
         bool mayRebase=false;
         bool desktopVideo=control.TrackPlanner!=null && restrict==null;
         uint? lastVisualInput=null;
+        var visualHistory=new VisualHistory();
         if (observer!=null && control.TrackPlanner==null) throw new InvalidOperationException("Missing task peer");
         CancellationTokenSource? baseline=null;
         void ForgetBaseline()
@@ -209,6 +211,13 @@ public partial class DesktopBar
             baseline?.Cancel();
             baseline?.Dispose();
             baseline=null;
+        }
+        void RememberBaseline(CollaborationView view)
+        {
+            if (observer==null) return;
+            ForgetBaseline();
+            baseline=CancellationTokenSource.CreateLinkedTokenSource(ct);
+            _=observer.RememberAsync(view,baseline.Token);
         }
         bool leaveResult=false;
         long observed=control.Revision;
@@ -260,7 +269,8 @@ public partial class DesktopBar
                 TaskResume.IsEnabled=false;
                 resumeStamp=control.Revision;
                 CloseOverlay();
-                if (paused)
+                if (control.EndingTask) TaskStatus("正在结束任务",dispatch.Busy ? "正在核对最后一步" : "");
+                else if (paused)
                 {
                     TaskStatus(explicitWait??"协作已暂停",spoken ? "说「继续」或直接改口 · Esc 结束" : "点「继续」后重新查看 · Esc 结束");
                     TaskResume.IsEnabled=control.CanResume;
@@ -274,6 +284,24 @@ public partial class DesktopBar
             }
             if (Dispatcher.CheckAccess()) Changed();
             else Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Send,Changed);
+        }
+
+        void OnAnswer(TaskIntervention.Answer answer)
+        {
+            void Show()
+            {
+                if (ct.IsCancellationRequested || request!=source || !IsVisible || taskControl!=control ||
+                    control.Revision!=answer.Revision || !DesktopScreen.CanInteract()) return;
+                // A question never causes a capture or a control lookup.
+                // The existing window preview is only used to place text.
+                if (answer.OnScreen && desktopVideo && !dispatch.Busy && !RequireFreshReview &&
+                    seen is { Frame:{ } frame, Stamp.Title:int title } && seen.Target==target && seen.Stamp==TaskStamp())
+                    DrawNotes(new(DesktopAction.ScreenNote,answer.Text),frame,title);
+                TaskStatus(answer.Text,answer.Watching ? "等你操作" : "已暂停 · 说「继续」后重新查看",wrap:true);
+                FitDisplay(VisualTreeHelper.GetDpi(this).DpiScaleX);
+            }
+            if (Dispatcher.CheckAccess()) Show();
+            else Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Send,Show);
         }
 
         void Check()
@@ -359,9 +387,14 @@ public partial class DesktopBar
                 // A manual Continue can give the non-activating strip focus.
                 // The only permissible return is to our same task window.
                 observed=control.Revision;
+                control.CheckObservation(observed);
                 mayRebase=true;
-                if (!target.Background && GetForegroundWindow()==host && !SetForegroundWindow(target.Handle))
-                    throw new LocalMiss("请切回原窗口再继续。");
+                if (!target.Background && GetForegroundWindow()==host)
+                {
+                    // Answering a question cannot authorize a focus change.
+                    if (control.RestoringWait) control.Hold(observed);
+                    else if (!SetForegroundWindow(target.Handle)) throw new LocalMiss("请切回原窗口再继续。");
+                }
                 seen=null;
             }
             var next=await Read(cancel);
@@ -392,6 +425,10 @@ public partial class DesktopBar
                 ObserveDrawings(next,seen==null || !ReferenceEquals(next.Frame,seen.Frame) && !next.Equivalent(seen));
             seen=next;
             Current();
+            visualHistory.Observe(seen.Frame?.Scope,seen.Stamp.Title,seen.Layout);
+            // Keep the normal local change check available after a question.
+            // Explicit pauses never enter this observation path.
+            if (control.RestoringWait && waitingForUser) RememberBaseline(seen);
             var image=restrict!=null ? restrict(seen) : seen.Frame!.Jpeg;
             bool monitored=restrict==null && !seen.Target.Background;
             var scene=seen;
@@ -420,10 +457,11 @@ public partial class DesktopBar
                 if (step.Command?.Point is not { } point) return null;
                 if (!desktopVideo || scene.Frame?.Scope is not { } scope)
                     return "当前画面无法标注。请使用控件名称，或等待用户操作。";
-                return CollaborationView.Project(scope,scene.Layout,scene.Stamp.Revision,point)==null
-                    ? "所选位置不在前台应用的可见区域。请重新查看完整画面，或等待用户操作。" : null;
+                if (CollaborationView.Project(scope,scene.Layout,scene.Stamp.Revision,point)==null)
+                    return "所选位置不在前台应用的可见区域。请重新查看完整画面，或等待用户操作。";
+                return step.Action=="click" ? visualHistory.Conflict(point) : null;
             }
-            return new(image,seen.Facts)
+            return new(image,seen.Facts+visualHistory.Facts())
             {
                 ParticipantInput=lastVisualInput!=null && seen.Tick!=null && seen.Tick!=lastVisualInput,
                 ShowDrawing=monitored ? (command,active)=>ShowTaskDrawing(scene,command,StillCurrent,active) : null,
@@ -463,11 +501,7 @@ public partial class DesktopBar
                     break;
                 case "wait":
                     TaskStatus("等你操作",step.Value);
-                    if (observer!=null)
-                    {
-                        baseline=CancellationTokenSource.CreateLinkedTokenSource(ct);
-                        _=observer.RememberAsync(seen!,baseline.Token);
-                    }
+                    RememberBaseline(seen!);
                     Comment(step.Value);
                     break;
                 case "finish":
@@ -656,6 +690,8 @@ public partial class DesktopBar
                         !Interrupted() && !limit.IsCancellationRequested && dispatch.ScreenRevision==second.Stamp.Revision)
                     {
                         lastVisualInput=sent;
+                        visualHistory.Record(view.Frame!.Scope!.Value,view.Stamp.Title!.Value,view.Layout!,
+                            canvas.Canvas,command.Point!.Value);
                         RequireFreshReview=false;
                         receipt=new(Outcome.Dispatched,"点击处的画面已变化。");
                     }
@@ -681,8 +717,9 @@ public partial class DesktopBar
             taskControl=control;
             if (desktopVideo) adoptDuringTask=AdoptUserWindow;
             control.Changed+=OnControl;
+            control.Answered+=OnAnswer;
             if (control.Paused) OnControl();
-            if (!target.Background && GetForegroundWindow()!=target.Handle && !SetForegroundWindow(target.Handle))
+            if (!control.Paused && !target.Background && GetForegroundWindow()!=target.Handle && !SetForegroundWindow(target.Handle))
                 throw new LocalMiss("无法切回原窗口。");
             var report=await Collaboration.RunAsync(goal,Observe,(turn,jpeg,cancel)=>
             {
@@ -691,7 +728,8 @@ public partial class DesktopBar
                 TaskStatus(turn.Reconsidering ? "正在重新核对" : "正在查看当前窗口",StopHint());
                 return propose(turn,jpeg,Current,cancel);
             },Act,Display,ct,control);
-            if (report.Reason is not (Collaboration.Stop.Finished or Collaboration.Stop.Blocked))
+            if (report.Reason==Collaboration.Stop.Cancelled) TaskStatus("任务已结束","可以说下一件事。");
+            else if (report.Reason is not (Collaboration.Stop.Finished or Collaboration.Stop.Blocked))
                 TaskStatus("协作已停止",report.Reason switch
                 {
                     Collaboration.Stop.Limit => "需要更多步骤，请重新开始。",
@@ -707,6 +745,7 @@ public partial class DesktopBar
             DropNotes();
             adoptDuringTask=null;
             control.Changed-=OnControl;
+            control.Answered-=OnAnswer;
             ForgetBaseline();
             taskControl=null;
             // F8 remains live while a spoken task hands the peer back.

@@ -18,6 +18,7 @@ internal sealed class VisualClick
     int consumed;
     internal Rect Area { get; }
     internal Rect Surface => canvas.Surface;
+    internal BrowserCanvas Canvas => canvas;
 
     VisualClick(CollaborationView view,Rect area,BrowserCanvas canvas)
     {

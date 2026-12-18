@@ -138,13 +138,18 @@ internal static class ChromiumAccessibilityTests
                 throw new InvalidOperationException("Ambiguous renderer received a warm-up");
             await Response("single");
             var clock = Stopwatch.StartNew();
-            if (!ChromiumAccessibility.Prepare(target,scope,ct))
+            if (!ChromiumAccessibility.Prepare(target,scope,ct,out var attempt))
                 throw new InvalidOperationException("Foreground renderer was not probed");
             clock.Stop();
             var counts = (await Response("requests")).Split(' ');
-            if (counts is not [_,_] || int.Parse(counts[0]) == 0 || int.Parse(counts[1]) == 0 ||
-                ChromiumAccessibility.Prepare(target,scope,ct))
-                throw new InvalidOperationException("Missing client provider request or repeated warm-up");
+            if (counts is not [_,_] || !int.TryParse(counts[0],out int roots) || !int.TryParse(counts[1],out int renderers))
+                throw new InvalidDataException("Expected two native provider request counts");
+            string detail = $"root={roots}, renderer={renderers}, elapsed={clock.ElapsedMilliseconds} ms, " +
+                $"budget={attempt.BudgetMs} ms, workerReturned={attempt.WorkerReturned}";
+            if (roots <= 0 || renderers <= 0)
+                throw new InvalidOperationException($"Missing native OBJID_CLIENT request ({detail})");
+            if (ChromiumAccessibility.Prepare(target,scope,ct))
+                throw new InvalidOperationException($"Repeated warm-up for the same surface ({detail})");
             var names = target.CueNames(ct);
             if (!names.Contains(Agenda) || names.Contains(Save) || names.Contains(Hidden))
                 throw new InvalidOperationException("Hidden or disabled control escaped the ordinary UIA checks");
@@ -153,7 +158,7 @@ internal static class ChromiumAccessibilityTests
             if (!mark.ReadOnly || mark.Id.Length == 0 || mark.Frame != scope.Frame ||
                 Native.GetForegroundWindow() != target.Handle)
                 throw new InvalidOperationException("Newly enabled control was not located on the same surface");
-            Console.WriteLine($"PASS native widget/renderer client requests and fresh read-only cue ({clock.ElapsedMilliseconds} ms)");
+            Console.WriteLine($"PASS native widget/renderer client requests and fresh read-only cue ({detail})");
             var handles=(await Response("stack")).Split(' ').Select(h=>(nint)long.Parse(h)).ToArray();
             var live=ControlScope.Read(DesktopTarget.ForDesktop(target.Handle));
             if (handles.Length!=2 || !ChromiumAccessibility.RendererFor(live,out var front) ||

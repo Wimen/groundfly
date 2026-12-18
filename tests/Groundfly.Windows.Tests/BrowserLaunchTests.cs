@@ -85,6 +85,18 @@ internal static class BrowserLaunchTests
 
     internal static async Task Run()
     {
+        var first = new WindowChoice((nint)1,42,1234,"msedge","",false);
+        var ready = first with { Title = "Ready" };
+        bool CanRaise(WindowChoice[] windows, uint? tick = 8) =>
+            WindowCatalog.Opening.CanRaise((42,1234),first,windows,8,tick);
+        if (!CanRaise([ready]) || CanRaise([]) || CanRaise([ready,first]) ||
+            CanRaise([ready],9) || CanRaise([ready],null) ||
+            WindowCatalog.Opening.CanRaise((42,1234),first,[ready],null,null) ||
+            WindowCatalog.Opening.CanRaise((41,1234),first,[ready],8,8) ||
+            WindowCatalog.Opening.CanRaise((42,4567),first,[ready],8,8) ||
+            CanRaise([ready with { Handle = (nint)2 }]) || CanRaise([ready with { Minimized = true }]) ||
+            CanRaise([ready with { Pid = 43 }]) || CanRaise([ready with { ProcessStart = 1235 }]))
+            throw new InvalidOperationException("Browser foreground recovery lost identity, uniqueness or user input");
         if (BrowserLaunch.Resolve("cmd.exe",CancellationToken.None) != null ||
             BrowserLaunch.Resolve("https://example.com",CancellationToken.None) != null)
             throw new InvalidOperationException("A browser choice escaped the fixed aliases");
@@ -162,10 +174,13 @@ internal static partial class DesktopFollowTests
             var session = bar.RunDesktopSessionAsync(wire,replay.Audio(),frame,true,ct,previews.Add,receipt =>
             {
                 if (receipt.Outcome != Outcome.Unverified) return;
-                var reason = receipt.Message.Contains("任务栏",StringComparison.Ordinal) ? "refused" :
-                    receipt.Message.Contains("到前台",StringComparison.Ordinal) ? "unstable" : "other";
-                Console.Error.WriteLine($"Launch unverified phase={reason} destination-in-front=" +
-                    $"{GetForegroundWindow() == previews.LastOrDefault()?.Destination?.Handle}");
+                var reason = receipt.Message.StartsWith("尚未看到",StringComparison.Ordinal) ? "no-window" :
+                    receipt.Message.Contains("未到前台",StringComparison.Ordinal) ? "background" :
+                    receipt.Message.Contains("窗口尚未就绪",StringComparison.Ordinal) ? "not-ready" :
+                    receipt.Message.Contains("任务栏",StringComparison.Ordinal) ? "refused" :
+                    receipt.Message.Contains("到前台",StringComparison.Ordinal) ? "unstable" : "interrupted";
+                Console.Error.WriteLine($"Launch unverified phase={reason} started={edge.Started} " +
+                    $"edge-in-front={edge.Owns(GetForegroundWindow())}");
             });
 
             async Task Wait(Func<bool> state)
@@ -200,7 +215,7 @@ internal static partial class DesktopFollowTests
                 if (outcome != (skip ? "Stopped" : "Done") || claims != index)
                 {
                     Console.Error.WriteLine($"Launch receipt: focus={bar.FocusOwner()} active={bar.IsActive} " +
-                        $"view={bar.CurrentViewSent} hint={bar.Hint.Text}");
+                        $"view={bar.CurrentViewSent} started={edge.Started}");
                     throw new InvalidOperationException();
                 }
             }

@@ -1,4 +1,5 @@
 using System.ComponentModel;
+using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Windows.Automation;
@@ -14,7 +15,9 @@ internal static class ChromiumAccessibility
     const string Widget = "Chrome_WidgetWin_1", Renderer = "Chrome_RenderWidgetHostHWND";
     const uint Client = unchecked((uint)-4), Root = 2;
     static readonly Guid Accessible = new("618736E0-3C3D-11CF-810C-00AA00389B71");
-    static readonly AccessibilityWarmup warmup = new();
+    // One cold worker per process gets a little more headroom for loading
+    // oleacc and the provider. All subsequent surfaces keep the 220 ms cap.
+    static readonly AccessibilityWarmup warmup = new(firstBudgetMs:440);
 
     delegate bool Visit(nint hwnd, nint data);
     [DllImport("user32.dll")] static extern bool EnumChildWindows(nint parent, Visit visit, nint data);
@@ -85,24 +88,37 @@ internal static class ChromiumAccessibility
             RequestClient(hwnd);
             // Prefer the renderer when present. The normal lookup always
             // acquires its own UIA root for the original top-level HWND.
-            if ((surface.Renderer != 0 && hwnd == surface.Root) || !current()) return;
-            var root = AutomationElement.FromHandle(hwnd);
-            if (!current() || root.Current.ProcessId != surface.Pid || !current()) return;
-            _ = root.Current.ControlType;
-            if (hwnd != surface.Renderer || !current()) return;
-            // Chromium distinguishes native UI from web accessibility requests.
-            // Ask for the fragment's role only. Never fetch names, text, values,
-            // patterns or descendants of this first child in the warm-up.
-            var fragment = TreeWalker.RawViewWalker.GetFirstChild(root);
-            if (fragment != null && current() && fragment.Current.ProcessId == surface.Pid && current())
-                _ = fragment.Current.ControlType;
+            if (surface.Renderer != 0 && hwnd == surface.Root) return;
+            ProbeFragment(hwnd,surface,current);
         }
         catch (Exception ex) when (Unavailable(ex)) { /* Ordinary lookup remains authoritative. */ }
         finally { CoUninitialize(); }
     }
 
-    internal static bool Prepare(DesktopTarget target, ControlScope scope, CancellationToken ct)
+    // Keep UIA binding/JIT off the path to both native OBJID_CLIENT requests.
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    static void ProbeFragment(nint hwnd, AccessibilityWarmup.Surface surface, Func<bool> current)
     {
+        if (!current()) return;
+        var root = AutomationElement.FromHandle(hwnd);
+        if (!current() || root.Current.ProcessId != surface.Pid || !current()) return;
+        _ = root.Current.ControlType;
+        if (hwnd != surface.Renderer || !current()) return;
+        // Chromium distinguishes native UI from web accessibility requests.
+        // Ask for the fragment's role only. Never fetch names, text, values,
+        // patterns or descendants of this first child in the warm-up.
+        var fragment = TreeWalker.RawViewWalker.GetFirstChild(root);
+        if (fragment != null && current() && fragment.Current.ProcessId == surface.Pid && current())
+            _ = fragment.Current.ControlType;
+    }
+
+    internal static bool Prepare(DesktopTarget target, ControlScope scope, CancellationToken ct) =>
+        Prepare(target,scope,ct,out _);
+
+    internal static bool Prepare(DesktopTarget target, ControlScope scope, CancellationToken ct,
+        out AccessibilityWarmup.Attempt attempt)
+    {
+        attempt = default;
         ct.ThrowIfCancellationRequested();
         if (Thread.CurrentThread.GetApartmentState() != ApartmentState.MTA || target.Background ||
             scope.Handle == 0 || target.Handle != scope.Handle || target.Pid != scope.Pid ||
@@ -123,7 +139,7 @@ internal static class ChromiumAccessibility
         }
 
         var surface = new AccessibilityWarmup.Surface(scope.Handle,scope.Pid,scope.ProcessStart,renderer);
-        if (!warmup.TryPrepare(surface,Current,(hwnd,valid) => Probe(hwnd,surface,valid),ct))
+        if (!warmup.TryPrepare(surface,Current,(hwnd,valid) => Probe(hwnd,surface,valid),ct,out attempt))
             return false;
         if (!Current()) throw new InvalidOperationException("Window changed during accessibility request");
         return true;

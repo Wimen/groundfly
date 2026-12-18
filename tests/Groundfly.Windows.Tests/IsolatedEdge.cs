@@ -22,7 +22,7 @@ internal sealed class IsolatedEdge : IAsyncDisposable
         BrowserLaunch.FixtureStart = Start;
     }
 
-    void Start(ProcessStartInfo info)
+    Process Start(ProcessStartInfo info)
     {
         if (browser != null || info.UseShellExecute || !Path.IsPathFullyQualified(info.FileName) ||
             !Path.GetFileName(info.FileName).Equals("msedge.exe",StringComparison.OrdinalIgnoreCase) ||
@@ -44,6 +44,7 @@ internal sealed class IsolatedEdge : IAsyncDisposable
                 info.ArgumentList.Insert(0,flag);
         }
         browser = Process.Start(info) ?? throw new InvalidOperationException("Could not start isolated Edge");
+        return browser;
     }
 
     internal async Task<int> ObserverPortAsync(CancellationToken ct)

@@ -22,6 +22,15 @@ internal static class AccessibilityWarmupTests
             "a renderer replacement, PID reuse or widget-only Electron surface gets its own request");
 
         check(!Warm(root),"alternating foreground windows cannot repeatedly trigger the same warm-up");
+        var cold = new AccessibilityWarmup(budgetMs:1200,settleMs:0,firstBudgetMs:1600);
+        calls.Clear();
+        bool Probe(Surface surface,out AccessibilityWarmup.Attempt attempt) =>
+            cold.TryPrepare(surface,() => true,(hwnd,_) => calls.Add(hwnd),default,out attempt);
+        check(!Probe(root with { Root = 0 },out _) &&
+            Probe(root,out var first) && first is { BudgetMs:1600,WorkerReturned:true } &&
+            !Probe(root,out _) && Probe(root with { Renderer = 30 },out var next) &&
+            next is { BudgetMs:1200,WorkerReturned:true } && calls.SequenceEqual([root.Root,root.Renderer,root.Root,30]),
+            "only the first admitted surface gets the cold provider budget and both native requests remain mandatory");
         bool valid = true;
         calls.Clear();
         var stale = new AccessibilityWarmup();
@@ -66,8 +75,9 @@ internal static class AccessibilityWarmupTests
                 release.Wait(TimeSpan.FromSeconds(4));
                 if (current()) Interlocked.Increment(ref late);
                 returned.Set();
-            },default);
-            check(entered.IsSet && !returned.IsSet && timer.ElapsedMilliseconds < 1500 &&
+            },default,out var attempt);
+            check(attempt is { BudgetMs:220,WorkerReturned:false } && entered.IsSet && !returned.IsSet &&
+                timer.ElapsedMilliseconds < 1500 &&
                 !stalled.TryPrepare(root with { Root = 21 },() => true,(_,_) => attempted++,default),
                 "a stalled native provider times out without releasing the slot or queuing another window");
         }

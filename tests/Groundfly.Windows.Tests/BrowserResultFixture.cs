@@ -114,6 +114,21 @@ internal sealed class BrowserResultFixture(CancellationToken ct) : IDisposable
         Console.WriteLine("PASS / public query validation and full query-value readback");
     }
 
+    internal static async Task<DesktopTarget> Launch(IsolatedEdge edge,CancellationToken ct)
+    {
+        var app=BrowserLaunch.Resolve("edge",ct) ?? throw new InvalidOperationException();
+        app.Open();
+        nint current;
+        do
+        {
+            await Task.Delay(100,ct);
+            current=GetForegroundWindow();
+        } while (!edge.Owns(current) || !app.Matches(current));
+        var browser=DesktopTarget.ForDesktop(current);
+        await Task.Delay(1400,ct);
+        return browser;
+    }
+
     internal static async Task Run()
     {
         Queries();
@@ -121,7 +136,7 @@ internal sealed class BrowserResultFixture(CancellationToken ct) : IDisposable
         using var stop=new CancellationTokenSource(TimeSpan.FromSeconds(50));
         var ct=stop.Token;
         await using var edge=new IsolatedEdge(observe:true);
-        var target=await BrowserSearchTests.Launch(edge,ct);
+        var target=await Launch(edge,ct);
         using var fixture=new BrowserResultFixture(ct);
         Console.WriteLine("FIXTURE starting offline responses");
         await fixture.Start(edge);

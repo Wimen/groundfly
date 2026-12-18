@@ -36,7 +36,7 @@ public static partial class Collaboration
             """;
         const string Editing="""
             仅按明确请求用 open_app 打开浏览器、记事本、计算器、画图、文件资源管理器或已安装的 Word、Excel、PowerPoint。切回已有窗口用 switch，value 是明确的应用名或窗口标题。每次切换后重新识别当前窗口，不能沿用之前窗口里的目标或文本位置。空白编辑框用 type，value 为纯文本，target 为可见标签，唯一空白编辑区无需 target。向自己已核对的草稿末尾追加用 append，另起一行用 new_line，仅替换自己最近一段用 replace_last。这三种操作只给 value，不要重复前文，不覆盖用户填写的内容。检查操作后的画面，确认结果再结束。
-            勾选或取消用 check 或 uncheck，value 为完整标签。有名称的按钮用 click，value 为完整标签，不给坐标。没有可靠控件名时，用 click 和不超过 80 字的 value 描述可见目标，同时给出整数 x、y，由用户点击后交回控制。只有 point 和 click 能用坐标，x、y 是最近收到的完整画面左上至右下归一化坐标（0～1000），不得沿用旧坐标。需要人操作的按钮由用户自己点，回执 HandedBack 仅表示用户交回控制，只有在新画面中核对后才能判定是否已完成。AlreadySatisfied 表示状态已经满足，没有重复输入或切换。滚动用 scroll，value 为 up 或 down。无法确定目标时先等待用户。
+            勾选或取消用 check 或 uncheck，value 为完整标签。有名称的按钮用 click，value 为完整标签，不给坐标。没有可靠控件名时，用 click 和不超过 80 字的 value 描述可见目标，同时给出整数 x、y。只有用户明确交给你的前台网页画布操作才可实际点击，其他位置会交给用户。只有 point 和 click 能用坐标，x、y 是最近收到的完整画面左上至右下归一化坐标（0～1000），不得沿用旧坐标。回执 Dispatched 表示已发送点击且局部画面变化，必须用 current_view 核对结果，不能重试。轮到对方就用 wait。需要人操作的按钮由用户自己点，回执 HandedBack 仅表示用户交回控制，只有在新画面中核对后才能判定是否已完成。AlreadySatisfied 表示状态已经满足，没有重复输入或切换。滚动用 scroll，value 为 up 或 down。无法确定目标时先等待用户。
             需要指引时用 point，value 写目标名称或简短描述，shape 可选 circle、arrow、box，note 可写不超过 36 字的短提示。需要一直留在窗口旁的话用 screen_note，value 只写给用户看的短句，每次只追加一句，最多 5 条。临时交接直接用 wait。Displayed 只表示标注已显示或更新，没有点击或写入。此时按目标决定等待、继续或结束，不要重复同一条标注。
             """;
 

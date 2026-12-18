@@ -60,6 +60,8 @@ static partial class Program
         if (args is ["--dispatch-checks"])
         {
             DesktopDispatchTests.Run().GetAwaiter().GetResult();
+            VisualPointerTests.Run().GetAwaiter().GetResult();
+            VisualChangeTests.Run();
             KeyDeliveryTests.Run().GetAwaiter().GetResult();
             return 0;
         }

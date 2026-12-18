@@ -95,6 +95,7 @@ public partial class DesktopBar
 
     void TaskStatus(string title,string detail,bool wrap=false)
     {
+        System.Windows.Automation.AutomationProperties.SetHelpText(TaskTitle,"");
         TaskTitle.TextWrapping=wrap ? TextWrapping.Wrap : TextWrapping.NoWrap;
         TaskTitle.Text=title;
         TaskDetail.Text=detail;
@@ -202,9 +203,9 @@ public partial class DesktopBar
         EditorDraft? draft=null;
         bool mayRebase=false;
         bool desktopVideo=control.TrackPlanner!=null && restrict==null;
-        uint? lastVisualInput=null;
         var visualHistory=new VisualHistory();
         var browser=desktopVideo && observer!=null ? new TaskBrowser(goal) : null;
+        var motion=desktopVideo && observer!=null ? new WebMotion() : null;
         if (observer!=null && control.TrackPlanner==null) throw new InvalidOperationException("Missing task peer");
         CancellationTokenSource? baseline=null;
         void ForgetBaseline()
@@ -222,6 +223,7 @@ public partial class DesktopBar
         }
         bool leaveResult=false;
         long observed=control.Revision;
+        using var participant=new CanvasHandoff(Read,Interrupted,ct);
         bool Interrupted()=>!control.Current(observed);
         string StopHint()=>!spoken ? "按 Esc 随时结束" : "随时说「暂停」 · Esc 结束";
         // A window-bound fixture or unresolved dispatch stays scoped.
@@ -260,6 +262,11 @@ public partial class DesktopBar
             {
                 if (ct.IsCancellationRequested || request!=source || !IsVisible) return;
                 ForgetBaseline();
+                if (observed!=control.Revision || control.Paused)
+                {
+                    participant.Clear();
+                    motion?.Reset();
+                }
                 bool paused=control.Paused;
                 if (spoken)
                 {
@@ -273,7 +280,7 @@ public partial class DesktopBar
                 if (control.EndingTask) TaskStatus("正在结束任务",dispatch.Busy ? "正在核对最后一步" : "");
                 else if (paused)
                 {
-                    TaskStatus(explicitWait??"协作已暂停",spoken ? "说「继续」或直接改口 · Esc 结束" : "点「继续」后重新查看 · Esc 结束");
+                    TaskStatus(explicitWait??"协作已暂停",spoken ? "说「继续」或直接改口" : "点「继续」后重新查看",wrap:true);
                     TaskResume.IsEnabled=control.CanResume;
                 }
                 else
@@ -353,6 +360,12 @@ public partial class DesktopBar
             }
         }
 
+        // Repeating text outside the target may otherwise retire every
+        // observation. Never relax a write, a browser lookup or a receipt.
+        Task<bool> SameObservation(CollaborationView before,CollaborationView next,CancellationToken cancel,
+            Rect? protectedArea=null) => motion==null ? Task.FromResult(before.Equivalent(next)) :
+                motion.SameAsync(before,next,cancel,protectedArea);
+
         async Task<bool> WaitStillCurrent(CancellationToken cancel)
         {
             if (Interrupted()) return false;
@@ -376,7 +389,9 @@ public partial class DesktopBar
                 var sample=await Task.Run(()=>CollaborationView.Read(original.Target,dispatch.ScreenRevision,
                     false,desktopVideo,cancel),cancel).WaitAsync(TimeSpan.FromSeconds(5),cancel);
                 Check();
-                return !Interrupted() && original.Equivalent(sample);
+                if (!Interrupted() && browser?.HasResults==true)
+                    return await browser.SameResults(original,sample,cancel) && !Interrupted();
+                return !Interrupted() && await SameObservation(original,sample,cancel) && !Interrupted();
             }
             catch (CollaborationView.Moving) { return false; }
         }
@@ -385,11 +400,13 @@ public partial class DesktopBar
         {
             if (observed!=control.Revision)
             {
-                browser?.Retire();
+                motion?.Reset();
                 // A manual Continue can give the non-activating strip focus.
                 // The only permissible return is to our same task window.
+                participant.Clear();
                 observed=control.Revision;
                 control.CheckObservation(observed);
+                browser?.Resume(control.PendingInstruction(observed));
                 mayRebase=true;
                 if (!target.Background && GetForegroundWindow()==host)
                 {
@@ -400,12 +417,14 @@ public partial class DesktopBar
                 seen=null;
             }
             var next=await Read(cancel);
-            if (seen!=null && !next.Equivalent(seen))
+            CollaborationView? first=null;
+            bool same=seen!=null && await SameObservation(seen,next,cancel);
+            if (seen!=null && !same && (waitingForUser || browser?.ReadingResults!=true))
             {
                 if (waitingForUser && !Interrupted())
                 {
                     CloseOverlay();
-                    TaskStatus("正在看你的修改",StopHint());
+                    TaskStatus("正在看你的操作","");
                 }
                 // Do not interrupt a long edit just because it crossed an
                 // animation timeout. Wait for both pixels and input to settle.
@@ -414,24 +433,50 @@ public partial class DesktopBar
                 {
                     await Task.Delay(editing ? 350 : 115,cancel);
                     var stable=await Read(cancel);
-                    if ((!editing || next.Tick==stable.Tick) && next.Equivalent(stable)) { next=stable; break; }
+                    if ((!editing && !participant.Active || next.Tick==stable.Tick) && await SameObservation(next,stable,cancel))
+                    {
+                        first=next;
+                        next=stable;
+                        break;
+                    }
                     next=stable;
                     if (!editing && retry==9) throw new LocalMiss("画面仍在变化，请稍后再试。");
                 }
             }
-            if (browser!=null && !waitingForUser) await browser.ReadAsync(next,cancel);
+            if (browser!=null && !waitingForUser)
+            {
+                bool searching=browser.ReadingResults;
+                await browser.ReadAsync(next,cancel);
+                if (searching)
+                {
+                    // Reading result headings may outlast a redirect. Offer
+                    // an up-to-date view and only IDs still bound to it.
+                    next=await Read(cancel);
+                    browser.Recheck(next);
+                }
+            }
             // A caret blink must not wake a waiting model. A rejected
             // proposal or explicit handback always gets a fresh observation.
-            if (waitingForUser && seen!=null && next.Equivalent(seen)) next=seen with { Tick=next.Tick };
+            if (waitingForUser && seen!=null && (same || next.Equivalent(seen))) next=seen with { Tick=next.Tick };
             var before=seen;
             if (notes!=null || taskGuide!=null)
                 ObserveDrawings(next,seen==null || !ReferenceEquals(next.Frame,seen.Frame) && !next.Equivalent(seen));
             seen=next;
             Current();
+            int? handoff=null;
+            if (participant.Active)
+            {
+                handoff=await participant.ObserveAsync(first,seen,cancel);
+                Current();
+            }
             visualHistory.Observe(seen.Frame?.Scope,seen.Stamp.Title,seen.Layout);
             // Keep the normal local change check available after a question.
             // Explicit pauses never enter this observation path.
-            if (control.RestoringWait && waitingForUser) RememberBaseline(seen);
+            if (control.RestoringWait && waitingForUser)
+            {
+                participant.Restore(seen,visualHistory.Surface);
+                RememberBaseline(seen);
+            }
             var image=restrict!=null ? restrict(seen) : seen.Frame!.Jpeg;
             bool monitored=restrict==null && !seen.Target.Background;
             var scene=seen;
@@ -444,7 +489,8 @@ public partial class DesktopBar
                 long version=observed;
                 try
                 {
-                    return await observer!.ReadAsync(before,scene,video,focus,current,active);
+                    return await observer!.ReadAsync(before,scene,video,focus,current,active,
+                        canvas:visualHistory.Surface!=null);
                 }
                 catch (Exception ex) when (TaskScreenReader.Unavailable(ex) && !active.IsCancellationRequested &&
                     control.Current(version))
@@ -461,6 +507,8 @@ public partial class DesktopBar
             {
                 if (TaskBrowser.Handles(step.Command))
                     return browser==null ? "当前会话无法进行网页搜索。" : browser.Conflict(step.Command!,scene);
+                if (browser?.HasResults==true && !step.Waiting && !step.Terminal && step.Action!="scroll")
+                    return "请从本轮标题选择 open_result，滚动查看更多，或让用户决定。";
                 if (step.Command?.Point is not { } point) return null;
                 if (!desktopVideo || scene.Frame?.Scope is not { } scope)
                     return "当前画面无法标注。请使用控件名称，或等待用户操作。";
@@ -470,7 +518,7 @@ public partial class DesktopBar
             }
             return new(image,seen.Facts+visualHistory.Facts()+browser?.Facts)
             {
-                ParticipantInput=lastVisualInput!=null && seen.Tick!=null && seen.Tick!=lastVisualInput,
+                ParticipantAfterDispatch=handoff,
                 ShowDrawing=monitored ? (command,active)=>ShowTaskDrawing(scene,command,StillCurrent,active) : null,
                 ReadChangedView=observer==null ? null : Changed,
                 Conflict=Conflict,
@@ -483,8 +531,20 @@ public partial class DesktopBar
         {
             if (guide==null && (notes!=null || taskGuide!=null && ring?.Tag==taskGuide.Layer)) return;
             if (seen?.Frame is not { Scope:{ } scope } frame) return;
-            var caption=new TaskCue(text,frame,scope.Client,guide?.Bounds ?? Rect.Empty,guide);
+            var caption=new TaskCue(text,frame,scope.Client,guide?.Bounds ?? visualHistory.Surface?.Surface ?? Rect.Empty,guide);
             caption.Painted+=cue=>CuePainted?.Invoke(cue);
+            // Keep the original sentence available for screen readers and
+            // the listening handoff. Hide the visual duplicate only after
+            // a real placement, and restore it if no clear margin remains.
+            if (guide==null) caption.PlacementChanged+=cue=>
+                Dispatcher.InvokeAsync(() =>
+                {
+                    if (!ReferenceEquals(ActiveTaskCue,cue) || !CollaborationOpen ||
+                        !IsVisible || TaskDetail.Text!=cue.Text) return;
+                    TaskDetail.Visibility=cue.ScreenBounds.IsEmpty ? Visibility.Visible : Visibility.Collapsed;
+                    System.Windows.Automation.AutomationProperties.SetHelpText(TaskTitle,
+                        cue.ScreenBounds.IsEmpty ? "" : cue.Text);
+                });
             DrawOverlay(frame.Bounds,caption,guide==null ? null : [guide]);
         }
 
@@ -504,10 +564,11 @@ public partial class DesktopBar
                 case "annotation": TaskStatus(step.Value=="clear" ? "已清除标注" : "已更新标注",StopHint()); break;
                 case "await_user":
                     explicitWait=step.Value;
-                    TaskStatus(step.Value,spoken ? "说「继续」或点继续" : "点「继续」后重新查看");
+                    TaskStatus(step.Value,spoken ? "说「继续」或点继续" : "点「继续」后重新查看",wrap:true);
                     break;
                 case "wait":
                     TaskStatus("等你操作",step.Value);
+                    participant.Restore(seen!,visualHistory.Surface);
                     RememberBaseline(seen!);
                     Comment(step.Value);
                     break;
@@ -539,6 +600,7 @@ public partial class DesktopBar
 
         async Task<Outcome> Act(Collaboration.Decision step,CancellationToken cancel)
         {
+            participant.Clear();
             Current();
             if (Interrupted()) return Outcome.Stale;
             var view=seen!;
@@ -557,6 +619,25 @@ public partial class DesktopBar
             {
                 if (browser==null || browser.Conflict(command,view)!=null || view.Frame?.Scope is not { } scope)
                     return Outcome.Stale;
+                if (command.Action==DesktopAction.WebSearch)
+                {
+                    // On first run the foreground browser can be a setup
+                    // wizard with no tabs. Never type into it or pick defaults.
+                    using var ready=CancellationTokenSource.CreateLinkedTokenSource(cancel);
+                    ready.CancelAfter(3200);
+                    var check=ready.Token;
+                    bool available=false;
+                    try { available=await Task.Run(()=>BrowserSearch.IsReady(selected,check),check).WaitAsync(check); }
+                    catch (OperationCanceledException) when (!cancel.IsCancellationRequested) { }
+                    cancel.ThrowIfCancellationRequested();
+                    Current();
+                    if (tick!=LastInputTick()) return PauseAction(step,cancel);
+                    if (!available)
+                    {
+                        explicitWait="先完成浏览器设置，或切到有地址栏的窗口";
+                        return PauseAction(step,cancel);
+                    }
+                }
                 result=browser.Find(command,scope,tick);
                 if (command.Action==DesktopAction.OpenResult && result==null) return Outcome.Stale;
                 match=new(result==null ? command : command with {Target=result.Title},
@@ -566,11 +647,16 @@ public partial class DesktopBar
             {
                 if (!selected.Desktop) return Outcome.Rejected;
                 var (choices,application)=await Task.Run(()=>ResolveSwitch(command,cancel),cancel).WaitAsync(cancel);
+                if (choices.Length>1)
+                {
+                    explicitWait="有多个窗口，请切到你要用的那个";
+                    return PauseAction(step,cancel);
+                }
                 if (command.Action==DesktopAction.Switch)
                 {
                     if (choices.Length!=1 || choices[0].Handle==selected.Handle) return Outcome.Rejected;
                 }
-                else if (application?.CanPreview!=true || choices.Length>1) return Outcome.Rejected;
+                else if (application?.CanPreview!=true) return Outcome.Rejected;
                 match=new(command,selected.Frame,selected.Frame,[],Mechanism.Switch)
                     { Application=application,Destination=choices.SingleOrDefault(),RequireUniqueDestination=true };
             }
@@ -624,7 +710,8 @@ public partial class DesktopBar
                     var fresh=await Read(cancel);
                     Current();
                     if (tick!=LastInputTick()) return PauseAction(step,cancel);
-                    if (!view.Equivalent(fresh) || GetForegroundWindow()!=selected.Handle) return Outcome.Stale;
+                    if (!await SameObservation(view,fresh,cancel,match.Bounds) ||
+                        GetForegroundWindow()!=selected.Handle) return Outcome.Stale;
                     var prompt=command.Value.Length<=20 ? $"请点击「{command.Value}」" : "请点击圈出的位置";
                     explicitWait=prompt;
                     if (!control.Hold(observed))
@@ -676,13 +763,19 @@ public partial class DesktopBar
                 {
                     var fresh=await Read(cancel);
                     if (!evidence.Current) return PauseAction(step,cancel);
-                    if (!view.Equivalent(fresh)) return Outcome.Stale;
+                    if (result!=null)
+                    {
+                        if (!await browser!.SameResults(view,fresh,cancel)) return Outcome.Stale;
+                    }
+                    else if (canvas==null ? !view.Equivalent(fresh) :
+                        !await SameObservation(view,fresh,cancel,canvas.Surface)) return Outcome.Stale;
                     Current();
                     if (Interrupted()) return Outcome.Stale;
+                    var permit=new BrowserSearch.InputPermit(control,expected,dispatch,view.Stamp.Revision);
                     receipt=await dispatch.RunAsync(ticket=>command.Action switch
                         {
-                            DesktopAction.WebSearch=>BrowserSearch.Search(selected,command.Value,ticket),
-                            DesktopAction.OpenResult=>BrowserSearch.Open(selected,result!,ticket),
+                            DesktopAction.WebSearch=>BrowserSearch.Search(selected,command.Value,ticket,permit),
+                            DesktopAction.OpenResult=>BrowserSearch.Open(selected,result!,ticket,permit),
                             _=>canvas==null ? selected.Commit(match,selected.Handle,tick,ticket) : canvas.Send(ticket)
                         },
                         limit.Token,dispatchSession,DispatchStarted is { } started ? ()=>started(match) : null,
@@ -705,7 +798,7 @@ public partial class DesktopBar
                 // The input batch was accepted. Require independent stable
                 // pixels before giving the planner a new observation. Never
                 // resubmit a gesture whose outcome remains uncertain.
-                TaskStatus("正在核对画面",StopHint());
+                TaskStatus("正在核对画面","");
                 try
                 {
                     await Task.Delay(210,limit.Token);
@@ -715,7 +808,7 @@ public partial class DesktopBar
                     if (VisualChange.Observed(view,first,second,canvas.Surface,canvas.Area,sent) &&
                         !Interrupted() && !limit.IsCancellationRequested && dispatch.ScreenRevision==second.Stamp.Revision)
                     {
-                        lastVisualInput=sent;
+                        participant.Arm(second,canvas.Canvas);
                         visualHistory.Record(view.Frame!.Scope!.Value,view.Stamp.Title!.Value,view.Layout!,
                             canvas.Canvas,command.Point!.Value);
                         RequireFreshReview=false;
@@ -741,7 +834,7 @@ public partial class DesktopBar
         {
             Check();
             BeginTaskStrip(host);
-            TaskStatus("正在查看当前窗口",StopHint());
+            TaskStatus("正在看屏幕","");
             taskControl=control;
             if (desktopVideo) adoptDuringTask=AdoptUserWindow;
             control.Changed+=OnControl;
@@ -753,7 +846,8 @@ public partial class DesktopBar
             {
                 Current();
                 if (taskGuide==null) CloseOverlay();
-                TaskStatus(turn.Reconsidering ? "正在重新核对" : "正在查看当前窗口",StopHint());
+                TaskStatus(turn.Reconsidering ? "再看一下" :
+                    participant.Active ? "正在核对画面" : waitingForUser ? "正在看你的操作" : "正在看屏幕","");
                 return propose(turn,jpeg,Current,cancel);
             },Act,Display,ct,control);
             if (report.Reason==Collaboration.Stop.Cancelled) TaskStatus("任务已结束","可以说下一件事。");

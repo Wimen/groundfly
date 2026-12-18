@@ -65,11 +65,36 @@ internal static partial class BrowserSearch
         return false;
     }
 
+    // Ctrl+T and Ctrl+K advance LastInputInfo, so the original preview
+    // tick cannot guard later writes. Keep the task generation and the
+    // one screen revision owned by this claim independent of that tick.
+    internal readonly record struct InputPermit(TaskIntervention Control,long Revision,
+        DesktopDispatch Dispatch,long ObservedScreen)
+    {
+        internal void Check(CancellationToken ct)
+        {
+            ct.ThrowIfCancellationRequested();
+            if (Dispatch.ScreenRevision!=unchecked(ObservedScreen+1) || !Control.Current(Revision))
+                throw new DesktopDispatch.InputChanged();
+        }
+
+        // Cross-process focus checks can outlive a spoken intervention.
+        // A completed native input can be reviewed, never replayed.
+        internal void Issue(CancellationToken ct,Action validate,Action send)
+        {
+            Check(ct);
+            validate();
+            Check(ct);
+            send();
+        }
+    }
+
     sealed class Browser
     {
         readonly DesktopTarget target;
         readonly CancellationToken ct;
         readonly AutomationElement root;
+        InputPermit? pending;
         internal ControlScope Scope { get; }
         internal uint? Tick { get; private set; } = LastInputTick();
 
@@ -90,13 +115,31 @@ internal static partial class BrowserSearch
         internal void Check()
         {
             ct.ThrowIfCancellationRequested();
+            pending?.Check(ct);
             if (Scope != ControlScope.Read(target) || !InputSurface.Available(target.Handle) ||
                 GetForegroundWindow() != target.Handle || Tick == null || LastInputTick() != Tick ||
                 new[] { 1,2,4,5,6,13,0x10,0x11,0x12,0x4b,0x54,0x5b,0x5c }.Any(k => GetAsyncKeyState(k)<0))
                 throw new DesktopDispatch.InputChanged();
         }
 
-        // Poll for UIA state after a gesture. A delay never authorizes a retry.
+        internal void Claim(DesktopDispatch.Ticket ticket,InputPermit permit)
+        {
+            Check();
+            ticket.Claim();
+            pending=permit;
+            permit.Check(ct);
+        }
+
+        internal void Write(Action send,bool last=false)
+        {
+            if (pending is not { } permit) throw new InvalidOperationException();
+            permit.Issue(ct,Check,send);
+            // After the final input only its readback remains. A later
+            // intervention cannot turn it into permission for another write.
+            if (last) pending=null;
+        }
+
+        // Poll only UIA state. A delay never authorizes a gesture or a retry.
         internal bool Until(int milliseconds, Func<bool> ready)
         {
             long end = Environment.TickCount64 + milliseconds;
@@ -148,6 +191,32 @@ internal static partial class BrowserSearch
              e.Current.Name is "地址和搜索栏" or "地址栏和搜索栏" or "地址和搜索列" or "地址和搜索框" or
                  "Address and search bar" or "Search or enter web address"));
 
+        // Chromium can expose an empty UIA tree briefly, or a first-run
+        // wizard indefinitely. Never use a shortcut to find out which it is.
+        internal AutomationElement? ReadyTab()
+        {
+            AutomationElement? original = null;
+            bool Ready()
+            {
+                try
+                {
+                    if (Tab() is not { } active) return false;
+                    if (original != null && !Automation.Compare(original,active))
+                        throw new DesktopDispatch.InputChanged();
+                    original = active;
+                    return active.Current.IsEnabled && !active.Current.IsOffscreen &&
+                        Address() is { } edit && edit.Current.IsKeyboardFocusable &&
+                        edit.TryGetCurrentPattern(ValuePattern.Pattern,out var pattern) &&
+                        pattern is ValuePattern value && !value.Current.IsReadOnly && Selected(active);
+                }
+                catch (Exception e) when (e is ElementNotAvailableException or COMException)
+                { return false; }
+            }
+            bool ready = Ready() || Until(1150,Ready);
+            Check();
+            return ready ? original : null;
+        }
+
         internal bool Fresh(AutomationElement original, AutomationElement active, AutomationElement field)
         {
             if (Automation.Compare(original,active) || !Preserved(original) || !Selected(active) ||
@@ -175,8 +244,8 @@ internal static partial class BrowserSearch
             var release = ctrl with { Flags=2 };
             WindowNavigation.Input[] strokes = modified ? [ctrl,key,up,release] : [key,up];
             int size = Marshal.SizeOf<WindowNavigation.Input>();
-            Check();
-            uint sent = SendInput((uint)strokes.Length,strokes,size);
+            uint sent=0;
+            Write(()=>sent=SendInput((uint)strokes.Length,strokes,size),last:shortcut==Shortcut.Submit);
             if (sent != strokes.Length)
             {
                 if (sent == (modified ? 2 : 1)) SendInput(1,[up],size);
@@ -187,17 +256,31 @@ internal static partial class BrowserSearch
         }
     }
 
-    internal static Applied Search(DesktopTarget target, string query, DesktopDispatch.Ticket ticket)
+    // Advisory, read-only preflight on a worker. The dispatch worker
+    // independently rechecks the native toolbar and the foreground owner.
+    internal static bool IsReady(DesktopTarget target, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        try { return new Browser(target,ct).ReadyTab() != null; }
+        catch (Exception e) when (e is InvalidOperationException or ArgumentException or
+            UnauthorizedAccessException or System.ComponentModel.Win32Exception or NotSupportedException or
+            ElementNotAvailableException or ElementNotEnabledException or TimeoutException or COMException)
+        {
+            ct.ThrowIfCancellationRequested();
+            return false;
+        }
+    }
+
+    internal static Applied Search(DesktopTarget target, string query, DesktopDispatch.Ticket ticket,InputPermit permit)
     {
         if (!ValidQuery(query)) throw new ArgumentException("请输入简短的搜索词。",nameof(query));
 #if GROUNDFLY_FIXTURES
         if (FixtureAllowsSearch?.Invoke(query)==false) throw new InvalidOperationException();
 #endif
         var browser = new Browser(target,ticket.Token);
-        if (browser.Address() == null || browser.Tab() is not { } original)
+        if (browser.ReadyTab() is not { } original)
             throw new InvalidOperationException("未找到浏览器的地址栏或活动标签页。");
-        browser.Check();
-        ticket.Claim();
+        browser.Claim(ticket,permit);
         browser.Gesture(Browser.Shortcut.NewTab);
         if (!browser.Until(14000,() => browser.Tab() is { } active && browser.Address() is { } edit &&
                 browser.Fresh(original,active,edit)) ||
@@ -213,8 +296,7 @@ internal static partial class BrowserSearch
                 field.Current.HasKeyboardFocus && value.Current.Value.Trim() is "" or "?") ||
             browser.Address() is not { } search || !Automation.Compare(search,field))
             return new(Outcome.Unverified,"无法确认浏览器搜索框，未输入搜索词。");
-        browser.Check();
-        value.SetValue(query);
+        browser.Write(()=>value.SetValue(query));
         if (!browser.Until(1400,() => value.Current.Value == query && field.Current.HasKeyboardFocus) ||
             !browser.Preserved(original) || !browser.Selected(tab) || browser.Address() is not { } address ||
             !Automation.Compare(field,address) || !field.Current.HasKeyboardFocus || value.Current.Value != query)

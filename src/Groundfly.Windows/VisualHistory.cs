@@ -13,6 +13,7 @@ internal sealed class VisualHistory
     DesktopScreen.Layout? screen;
     BrowserCanvas? surface;
     int? page;
+    internal BrowserCanvas? Surface => surface;
 
     internal void Clear()
     {

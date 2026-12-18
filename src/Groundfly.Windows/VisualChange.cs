@@ -38,15 +38,25 @@ internal static class VisualChange
     // PrintWindow excludes the OS pointer. Work in the same downscaled
     // client previews as the collaboration observer, never the video mosaic.
     internal static bool Changed(BitmapSource before,BitmapSource first,BitmapSource second,
-        Rect client,Rect surface,Rect area)
+        Rect client,Rect surface,Rect area) => Compare(before,first,second,client,surface,area);
+
+    // A scoped capture event carries no user coordinates. Look for one
+    // dominant, stable patch on the same canvas instead. Never return a
+    // location or use this comparison to target an input.
+    internal static bool LocalChange(BitmapSource before,BitmapSource first,BitmapSource second,
+        Rect client,Rect surface) => Compare(before,first,second,client,surface,null);
+
+    static bool Compare(BitmapSource before,BitmapSource first,BitmapSource second,
+        Rect client,Rect surface,Rect? expected)
     {
         int w=before.PixelWidth,h=before.PixelHeight;
         if (w is <1 or >1280 || h is <1 or >900 || first.PixelWidth!=w || first.PixelHeight!=h ||
             second.PixelWidth!=w || second.PixelHeight!=h || client.IsEmpty || !client.Contains(surface) ||
-            surface.Width<128 || surface.Height<128 || area.IsEmpty || area.Width<=0 || area.Height<=0 ||
-            !client.Contains(area)) return false;
+            surface.Width<128 || surface.Height<128) return false;
+        var area=expected??surface;
         var center=new Point(area.Left+area.Width/2,area.Top+area.Height/2);
-        if (!surface.Contains(new Rect(center.X-3,center.Y-3,6,6))) return false;
+        if (area.IsEmpty || area.Width<=0 || area.Height<=0 || !client.Contains(area) ||
+            !surface.Contains(new Rect(center.X-3,center.Y-3,6,6))) return false;
 
         double sx=w/client.Width,sy=h/client.Height;
         int left=(int)Math.Ceiling((surface.Left-client.Left)*sx),top=(int)Math.Ceiling((surface.Top-client.Top)*sy);
@@ -67,12 +77,39 @@ internal static class VisualChange
             Read(before,0);
             Read(first,height*stride);
             Read(second,2*height*stride);
-            return Persistent(pixels,width,height,x,y,radius);
+            if (expected==null && !Center(pixels,width,height,out x,out y)) return false;
+            return Persistent(pixels,width,height,x,y,radius,expected==null);
         }
         finally { buffers.Return(pixels,clearArray:true); }
     }
 
-    static bool Persistent(byte[] pixels,int width,int height,int x,int y,int radius)
+    // Median positions tolerate small remote effects such as the previous
+    // selection losing its highlight. Only the boolean result leaves Compare.
+    static bool Center(byte[] pixels,int width,int height,out int x,out int y)
+    {
+        x=y=0;
+        Span<int> columns=stackalloc int[width],rows=stackalloc int[height];
+        columns.Clear();
+        rows.Clear();
+        int changed=0,plane=4*width*height;
+        for (int row=0,i=0;row<height;row++)
+        for (int col=0;col<width;col++,i+=4)
+        {
+            if (Math.Abs(pixels[i]-pixels[i+plane])<92 && Math.Abs(pixels[i+1]-pixels[i+plane+1])<92 &&
+                Math.Abs(pixels[i+2]-pixels[i+plane+2])<92) continue;
+            columns[col]++;
+            rows[row]++;
+            changed++;
+        }
+        if (changed<36 || changed>width*height/5) return false;
+        int middle=(changed+1)/2;
+        while ((middle-=columns[x])>0) x++;
+        middle=(changed+1)/2;
+        while ((middle-=rows[y])>0) y++;
+        return x>=3 && y>=3 && x<width-3 && y<height-3;
+    }
+
+    static bool Persistent(byte[] pixels,int width,int height,int x,int y,int radius,bool inferred)
     {
         int plane=width*height*4,side=radius*2+1;
         Span<byte> mask=stackalloc byte[side*side];
@@ -96,7 +133,8 @@ internal static class VisualChange
         }
         // A new page, a repaint across the canvas or an animated highlight
         // cannot vouch for a change at this point. Permit minor remote edits.
-        if (strong<36 || unstable*5>local || total>width*height/5 || total>local*4+64) return false;
+        if (strong<36 || unstable*5>local || total>width*height/5 || total>local*4+64 ||
+            inferred && total>local+local/2+24) return false;
 
         // Require a solid patch close to the proposed point. A thin caret,
         // focus ring, transient glow or a distant update is insufficient.

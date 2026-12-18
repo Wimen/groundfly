@@ -139,7 +139,9 @@ public sealed class QwenTrackPlanner
         try
         {
             Current();
-            string focus=accepted?.Action=="wait" ? goal+"。正在等待："+accepted.Value : goal;
+            string focus=turn.ParticipantActed
+                ? goal+"。参与者在助手之后又操作了一次。重点核对画面所示的当前操作者和是否结束，照抄可见的状态提示，描述当前图形位置。"
+                : accepted?.Action=="wait" ? goal+"。正在等待："+accepted.Value : goal;
             var observed=await turn.ReadChangedView!(video,focus,Current,limit.Token);
             Current();
             if (!Enum.IsDefined(observed.Source) || !DesktopCommand.Literal(observed.Detail,640))
@@ -191,7 +193,9 @@ public sealed class QwenTrackPlanner
                     detail=proof.Detail
                 };
             }
-            var output=JsonSerializer.Serialize(result);
+            // The function output is itself a string inside the transport
+            // envelope. Preserve readable text after that envelope is parsed.
+            var output=JsonSerializer.Serialize(result,Collaboration.Json);
             await media.SendAsync(QwenTurn.Packet("conversation.item.create","item",new
                 {type="function_call_output",call_id=id,output}),ct,()=>
             {

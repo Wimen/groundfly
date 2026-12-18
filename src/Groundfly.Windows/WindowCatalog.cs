@@ -187,6 +187,11 @@ internal static class WindowCatalog
     // foreground identity instead of trusting a process creation result.
     internal sealed class Opening(IAppLaunch app)
     {
+        // Slow first-run browsers can need more than six seconds to
+        // create the first interactive window. Only extend observation,
+        // never launch twice. A takeover ends the check immediately.
+        int ObservationMs => app is BrowserLaunch ? 12000 : 6500;
+        internal int TimeoutMs => ObservationMs+2500;
         volatile bool issued;
         internal WindowChoice? Verified { get; private set; }
         internal bool Activating(nint hwnd) => issued && hwnd != 0 && app.Matches(hwnd);
@@ -203,7 +208,8 @@ internal static class WindowCatalog
             issued = true;
             app.Open();
             var clock = Stopwatch.StartNew();
-            while (!ct.IsCancellationRequested && clock.ElapsedMilliseconds < 6500 && DesktopScreen.CanInteract())
+            while (!ct.IsCancellationRequested && ticket.InputCurrent &&
+                clock.ElapsedMilliseconds < ObservationMs && DesktopScreen.CanInteract())
             {
                 var current = GetForegroundWindow();
                 if (current != 0 && current != foreground)

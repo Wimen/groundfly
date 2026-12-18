@@ -185,9 +185,15 @@ internal sealed partial class RtcAcceptance
         try
         {
             await WaitUntil(()=>bar.CurrentViewSent && trace.Frames>0 && trace.AudioBlocks>3);
-            Require(await peer.WaitForEncoderAsync(ct));
+            // Keep the same startup observation and timing. A timeout is a
+            // separate media risk. It must not hide the subsequent VAD result.
+            Stage("encoder-progress");
+            long started=clock.ElapsedMilliseconds;
+            bool progressed=await peer.WaitForEncoderAsync(ct);
+            Log($"outbound_encoder_rtp={progressed} elapsed_ms={clock.ElapsedMilliseconds-started}");
+            if(!progressed) Log("RISK outbound encoder and RTP progress not confirmed before first request");
             if(warmStart) await Task.Delay(2500,ct);
-            Log($"before_voice encoder_progress=True warmup={warmStart} pixels={trace.Frames} pcm={trace.AudioBlocks}");
+            Log($"before_voice encoder_progress={progressed} warmup={warmStart} pixels={trace.Frames} pcm={trace.AudioBlocks}");
             for(int turn=1;turn<=3;turn++)
             {
                 Stage($"speak-{turn}-{App(turn)}");

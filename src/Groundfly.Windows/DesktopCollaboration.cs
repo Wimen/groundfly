@@ -389,6 +389,8 @@ public partial class DesktopBar
                 var sample=await Task.Run(()=>CollaborationView.Read(original.Target,dispatch.ScreenRevision,
                     false,desktopVideo,cancel),cancel).WaitAsync(TimeSpan.FromSeconds(5),cancel);
                 Check();
+                if (!Interrupted() && browser?.HasResults==true)
+                    return await browser.SameResults(original,sample,cancel) && !Interrupted();
                 return !Interrupted() && await SameObservation(original,sample,cancel) && !Interrupted();
             }
             catch (CollaborationView.Moving) { return false; }
@@ -417,7 +419,7 @@ public partial class DesktopBar
             var next=await Read(cancel);
             CollaborationView? first=null;
             bool same=seen!=null && await SameObservation(seen,next,cancel);
-            if (seen!=null && !same)
+            if (seen!=null && !same && (waitingForUser || browser?.ReadingResults!=true))
             {
                 if (waitingForUser && !Interrupted())
                 {
@@ -505,6 +507,8 @@ public partial class DesktopBar
             {
                 if (TaskBrowser.Handles(step.Command))
                     return browser==null ? "当前会话无法进行网页搜索。" : browser.Conflict(step.Command!,scene);
+                if (browser?.HasResults==true && !step.Waiting && !step.Terminal && step.Action!="scroll")
+                    return "请从本轮标题选择 open_result，滚动查看更多，或让用户决定。";
                 if (step.Command?.Point is not { } point) return null;
                 if (!desktopVideo || scene.Frame?.Scope is not { } scope)
                     return "当前画面无法标注。请使用控件名称，或等待用户操作。";
@@ -759,7 +763,11 @@ public partial class DesktopBar
                 {
                     var fresh=await Read(cancel);
                     if (!evidence.Current) return PauseAction(step,cancel);
-                    if (canvas==null ? !view.Equivalent(fresh) :
+                    if (result!=null)
+                    {
+                        if (!await browser!.SameResults(view,fresh,cancel)) return Outcome.Stale;
+                    }
+                    else if (canvas==null ? !view.Equivalent(fresh) :
                         !await SameObservation(view,fresh,cancel,canvas.Surface)) return Outcome.Stale;
                     Current();
                     if (Interrupted()) return Outcome.Stale;

@@ -50,7 +50,15 @@ internal sealed partial class RtcAcceptance
                     test.Log("PASS two utterances on one peer: launched Edge, searched, opened a model-selected reviewed result");
                     result=0;
                 }
-                catch(Exception error) { test.Failure(error); }
+                catch(Exception error)
+                {
+                    test.Failure(error);
+                    var stack=new StackTrace(error,false).GetFrames();
+                    var names=stack.Select(f=>f.GetMethod()).Where(m=>m?.DeclaringType?.Assembly==typeof(RtcAcceptance).Assembly ||
+                        m?.DeclaringType?.Assembly==typeof(DesktopBar).Assembly || m?.DeclaringType?.Assembly==typeof(Collaboration).Assembly)
+                        .Select(m=>m?.DeclaringType?.Name+"."+m?.Name).Take(6);
+                    test.Log("source="+error.GetType().Name+" "+string.Join("/",names));
+                }
                 finally { app.Shutdown(result); }
             };
             return app.Run();

@@ -61,6 +61,7 @@ static partial class Program
         {
             DesktopDispatchTests.Run().GetAwaiter().GetResult();
             VisualPointerTests.Run().GetAwaiter().GetResult();
+            CanvasPixelsTests.Run().GetAwaiter().GetResult();
             BrowserPermitTests.Run().GetAwaiter().GetResult();
             VisualChangeTests.Run();
             WebMotionTests.Run();

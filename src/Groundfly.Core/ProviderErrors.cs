@@ -69,7 +69,7 @@ public static class ProviderErrors
         {
             FailureKind.BillingOrLimit => "模型暂不可用\n请检查额度",
             FailureKind.Permission => "连接未授权\n请检查模型设置",
-            FailureKind.Image => "画面传输失败\n请检查共享窗口",
+            FailureKind.Image => "画面传输中断\n点麦克风重试",
             FailureKind.Audio => "音频传输失败\n请检查麦克风",
             FailureKind.Tool => "操作请求被拒\n请检查模型设置",
             FailureKind.Parameters => "请求格式有误\n请检查模型设置",
@@ -100,7 +100,7 @@ public static class ProviderErrors
         {
             FailureKind.BillingOrLimit => "百炼提示配额、计费或限流问题。已停止，请先在控制台检查用量与账户。",
             FailureKind.Permission => "百炼拒绝了访问。请检查 API Key、地域、Base URL 和模型权限。",
-            FailureKind.Image => "百炼未接受窗口图像。请检查共享预览是否正常。",
+            FailureKind.Image => "画面传输中断，已停止共享。请先核对刚才的操作，再点麦克风重新连接。",
             FailureKind.Audio => "百炼未接受音频。请检查麦克风和输入设备。",
             FailureKind.Tool => "百炼未接受工具调用。已停止，请核对当前窗口。",
             FailureKind.Parameters => "百炼未接受本次请求格式。请检查模型和接入地址。",

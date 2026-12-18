@@ -162,14 +162,16 @@ internal static partial class BrowserSearch
                 new PropertyCondition(AutomationElement.ControlTypeProperty,type),filter));
             if (found.Count > 64) return null;
             AutomationElement? match = null;
+            List<AutomationElement>? documents=null;
             foreach (AutomationElement item in found)
             {
                 ct.ThrowIfCancellationRequested();
                 if (item.Current.ProcessId != Scope.Pid || !NativeChild(root,item) || !accept(item)) continue;
-                if (match != null) return null;
-                match = item;
+                if (match==null) match=item;
+                else if (type==ControlType.Document) (documents??=[match]).Add(item);
+                else return null;
             }
-            return match;
+            return documents==null ? match : BrowserViewport.Document(Scope,root,documents,ct);
         }
 
         static readonly Condition Visible = new PropertyCondition(AutomationElement.IsOffscreenProperty,false);

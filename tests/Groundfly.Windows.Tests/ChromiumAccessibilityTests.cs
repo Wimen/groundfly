@@ -80,6 +80,21 @@ internal static class ChromiumAccessibilityTests
                             rootRequests = rendererRequests = 0;
                         }
                         if (command == "enable") EnableWindow(save,true);
+                        if (command == "stack")
+                        {
+                            DestroyWindow(render);
+                            render=Add(Renderer,"",VisibleChild,main,10,430,225);
+                            second=Add(Renderer,"",VisibleChild,main,10,430,225);
+                            if (!Native.SetWindowPos(render,0,20,10,430,225,0x10))
+                                throw new InvalidOperationException("Initial fixture order failed");
+                            return $"{render} {second}";
+                        }
+                        if (command=="front" || command=="split")
+                        {
+                            var width=command=="split" ? 195 : 430;
+                            if (!Native.SetWindowPos(second,0,20,10,width,225,0x10))
+                                throw new InvalidOperationException("Fixture order failed");
+                        }
                         return $"{rootRequests} {rendererRequests}";
                     });
                     Console.WriteLine(state);
@@ -139,6 +154,18 @@ internal static class ChromiumAccessibilityTests
                 Native.GetForegroundWindow() != target.Handle)
                 throw new InvalidOperationException("Newly enabled control was not located on the same surface");
             Console.WriteLine($"PASS native widget/renderer client requests and fresh read-only cue ({clock.ElapsedMilliseconds} ms)");
+            var handles=(await Response("stack")).Split(' ').Select(h=>(nint)long.Parse(h)).ToArray();
+            var live=ControlScope.Read(DesktopTarget.ForDesktop(target.Handle));
+            if (handles.Length!=2 || !ChromiumAccessibility.RendererFor(live,out var front) ||
+                front!=handles[0] || ChromiumAccessibility.RendererFor(scope,out _))
+                throw new InvalidOperationException("A foreground child could not be verified independently");
+            await Response("front");
+            if (!ChromiumAccessibility.RendererFor(live,out var next) || next!=handles[1] || next==front)
+                throw new InvalidOperationException("A matching viewport reused its previous owner");
+            await Response("split");
+            if (ChromiumAccessibility.RendererFor(live,out _) || Native.GetForegroundWindow()!=target.Handle)
+                throw new InvalidOperationException("A partially covered viewport has no single input owner");
+            Console.WriteLine("PASS / stacked native child windows, Z-order switch and partial obstruction");
         }
         finally
         {

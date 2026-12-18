@@ -38,25 +38,28 @@ internal static class ChromiumAccessibility
         GetWindowThreadProcessId(hwnd,out var pid)!=0 && pid==scope.Pid &&
         Class(hwnd,Renderer) && !IsWindowVisible(hwnd) && GetAncestor(hwnd,Root)!=scope.Handle;
 
-    // At most one visible renderer belonging to this root. Never inspect an
-    // unrelated popup, hidden tab, foreign process or ambiguous split view.
+    // Keep warm-up limited to a single renderer. A browser with a verified
+    // input surface can also disambiguate stacked renderers under one root.
     internal static bool RendererFor(ControlScope scope, out nint renderer)
     {
         int visited = 0;
-        nint found = 0;
+        List<nint> found=[];
         bool valid = true;
         EnumChildWindows(scope.Handle, (hwnd, _) =>
         {
             if (++visited > 64) return valid = false;
             if (!IsWindowVisible(hwnd) || !Class(hwnd, Renderer)) return true;
-            if (found != 0 || GetAncestor(hwnd,Root) != scope.Handle ||
+            if (GetAncestor(hwnd,Root) != scope.Handle ||
                 GetWindowThreadProcessId(hwnd,out var pid) == 0 || pid != scope.Pid)
                 return valid = false;
-            found = hwnd;
+            found.Add(hwnd);
             return true;
         },0);
-        renderer = found;
-        return valid;
+        renderer=0;
+        if (!valid) return false;
+        if (found.Count>1) return BrowserViewport.Resolve(scope,found,out renderer);
+        if (found.Count==1) renderer=found[0];
+        return true;
     }
 
     static bool Unavailable(Exception ex) => ex is COMException or ElementNotAvailableException or TimeoutException or

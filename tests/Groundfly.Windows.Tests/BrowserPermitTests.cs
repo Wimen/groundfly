@@ -1,3 +1,4 @@
+using System.Windows;
 using Groundfly.Core;
 using Groundfly.Windows;
 
@@ -7,6 +8,23 @@ internal static class BrowserPermitTests
 {
     internal static async Task Run()
     {
+        // The old and new tabs can cover exactly the same native viewport,
+        // even on a display left of the primary monitor. Split views must
+        // never qualify merely because one renderer is larger.
+        var client=new Rect(-1140,40,1100,780);
+        var panel=new Rect(-1135,106,1090,702);
+        if (!BrowserViewport.Covers(client,panel,panel) ||
+            !BrowserViewport.Duplicate(client,panel,new Rect(client.Location,panel.Size)) ||
+            BrowserViewport.Duplicate(client,panel,new Rect(client.Left+1,client.Top,panel.Width,panel.Height)) ||
+            BrowserViewport.Duplicate(client,panel,new Rect(client.Left,client.Top,panel.Width-1,panel.Height)) ||
+            BrowserViewport.Duplicate(client,new Rect(-641,100,510,702),new Rect(-1140,40,510,702)) ||
+            !BrowserViewport.Covers(client,panel,new Rect(-1110,110,0,0)) ||
+            BrowserViewport.Covers(client,panel,new Rect(-1139,140,620,401)) ||
+            BrowserViewport.Covers(client,new Rect(-1135,106,590,702),new Rect(-545,106,500,702)) ||
+            BrowserViewport.Covers(client,new Rect(-1120,106,1200,702),panel) ||
+            BrowserViewport.Covers(client,new Rect(-87,42,22,120),new Rect(-87,42,22,120)) ||
+            BrowserViewport.Covers(client,Rect.Empty,panel))
+            throw new InvalidOperationException("Split or clipped browser viewports cannot identify the front tab");
         var observed=new BrowserSearch.LandingObservation();
         for (int n=0;n<8;n++)
             if (observed.See("tab","clock "+n,true,400*n)!=BrowserSearch.LandingObservation.State.Waiting)

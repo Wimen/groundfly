@@ -33,6 +33,12 @@ static partial class ConversationTests
             error=new { detail="frame length exceeds max 262144. do not echo" } });
         check(ProviderErrors.Classify(tooLarge)==FailureKind.Image &&
             !ProviderErrors.Reject(tooLarge).Message.Contains("do not echo"), "classify an RTC frame size rejection without leaking its content");
+        var rejected=ProviderErrors.Reject(JsonSerializer.SerializeToElement(new { type="error",
+            error=new { message="Error append image before append audio. do not echo" } }));
+        check(rejected.Data[nameof(FailureKind)] is FailureKind.Image &&
+            ProviderErrors.Brief(rejected).Contains("麦克风重试") &&
+            ProviderErrors.Explain(rejected) is { } guidance && guidance.Contains("先核对") &&
+            !guidance.Contains("do not echo"),"a rejected RTC frame gives an actionable retry without blaming an unselected window");
         await DesktopDetectors(check, timeout.Token);
         await LocalStart(check,timeout.Token);
         await SkipBeforeVad(check,timeout.Token);

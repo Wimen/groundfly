@@ -246,7 +246,14 @@ def main():
     arm.add_argument("--second-speech", action="store_true", help="replay the fixture on the same audio track instead of response.create")
     arm.add_argument("--refresh-tools", action="store_true", help="wait for an in-band task tool update before the new frame")
     parser.add_argument("--vad", choices=("semantic_vad", "server_vad"), help="continuation detector (default semantic_vad)")
+    parser.add_argument("--probe",choices=["baseline","late","post","state","speech","late-speech","stale","state-stale"],help="Run a single observation timing probe")
     args = parser.parse_args()
+    if args.probe:
+        if args.probe in ("stale","state-stale") and args.qwen_continuation:
+            parser.error("Negative controls are local only")
+        if not(args.continuation or args.qwen_continuation) or args.second_speech or args.refresh_tools:
+            parser.error("Use a single explicit continuation test")
+        args.second_speech = args.probe in ("speech","late-speech")
     live = args.qwen or args.qwen_continuation
     task = args.native_task or args.native_return
     native = args.native or task
@@ -307,8 +314,8 @@ def main():
                     tests = ["continuation"]
                     tests.extend(["continuation-text", "continuation-stale", "continuation-no-tool",
                                   "continuation-silent", "continuation-speech"])
-                if live:
-                    tests = tests[:1]
+                if live or args.probe:
+                    tests = ["continuation-stale"] if args.probe in ("stale","state-stale") else tests[:1]
             for test in tests:
                 page = browser.new_page()
                 page.route("**/*", lambda route: route.abort())
@@ -317,6 +324,10 @@ def main():
                 page.goto("https://peer.groundfly.invalid/")
                 if exchange:
                     page.expose_function("exchangeOffer", exchange)
+                if args.probe:
+                    page.evaluate("(p)=> { window.probePolicy=Object.freeze(p) }",
+                                  {"beforeMs":4500 if args.probe in ("late","state","late-speech","stale","state-stale") else 0,
+                                   "afterMs":4500 if args.probe=="post" else 0,"fact":args.probe in ("state","state-stale")})
                 if test.startswith("continuation"):
                     page.evaluate(HERE.joinpath("continuation.js").read_text(encoding="utf-8"))
                 window = SimpleQueue() if task else None
@@ -334,8 +345,18 @@ def main():
                             result.update({"pass": False, "error": "native_shutdown"})
                 page.close()
                 if test.startswith("continuation"):
+                    counters=result.get("probe", {})
                     result = continuation_report(test, result, live, second_speech=args.second_speech,
                                                  refresh_tools=args.refresh_tools, vad=vad)
+                if args.probe:
+                    data={k:v for k,v in counters.items() if re.fullmatch(r"(?:commits|starts|responses|userItems|implicitReplies|fact|exposure|triggerAt|rtcp(?:RttMs|Lost|Reports)|(?:sent|encoded|audio|bytes|keyFrames)AfterChange|(?:first|next)(?:Total|_(?:text|audio|video|image|cached)_tokens))",k)
+                          and type(v) is int and 0<=v<100000000}
+                    result["probe"]=data
+                    result["arm"]=args.probe
+                    result["textFact"]=args.probe in ("state","state-stale")
+                    result["videoOnlyCorrect"]=not result["textFact"] and result.get("freshVideo",False)
+                    if args.probe not in ("baseline","speech") and (data.get("exposure",0)<4400 or data.get("sentAfterChange",0)<5):
+                        result.update({"pass":False,"error":"exposure_too_short"})
                 print(json.dumps(result, sort_keys=True), flush=True)
                 if not result.get("pass"):
                     return 1

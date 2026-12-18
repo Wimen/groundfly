@@ -1,6 +1,10 @@
 // Draw a new random label only after the first confirmed tool. Both arms
 // submit identical tool output after the new pixels reach outbound RTP.
 () => {
+    const {beforeMs=0, afterMs=0, fact=false} = window.probePolicy || {};
+    const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
+    const extra = {};
+    const counter = (key, value) => { if (Number.isSafeInteger(value) && value>=0 && value<1e8) extra[key] = value; };
     const tool = 'mark_blue_button';
     const receipt = '{"outcome":"Pointed","observation":"按钮已更新。读取最新画面，只调用 mark_blue_button。"}';
     const validId = id => typeof id === 'string' && id.trim().length > 0 && id.length <= 256;
@@ -42,7 +46,35 @@
         return /\bUNKNOWN\b/i.test(raw) ? 'unknown' : 'no_code';
     }
 
+    // In one separate control only, deliver the visible label as text.
+    // This simulates a local accessibility fact, not a video-only success.
+    const button = document.createElement('button');
+    const report = () => {
+        const visible = button.textContent;
+        if(!/^[A-Z][0-9]{6}$/.test(visible)) throw new Error("bad test label");
+        return JSON.stringify({...JSON.parse(receipt),facts:[{role:"button",name:visible,color:"blue",visible:true}]});
+    };
     window.freshVideo = ({now, out, stop, send, stats, quiet, live, barrier, replay, refreshTools, vad}) => {
+        out.probe = extra;
+        extra.commits=extra.starts=extra.responses=extra.userItems=0;
+        extra.implicitReplies=0;
+        let baseline;
+        const snapshot = async () => {
+            const rows=[...(await stats()).values()];
+            const outbound = kind => rows.find(r=>r.type==="outbound-rtp" && r.kind===kind && r.active!==false) ?? {};
+            const video=outbound('video'), audio=outbound('audio');
+            const feedback=rows.find(r=>r.type==="remote-inbound-rtp" && r.kind==="video" && r.localId===video.id);
+            if (feedback) {
+                counter('rtcpRttMs', Math.round(feedback.roundTripTime*1000));
+                counter('rtcpLost', feedback.packetsLost);
+                counter('rtcpReports', feedback.roundTripTimeMeasurements);
+            }
+            return {sent:video.framesSent, encoded:video.framesEncoded, bytes:video.bytesSent, audio:audio.packetsSent, keyFrames:video.keyFramesEncoded};
+        };
+        const record = async () => {
+            const s=await snapshot();
+            for (const k of Object.keys(s)) counter(k+'AfterChange',s[k]-baseline[k]);
+        };
         const first = label();
         let picture = image(first), fresh, before, phase = 'first';
         let speech, committed, response, call, previous, firstCall, deadline, text, firstSpeech;
@@ -62,9 +94,11 @@
         async function submitted(frame) {
             if (phase === 'received' && quiet()) {
                 phase = 'changing';
+                baseline=await snapshot();
                 before = await encoded();
                 do { fresh = label(); } while (first === fresh || firstCall.includes(fresh));
-                picture = image(fresh);
+                button.textContent=fresh;
+                picture = image(button.textContent);
                 out.changedMs = now();
                 phase = 'painting';
                 return;
@@ -77,10 +111,19 @@
             out.refreshEncoded = (await encoded()) - before;
             if (out.refreshEncoded < 1) return stop('encoder_stalled');
             out.encodedMs = now();
+            if (beforeMs) await delay(beforeMs);
+            if (!quiet()) return stop("unexpected_speech");
+            const body = fact ? report() : receipt;
+            if (!fact && body.includes(fresh)) throw new Error('test leaked');
+            extra.fact=fact ? 1 : 0;
             await send({type: 'conversation.item.create',
-                item: {type: 'function_call_output', call_id: firstCall, output: receipt}});
+                item: {type: 'function_call_output', call_id: firstCall, output: body}});
             out.receipt = true;
             out.receiptMs = now();
+            if (afterMs) await delay(afterMs);
+            await record();
+            counter("exposure",now()-out.changedMs);
+            if (!quiet()) return stop('unexpected_speech');
             phase = 'second';
             out.requestMs = now();
             deadline = setTimeout(() => stop('continuation_timeout'), (live ? 10000 : 1200) + (replay ? 5000 : 0));
@@ -95,6 +138,21 @@
         }
 
         async function receive(e) {
+            if (e.type==="input_audio_buffer.speech_started") ++extra.starts;
+            if (e.type==="input_audio_buffer.committed") ++extra.commits;
+            if (e.type==="conversation.item.created" && e.item?.role==='user') ++extra.userItems;
+            if (e.type==="response.created") {
+                ++extra.responses;
+                if (phase!=='first' && phase!=='second') ++extra.implicitReplies;
+                if (phase==='second') counter("triggerAt",now()-out.changedMs);
+            }
+            if (e.type==="response.done") {
+                const n=phase==='first'?'first':'next';
+                const usage=e.response?.usage??{};
+                counter(n+"Total",usage.input_tokens);
+                for (const k of ['text_tokens','audio_tokens','video_tokens','image_tokens','cached_tokens'])
+                    counter(n+"_"+k, usage.input_tokens_details?.[k]);
+            }
             switch (e.type) {
             case 'session.created': return send({type: 'session.update', session});
             case 'session.updated':
@@ -255,7 +313,7 @@
                 return emit({type: 'session.updated', session});
             }
             if (type === 'conversation.item.create' && original && !updated &&
-                item?.type === 'function_call_output' && item.call_id === 'initial-tool' && item.output === receipt) {
+                item?.type === 'function_call_output' && item.call_id === 'initial-tool' && item.output === (fact?report():receipt)) {
                 if (refreshTools && !refreshed) return stop('unexpected_update');
                 // Check the decoded surface at the receipt, before either
                 // continuation trigger. The sender cannot supply the answer.

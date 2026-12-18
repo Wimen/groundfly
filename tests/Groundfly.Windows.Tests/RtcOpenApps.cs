@@ -26,6 +26,7 @@ internal sealed partial class RtcAcceptance
 {
     bool openTrial, reverseOpen, warmStart, scaledTrial;
     int openTurn, openOffers;
+    WindowChoice? original;
 
     internal static int OpenApps()
     {
@@ -63,7 +64,10 @@ internal sealed partial class RtcAcceptance
     {
         "浏览器" => "generic_zh", "browser" => "generic_en", "edge" => "edge_short",
         "msedge" => "edge_process", "microsoft edge" => "edge_product",
-        "记事本" => "editor_zh", "notepad" => "editor_en", _ => "other"
+        "记事本" => "editor_zh", "notepad" => "editor_en",
+        "windows notepad" or "microsoft notepad" or "windows 记事本" or "微软记事本" => "editor_product",
+        "notepad.exe" => "editor_exe", "untitled - notepad" or "无标题 - 记事本" => "editor_blank",
+        _ => "other"
     };
 
     bool BrowserTurn(int turn)=>(turn!=2)!=reverseOpen;
@@ -75,8 +79,11 @@ internal sealed partial class RtcAcceptance
             ? name is "default" or "edge"
             : name is "记事本" or "notepad" or "windows notepad" or "微软记事本" or "windows 记事本" or "microsoft notepad";
         if(turn!=3 || command.Action!=DesktopAction.Switch) return false;
-        return BrowserTurn(turn) ? name is "浏览器" or "browser" or "edge" or "msedge" or "microsoft edge"
-            : name is "记事本" or "notepad";
+        // Only the first verified window is a permitted destination.
+        // Compare its exact title locally without printing the title.
+        return original is { } first && (first.Title==command.Value || (BrowserTurn(turn)
+            ? name is "edge" or "default" or "msedge" or "microsoft edge" or "浏览器" or "browser" or "默认浏览器" or "edge 浏览器"
+            : InstalledApps.Product(command.Value)=="记事本" || name=="notepad.exe"));
     }
 
     void CheckOpenProposal(JsonElement response,int starts,int acknowledged,int posted)
@@ -88,7 +95,8 @@ internal sealed partial class RtcAcceptance
             ? DesktopPlan.Decode(args) : null;
         var step=plan?.Steps is [var command] ? command : null;
         bool allowed=step!=null && AllowedApp(step,current);
-        if(step?.Action==DesktopAction.Switch) Log("switch_alias="+SwitchAlias(step.Value));
+        if(step?.Action==DesktopAction.Switch)
+            Log($"switch_alias={SwitchAlias(step.Value)} exact_title={step.Value==original?.Title}");
         Log($"turn={current} model_calls={calls.Length} action={step?.Action.ToString() ?? "none"} "+
             $"default_browser={step?.Value=="default"} allowed={allowed} heard={starts} confirmed={acknowledged}");
         Require(allowed && current==starts && current==acknowledged && posted==current-1 &&
@@ -232,7 +240,7 @@ internal sealed partial class RtcAcceptance
                     return list[0];
                 }
                 var window=Confirm();
-                if(turn==1) first=window;
+                if(turn==1) original=first=window;
                 if(turn==3) Require(first!=null && Same(first,window));
                 int before=trace.Frames,pcm=trace.AudioBlocks;
                 await WaitUntil(()=>trace.Frames>before && trace.AudioBlocks>pcm+12 && bar.CurrentViewSent && !bar.CanSkip);
@@ -247,6 +255,7 @@ internal sealed partial class RtcAcceptance
                     window=next;
                 }
                 Require(steady>=14);
+                if(turn==1) original=window;
                 Log($"PASS turn={turn} process={App(turn)} foreground=True unique=True reused={turn==3} fresh_pixels=True");
             }
         }

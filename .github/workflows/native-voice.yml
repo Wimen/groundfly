@@ -36,7 +36,7 @@ jobs:
           dotnet-version: '10.0.x'
       - name: Build the diagnostic driver without any model credentials
         run: |
-          if ((git rev-parse HEAD:src) -ne '82a4c4bc78951710e3479ed1881203816b2db7c4') { throw 'Source mismatch' }
+          if ((git rev-parse HEAD:src) -ne 'bdab87a1b41e5a07ee33a65037debae515f23d7c') { throw 'Source mismatch' }
           dotnet build tests/Groundfly.Windows.Tests -c Release
       - name: Inspect Edge launch on a clean Windows runner with no model calls
         env:
@@ -57,7 +57,7 @@ jobs:
           dotnet-version: '10.0.x'
       - name: Verify source matches the candidate and build the separate driver
         run: |
-          if ((git rev-parse HEAD:src) -ne '82a4c4bc78951710e3479ed1881203816b2db7c4') { throw 'Source mismatch' }
+          if ((git rev-parse HEAD:src) -ne 'bdab87a1b41e5a07ee33a65037debae515f23d7c') { throw 'Source mismatch' }
           dotnet build tests/Groundfly.Windows.Tests -c Release
       - name: Send three synthetic microphone requests and verify the actual Windows foreground after each
         timeout-minutes: 2

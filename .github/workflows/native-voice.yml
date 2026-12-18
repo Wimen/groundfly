@@ -1,10 +1,10 @@
 name: Native WebRTC voice check
-run-name: Validate current voice task with ${{ inputs.silent }} observation
+run-name: Verify the settings button on the exact release sources
 on:
   workflow_dispatch:
     inputs:
       allow_billing:
-        description: Allow one 55s Qwen voice trial in an isolated window and up to one read-only image request for a silent trial
+        description: Use one short RTC session with no microphone or desktop input
         type: boolean
         required: true
         default: false
@@ -13,11 +13,6 @@ on:
         type: boolean
         required: false
         default: false
-      silent:
-        description: Instead, wait for a new random number and fill it without a second utterance
-        type: choice
-        options: ['off', 'control', 'video']
-        default: 'off'
 permissions:
   contents: read
 concurrency:
@@ -36,25 +31,26 @@ jobs:
         with:
           dotnet-version: '10.0.x'
       - name: Build the isolated test driver
-        run: dotnet build tests/Groundfly.Windows.Tests -c Release
-      - name: Verify spoken collaboration on the same native peer
+        run: |
+          if ((git rev-parse HEAD:src) -ne '31f4e4d19d9649e4ee93e39191f90f3f14899da2') { throw 'Source mismatch' }
+          dotnet build tests/Groundfly.Windows.Tests -c Release
+      - name: Check one synthetic utterance with no physical microphone or desktop input
         timeout-minutes: 2
         env:
           DASHSCOPE_API_KEY: ${{ secrets.DASHSCOPE_API_KEY }}
           DASHSCOPE_BASE_URL: ${{ vars.DASHSCOPE_BASE_URL || secrets.DASHSCOPE_BASE_URL }}
           GROUNDFLY_RTC_WINDOW_LIVE: '1'
-          GROUNDFLY_RTC_VISUAL_FOLLOWUP: ${{ (inputs.task || inputs.silent != 'off') && '0' || '1' }}
-          GROUNDFLY_RTC_TASK_TRIAL: ${{ (inputs.task || inputs.silent != 'off') && '1' || '0' }}
-          GROUNDFLY_RTC_SILENT: ${{ inputs.silent }}
+          GROUNDFLY_RTC_VISUAL_FOLLOWUP: ${{ inputs.task && '0' || '1' }}
+          GROUNDFLY_RTC_TASK_TRIAL: ${{ inputs.task && '1' || '0' }}
         shell: pwsh
         run: |
           if (!$env:DASHSCOPE_API_KEY -or !$env:DASHSCOPE_BASE_URL) { throw 'Missing live configuration' }
           $driver = 'tests/Groundfly.Windows.Tests/bin/Release/net10.0-windows/Groundfly.Windows.Tests.exe'
           if (!(Test-Path -LiteralPath $driver -PathType Leaf)) { throw 'Missing test driver' }
           try {
-            & $driver --rtc-window-live
+            & $driver --check-path
             $result = $LASTEXITCODE
           } finally {
             Remove-Item Env:DASHSCOPE_API_KEY,Env:DASHSCOPE_BASE_URL -ErrorAction SilentlyContinue
           }
-          if ($result -ne 0) { throw 'Native voice verification failed' }
+          if ($result -ne 0) { throw 'No verified model response' }

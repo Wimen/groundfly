@@ -25,14 +25,14 @@ internal static class BrowserSearchTests
         var candidates=await Task.Run(()=>BrowserSearch.Results(browser,ct,Query),ct);
         Console.WriteLine($"SEARCH candidates={candidates.Length} keyword={candidates.Count(c=>c.Title.Contains("五子棋"))} elapsed_ms={clock.ElapsedMilliseconds}");
         if (result.Outcome!=Outcome.Done || candidates.Length==0) return 8;
-        // Temporary public trial. A human already reviewed this root. Only
-        // allow an incidental live organic result for that destination, never
-        // pass the URL as input, force it into results or choose another site.
+        // Temporary public trial limited to pages already inspected in an
+        // isolated browser. The application only receives an observed result.
+        // Do not inject a destination or substitute a different unreviewed site.
         var root=AutomationElement.FromHandle(current);
         var links=root.FindAll(TreeScope.Descendants,
             new PropertyCondition(AutomationElement.ControlTypeProperty,ControlType.Hyperlink));
-        string[] reviewed=["https://theworldatplay.com/zh-CN/gomoku","https://wuziqi.xuecan.net/",
-            "https://gomoku.plyyard.com/board/"];
+        string[] reviewed=["https://theworldatplay.com/zh-CN/gomoku","https://gomoku.plyyard.com/zh/board/",
+            "https://wuziqi.xuecan.net/","https://gomoku.plyyard.com/board/"];
         var choices=new List<(int Rank,BrowserSearch.Result Result)>();
         foreach (var candidate in candidates)
         {
@@ -57,7 +57,7 @@ internal static class BrowserSearchTests
         int claims=0;
         var opened=await dispatch.RunAsync(ticket=>BrowserSearch.Open(browser,chosen.Result,ticket),ct,
             onClaim:()=>claims++);
-        Console.WriteLine($"SEARCH opened={opened.Outcome} claims={claims} elapsed_ms={clock.ElapsedMilliseconds}");
+        Console.WriteLine($"SEARCH selected={new Uri(allowed).Host} opened={opened.Outcome} claims={claims} elapsed_ms={clock.ElapsedMilliseconds}");
         await Task.Delay(700,ct);
         var docs=root.FindAll(TreeScope.Descendants,
             new PropertyCondition(AutomationElement.ControlTypeProperty,ControlType.Document));

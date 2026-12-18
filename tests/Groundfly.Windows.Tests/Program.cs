@@ -57,10 +57,12 @@ static partial class Program
         if (args is ["--rtc-host"]) return RtcHostTests.Run().GetAwaiter().GetResult();
         if (args is ["--accessibility-fixture"]) return ChromiumAccessibilityTests.Fixture();
         if (args is ["--accessibility-checks"]) return ChromiumAccessibilityTests.Run();
+        if (args is ["--canvas-read",var processId,var px,var py]) return CanvasProbe.Inspect(int.Parse(processId),int.Parse(px),int.Parse(py));
         if (args is ["--dispatch-checks"])
         {
             DesktopDispatchTests.Run().GetAwaiter().GetResult();
             KeyDeliveryTests.Run().GetAwaiter().GetResult();
+            VisualPointerTests.Run().GetAwaiter().GetResult();
             return 0;
         }
         if (args is ["--text-size"] or ["--text-size-live"]) return TextSizeTrial(args[0]=="--text-size-live");

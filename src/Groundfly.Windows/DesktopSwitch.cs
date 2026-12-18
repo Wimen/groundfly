@@ -37,9 +37,19 @@ public partial class DesktopBar
         match is { Method:Mechanism.Switch, RequireUniqueDestination:true, Application.CanPreview:true } &&
         match.Command == new DesktopCommand(DesktopAction.OpenApp,match.Command.Value);
 
-    static (WindowChoice[] Windows, IAppLaunch? App) ResolveSwitch(DesktopCommand command, CancellationToken ct)
+    internal static (WindowChoice[] Windows, IAppLaunch? App) ResolveSwitch(DesktopCommand command, CancellationToken ct)
     {
-        if (command.Action == DesktopAction.Switch) return (WindowCatalog.Find(command.Value,ct),null);
+        if (command.Action == DesktopAction.Switch)
+        {
+            if (command!=new DesktopCommand(DesktopAction.Switch,command.Value)) return ([],null);
+            // Search all open browsers first. The OS default need not be
+            // open, and a choice between windows always belongs to the user.
+            var windows=WindowCatalog.Find(command.Value,ct);
+            if (windows is [var only] && InstantCommand.BrowserAlias(command.Value)!=null &&
+                WindowCatalog.ResolveBrowser(only.App,ct) is { } browser && browser.Matches(only.Handle))
+                return (windows,browser);
+            return (windows,null);
+        }
         if (command != new DesktopCommand(DesktopAction.OpenApp,command.Value)) return ([],null);
         IAppLaunch? app = command.Value switch
         {
@@ -96,7 +106,8 @@ public partial class DesktopBar
             ActionLabel.Text = "切到哪个窗口？";
             Hint.Text = "";
             Chooser.Visibility = Visibility.Visible;
-            Choices.ItemsSource = choices.Select((w,i) => new Destination(w,w.Title.Length==0 ? application!.Name : w.Title,
+            Choices.ItemsSource = choices.Select((w,i) => new Destination(w,w.Title.Length==0
+                ? application?.Name ?? WindowCatalog.DisplayName(w.Handle,w.App) : w.Title,
                 $"{i+1}   ·   {WindowCatalog.DisplayName(w.Handle,w.App)}" + (w.Minimized ? "   ·   已最小化" : ""))).ToArray();
             Position();
         }
@@ -207,6 +218,7 @@ public partial class DesktopBar
             throw new InvalidOperationException();
         using var limit = CancellationTokenSource.CreateLinkedTokenSource(ct);
         var next = match.Destination;
+        if (next==null && match.Command.Action!=DesktopAction.OpenApp) throw new InvalidOperationException();
         var launch = next == null ? new WindowCatalog.Opening(match.Application ?? throw new InvalidOperationException()) : null;
         limit.CancelAfter(launch == null ? 3000 : 9000);
         switching = next;
@@ -217,7 +229,8 @@ public partial class DesktopBar
         try
         {
             var receipt = await dispatch.RunAsync(ticket => launch != null ? launch.Run(foreground,ticket,source) :
-                    WindowCatalog.Activate(match.Destination!,foreground,ticket,uniqueRequest,source,match.Application),
+                    WindowCatalog.Activate(match.Destination!,foreground,ticket,uniqueRequest,source,match.Application,
+                        switchOnly:match.Command.Action==DesktopAction.Switch),
                 limit.Token,dispatchSession,DispatchStarted is { } started ? () => started(match) : null,
                 match.Evidence?.LocalRevision, input);
             // The focus change was issued. Any loss of identity now leaves an

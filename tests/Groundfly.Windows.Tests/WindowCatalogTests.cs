@@ -24,6 +24,8 @@ internal static class WindowCatalogTests
         {
             ("记事本", "Notepad", "Notepad"), ("浏览器", "chrome", "Chrome_WidgetWin_1"),
             ("浏览器", "firefox", "MozillaWindowClass"), ("Microsoft Edge", "msedge", "Chrome_WidgetWin_1"),
+            ("默认浏览器", "msedge", "Chrome_WidgetWin_1"), ("default", "chrome", "Chrome_WidgetWin_1"),
+            ("火狐浏览器", "firefox", "MozillaWindowClass"), ("Edge 浏览器", "msedge", "Chrome_WidgetWin_1"),
             ("Excel", "EXCEL", "XLMAIN"), ("Word", "WINWORD", "OpusApp"),
             ("文件资源管理器", "explorer", "CabinetWClass")
         })

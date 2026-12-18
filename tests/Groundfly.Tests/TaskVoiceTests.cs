@@ -105,7 +105,7 @@ static partial class ConversationTests
         var wire=new Script();
         var voice=new TaskVoice((_,_,_)=>Task.CompletedTask);
         voice.Begin("陪我检查清单");
-        var mic=new PcmStream(Source(wire,_=>{}),voice.Capture);
+        var mic=new PcmStream(Source(wire,_=>{}) with { TaskVoice=voice },voice.Capture);
         var listen=mic.ListenAsync(ct);
         await using var read=mic.ReadAll(ct).GetAsyncEnumerator(ct);
         async Task Audio(byte[] data,int count)
@@ -140,6 +140,40 @@ static partial class ConversationTests
             long held=voice.Control.Revision;
             check(voice.Apply("""{"action":"pause"}""")=="paused" && voice.Control.Paused && held==voice.Control.Revision,
                 "acknowledging an existing pause cannot release or replace its newer hold");
+            foreach (var directive in new[]{"""{"action":"resume"}""","""{"action":"revise","instruction":"继续改稿"}""",
+                """{"action":"stop"}"""})
+            {
+                await Audio(Quiet,5);
+                long start=mic.Captured/16;
+                await Audio(Sound,2);
+                voice.SpeechStarted(mic.TakeStart(start).Apply);
+                voice.Control.Pause(); // F8 or a new foreground window between syllables.
+                await Audio(Quiet,5);
+                await Audio(Sound,2);
+                var continuation=mic.TakeContinuation(start,mic.Captured/16)
+                    ?? throw new Exception("Missing second local onset in the same VAD interval");
+                continuation();
+                check(voice.Apply(directive)=="ignored" && voice.Control.Paused && !voice.Stopped,
+                    "an old utterance cannot cross a manual hold by adding a syllable: "+directive);
+            }
+            await Audio(Quiet,5);
+            long delayed=mic.Captured/16;
+            await Audio(Sound,2);
+            voice.Control.Pause();
+            await Audio(Quiet,5);
+            await Audio(Sound,2);
+            check(mic.TakeStart(delayed) is { Skipped:true, Apply:null } && voice.Control.Paused,
+                "a delayed VAD start cannot rebind to the second syllable after F8");
+            await Audio(Quiet,5);
+            long next=mic.Captured/16;
+            await Audio(Sound,2);
+            await Audio(Quiet,5);
+            await Audio(Sound,2);
+            var fresh=mic.TakeStart(next);
+            check(!fresh.Skipped && fresh.Apply!=null,"a fresh utterance can still span two unclaimed onsets");
+            voice.SpeechStarted(fresh.Apply);
+            check(voice.Apply("""{"action":"resume"}""")=="resumed" && (await voice.Control.Ready(ct)).Update==null,
+                "a separate utterance can resume without retaining the rejected amendment");
         }
         finally
         {

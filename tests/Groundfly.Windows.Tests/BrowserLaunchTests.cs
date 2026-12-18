@@ -208,6 +208,13 @@ internal static partial class DesktopFollowTests
                     !BrowserWindow.IsBrowser(browser) || previews[1].Destination!=null) throw new InvalidOperationException();
                 OpenStage = "Edge settling";
                 await BrowserLaunchTests.WaitForEdgeAsync(bar,browser,edge,session,ct);
+                foreach (var alias in new[]{"浏览器","browser","default","Edge","Microsoft Edge","msedge"})
+                {
+                    var (matches,identity)=DesktopBar.ResolveSwitch(new(DesktopAction.Switch,alias),ct);
+                    if (matches is not [var match] || match.Handle!=browser.Handle ||
+                        identity is not BrowserLaunch || !identity.Matches(browser.Handle))
+                        throw new InvalidOperationException("Browser switch lost the original Edge window");
+                }
                 await Step(2,"open_app","记事本");
                 var editor = bar.CurrentTarget;
                 OpenStage = "Notepad identity";

@@ -8,6 +8,31 @@ internal static class VisualChangeTests
 {
     internal static void Run()
     {
+        ParticipantGestures();
+        var desktop=new Rect(0,0,1024,768);
+        var layout=new DesktopScreen.Layout(desktop,(1,desktop));
+        var scope=new ControlScope(1,2,3,true,desktop,new Rect(0,84,1024,660),96);
+        var canvas=new BrowserCanvas("document","drawing",scope.Client,new Rect(160,120,500,400));
+        bool Hit(Point p,nint capture=1,nint hit=7) =>
+            CanvasHandoff.Inside(scope,canvas.Surface,7,capture,hit,scope.Client,p);
+        if (!Hit(new(222,245)) || !Hit(new(222,245),7,1) || Hit(new(840,245)) || Hit(new(200,35)) ||
+            Hit(new(222,245),9,7) || Hit(new(222,245),1,8) || Hit(new(160,245)))
+            throw new InvalidOperationException("Participant activity escaped the bound renderer or canvas");
+        var history=new VisualHistory();
+        history.Record(scope,9,layout,canvas,new(512,333));
+        history.Record(scope,9,layout,canvas,new(310,412));
+        if (history.Conflict(new(512,333))==null || history.Conflict(new(509,335))==null ||
+            history.Conflict(new(512,362))!=null || !history.Facts().Contains("(310,412)") ||
+            history.Facts().Contains("document") || history.Facts().Contains("drawing"))
+            throw new InvalidOperationException("Pointer history lost its scope or exposed a native identifier");
+        history.Observe(scope,10,layout);
+        if (history.Facts()!="" || history.Conflict(new(512,333))!=null)
+            throw new InvalidOperationException("Old pointer survived a tab change");
+        history.Record(scope,10,layout,canvas,new(310,412));
+        history.Record(scope,10,layout,canvas with { Element="other" },new(250,230));
+        if (history.Conflict(new(310,412))!=null) throw new InvalidOperationException("Canvas identity changed");
+        history.Observe(scope with { Pid=3 },10,layout);
+        if (history.Facts()!="") throw new InvalidOperationException("Old pointer survived a process change");
         const int w=216,h=188;
         const int fill=0xBDCADA,edit=0x083799;
         BitmapSource Sample(Func<int,int,int>? draw=null)
@@ -32,8 +57,22 @@ internal static class VisualChangeTests
             {
                 if (VisualChange.Changed(before,a,b,client,surface,area)!=expected)
                     throw new InvalidOperationException($"Visual change: {name} at {scale}x");
+                // There is no proposed coordinate for another participant.
+                if (VisualChange.LocalChange(before,a,b,client,surface)!=(expected || name=="far away"))
+                    throw new InvalidOperationException($"Participant change: {name} at {scale}x");
             }
             Test("stable local edit",Block(),Block(),true);
+            foreach (var (down,up) in new[]{(false,false),(false,true),(true,false)})
+            {
+                // A passive animation can produce the same solid patch.
+                // A click in the margin or a drag across the edge cannot own it.
+                var outside=new CanvasHandoff.Gesture(100);
+                outside.Signal(true,1,120,down);
+                outside.Signal(false,1,160,up);
+                if (!VisualChange.LocalChange(before,Block(),Block(),client,surface) ||
+                    outside.Paired || outside.Recent(160,200))
+                    throw new InvalidOperationException("An off-canvas gesture claimed an animation");
+            }
             Test("low JPEG variation",Block(),Block(color:0x0C3690),true);
             Test("no edit",Sample(),Sample());
             Test("transient",Block(),Sample());
@@ -51,9 +90,55 @@ internal static class VisualChangeTests
             Test("redraw",Page(),Page());
             BitmapSource Separate()=>Sample((x,y)=>Math.Abs(x)<9 && Math.Abs(y)<7 || x>88 ? edit : fill);
             Test("outside canvas changes ignored",Separate(),Separate(),true);
+            BitmapSource Split()=>Sample((x,y)=>Math.Abs(Math.Abs(x)-45)<9 && Math.Abs(y)<7 ? edit : fill);
+            Test("separate regions",Split(),Split());
             if (VisualChange.Changed(before,Block(),Block(),client,surface,new Rect(-2000,20,34,34)))
                 throw new InvalidOperationException("Accepted an off-client point");
         }
         Console.WriteLine("PASS / stable canvas change, three scales, negative origin, transient, caret, hover and redraw");
+    }
+
+    static void ParticipantGestures()
+    {
+        void Expect(CanvasHandoff.Gesture signal,string label,uint? tick=502,uint now=901,bool expected=false)
+        {
+            if (signal.Recent(tick,now)!=expected)
+                throw new InvalidOperationException("Canvas handoff: "+label);
+        }
+        if (CanvasHandoff.Gesture.EventMatches(500,501) || CanvasHandoff.Gesture.EventMatches(500,100) ||
+            !CanvasHandoff.Gesture.EventMatches(500,490) || !CanvasHandoff.Gesture.EventMatches(1,uint.MaxValue) ||
+            CanvasHandoff.Gesture.CanReuse(500,501,501) || CanvasHandoff.Gesture.CanReuse(500,500,501) ||
+            CanvasHandoff.Gesture.CanReuse(500,500,null) || !CanvasHandoff.Gesture.CanReuse(500,500,500))
+            throw new InvalidOperationException("Rebound a capture to a different input epoch");
+        var gesture=new CanvasHandoff.Gesture(400);
+        Expect(gesture,"motion or animation alone");
+        gesture.Signal(false,1,502,true);
+        Expect(gesture,"unpaired release");
+        gesture.Signal(true,1,396,true);
+        gesture.Signal(false,1,501,true);
+        Expect(gesture,"pre-dispatch press");
+        gesture.Signal(true,1,490,true);
+        gesture.Signal(false,2,501,true);
+        Expect(gesture,"sibling capture");
+        gesture.Signal(true,1,490,true);
+        Expect(gesture,"press without release");
+        gesture.Signal(false,1,502,true);
+        if (!gesture.Paired) throw new InvalidOperationException("Missing locally paired capture");
+        int paired=gesture.Version;
+        Expect(gesture,"missing input stamp",null);
+        Expect(gesture,"own input stamp",400);
+        Expect(gesture,"later unrelated motion",4500,4800);
+        Expect(gesture,"paired capture",expected:true);
+        Expect(gesture,"pointer parking after a confirmed release",506,expected:true);
+        gesture.Signal(true,1,703,true);
+        if (gesture.Paired || paired==gesture.Version)
+            throw new InvalidOperationException("An in-flight capture survived newer input");
+        Expect(gesture,"new press invalidates older release");
+        gesture.Signal(false,1,4200,true);
+        Expect(gesture,"long capture",4200,4300);
+        var wrapped=new CanvasHandoff.Gesture(uint.MaxValue-150);
+        wrapped.Signal(true,1,uint.MaxValue-75,true);
+        wrapped.Signal(false,1,10,true);
+        Expect(wrapped,"tick wrap",11,220,true);
     }
 }

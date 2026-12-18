@@ -83,6 +83,26 @@ internal sealed partial class RtcAcceptance
             Interlocked.Increment(ref webOffers)==turn);
     }
 
+    // Only test-domain tags and normalized coordinate pairs from the
+    // isolated public board. Keep them inside the encrypted review file.
+    // Never log text, row values, DOM, audio, keys, URLs or instructions.
+    readonly System.Collections.Concurrent.ConcurrentQueue<object> targetEvidence=new();
+    static string[] SurfaceTags(string text)
+    {
+        if(text.Length>640) return [];
+        const string filter=@"(?i)\b[A-O](?:[1-9]|1[0-5])\b|[（(]\s*\d{1,3}\s*[,，]\s*\d{1,3}\s*[）)]|黑方回合|白方回合|空位|空白";
+        return System.Text.RegularExpressions.Regex.Matches(text,filter,
+            System.Text.RegularExpressions.RegexOptions.CultureInvariant,TimeSpan.FromMilliseconds(500))
+            .Take(40).Select(m=>m.Value).Where(v=>v.Length<=16).ToArray();
+    }
+    void AnalyzeVisibleTargets(JsonElement view)
+    {
+        if(RealtimeResponse.Str(view,"source")!="video" || targetEvidence.Count>=80 ||
+            RealtimeResponse.Str(view,"detail") is not { } detail) return;
+        targetEvidence.Enqueue(new { at=clock.ElapsedMilliseconds, frame=view.GetProperty("frame").GetInt32(),
+            read=SurfaceTags(detail) });
+    }
+
     void CheckWebTask(JsonElement response)
     {
         static string? S(JsonElement node,string key) => RealtimeResponse.Str(node,key);
@@ -322,6 +342,8 @@ internal sealed partial class RtcAcceptance
                     current();
                     VerifyEdge();
                     var pt=answer!.Command!.Point!.Value;
+                    if(targetEvidence.Count<80) targetEvidence.Enqueue(new { at=clock.ElapsedMilliseconds,frame=turn.Number,
+                        label=SurfaceTags(answer.Value),x=pt.X,y=pt.Y });
                     Log($"candidate_x={pt.X} candidate_y={pt.Y} ordinal={whites+1}");
                     ++claims;
                 }
@@ -442,7 +464,7 @@ internal sealed partial class RtcAcceptance
             catch(OperationCanceledException) when(stop.IsCancellationRequested) {}
             finally
             {
-                if(film!=null) await film.SaveAsync(verified,clips);
+                if(film!=null) await film.SaveAsync(verified,clips,targetEvidence.ToArray());
                 Log($"totals starts={trace.Starts} bound={trace.BoundInputs} mic={mic.DeviceStarts} calls={webTask} "+
                     $"steps={plans} presented={presented} whites={whites} search={searches} frames={trace.Frames} "+
                     $"pcm={trace.AudioBlocks} receipts={trace.Receipts} attempts={attempts}");

@@ -196,7 +196,7 @@ sealed class StartFilm
         }
     }
 
-    internal async Task SaveAsync(bool verified,byte[][] clips)
+    internal async Task SaveAsync(bool verified,byte[][] clips,object[] targetEvidence)
     {
         try
         {
@@ -204,7 +204,7 @@ sealed class StartFilm
             if(images<2 || speech.Count is <1 or >3 || times.Count<3 || times[0]>speech[0].Start)
                 throw new InvalidDataException();
             var meta=new {
-                verified,truncated,stopped,seenEdge,times,
+                verified,truncated,stopped,seenEdge,times,targetEvidence,
                 speech=speech.Select((turn,index)=>new {
                     start=turn.Start,end=turn.End,pcm=Convert.ToHexString(SHA256.HashData(clips[index])) })
             };

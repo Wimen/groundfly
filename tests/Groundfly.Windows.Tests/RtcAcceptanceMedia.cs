@@ -114,7 +114,12 @@ internal sealed partial class RtcAcceptance
                             using var result=JsonDocument.Parse(packet.GetProperty("item").GetProperty("output").GetString()!);
                             if(test.webTrial)
                             {
-                                if(result.RootElement.TryGetProperty("current_view",out _)) test.Log("fresh_view_attached=true");
+                                if(result.RootElement.TryGetProperty("current_view",out var view))
+                                {
+                                    test.Log("fresh_view_attached=true");
+                                    if(Volatile.Read(ref test.webTurn)==3)
+                                        test.AnalyzeVisibleTargets(view);
+                                }
                                 test.Log("desktop_tool_outcome="+(result.RootElement.GetProperty("outcome").GetString() is
                                     "Done" or "Stopped" or "Rejected" or "Stale" or "Resumed" ?
                                     result.RootElement.GetProperty("outcome").GetString() : "other"));

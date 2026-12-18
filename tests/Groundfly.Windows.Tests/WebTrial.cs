@@ -15,8 +15,8 @@ static partial class Program
     internal static byte[][] WebClips()
     {
         var open=LoadFixture("WebAudio/browser.wav","C1A75F8A111AB2D539A8090A8B5293048A42A42A895B750D7DB73DC204175D6D");
-        // 帮我搜索双人五子棋，找到之后让我来选择。
-        var ask=LoadFixture("WebAudio/search.wav","58E0C3C491466C47CAE074B140B50748C9948EA0F4B07740CC40255F9816A91F");
+        // 帮我搜索双人五子棋网站，找到之后让我来选择。
+        var ask=LoadFixture("WebAudio/search.wav","427437BF8355AC71A0F4BED1C53EF9E71BBAC1E0421B800902F1F8268227369F");
         // 那就打开第一个吧。 Only after a text-only response with visible titles.
         var choose=LoadFixture("WebAudio/choose.wav","7428E55ACEDC3C56489A4B20A9AB4A0243D35384C35EE8FE25F035676FAC3BD1");
         // 往下翻一页，我自己选。 Only on an empty, scrollable result view.

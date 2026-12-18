@@ -1,5 +1,5 @@
 name: Native WebRTC voice check
-run-name: Check three spoken requests across a 420 ms local audio stall after opening Edge
+run-name: Ask for a two-player website and choose a heading after a 420 ms audio stall
 on:
   workflow_dispatch:
     inputs:

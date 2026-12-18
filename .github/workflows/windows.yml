@@ -1,10 +1,10 @@
 name: Windows validation
-run-name: Classify two public documents and visible accessibility surfaces
+run-name: Measure native Edge page identity on an offline document
 on:
   workflow_dispatch:
     inputs:
       browser:
-        description: Classify two approved pages without input or screenshots
+        description: Exercise the offline task handoff and exact link in a disposable browser
         type: boolean
         default: false
 permissions:
@@ -22,33 +22,27 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           path: snapshot
-          ref: a4d8d72fd44529ee86135cd64ced796c6f63346a
+          ref: 92273413226b263ff3c29997c67c6c76dbf92b79
           persist-credentials: false
       - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73
         with:
           dotnet-version: '10.0.x'
-      - name: Build test-only native observation
+      - name: Run the isolated page approval checks without credentials
         shell: pwsh
         run: |
+          if ($env:DASHSCOPE_API_KEY -or $env:MOSS_API_KEY) { throw 'No provider credentials allowed' }
           $tests="snapshot/tests/Groundfly.Windows.Tests"
-          Copy-Item diagnostic/tests/Groundfly.Windows.Tests/BrowserSearchTests.cs "$tests/"
-          Copy-Item diagnostic/tests/Groundfly.Windows.Tests/IsolatedEdge.cs "$tests/" -Force
+          Copy-Item diagnostic/tests/Groundfly.Windows.Tests/BrowserPageTests.cs "$tests/BrowserPageTests.cs"
           $source=Get-Content "$tests/Program.cs" -Raw -Encoding utf8
-          $marker='if (args is ["--search-results"])'
-          if (-not $source.Contains($marker)) { throw "Missing test entry" }
-          $source=$source.Replace($marker,'if (args is ["--observe-search"]) return BrowserSearchTests.Run().GetAwaiter().GetResult();'+[Environment]::NewLine+'        '+$marker)
-          Set-Content -LiteralPath "$tests/Program.cs" -Value $source -Encoding utf8
+          $marker='BrowserResultFixture.Run().GetAwaiter().GetResult();'
+          if (-not $source.Contains($marker)) { throw "Missing offline entry" }
+          Set-Content -LiteralPath "$tests/Program.cs" -Value $source.Replace($marker,'') -Encoding utf8
           dotnet build $tests -c Release
-      - name: Classify both public documents without input or changing the pages
-        shell: pwsh
-        env:
-          SEARCH_PROFILE: '1'
-        run: |
-          if ($env:DASHSCOPE_API_KEY -or $env:MOSS_API_KEY) { throw "Do not use provider credentials." }
-          $env:SEARCH_REPORT=Join-Path $env:RUNNER_TEMP 'verified-rows.log'
-          dotnet snapshot/tests/Groundfly.Windows.Tests/bin/Release/net10.0-windows/Groundfly.Windows.Tests.dll --observe-search *> $null
-          $code=$LASTEXITCODE
-          if (Test-Path -LiteralPath $env:SEARCH_REPORT) {
-            Get-Content -LiteralPath $env:SEARCH_REPORT -Encoding utf8 | Where-Object { $_ -match '^OBS ' } | Write-Output
+          if ($LASTEXITCODE) { throw 'Could not build fixture' }
+          $results=@()
+          for ($n=1;$n -le 3;$n++) {
+            Write-Host "Attempt $n"
+            dotnet "$tests/bin/Release/net10.0-windows/Groundfly.Windows.Tests.dll" --search-results
+            $results+=$LASTEXITCODE
           }
-          exit $code
+          if (@($results | Where-Object { $_ -ne 0 }).Count) { throw 'One or more page cases failed' }

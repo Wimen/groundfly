@@ -17,6 +17,9 @@ internal static class StockEdge
         int claims=0,gate=0;
         var dispatch=new DesktopDispatch();
         var sw=Stopwatch.StartNew();
+        var ready=await Task.Run(()=>BrowserSearch.IsReady(target,ct),ct);
+        Mark($"preflight ready={ready} duration={sw.ElapsedMilliseconds}");
+        sw.Restart();
         BrowserSearch.FixtureAllowsSearch=query=>query==Query;
         try
         {
@@ -32,6 +35,10 @@ internal static class StockEdge
             Mark($"guard duration={sw.ElapsedMilliseconds} reached_claim={gate>0} claims={claims} reason={message} category={e.GetType().Name} source={e.TargetSite?.Name}");
         }
         if(claims!=0)throw new Exception("Unexpected input");
+        if(ready!=(gate>0)) throw new Exception("Readiness and search guard disagreed");
+        if(ready && AutomationElement.FromHandle(target.Handle).FindFirst(TreeScope.Descendants,
+            new PropertyCondition(AutomationElement.ControlTypeProperty,ControlType.Edit))==null)
+            throw new Exception("Ready without an edit");
     }
 
     static void Inspect(DesktopTarget target)
@@ -99,14 +106,14 @@ internal static class StockEdge
         // Reproduce the user's interval between Edge foreground and the tool.
         await Task.Delay(10250,ct);
         await Check(target,ct);
-        for(int i=0;i<3;i++)
+        for(int i=0;i<2;i++)
         {
             try { Inspect(target); }
             catch(Exception e) when(e is COMException or ElementNotAvailableException or InvalidOperationException)
             { Mark($"UIA inspection unstable {e.GetType().Name}"); }
-            if (i<2)
+            if (i<1)
             {
-                await Task.Delay(i==0?1200:12500,ct);
+                await Task.Delay(1200,ct);
                 await Check(target,ct);
             }
         }

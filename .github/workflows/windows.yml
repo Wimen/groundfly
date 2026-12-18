@@ -28,3 +28,21 @@ jobs:
         run: |
           if ($env:DASHSCOPE_API_KEY -or $env:MOSS_API_KEY) { throw "Do not use provider credentials." }
           dotnet tests/Groundfly.Windows.Tests/bin/Release/net10.0-windows/Groundfly.Windows.Tests.dll --stock-edge
+  nominal:
+    if: github.repository == 'Wimen/groundfly' && github.ref == 'refs/heads/test/browser-task' && github.run_attempt == 1 && inputs.browser
+    runs-on: windows-latest
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73
+        with:
+          dotnet-version: '10.0.x'
+      - name: Build isolated browser test
+        run: dotnet build tests/Groundfly.Windows.Tests -c Release
+      - name: Validate the original offline Edge fixture on an isolated runner
+        shell: pwsh
+        run: |
+          if ($env:DASHSCOPE_API_KEY -or $env:MOSS_API_KEY) { throw "Do not use provider credentials." }
+          dotnet tests/Groundfly.Windows.Tests/bin/Release/net10.0-windows/Groundfly.Windows.Tests.dll --search-results

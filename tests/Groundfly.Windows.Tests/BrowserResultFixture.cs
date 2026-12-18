@@ -137,10 +137,21 @@ internal sealed class BrowserResultFixture(CancellationToken ct) : IDisposable
         var ct=stop.Token;
         await using var edge=new IsolatedEdge(observe:true);
         var target=await Launch(edge,ct);
+        try
+        {
+            BrowserSearch.IsReady(target,new CancellationToken(true));
+            throw new InvalidOperationException("Cancelled preflight was not stopped");
+        }
+        catch (OperationCanceledException) { }
+        if (!await Task.Run(()=>BrowserSearch.IsReady(target,ct),ct))
+            throw new InvalidOperationException("Missing Edge toolbar on blank page");
         using var fixture=new BrowserResultFixture(ct);
         Console.WriteLine("FIXTURE starting offline responses");
         await fixture.Start(edge);
         await Task.Delay(1100,ct);
+        if (!await Task.Run(()=>BrowserSearch.IsReady(target,ct),ct))
+            throw new InvalidOperationException("Page controls obscured the native Edge toolbar");
+        Console.WriteLine("PASS / native toolbar preflight, page lookalikes and cancellation");
         Console.WriteLine("FIXTURE reading headings");
         var rows=await Task.Run(()=>BrowserSearch.Results(target,ct,"weekly report"),ct);
         Console.WriteLine($"FIXTURE titles={rows.Length} direct={rows.Count(r=>r.Title=="Public weather report")} nested={rows.Count(r=>r.Title=="Public weather news")}");

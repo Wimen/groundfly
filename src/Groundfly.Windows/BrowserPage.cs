@@ -9,7 +9,7 @@ namespace Groundfly.Windows;
 
 internal static partial class BrowserSearch
 {
-    internal const int PageLimit=12;
+    internal const int PageLimit=TaskSearch.PageLimit;
     internal enum PageKind { Link,Option }
 
     // Only the role, short label, optional group and selected state are
@@ -62,27 +62,7 @@ internal static partial class BrowserSearch
     // A path or label can disqualify a candidate, never grant an action.
     // Even a native anchor may have an undisclosed download or script
     // handler. A separate user confirmation is mandatory for each link.
-    static readonly string[] SkipPageTerms=[
-        "download","upload","attachment","install","export","delete","remove","erase","logout","signout",
-        "login","signin","signup","register","account","auth","session","subscribe",
-        "payment","checkout","billing","purchase","buy","order","cart","transfer","donate","send",
-        "submit","confirm","approve","redeem","reset","revoke","redirect","tracking","advert","sponsor",
-        "disable","activate","cancel","invite","accept","allow","consent","execute","destroy",
-        "下载","上传","导出","安装","删除","移除","退出","登录","注册","注销","账户","账号","支付","付款",
-        "购买","下单","转账","发送","提交","确认","同意","授权","重置","广告","赞助"
-    ];
-
-    internal static bool PageLabel(string? text)
-    {
-        if (text==null || text!=text.Trim() || !DesktopCommand.Literal(text,80)) return false;
-        var value=text.Normalize(NormalizationForm.FormKC);
-        if (value.IndexOfAny(['/', '\\', '@', '<', '>', '=', '{', '}', '?', '#'])>=0 ||
-            value.Contains("www.",StringComparison.OrdinalIgnoreCase) || value.Count(char.IsDigit)>4) return false;
-        // Short numeric choices are common on native selectors.
-        if (DraftHint.Sensitive(string.Concat(value.Where(c=>!char.IsDigit(c))))) return false;
-        var compact=string.Concat(value.Where(char.IsLetterOrDigit)).ToLowerInvariant();
-        return compact.Length!=0 && !SkipPageTerms.Any(w=>compact.Contains(w,StringComparison.Ordinal));
-    }
+    internal static bool PageLabel(string? text) => TaskSearch.PageLabel(text);
 
     static bool PlainPage(Uri address)
     {
@@ -157,6 +137,16 @@ internal static partial class BrowserSearch
         return new(row,link,destination,invoke);
     }
 
+    static Catalog? MissingCatalog(string reason)
+    {
+#if GROUNDFLY_FIXTURES
+        // Fixed stages only. Never include page names, URLs or provider text.
+        if (Environment.GetEnvironmentVariable("RUNNER_ENVIRONMENT")=="github-hosted")
+            Console.WriteLine("FIXTURE page check "+reason);
+#endif
+        return null;
+    }
+
     // A catalog exists only under a receipt for an exact, stable landing.
     // The query-bearing search document has its own stricter heading reader.
     internal static Catalog? ReadCatalog(DesktopTarget target,CancellationToken ct,string expectedStamp)
@@ -164,12 +154,15 @@ internal static partial class BrowserSearch
         try
         {
             var browser=new Browser(target,ct);
-            if (browser.Tab() is not { } tab || browser.Page() is not { } doc ||
-                PageUrl(doc) is not { } page || PageStamp(tab,doc,page)!=expectedStamp) return null;
+            if (browser.Tab() is not { } tab) return MissingCatalog("tab");
+            if (browser.Page() is not { } doc) return MissingCatalog("document");
+            if (PageUrl(doc) is not { } page || PageStamp(tab,doc,page)!=expectedStamp)
+                return MissingCatalog("different-document");
             return ReadCatalog(browser,tab,doc,page,ct);
         }
         catch (Exception ex) when (ex is InvalidOperationException or ElementNotAvailableException or
-            ElementNotEnabledException or COMException or NotSupportedException or ArgumentException) { return null; }
+            ElementNotEnabledException or COMException or NotSupportedException or ArgumentException)
+        { return MissingCatalog(ex is DesktopDispatch.InputChanged ? "input" : ex.GetType().Name); }
     }
 
     static Catalog? ReadCatalog(Browser browser,AutomationElement tab,AutomationElement doc,Uri page,
@@ -180,16 +173,16 @@ internal static partial class BrowserSearch
     {
         links=[];
         var stamp=PageStamp(tab,doc,page);
-        if (!PageCurrent(browser,tab,doc,stamp)) return null;
+        if (!PageCurrent(browser,tab,doc,stamp)) return MissingCatalog("preflight");
         var title=Caption(tab,doc);
         var bounds=doc.Current.BoundingRectangle;
         var position=Position(doc);
         var options=ReadOptions(browser,doc,ct);
-        if (options==null || options.Length>PageLimit) return null;
+        if (options==null || options.Length>PageLimit) return MissingCatalog("options");
         var anchors=doc.FindAll(TreeScope.Descendants,new AndCondition(
             new PropertyCondition(AutomationElement.ControlTypeProperty,ControlType.Hyperlink),
             new PropertyCondition(AutomationElement.IsOffscreenProperty,false)));
-        if (anchors.Count>64) return null;
+        if (anchors.Count>64) return MissingCatalog("anchors");
         foreach (AutomationElement node in anchors)
         {
             ct.ThrowIfCancellationRequested();
@@ -200,7 +193,7 @@ internal static partial class BrowserSearch
             .OrderBy(e=>e.Bounds.Top).ThenBy(e=>e.Bounds.Left).Take(PageLimit-options.Length);
         Entry[] rows=[..options,..unique];
         if (!PageCurrent(browser,tab,doc,stamp) || title!=Caption(tab,doc) || doc.Current.BoundingRectangle!=bounds ||
-            !ScrollPosition.Aligned(position,Position(doc))) return null;
+            !ScrollPosition.Aligned(position,Position(doc))) return MissingCatalog("page-changed");
         browser.Check();
         return new(stamp,page.IdnHost,title,browser.Scope,browser.Tick,bounds,position,rows);
     }

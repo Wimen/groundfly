@@ -322,7 +322,7 @@ public partial class DesktopBar : Window
         // Keep the stop button in the same place from listening through
         // preview. Voice needs less room than the test host's text editor.
         int width = CollaborationOpen
-            ? (TaskApply.IsEnabled || TaskRestore.IsEnabled || TaskResume.IsEnabled ? 398 : 326)
+            ? (PageAction.IsEnabled || TaskApply.IsEnabled || TaskRestore.IsEnabled || TaskResume.IsEnabled ? 398 : 326)
             : voiceEntry ? 388 : 480;
         Backing.Width = Math.Clamp(Math.Floor(available) - 8, 256, width);
     }

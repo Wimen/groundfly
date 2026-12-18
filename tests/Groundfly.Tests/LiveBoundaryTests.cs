@@ -410,7 +410,7 @@ static partial class ConversationTests
             await wire.WaitFor("input_audio_buffer.append",1,ct);
             wire.Begin("before");
             wire.End("before");
-            await wire.WaitUntil(()=>status.Any(s=>s.Contains("画面还未传完")),ct);
+            await wire.WaitUntil(()=>status.Contains("刚才还没看到画面，未执行操作。请稍后再说一次。"),ct);
             first.TrySetResult([255,216,1,255,217]);
             Proposal(wire,"blind");
             wire.Pcm.Writer.TryWrite(Quiet);

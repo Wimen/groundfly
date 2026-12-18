@@ -14,6 +14,7 @@ static partial class ConversationTests
         var wire=peer.Tracks.Events;
         int reads=0,actions=0,returns=0,moved=0;
         bool chosen=scenario.StartsWith("page-",StringComparison.Ordinal);
+        bool controls=scenario.StartsWith("controls",StringComparison.Ordinal);
         bool waitsOnPage=scenario is "page-after-wait" or "page-after-hold";
         bool invalid=scenario is "partial" or "overlap" or "wrong-id" or "duplicate";
         bool empty=scenario is "empty-viewport" or "empty-end";
@@ -33,9 +34,19 @@ static partial class ConversationTests
                     if (!control.RecheckSelection(control.Revision)) throw new Exception("Missed result change");
                     control.CheckObservation(control.Revision-1);
                 }
-                return Task.FromResult(new View([255,216,(byte)n,255,217],"view"+n)
+                // Native changes may leave identical pixels. Each must
+                // still get its own observation, receipt and model decision.
+                int pixels=controls && actions>=2 ? 4 : n;
+                return Task.FromResult(new View([255,216,(byte)pixels,255,217],"view"+pixels)
                 {
                     ResultTitles=actions!=1 ? null : empty && n==2 ? [] : changed && n>3 ? ["New",title] : [title,"Old"],
+                    PageControls=!controls || scenario=="controls-missing" ? null : actions switch
+                    {
+                        2=>[new("link","Exhibits"),new("option","Metric","Units",true)],
+                        3 when scenario=="controls"=>[new("option","Metric","Units",true),new("option","Imperial","Units")],
+                        4=>[new("option","Imperial","Units",true)],
+                        _=>null
+                    },
                     Conflict=step=>actions==1 && step.Action=="finish" ? "Choose a page first" : null,
                     StillCurrent=_=>Task.FromResult(Volatile.Read(ref moved)==0),
                     ReadChangedView=(_,_,_,_)=>Task.FromResult(new Evidence(EvidenceSource.Control,"Visible choices "+n))
@@ -47,10 +58,18 @@ static partial class ConversationTests
                 {
                     0=>decision is { Action:"web_search",Value:"museum" },
                     1=>decision is { Action:"open_result",Value:"r2" } && reads>=3,
+                    2=>controls && decision is {Action:"open_link",Value:"p1"},
+                    3=>scenario=="controls" && decision is {Action:"choose_option",Value:"p2"},
                     _=>false
                 };
                 if (!expected) throw new Exception("Unexpected action on "+scenario);
                 Interlocked.Increment(ref actions);
+                if (actions==3 && scenario=="controls-uncertain") return Task.FromResult(Outcome.Unverified);
+                if (actions==3 && scenario=="controls-redirect")
+                {
+                    control.Hold(control.Revision);
+                    return Task.FromResult(Outcome.Pointed);
+                }
                 return Task.FromResult(Outcome.Done);
             },_=>{},token,control);
             result=report;
@@ -89,6 +108,8 @@ static partial class ConversationTests
                 throw new Exception("Lost observation chronology in "+scenario);
             if (data.GetProperty("next_tool").GetString()!=PlanTool)
                 throw new Exception("Missing next tool for "+id);
+            if (controls && frame>=4 && data.GetProperty("current_view").GetProperty("detail").GetString()!="Visible choices "+reads)
+                throw new Exception("Missing current page readback");
             if (id=="retry" && (!data.GetProperty("current_view").GetProperty("detail").GetString()!.EndsWith(" "+reads) ||
                 !(view.TryGetProperty("hold_released",out var flag) || data.TryGetProperty("hold_released",out flag)) ||
                 !flag.GetBoolean()))
@@ -223,6 +244,59 @@ static partial class ConversationTests
                     Proposal(wire,"visit",args:"""{"steps":[{"action":"open_result","value":"r2"}]}""");
                     var opened=await Receipt("visit","Done",3+count+(scenario=="reject"?1:0));
                     if (opened.TryGetProperty("search_results",out _)) return false;
+                    if (controls)
+                    {
+                        const string link="""{"steps":[{"action":"open_link","value":"p1"}]}""";
+                        const string option="""{"steps":[{"action":"choose_option","value":"p2"}]}""";
+                        if (scenario=="controls-missing")
+                        {
+                            if (opened.TryGetProperty("page_controls",out _)) return false;
+                            Proposal(wire,"no-page",args:link);
+                            await Receipt("no-page","Rejected",5);
+                            if (actions!=2) return false;
+                        }
+                        else
+                        {
+                            var items=opened.GetProperty("page_controls");
+                            if (!JsonElement.DeepEquals(items,JsonSerializer.Deserialize<JsonElement>("""
+                                [{"id":"p1","role":"link","label":"Exhibits","parent":null,"selected":false},
+                                 {"id":"p2","role":"option","label":"Metric","parent":"Units","selected":true}]
+                                """))) return false;
+                            Proposal(wire,"follow",args:link);
+                            if (scenario=="controls-uncertain")
+                            {
+                                await Receipt("follow","Unverified");
+                                await run.WaitAsync(ct);
+                                return result is {Reason:Stop.Unverified,Actions:2} && actions==3 && peer.Outgoing.IsEmpty;
+                            }
+                            if (scenario=="controls-redirect")
+                            {
+                                await wire.WaitUntil(()=>control.Paused || run.IsCompleted,ct);
+                                if (!control.CanResume || actions!=3 || !peer.Outgoing.IsEmpty) return false;
+                                Speak("back","""{"action":"resume"}""");
+                                var back=await Receipt("back","HandedBack",5);
+                                if (back.TryGetProperty("page_controls",out _) ||
+                                    back.GetProperty("progress").GetProperty("handed_back").GetInt32()!=1) return false;
+                            }
+                            else
+                            {
+                                var changedPage=await Receipt("follow","Done",5);
+                                if (changedPage.GetProperty("page_controls")[0].GetProperty("role").GetString()!="option")
+                                    return false;
+                                Proposal(wire,"old-index",args:link);
+                                await Receipt("old-index","Rejected",6);
+                                Proposal(wire,"units",args:option);
+                                var after=await Receipt("units","Done",7);
+                                if (!after.GetProperty("page_controls")[0].GetProperty("selected").GetBoolean() ||
+                                    after.GetProperty("progress").GetProperty("verified")[3].GetString()!="choose_option")
+                                    return false;
+                                Proposal(wire,"selected",args:option.Replace("p2","p1"));
+                                var declined=await Receipt("selected","Rejected",8);
+                                if (!declined.GetProperty("facts").GetString()!.Contains("await_user") || actions!=4)
+                                    return false;
+                            }
+                        }
+                    }
                     if (chosen)
                     {
                         int last=4;
@@ -284,6 +358,8 @@ static partial class ConversationTests
             if (returns!=1 || !peer.Outgoing.IsEmpty || wire.MicClosed || run.IsCompleted) return false;
             return scenario switch
             {
+                "controls"=>result is {Reason:Stop.Finished,Actions:4,Frames:8} && actions==4,
+                "controls-redirect"=>result is {Reason:Stop.Finished,Actions:2,Waits:2} && actions==3,
                 "page-end"=>result is {Reason:Stop.Cancelled,Actions:2,Waits:2} && actions==2,
                 "page-continue"=>result is {Reason:Stop.Finished,Actions:2,Waits:2} && actions==2,
                 "page-twice" or "page-after-wait" or "page-after-hold"=>

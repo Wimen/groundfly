@@ -108,6 +108,8 @@
         </ControlTemplate>
        </Button.Template>
       </Button>
+      <local:ApprovalButton x:Name="PageAction" DockPanel.Dock="Right" Style="{StaticResource Manual}"
+        Click="ApprovePage" Content="打开" Margin="4,0,6,0" AutomationProperties.Name="打开页面链接"/>
       <local:ApprovalButton x:Name="TaskApply" DockPanel.Dock="Right" Style="{StaticResource Manual}"
         Click="ApplySetting" Content="应用" Margin="4,0,6,0" AutomationProperties.Name="应用文字大小"/>
       <local:ApprovalButton x:Name="TaskRestore" DockPanel.Dock="Right" Style="{StaticResource Manual}"

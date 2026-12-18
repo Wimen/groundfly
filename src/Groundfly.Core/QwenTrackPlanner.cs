@@ -70,7 +70,7 @@ public sealed class QwenTrackPlanner
                     每份含 next_tool 的工具回执都要求一次新的 propose_steps 调用，包括等待、提示和结束。不要发纯文字。举例，等用户在画面上标记一处时调用 propose_steps，参数为 {"steps":[{"action":"wait","value":"你先标，我等你。"}]}。
                     以下操作规则只适用于收到 observation 的这一轮。
                     """+"\n"+Str(plan,"instructions")+"\n"+"""
-                    若最后收到的是用户语音，上一轮的 observation 和编号已失效，只能调用 control_task。例如用户说“打开第二个”，调用 control_task，参数为 {"action":"revise","instruction":"打开第二个"}。等新的 observation 到达后再按最新标题和顺序选择。只有收到 open_result 成功回执才能说已打开链接。
+                    若最后收到的是用户语音，上一轮的 observation 和编号已失效，只能调用 control_task。例如用户说“打开第二个”，调用 control_task，参数为 {"action":"revise","instruction":"打开第二个"}。等新的 observation 到达后按最新标题、控件和顺序重新判断。只有收到对应 open_result、open_link 或 choose_option 的 Done 回执，才能说已打开或已选中。模糊插话不能授权重试。
                     若最后收到的是带 observation 的回执，即使它来自 control_task 的 resume 或 revise，这一轮也必须调用 propose_steps。要向用户说的话放进动作的 value，不能只回文字。例如用户说“继续”后，新画面显示该用户先操作，则调用 {"steps":[{"action":"wait","value":"你先来，我等你。"}]}。必须请用户说清楚时才用 await_user。
                     """,
                 tools=new[]{plan.GetProperty("tools")[0],speech}
@@ -79,6 +79,8 @@ public sealed class QwenTrackPlanner
     }
 
     internal bool Capture => Volatile.Read(ref running) && !control.Paused && Volatile.Read(ref closed)==0;
+    internal bool Owns(Collaboration.Turn turn,Collaboration.Decision step) =>
+        ReferenceEquals(previous,turn) && ReferenceEquals(accepted,step) && Volatile.Read(ref closed)==0;
     internal void Start() => Volatile.Write(ref running,true);
     internal void FrameWritten(QwenVideoFrame video)
     {
@@ -127,7 +129,8 @@ public sealed class QwenTrackPlanner
     bool NeedsView(Collaboration.Turn turn) => turn.ReadChangedView!=null && accepted!=null &&
         (turn.ChangedAfterDrawing || turn.Receipt is "Changed" or "Resumed" or "HandedBack" or "Stale" or "Rejected" or "Dispatched" ||
             turn.Receipt=="Done" && accepted.Command?.Action is DesktopAction.Switch or DesktopAction.OpenApp
-                or DesktopAction.Scroll or DesktopAction.Click or DesktopAction.OpenResult or DesktopAction.WebSearch);
+                or DesktopAction.Scroll or DesktopAction.Click or DesktopAction.OpenResult or DesktopAction.WebSearch
+                or DesktopAction.OpenLink or DesktopAction.ChooseOption);
 
     async Task<Collaboration.Evidence> ReadAsync(Collaboration.Turn turn,QwenVideoFrame video,
         Action check,CancellationToken ct)

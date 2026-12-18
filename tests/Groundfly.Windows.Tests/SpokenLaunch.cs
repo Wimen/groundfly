@@ -178,14 +178,32 @@ static partial class Program
             else if (kind != QwenReply.Proposal) throw new PracticeFailure("missing proposal");
         }
         var microphone = exchange.Audio();
+        // Exercise a first screen arriving after the old fixed 5-block
+        // lead-in. Only this offline fixture delays its first image.
+        async Task<byte[]> ColdScreen(CancellationToken token)
+        {
+            while (exchange.WaitingForLaunchFrame && exchange.SentBlocks<12) await Task.Delay(16,token);
+            return await exchange.Snapshot(token);
+        }
+        var offline=exchange.WaitingForLaunchFrame;
         var session = bar.RunDesktopSessionAsync(wire,microphone,layout,true,stop.Token,Preview,Verified,
-            replyCompleted:Reply,scopedSource:exchange.Snapshot);
+            replyCompleted:Reply,scopedSource:offline ? ColdScreen : exchange.Snapshot);
         try
         {
             for (int turn=1; turn<=3; turn++)
             {
                 while (!session.IsCompleted && completed < turn)
                 {
+                    if (exchange.WaitingForLaunchFrame && wire.Images>0 && bar.CurrentViewSent)
+                    {
+                        // Wait for UI publication, not just a queued JPEG.
+                        // speech_started still resets the per-turn frame count.
+                        int quiet=exchange.SentBlocks;
+                        if (quiet<12 || wire.SpeechStarts!=0 || wire.SpeechCommits!=0)
+                            throw new PracticeFailure("speech preceded the first published screen");
+                        exchange.StartLaunchReplay();
+                        Mark($"offline launch ready after {quiet} quiet PCM blocks, frames {wire.Images}");
+                    }
                     if (approvals != 0 || bar.Ready || !bar.IsVisible)
                         throw new PracticeFailure($"turn {turn} unexpected prompt or hidden bar");
                     if (wire.Receipts == turn && wire.Outcomes[^1] != "Done")
@@ -233,6 +251,11 @@ static partial class Program
         }
         finally
         {
+            if (offline && completed<3)
+                Console.Error.WriteLine($"Launch replay: ready={!exchange.WaitingForLaunchFrame} " +
+                    $"current-screen={bar.CurrentViewSent} frames={wire.Images} blocks={exchange.SentBlocks} " +
+                    $"starts={wire.SpeechStarts} commits={wire.SpeechCommits} calls={exchange.Calls} " +
+                    $"receipts={wire.Receipts} completed={completed}");
             stop.Cancel();
             try { await session; }
             catch (AudioDelayException error)

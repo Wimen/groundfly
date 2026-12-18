@@ -62,6 +62,45 @@ internal static class BrowserPageTests
             initial.Matches(View([copy,metric],stamp:"different")) || initial.Matches(View([copy,metric],y:30)) ||
             initial.Matches(View([metric,copy])) || initial.Matches(View([link,chosen])) || initial.Matches(View([moved,metric])))
             throw new InvalidOperationException("A different observation reused a page catalog");
+        DesktopCommand open=new(DesktopAction.OpenLink,"p1");
+        DesktopCommand choose=new(DesktopAction.ChooseOption,"p2");
+        TaskBrowser.PageProposal Proposed(DesktopCommand action) =>
+            TaskBrowser.PageProposal.From(initial,action,scope,4) ?? throw new InvalidOperationException("No proposal");
+        var request=Proposed(open);
+        if (request.Title!="打开「Weekly」" || request.Domain!="reader.test" ||
+            Proposed(choose).Title!="将「Units」改为「Metric」" ||
+            !TaskBrowser.Handles(choose) || !TaskBrowser.Handles(open) || TaskBrowser.Handles(null) ||
+            TaskBrowser.PageProposal.From(initial,choose,scope,6)!=null ||
+            TaskBrowser.PageProposal.From(initial,open,scope with {Dpi=96+288},4)!=null ||
+            TaskBrowser.PageProposal.From(initial,choose with {Value="p1"},scope,4)!=null ||
+            TaskBrowser.PageProposal.From(initial,open with {Value="p2"},scope,4)!=null ||
+            TaskBrowser.PageProposal.From(initial,open with {Value="p3"},scope,4)!=null ||
+            TaskBrowser.PageProposal.From(initial,open with {Value="r1"},scope,4)!=null ||
+            TaskBrowser.PageProposal.From(View([link,chosen]),choose,scope,4)!=null)
+            throw new InvalidOperationException("A page role, current value or displayed label was not bound");
+        if (request.Confirm(initial,fresh,scope,5) is not { Current:var verified,Choice:var current } ||
+            !ReferenceEquals(verified,fresh) || !ReferenceEquals(current,copy) || request.Active ||
+            request.Confirm(initial,fresh,scope,5)!=null ||
+            Proposed(open).Confirm(initial,initial,scope,4)!=null ||
+            Proposed(open).Confirm(initial,fresh,scope,6)!=null ||
+            Proposed(open).Confirm(initial,null,scope,5)!=null ||
+            Proposed(open).Confirm(null,fresh,scope,5)!=null ||
+            Proposed(open).Confirm(fresh,fresh,scope,5)!=null ||
+            Proposed(open).Confirm(initial,View([moved,metric],5),scope,5)!=null ||
+            Proposed(choose).Confirm(initial,View([link,chosen],5),scope,5)!=null)
+            throw new InvalidOperationException("Only a fresh, unchanged observation can bind an approval");
+        var rejected=Proposed(open);
+        if (rejected.Confirm(initial,View([link,metric],5,"other"),scope,5)!=null ||
+            rejected.Confirm(initial,fresh,scope,5)!=null)
+            throw new InvalidOperationException("A failed check allowed another attempt");
+        var task=new TaskBrowser("Weather");
+        task.Complete(new(DesktopAction.OpenResult,"r1"),scope,null);
+        if (task.ReadingPage) throw new InvalidOperationException("No exact landing receipt");
+        task.Complete(new(DesktopAction.OpenResult,"r1"),scope,null,"doc");
+        if (!task.ReadingPage || task.ReadingResults || task.PageControls!=null)
+            throw new InvalidOperationException("Landing was not awaiting a new observation");
+        task.HandBack(scope);
+        if (task.ReadingPage || !task.NeedsLandingCheck(scope)) throw new InvalidOperationException();
         if (fresh.Take(link) || !fresh.Take(copy) || fresh.Take(copy) || fresh.Take(metric) || View([chosen]).Take(chosen))
             throw new InvalidOperationException("A retired, selected or foreign row supplied an invocation");
         Console.WriteLine("PASS / same-origin page links, sensitive labels, fresh authority and one-use selection");
@@ -137,15 +176,38 @@ internal sealed partial class BrowserResultFixture
             throw new InvalidOperationException("A rejected proposal reached dispatch");
         }
         await Refuse(catalog,original,false);
-        var next=await ReadSite(stamp) ?? throw new InvalidOperationException("Lost current catalog");
+        var sample=CollaborationView.Read(target,dispatch.ScreenRevision,false,true,ct);
+        var active=sample.Frame!.Scope!.Value;
+        var route=new TaskBrowser("weekly report");
+        route.Complete(new(DesktopAction.OpenResult,"r1"),active,null,stamp);
+        await route.ReadAsync(sample,ct);
+        var controls=route.PageControls ?? throw new InvalidOperationException("No verified controls after landing");
+        int linkIndex=Array.FindIndex(controls,x=>x is {Role:"link",Label:"Today"});
+        int currentIndex=Array.FindIndex(controls,x=>x is {Role:"option",Selected:true});
+        DesktopCommand command=new(DesktopAction.OpenLink,$"p{linkIndex+1}");
+        if (route.Titles!=null || linkIndex<0 || currentIndex<0 || controls.Length!=3 ||
+            route.Facts.Contains("Today") || route.Facts.Contains("reader.test") ||
+            route.Conflict(command,sample)!=null ||
+            route.Conflict(new(DesktopAction.ChooseOption,$"p{currentIndex+1}"),sample)==null)
+            throw new InvalidOperationException("Unverified IDs or current-value selection");
+        var offer=route.Pick(command,active,sample.Tick) ?? throw new InvalidOperationException("No bound choice");
+        var after=CollaborationView.Read(target,dispatch.ScreenRevision,false,true,ct);
+        var grant=await route.ConfirmAsync(offer,sample,after,after.Tick!.Value,ct) ??
+            throw new InvalidOperationException("Failed to rebind the displayed row to a fresh observation");
+        var next=grant.Current;
+        if (grant.Choice.Label!="Today" || !grant.Choice.Matches(original) || offer.Active)
+            throw new InvalidOperationException("Rebound to an unexpected target");
+        route.Resume("another page");
+        if (route.PageControls!=null || route.Pick(command,active,sample.Tick)!=null)
+            throw new InvalidOperationException("The previous page kept its choice after interruption");
         if (!catalog.Matches(next)) throw new InvalidOperationException("Page unexpectedly changed");
         await Refuse(next,original,true);
         if (claims!=0) throw new InvalidOperationException("An unconfirmed row claimed the input slot");
-        var interrupted=await Go(catalog,original,true,()=>control.PauseForSpeech());
+        var interrupted=await Go(next,grant.Choice,true,()=>control.PauseForSpeech());
         if (interrupted.Outcome!=Outcome.Unverified || !control.Resume(control.Revision) ||
             !edge.Owns(GetForegroundWindow()) || await ReadSite(stamp) is not { } final || !catalog.Matches(final))
             throw new InvalidOperationException("A spoken interruption escaped the input guard");
-        await Refuse(catalog,original,true);
+        await Refuse(next,grant.Choice,true);
         var current=final.Rows.Single(r=>r.Matches(original));
         var issued=Go(final,current,true);
         var destination=fixture.Serve("https://reader.test/today/","""

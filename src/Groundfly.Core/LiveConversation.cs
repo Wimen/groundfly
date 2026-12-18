@@ -595,7 +595,7 @@ internal sealed class LiveConversation<T>(
                     else if (blind && speaking != skipped)
                     {
                         input.Update(VoicePhase.Listening);
-                        input.Status("第一张画面还未传完，未执行操作。请稍后再说一次。");
+                        input.Status("刚才还没看到画面，未执行操作。请稍后再说一次。");
                     }
                     ClearCaption();
                     reviewItem = null;

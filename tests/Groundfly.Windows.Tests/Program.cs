@@ -210,6 +210,7 @@ static partial class Program
                     await CheckOffline(nameof(AutocompleteTests), AutocompleteTests.Run);
                     await CheckOffline(nameof(ControlWatchTests), () => ControlWatchTests.Run());
                     await CheckOffline(nameof(ScreenCaptureTests), () => ScreenCaptureTests.Run());
+                    await CheckOffline(nameof(DesktopVoiceReadinessTests), () => { DesktopVoiceReadinessTests.Run(); return Task.CompletedTask; });
                     await CheckOffline(nameof(DesktopFollowTests), () => DesktopFollowTests.Run());
                     await CheckOffline(nameof(SettingsTests), () => SettingsTests.Run(window));
                     await CheckOffline(nameof(MicrophoneAccessTests), () => MicrophoneAccessTests.Run(window));

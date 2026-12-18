@@ -9,7 +9,7 @@ internal static class SystemTextSizeTests
         const int strip=11, settings=22;
         int requests=0;
         bool Activate(nint destination) => destination==settings && ++requests==1;
-        DesktopBar.SettingsFocus Start() => new(strip,settings,42);
+        DesktopBar.ApprovalFocus Start() => new(strip,settings,42);
         var transfer=Start();
         if (!Start().Ready(settings,42,true,Activate) || requests!=0 ||
             transfer.Ready(strip,42,true,Activate) || transfer.Ready(0,42,true,Activate) ||

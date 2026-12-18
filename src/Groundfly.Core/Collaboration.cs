@@ -20,6 +20,7 @@ public static partial class Collaboration
     // inspect its effect, but it cannot send another application input.
     public readonly record struct ReadFocus(string Text, bool OutcomeOnly);
     public delegate Task<Evidence> ReadChange(QwenVideoFrame video,ReadFocus focus,Action check,CancellationToken ct);
+    public sealed record PageControl(string Role,string Label,string? Parent=null,bool Selected=false);
     // A checkpoint is only valid where a fresh read contains the complete
     // task state. In particular, a cleared text editor is not a checkpoint.
     public sealed record View(byte[] Image,string Facts,bool CompleteState=false,bool UserResumed=false)
@@ -28,6 +29,9 @@ public static partial class Collaboration
         // still on that page, with no selectable headings in the viewport.
         // Link identities and invocation authority stay in the browser host.
         public string[]? ResultTitles { get; init; }
+        // A subsequent verified page has a separate set of temporary IDs.
+        // The browser owns the URL, element identity and dispatch permission.
+        public PageControl[]? PageControls { get; init; }
         // A visual reaction alone (e.g. animation) cannot grant a second
         // pointer action. This is local evidence, never sent to the model.
         public bool ParticipantInput { get; init; }
@@ -109,7 +113,8 @@ public static partial class Collaboration
         readonly object session;
         readonly string goal;
         readonly Decision? last;
-        internal Turn(object session,int number,string goal,string facts,Decision? last,string receipt,bool completeState=false,string? userUpdate=null,object? progress=null,string[]? titles=null)
+        internal Turn(object session,int number,string goal,string facts,Decision? last,string receipt,bool completeState=false,
+            string? userUpdate=null,object? progress=null,string[]? titles=null,PageControl[]? controls=null)
         {
             this.session=session;
             this.goal=goal;
@@ -134,6 +139,11 @@ public static partial class Collaboration
             HasSearchPage=titles!=null;
             if (titles!=null)
                 data["search_results"]=titles.Select((title,i)=>new {id="r"+(i+1),title});
+            if (controls!=null)
+                data["page_controls"]=controls.Select((row,i)=>new
+                {
+                    id="p"+(i+1),role=row.Role,label=row.Label,parent=row.Parent,selected=row.Selected
+                });
             Text=JsonSerializer.Serialize(data,Json);
         }
 
@@ -229,6 +239,10 @@ public static partial class Collaboration
             token.ThrowIfCancellationRequested();
             if (control?.Current(revision)==false) continue;
             QwenTurn.CheckImage(current.Image);
+            var controls=current.PageControls?.ToArray();
+            if (controls!=null && (current.ResultTitles!=null || control?.TrackPlanner==null ||
+                current.StillCurrent==null || current.ReadChangedView==null || current.Conflict==null ||
+                !TaskSearch.ValidControls(controls))) return End(Stop.Invalid);
             if (current.Facts.Length>4096 || current.ResultTitles is { } titles &&
                 (titles.Length>10 || titles.Any(t=>!DesktopCommand.Literal(t,160))))
                 return End(Stop.Invalid);
@@ -275,7 +289,7 @@ public static partial class Collaboration
             frames++;
             using var moved=current.ReadChangedView==null ? null : new CancellationTokenSource();
             var turn=new Turn(session,frames,goal,facts,last,receipt,current.CompleteState,update,
-                progress.Snapshot(frames,waits),current.ResultTitles)
+                progress.Snapshot(frames,waits),current.ResultTitles,controls)
             {
                 Intervention=revision,CanCheck=current.Conflict!=null || current.StillCurrent!=null || current.ShowDrawing!=null,
                 ParticipantActed=participant,Monitored=current.StillCurrent!=null,
@@ -378,6 +392,16 @@ public static partial class Collaboration
             // Only unissued proposals can be reconsidered on an unchanged
             // screen. The new frame still spends budget and gets a new ID.
             conflict=step.Action=="blocked" ? null : current.Conflict?.Invoke(step);
+            bool pageAction=step.Command?.Action is DesktopAction.OpenLink or DesktopAction.ChooseOption;
+            if (pageAction)
+            {
+                // Only the reply to this live observation can name one of
+                // its rows. A number from a spoken turn grants nothing.
+                if (control?.TrackPlanner?.Owns(turn,step)!=true) return End(Stop.Invalid);
+                if (controls==null || !controls.AsSpan().SequenceEqual(current.PageControls) ||
+                    !TaskSearch.Matches(controls,step.Command!))
+                    conflict="本次没有执行。请核对新画面中的编号、类型和当前选项。若只看见当前值，请用 await_user 请用户展开或自行选择。";
+            }
             // A participant moved before we could even announce a wait.
             // Reconcile one conflicting wait against another fresh read.
             // The proof has now been consumed. A second wait is final, and
@@ -505,7 +529,7 @@ public static partial class Collaboration
             if (outcome==Outcome.Stale) { receipt="Stale"; Stage(Phase.Withheld); continue; }
             // A human action never counts as our own verified write. Wait
             // for explicit handback, then let a fresh view settle the step.
-            if (outcome==Outcome.Pointed && step.Action is "click" or "open_result" &&
+            if (outcome==Outcome.Pointed && (pageAction || step.Action is "click" or "open_result") &&
                 control!=null && control.Revision!=revision)
             {
                 receipt="HandedBack";
@@ -546,6 +570,9 @@ public static partial class Collaboration
             verifiedEdit=step.Command is { WritesText:true } edit ? edit : null;
             progress.Applied(step);
             receipt="Done";
+            // A verified navigation or native selection can change the
+            // available controls without changing the sampled pixels.
+            if (pageAction) refreshView=true;
             actions++;
             Stage(Phase.Verified);
         }

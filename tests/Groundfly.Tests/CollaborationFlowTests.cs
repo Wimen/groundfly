@@ -9,6 +9,7 @@ static partial class CollaborationTests
         var manual=TaskTools.Desktop;
         CheckScope();
         SearchScope(check);
+        await PageScope(check);
         await WaitSemantics(check);
         await UserWindowChange(check);
         await UserOwnedSteps(check);

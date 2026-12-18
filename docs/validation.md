@@ -62,33 +62,66 @@ In [a three-turn run](https://github.com/Wimen/groundfly/actions/runs/5029008359
 
 The original trial driver logged the second-turn permission check before applying the spoken third-turn grant. The final receipts and independent document reads establish what happened. [An earlier attempt](https://github.com/Wimen/groundfly/actions/runs/50289707093) ended with a provider image error before dispatch. [Two](https://github.com/Wimen/groundfly/actions/runs/50285753917) [other trials](https://github.com/Wimen/groundfly/actions/runs/50286123062) reached a matching address without the expected title. A [separate read-only check](https://github.com/Wimen/groundfly/actions/runs/50287144025) found a verification screen. A matching URL alone cannot prove the requested page is usable.
 
-[Windows checks](https://github.com/Wimen/groundfly/actions/runs/50291602658) cover interstitials, empty viewports and a return to the same browser after focus changes. On [a page with overlapping canvases](https://github.com/Wimen/groundfly/actions/runs/50277609531), Windows accessibility did not establish which surface accepted input. The app left the move to the user. Reaching that page does not establish that an automatic game can start.
+[Windows checks](https://github.com/Wimen/groundfly/actions/runs/50291602658) cover interstitials, empty viewports and a return to the same browser after focus changes. On [a page with overlapping canvases](https://github.com/Wimen/groundfly/actions/runs/50277609531), Windows accessibility did not establish which surface accepted input. The read-only probe found no eligible input target in 20 samples. Reaching that page does not establish that an automatic game can start.
 
 ## Turn-taking on a live page
 
-**Experimental code after 0.1.0** · [72-second Windows recording](voice/turn-taking.mp4) · [Hosted run and independent event log](https://github.com/Wimen/groundfly/actions/runs/50272059716)
+**Development branch after 0.1.0** · [77-second Windows recording](voice/turn-taking.mp4) · [Hosted run and event log](https://github.com/Wimen/groundfly/actions/runs/50307876536) · [Application source](../src)
 
 An isolated Windows VM opened [a public two-player board](https://playgomokuonline.com/zh-hans/play/) in Edge before the recording started. One synthetic microphone request asked to play black first and let the assistant play white. No further spoken turns followed. The recording combines the actual Edge and WPF surfaces with the input audio at its measured offset. It preserves elapsed time and excludes the rest of the runner desktop.
 
-The test participant played five predetermined black moves with native mouse input. A separate observer read the site's history and verdict. It provided neither move choices nor board state to Groundfly. Omni chose the white positions. Windows checked the target and sent the clicks. All four appeared in the site's history.
+The test participant played five predetermined black moves with native mouse input. A separate observer read the site's history and verdict. It provided neither move choices nor board state to Groundfly. Omni chose the white positions. Windows checked the target and sent four clicks. All four appeared in the site's history.
 
 | Black | White | Time from black mouse release to observed white move |
 | --- | --- | --- |
-| H8 | J6 | 6.32 s |
-| G8 | I4 | 11.48 s |
-| I8 | K6 | 6.48 s |
-| F8 | D6 | 7.43 s |
+| H8 | F1 | 6.56 s |
+| G8 | F3 | 10.05 s |
+| I8 | F4 | 12.09 s |
+| F8 | E5 | 6.72 s |
 | J8 | Game over | Black won |
 
-The second black move arrived about one second after the first white move, before the assistant prompted the player. The read-only observation identified white's turn. The planner still requested a wait. One fresh check produced the next click. The planner issued `finish` after the site declared a winner. White missed a four-in-a-row threat. This trial measures turn-taking on one page. Browser discovery, physical microphone performance and playing strength require separate evaluation.
+At 8.83 s the assistant drew a short invitation beside the board. Black played G8 less than a second after F1 appeared. The planner initially proposed waiting. Groundfly checked the intervening gesture and requested another observation. At 43.42 s the model tried to click the position it had just used for F3. The client withheld that click. Omni chose a new position at 48.86 s. The site recorded F4.
 
-Recording SHA-256 `9631406e3bcbcc3d3161afd8fbb756e091f3b392c49a173615a9eaafb707237f`. The recording used the [tested source tree](https://github.com/Wimen/groundfly/tree/882567b71b00d477f503dbfedff10899f61e4dbc/src) before later browser changes.
+Median response time across the four moves was 8.38 s. White missed a four-in-a-row threat. The site reported a black win and the planner issued `finish` at 76.47 s. This trial demonstrates turn-taking on one page. It does not establish playing strength, physical microphone performance or continuous play from an arbitrary search result.
+
+Recording SHA-256 `eb86611cbe28ae5c523d40d57696bc62eebeae2f932560fcb85d8b616c1091c2`. The [recording driver](https://github.com/Wimen/groundfly/tree/99732bec6a7dbb1a90dbcc679bfedb340885386b/tests) used application source tree `16fbefcb61cc6636f5169ca22310c8142159557c`. In [an earlier run](https://github.com/Wimen/groundfly/actions/runs/50297081988), the same black opening drew I7, E7, K7 and C7 from Omni with a median response time of 7.26 s. Both games ended in a black win.
 
 ### Voice continuity
 
 In [a four-utterance Windows trial](https://github.com/Wimen/groundfly/actions/runs/50293955963), the assistant waited, showed an independent note and ended just the task. On the same peer it then circled a new random target 1.60 s after speech ended. The test window verified zero clicks and writes.
 
+<p>
+  <img src="voice/task-caption.png" width="45%" alt="A short date reminder placed in the header of the test window">
+  <img src="voice/fresh-target.png" width="45%" alt="A new label circled after the task ended and the reminder disappeared">
+</p>
+
 [A separate browser trial](https://github.com/Wimen/groundfly/actions/runs/50293933859) lost its peer to `audio_backlog` after Edge launched. The original peer used the same error for excess queued audio and a blocked encoder. The trace cannot distinguish these causes. A [local WebRTC replay](../tests/browser/webrtc.js) reproduced the first failure using the microphone's catch-up rate. The regression check compares every byte and timestamp across 24 blocks. Separate checks cover a stalled writer, immediate stop with a pending acknowledgement and a sender that ignores backpressure.
+
+[A third spoken request](https://github.com/Wimen/groundfly/actions/runs/50298197509) reached Omni but received the wrong tool during an active task. The task waited without telling the person why. The revised voice path requests a repeat in this case. [The next trial](https://github.com/Wimen/groundfly/actions/runs/50299823905) accepted the revision but the test driver vetoed a destination outside its reviewed list. Neither trial opened the requested page.
+
+In [a later three-utterance trial](https://github.com/Wimen/groundfly/actions/runs/50301305363), the driver inserted one 422 ms sender stall after launching Edge. The second request explicitly asked for a two-player website. One WebRTC peer and one microphone stream lasted through all three turns. The stall simulates a local delay, not a network outage.
+
+| From the end of each request | Observed result |
+| --- | --- |
+| Open the browser | Edge verified after 4.34 s |
+| Search for a two-player Gomoku website and let me choose | Search verified after 8.07 s. Three visible titles were offered by 10.74 s. |
+| Open the first one | After a fresh read, Omni chose the first title at 4.08 s. Two independent checks confirmed the address and subject by 8.42 s. |
+
+The destination was the [layered board](https://gomoku.plyyard.com/zh/board/) discussed above. This test stopped after navigation. It does not establish that the browser could deliver a move on this board.
+
+### Window reuse and replay timing
+
+[An offline browser replay](https://github.com/Wimen/groundfly/actions/runs/50299794848) wrote the note but could not confirm a switch back to Edge. The Windows host now observes the same foreground browser twice while allowing its tab title to finish loading. This addresses a race. The original log did not isolate a cause. [Browser checks](https://github.com/Wimen/groundfly/actions/runs/50303227684) and [desktop checks](https://github.com/Wimen/groundfly/actions/runs/50303232036) passed on the revised build.
+
+Two offline runs missed audio timing limits on the second utterance, with peak slips of [329 ms](https://github.com/Wimen/groundfly/actions/runs/50296828135) and [551 ms](https://github.com/Wimen/groundfly/actions/runs/50299803540). [Six isolated replays](https://github.com/Wimen/groundfly/actions/runs/50300993218) and [a complete desktop rerun](https://github.com/Wimen/groundfly/actions/runs/50301524881) did not reproduce the latter failure. On the revised build, the three peak slips were 18, 17 and 16 ms. The transport threshold remains 240 ms, with a 120 ms limit for the final block. The replay now separates time to enter the test driver from validation inside it. These measurements do not include model inference.
+
+### Checking a drawing after a page changes
+
+In [four clean launches of Edge](https://github.com/Wimen/groundfly/actions/runs/50306442277), three page changes left a disabled, hidden parent in the UI Automation tree. The visible canvas was not recognized even after five more samples over 3.5 seconds. [A second inspection](https://github.com/Wimen/groundfly/actions/runs/50307122173) matched the canvas owner reported by IAccessible2 to the current native renderer.
+
+In [four tests of the fix](https://github.com/Wimen/groundfly/actions/runs/50307567688), the same point on a single canvas was eligible in all four instances. Adding a transparent second canvas at the exact same position prevented input in all four. WPF marked the point and showed a request to take over. A page change alone did not resume the task. A scripted resume caused a new observation, with no input claims or pointer movement. This [isolated test](../tests/Groundfly.Windows.Tests/BrowserHandback.cs) uses local HTML responses and scripted tool decisions in a real Edge window.
+
+[Two follow-up runs](https://github.com/Wimen/groundfly/actions/runs/50308166998) also checked a disabled button. On the layered page the fixture changed the canvas from blue to green. After a scripted voice resume, the planner received the new color. The test issued no pointer input.
 
 ## Offline checks
 

@@ -32,6 +32,12 @@ internal static class ChromiumAccessibility
         return GetClassName(hwnd,type,type.Capacity) == expected.Length && type.ToString() == expected;
     }
 
+    // A detached renderer is evidence of a stale UIA parent only. It
+    // cannot receive input or serve as the current document's identity.
+    internal static bool RetiredRenderer(ControlScope scope,nint hwnd) =>
+        GetWindowThreadProcessId(hwnd,out var pid)!=0 && pid==scope.Pid &&
+        Class(hwnd,Renderer) && !IsWindowVisible(hwnd) && GetAncestor(hwnd,Root)!=scope.Handle;
+
     // At most one visible renderer belonging to this root. Never inspect an
     // unrelated popup, hidden tab, foreign process or ambiguous split view.
     internal static bool RendererFor(ControlScope scope, out nint renderer)

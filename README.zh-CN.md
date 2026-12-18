@@ -10,7 +10,7 @@
 
 **Groundfly 0.1.0** 在桌面顶部保留一个翼标。点开后直接说话，让它指出按钮、打开应用或编辑便签。可以先看预览，随时改口或接手。
 
-**开发分支的两段 Windows 原速实测** · [打开浏览器并选站，46 秒](docs/voice/voice-search.mp4) · [轮流下完一局，72 秒](docs/voice/turn-taking.mp4) · [测试条件和用时](docs/validation.md#finding-a-site-by-voice)
+**开发分支的两段 Windows 原速实测** · [打开浏览器并选站，46 秒](docs/voice/voice-search.mp4) · [轮流下完一局，77 秒](docs/voice/turn-taking.mp4) · [测试条件和用时](docs/validation.md#finding-a-site-by-voice)
 
 两段分别录制，均使用合成语音。第一段到 Omni 选中并打开网页为止。第二段从另一个已经打开的双人棋盘开始，测试程序模拟黑棋，Omni 执白。已发布的 0.1.0 仍由你点击画布。
 

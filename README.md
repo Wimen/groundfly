@@ -10,7 +10,7 @@
 
 **Groundfly 0.1.0** adds a small wing at the top of your desktop. Ask it to mark a control, open an app or edit a note. Watch the preview, interrupt a request or take over at any point. The interface is in Simplified Chinese.
 
-**Two Windows experiments** · [Open Edge and find a site · 46 s](docs/voice/voice-search.mp4) · [Play a game together · 72 s](docs/voice/turn-taking.mp4) · [Timing and limitations](docs/validation.md#finding-a-site-by-voice)
+**Two Windows experiments** · [Open Edge and find a site · 46 s](docs/voice/voice-search.mp4) · [Play a game together · 77 s](docs/voice/turn-taking.mp4) · [Timing and limitations](docs/validation.md#finding-a-site-by-voice)
 
 The first recording ends on a site chosen by Omni. The second starts on a different, already open board. A simulated player takes black and Omni plays white. Both use synthetic speech at the original pace. The 0.1.0 installer still leaves canvas clicks to you.
 
@@ -66,4 +66,4 @@ python -B -m unittest discover -s tests -p 'test_*.py'
 
 [WebRTC and Windows tests](docs/validation.md#offline-checks) · [Office checks](docs/office-validation.md) · [Third-party notices](docs/THIRD-PARTY-NOTICES.txt)
 
-Groundfly is an independent project inspired by [Skydive](https://openai.com/index/meet-skydive/). Related work includes [Freefall](https://github.com/walidboulanouar/freefall), [OpenSky](https://github.com/saadkamal/opensky), [OpenDive](https://github.com/wenfengwang/opendive), [Open Skydive](https://github.com/Valen-Team/open-skydive), [Qwen Live Harness](https://github.com/QwenLM/Qwen-Live-Harness) and [Windows MCP](https://github.com/CursorTouch/Windows-MCP).
+Groundfly is an independent project inspired by [Skydive](https://openai.com/index/meet-skydive/). Related work includes [Freefall](https://github.com/walidboulanouar/freefall), [OpenSky](https://github.com/saadkamal/opensky), [Joyride](https://github.com/fundotinc/joyride), [OpenDive](https://github.com/wenfengwang/opendive), [Open Skydive](https://github.com/Valen-Team/open-skydive), [Qwen Live Harness](https://github.com/QwenLM/Qwen-Live-Harness) and [Windows MCP](https://github.com/CursorTouch/Windows-MCP).

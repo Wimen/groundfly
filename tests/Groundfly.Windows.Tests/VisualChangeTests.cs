@@ -12,7 +12,9 @@ internal static class VisualChangeTests
         var desktop=new Rect(0,0,1024,768);
         var layout=new DesktopScreen.Layout(desktop,(1,desktop));
         var scope=new ControlScope(1,2,3,true,desktop,new Rect(0,84,1024,660),96);
-        var canvas=new BrowserCanvas("document","drawing",scope.Client,new Rect(160,120,500,400));
+        var canvas=new BrowserCanvas("document","drawing",scope.Client,new Rect(160,120,500,400),7);
+        if (canvas==(canvas with { Renderer=8 }))
+            throw new InvalidOperationException("A replacement renderer retained the previous canvas binding");
         bool Hit(Point p,nint capture=1,nint hit=7) =>
             CanvasHandoff.Inside(scope,canvas.Surface,7,capture,hit,scope.Client,p);
         if (!Hit(new(222,245)) || !Hit(new(222,245),7,1) || Hit(new(840,245)) || Hit(new(200,35)) ||

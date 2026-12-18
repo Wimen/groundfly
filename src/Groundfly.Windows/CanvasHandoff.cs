@@ -100,7 +100,7 @@ internal sealed class CanvasHandoff : IDisposable
         uint thread=GetWindowThreadProcessId(target.Handle,out var pid);
         if (thread==0 || pid<=0 || target.Pid!=pid || target.Handle!=GetForegroundWindow() ||
             view.Tick is not uint sent || view.Frame?.Scope is not { } scope || view.Layout==null ||
-            !ChromiumAccessibility.RendererFor(scope,out renderer) || renderer==0) return;
+            !ChromiumAccessibility.RendererFor(scope,out renderer) || renderer==0 || renderer!=surface.Renderer) return;
         hook=SetWinEventHook(CaptureStart,CaptureEnd,0,callback,(uint)pid,thread,SkipOwnProcess);
         if (hook==0) return;
         baseline=view;

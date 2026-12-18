@@ -79,6 +79,7 @@ static partial class Program
             SystemTextSizeTests.DiagnoseAsync().GetAwaiter().GetResult();
             return 0;
         }
+        if (args is ["--canvas-handback"]) return BrowserResultFixture.CheckHandback();
         if (args is ["--search-results"])
         {
             BrowserResultFixture.Run().GetAwaiter().GetResult();

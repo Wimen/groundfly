@@ -65,6 +65,10 @@ internal sealed partial class RtcAcceptance
                 state.Recheck(sample);
                 Console.WriteLine($"resume sample={n} duration_ms={delay.ElapsedMilliseconds} scope_equal={scope==view.Frame!.Scope} tick={sample.Tick!=null} left={result.Left} found={result.Found!=null} blocked={result.Interruption!=null} pending={check!=null} reading={state.ReadingResults} bound={state.BoundPage}");
                 await Task.Run(()=>InspectOuter(target),ct);
+                var canvas=await Task.Run(()=>BrowserCanvas.At(scope,
+                    new System.Windows.Point(scope.Client.Left+scope.Client.Width*.5,scope.Client.Top+scope.Client.Height*.5),ct),ct);
+                Console.WriteLine($"target live_canvas={canvas!=null} no_input={sample.Tick==LastInputTick()}");
+                if(!state.ReadingResults) Require(canvas!=null && sample.Tick==LastInputTick());
                 if(!state.ReadingResults) break;
             }
             Require(!state.ReadingResults && !state.BoundPage && !state.Reordered());
@@ -127,13 +131,13 @@ internal sealed partial class RtcAcceptance
                             GetWindowRect(hwnd,out var dim);
                             GetWindowThreadProcessId(hwnd,out var pid);
                             renderers++;
-                            if(renderers<10) Console.WriteLine($"target child matches={selected==hwnd} bounds={dim.Rect==view} owner={pid==scope.Pid} root={SurfaceProbe.GetAncestor(hwnd,2)==scope.Handle} available={InputSurface.Available(hwnd)}");
+                            if(renderers<10) Console.WriteLine($"target child matches={selected==hwnd} bounds={dim.Rect==view} width={dim.Rect.Width} height={dim.Rect.Height} covers={BrowserViewport.Covers(scope.Client,view,dim.Rect)} owner={pid==scope.Pid} root={SurfaceProbe.GetAncestor(hwnd,2)==scope.Handle} available={InputSurface.Available(hwnd)}");
                         }
                         return count<256;
                     },0);
                     foreach(var x in new[]{.12,.5,.88}) foreach(var y in new[]{.12,.5,.88})
                         if(SurfaceProbe.WindowFromPoint(new(){X=(int)(view.Left+view.Width*x),Y=(int)(view.Top+view.Height*y)})==selected) hits++;
-                    Console.WriteLine($"target child_total={count} renderers={renderers} root={selected==scope.Handle} geometry={box.Rect==view} same_pid={same} canvas={verified} hits={hits}");
+                    Console.WriteLine($"target child_total={count} renderers={renderers} root={selected==scope.Handle} geometry={box.Rect==view} owner={BrowserViewport.Owner(view)==selected} same_pid={same} canvas={verified} hits={hits}");
                 }
                 var ids=new HashSet<string>();
                 Console.WriteLine($"target renderer={valid && active!=0} atPoint={hit!=null} ownroot={leaf!=null}");

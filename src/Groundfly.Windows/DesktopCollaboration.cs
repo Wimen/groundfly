@@ -45,6 +45,8 @@ public partial class DesktopBar
             handled=true;
             // F8 vetoes even a resume currently being decoded. Advance
             // the generation on every non-repeated manual intervention.
+            DropNotes();
+            RetireTaskGuide();
             if (taskControl is { } active) active.Pause();
             // Between the last receipt and the acknowledged tool reset,
             // the reader must still be able to veto returning to listening.
@@ -75,6 +77,7 @@ public partial class DesktopBar
 
     void BeginTaskStrip(nint host)
     {
+        DropNotes();
         taskHandle=host;
         HwndSource.FromHwnd(host).AddHook(TaskKey);
         taskEscape=RegisterHotKey(host,LeaveTaskKey,0x4000,0x1b);
@@ -230,6 +233,7 @@ public partial class DesktopBar
             // for explicit handback before the first new video observation.
             explicitWait=next.Background ? "切换应用后，说「继续」" : "已切换窗口，等你继续";
             control.Pause();
+            RetireTaskGuide();
             CloseOverlay();
             draft=null;
             mayRebase=false;
@@ -383,6 +387,8 @@ public partial class DesktopBar
             // proposal or explicit handback always gets a fresh observation.
             if (waitingForUser && seen!=null && next.Equivalent(seen)) next=seen with { Tick=next.Tick };
             var before=seen;
+            if (notes!=null || taskGuide!=null)
+                ObserveDrawings(next,seen==null || !ReferenceEquals(next.Frame,seen.Frame) && !next.Equivalent(seen));
             seen=next;
             Current();
             var image=restrict!=null ? restrict(seen) : seen.Frame!.Jpeg;
@@ -418,6 +424,7 @@ public partial class DesktopBar
             }
             return new(image,seen.Facts)
             {
+                ShowDrawing=monitored ? (command,active)=>ShowTaskDrawing(scene,command,StillCurrent,active) : null,
                 ReadChangedView=observer==null ? null : Changed,
                 Conflict=Conflict,
                 StillCurrent=monitored ? StillCurrent : null,
@@ -427,6 +434,7 @@ public partial class DesktopBar
 
         void Comment(string text,DesktopMatch? guide=null)
         {
+            if (guide==null && (notes!=null || taskGuide!=null && ring?.Tag==taskGuide.Layer)) return;
             if (seen?.Frame is not { Scope:{ } scope } frame) return;
             var caption=new TaskCue(text,frame,scope.Client,guide?.Bounds ?? Rect.Empty,guide);
             caption.Painted+=cue=>CuePainted?.Invoke(cue);
@@ -438,11 +446,15 @@ public partial class DesktopBar
             Check();
             if (Interrupted()) return;
             Current();
+            if (!step.IsDrawing && !step.Waiting) RetireTaskGuide();
             waitingForUser=step.Waiting;
             if (step.Waiting) mayRebase=true;
             ForgetBaseline();
             switch (step.Action)
             {
+                case "point": TaskStatus(step.Command!.Note ?? "看这里",StopHint()); break;
+                case "screen_note": TaskStatus(step.Value,StopHint()); break;
+                case "annotation": TaskStatus(step.Value=="clear" ? "已清除标注" : "已更新标注",StopHint()); break;
                 case "await_user":
                     explicitWait=step.Value;
                     TaskStatus(step.Value,spoken ? "说「继续」或点继续" : "点「继续」后重新查看");
@@ -628,7 +640,7 @@ public partial class DesktopBar
             var report=await Collaboration.RunAsync(goal,Observe,(turn,jpeg,cancel)=>
             {
                 Current();
-                CloseOverlay();
+                if (taskGuide==null) CloseOverlay();
                 TaskStatus(turn.Reconsidering ? "正在重新核对" : "正在查看当前窗口",StopHint());
                 return propose(turn,jpeg,Current,cancel);
             },Act,Display,ct,control);
@@ -644,6 +656,8 @@ public partial class DesktopBar
         }
         finally
         {
+            RetireTaskGuide();
+            DropNotes();
             adoptDuringTask=null;
             control.Changed-=OnControl;
             ForgetBaseline();

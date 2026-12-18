@@ -114,7 +114,7 @@ public partial class DesktopBar
         bool namedWindow = match is { Method:Mechanism.Switch, RequireUniqueDestination:true,
             Command:{ Point:null, Target:null } } && match is
             ({ Command.Action:DesktopAction.OpenApp, Application.CanPreview:true } or
-             { Command.Action:DesktopAction.Switch, Destination:not null, Application:null });
+             { Command.Action:DesktopAction.Switch, Destination:not null, Application:null or BrowserLaunch });
         if (state == FrameCheck.Review && !namedWindow && !SameEditor(intent,match)) throw new StaleView("pixels");
     }
 

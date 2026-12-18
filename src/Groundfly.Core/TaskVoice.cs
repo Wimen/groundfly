@@ -9,7 +9,7 @@ public sealed class TaskIntervention
 {
     readonly Lock gate=new();
     TaskCompletionSource? held;
-    long revision;
+    long revision, speechBarrier;
     string? update;
     bool awaitingControl;
 
@@ -18,6 +18,7 @@ public sealed class TaskIntervention
     public bool Paused { get { lock (gate) return held!=null; } }
     public bool CanResume { get { lock (gate) return held!=null && !awaitingControl; } }
     public long Revision { get { lock (gate) return revision; } }
+    internal long SpeechBarrier { get { lock (gate) return speechBarrier; } }
     public bool Current(long expected) { lock (gate) return held==null && revision==expected; }
     // Only a pre-dispatch check may signal a retired observation. Once a
     // native effect has been issued, its actual readback must be settled.
@@ -27,16 +28,26 @@ public sealed class TaskIntervention
         if (!Current(expected)) throw new Superseded();
     }
 
-    public long Pause()
+    public long Pause() => Pause(false);
+    internal long PauseForSpeech() => Pause(true);
+    long Pause(bool speech)
     {
         long value;
         lock (gate)
         {
             held??=new(TaskCreationOptions.RunContinuationsAsynchronously);
             value=++revision;
+            if (!speech) speechBarrier=value;
         }
         Changed?.Invoke();
         return value;
+    }
+    // A VAD item may contain several microphone onsets. Only consecutive
+    // speech holds can extend it. An intervening F8, focus change or manual
+    // handback invalidates the entire old utterance, including later syllables.
+    internal bool ExtendsSpeech(long first,long next)
+    {
+        lock (gate) return first>speechBarrier && first<next && next==revision;
     }
     // A tool asking for an explicit hold must not overwrite a newer pause
     // or a correction that arrived between display and the state transition.
@@ -46,7 +57,7 @@ public sealed class TaskIntervention
         {
             if (revision!=expected || held!=null) return false;
             held=new(TaskCreationOptions.RunContinuationsAsynchronously);
-            ++revision;
+            speechBarrier=++revision;
         }
         Changed?.Invoke();
         return true;
@@ -62,7 +73,7 @@ public sealed class TaskIntervention
             if (held==null)
             {
                 held=new(TaskCreationOptions.RunContinuationsAsynchronously);
-                ++revision;
+                speechBarrier=++revision;
             }
             awaitingControl=true;
         }
@@ -93,7 +104,7 @@ public sealed class TaskIntervention
             if (spokenCall!=null) TrackPlanner?.Handoff(spokenCall);
             signal=held;
             held=null;
-            ++revision;
+            speechBarrier=++revision;
             if (instruction!=null) update=instruction;
         }
         signal.TrySetResult();
@@ -157,12 +168,17 @@ public sealed class TaskVoice(Func<string,TaskIntervention,CancellationToken,Tas
     internal Action Capture()
     {
         var owner=Control;
-        long stamp=owner.Pause();
-        return ()=>{ if (ReferenceEquals(owner,Control)) speech=stamp; };
+        long stamp=owner.PauseForSpeech();
+        return ()=>
+        {
+            if (ReferenceEquals(owner,Control) && (speech==0 || owner.ExtendsSpeech(speech,stamp)))
+                speech=stamp;
+        };
     }
     internal void SpeechStarted(Action? matched)
     {
-        if (matched==null) speech=Control.Pause();
+        speech=0;
+        if (matched==null) speech=Control.PauseForSpeech();
         else matched();
         Control.AwaitControl();
     }

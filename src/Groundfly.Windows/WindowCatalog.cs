@@ -36,14 +36,20 @@ internal static class WindowCatalog
         if (name.EndsWith(".exe", StringComparison.Ordinal)) name = name[..^4];
         var process = app.ToLowerInvariant();
         bool chromium = windowClass == "Chrome_WidgetWin_1";
+        if (InstantCommand.BrowserAlias(name) is { } browser)
+            return browser switch
+            {
+                "default" => process == "firefox" && windowClass == "MozillaWindowClass" ||
+                    chromium && process is "chrome" or "msedge" or "brave" or "opera" or "vivaldi",
+                "edge" => process == "msedge" && chromium,
+                "chrome" => process == "chrome" && chromium,
+                "firefox" => process == "firefox" && windowClass == "MozillaWindowClass",
+                _ => false
+            };
         // An unrelated window named "Word" must not impersonate an app alias.
         return name switch
         {
             "记事本" or "notepad" => process == "notepad" && windowClass == "Notepad",
-            "浏览器" or "browser" => process == "firefox" && windowClass == "MozillaWindowClass" ||
-                chromium && process is "chrome" or "msedge" or "brave" or "opera" or "vivaldi",
-            "microsoft edge" or "edge" or "msedge" => process == "msedge" && chromium,
-            "google chrome" or "chrome" => process == "chrome" && chromium,
             "excel" or "microsoft excel" => process == "excel" && windowClass == "XLMAIN",
             "word" or "microsoft word" or "winword" => process == "winword" && windowClass == "OpusApp",
             "文件资源管理器" or "资源管理器" or "file explorer" or "explorer" =>
@@ -97,7 +103,8 @@ internal static class WindowCatalog
         // have no caption. Only a verified browser executable and native
         // class can supply identity in that case. Never match by empty text.
         int length = GetWindowText(hwnd, buffer, buffer.Capacity);
-        if (length > MaxTitle || length == 0 && application is not BrowserLaunch) return null;
+        if (length > MaxTitle || length == 0 && application is not BrowserLaunch &&
+            (request == null || InstantCommand.BrowserAlias(request) == null)) return null;
         string title = buffer.ToString();
         if (length != 0 && !Plain(title)) return null;
         try
@@ -109,6 +116,7 @@ internal static class WindowCatalog
                 buffer.Clear();
                 if (GetClassName(hwnd, buffer, buffer.Capacity) == 0 ||
                     !Matches(request, app, buffer.ToString(), title)) return null;
+                if (length==0 && ResolveBrowser(app,CancellationToken.None)?.Matches(hwnd)!=true) return null;
             }
             long start = process.StartTime.ToFileTimeUtc();
             if (process.HasExited || GetWindowThreadProcessId(hwnd, out int current) == 0 || current != pid) return null;
@@ -118,6 +126,12 @@ internal static class WindowCatalog
         {
             return null; // Exited or inaccessible process.
         }
+    }
+
+    internal static BrowserLaunch? ResolveBrowser(string process,CancellationToken ct)
+    {
+        var id=InstantCommand.BrowserAlias(process);
+        return id is "edge" or "chrome" or "firefox" ? BrowserLaunch.Resolve(id,ct) : null;
     }
 
     static List<nint> CurrentDesktop(CancellationToken ct)
@@ -213,16 +227,19 @@ internal static class WindowCatalog
     }
 
     internal static Applied Activate(WindowChoice choice, nint foreground, DesktopDispatch.Ticket ticket,
-        string? uniqueRequest = null, VoiceSource? source = null, IAppLaunch? application = null)
+        string? uniqueRequest = null, VoiceSource? source = null, IAppLaunch? application = null,
+        bool switchOnly = false)
     {
         var ct = ticket.Token;
         ct.ThrowIfCancellationRequested();
         bool OwnsFocus() => ticket.InputCurrent && Focused(foreground,source);
         // A second matching window may have appeared during the preview.
         bool StillSelected() => uniqueRequest == null ? source == null && CurrentDesktop(ct).Contains(choice.Handle) :
-            Find(uniqueRequest,ct,application) is [var only] && only == choice;
+            Find(uniqueRequest,ct,switchOnly ? null : application) is [var only] && only == choice;
+        WindowChoice? ReadSelected() => Read(choice.Handle,
+            switchOnly && choice.Title.Length==0 && application==null ? choice.App : null,application);
         if (!OwnsFocus() || application != null && (!application.IsCurrent(ct) || !application.Matches(choice.Handle)) ||
-            !StillSelected() || Read(choice.Handle,application:application) != choice || !OwnsFocus())
+            !StillSelected() || ReadSelected() != choice || !OwnsFocus())
             throw new InvalidOperationException("窗口或前台已变化，请重新选择。");
 
         ticket.Claim();
@@ -234,13 +251,13 @@ internal static class WindowCatalog
 
         // Restore without activating. There is at most one focus request, and
         // no retry or redirection to a different HWND if Windows refuses it.
-        if (Read(choice.Handle,application:application) != choice || !OwnsFocus() || !InTime()) return unknown;
+        if (ReadSelected() != choice || !OwnsFocus() || !InTime()) return unknown;
         if (choice.Minimized)
         {
             if (!ShowWindowAsync(choice.Handle, ShowNoActivate)) return unknown;
             while (IsIconic(choice.Handle))
                 if (!OwnsFocus() || !Pause()) return unknown;
-            if (Read(choice.Handle,application:application) != restored || !OwnsFocus()) return unknown;
+            if (ReadSelected() != restored || !OwnsFocus()) return unknown;
         }
         if (!InTime() || !ticket.InputCurrent) return unknown;
         if (choice.Handle != foreground && !SetForegroundWindow(choice.Handle))
@@ -250,7 +267,7 @@ internal static class WindowCatalog
         {
             var current = GetForegroundWindow();
             if (current == choice.Handle)
-                return InputSurface.Available(current) && Read(current,application:application) == restored &&
+                return InputSurface.Available(current) && ReadSelected() == restored &&
                     GetForegroundWindow() == current && ticket.InputCurrent && (source == null || LastInputTick() == source.Tick) && InTime()
                     ? new Applied(Outcome.Done, "已切换窗口。") : unknown;
             if (current != 0 && current != foreground || !DesktopScreen.CanInteract()) break;

@@ -45,7 +45,7 @@ public partial class DesktopBar
     volatile VoicePhase phase;
     long localSkipUntil;
     internal bool CanSkip => livePlan != null || skipRequests != null &&
-        (phase is VoicePhase.Hearing or VoicePhase.Thinking or VoicePhase.Reviewing || Highlighted ||
+        (phase is VoicePhase.Hearing or VoicePhase.Thinking or VoicePhase.Reviewing || Highlighted || VisibleNotes!=null ||
             Volatile.Read(ref localSkipUntil) > Environment.TickCount64);
 
     static bool AdjustVoice => (Keyboard.Modifiers & ModifierKeys.Shift) != 0;
@@ -243,6 +243,7 @@ public partial class DesktopBar
     internal void CancelLivePlan()
     {
         if (!CanSkip) return;
+        DropNotes();
         RetireDraft();
         InvalidateView();
         Volatile.Write(ref localSkipUntil,0);
@@ -359,6 +360,7 @@ public partial class DesktopBar
 
     void EndSharing()
     {
+        DropNotes();
         EndTaskSkip();
         TaskMic.Visibility=Visibility.Collapsed;
         TaskMicLevel.Opacity=0;

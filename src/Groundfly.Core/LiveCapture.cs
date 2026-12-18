@@ -305,7 +305,8 @@ internal sealed class AudioWorker : SynchronizationContext
 // for both transports. Count samples at capture, not after network delay.
 internal sealed class PcmStream(LiveCapture input, Func<Action?>? captureStart = null)
 {
-    sealed record Onset(long Tick, long Sample, long Detected, TaskIntervention? Owner, Action? Apply, bool Skipped = false);
+    sealed record Onset(long Tick, long Sample, long Detected, TaskIntervention? Owner, long SpeechBarrier,
+        Action? Apply, bool Skipped = false);
     internal readonly record struct StartMatch(Action? Apply, bool Skipped)
     {
         internal bool Ambiguous { get; init; }
@@ -462,6 +463,8 @@ internal sealed class PcmStream(LiveCapture input, Func<Action?>? captureStart =
             // run it in a different mode, even without a VAD timestamp.
             if (local!=null && !ReferenceEquals(local.Owner,TaskOwner))
                 return new(null,true) { CrossedHandoff=true };
+            if (local?.Owner is { } owner && local.SpeechBarrier!=owner.SpeechBarrier)
+                return new(null,true);
             if (local?.Skipped == true || ambiguous) return new(null, true);
             // An untimed event can still be a delayed control utterance.
             // Require independent evidence for the first desktop start.
@@ -557,7 +560,13 @@ internal sealed class PcmStream(LiveCapture input, Func<Action?>? captureStart =
                     Onset pending;
                     lock (focusGate)
                     {
-                        pending = new Onset(tick,sample,sample + detector.RequiredSamples,TaskOwner,null,Skipped:true);
+                        // A late server start can cover several local onsets.
+                        // Keep the first one's intervention boundary even
+                        // when replacing its callback with the latest one.
+                        var owner=TaskOwner;
+                        long barrier=pendingStart is { } first && ReferenceEquals(first.Owner,owner)
+                            ? first.SpeechBarrier : owner?.SpeechBarrier ?? 0;
+                        pending = new Onset(tick,sample,sample + detector.RequiredSamples,owner,barrier,null,Skipped:true);
                         multipleOnsets |= pendingStart != null;
                         pendingStart = pending;
                         // An 80 ms local onset can straddle session.updated.

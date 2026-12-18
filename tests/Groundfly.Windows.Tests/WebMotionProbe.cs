@@ -39,6 +39,12 @@ internal static class WebMotionProbe
             var known=await motion.SameAsync(last,next with { Tick=next.Tick+9 },ct);
             var title=await motion.SameAsync(last,next with { Stamp=new WindowTaskStamp(0,12345) },ct);
             Console.WriteLine($"OBS {mode} i={i} changed={changed} same={same} repeat={repeat} frozen={frozen} guarded={guarded} elsewhere={elsewhere} known={known} title={title} ms={ms}");
+            if(mode=="mixed")
+            {
+                if (CollaborationView.TryDifference(last.Frame!.Preview,next.Frame!.Preview,128,44,out _) ||
+                    CollaborationView.TryDifference(initial.Frame!.Preview,next.Frame!.Preview,128,44,out _))
+                    throw new InvalidOperationException("Fixture did not change both the text and the canvas");
+            }
             if(changed && same) accepted++;
             if(changed && frozen) steady++;
             if(changed && elsewhere) protectedCount++;

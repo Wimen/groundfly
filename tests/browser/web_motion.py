@@ -28,12 +28,15 @@ def test(pw, mode):
                 (url,"https://cdn.tailwindcss.com/","https://cdnjs.cloudflare.com/ajax/libs/font-awesome/")) else r.abort())
         else:
             if mode=="negative": html=html.replace("span","button")
-            if mode=="mixed": html=html.replace('</script>',"""
-                setInterval(()=> {
+            if mode=="mixed":
+                # Each update leaves a new patch. A 2-state blink could
+                # return to the source image between successive samples.
+                html=html.replace('()=>el.textContent="WX-"+(++n)','''()=>{
+                    el.textContent="WX-"+(++n)
                     const ctx = document.querySelector('canvas').getContext('2d')
-                    ctx.fillStyle=n%2?'#fff':'#000'
-                    ctx.fillRect(190,144,20,20)
-                },1000)</script>""")
+                    ctx.fillStyle='#000'
+                    ctx.fillRect(140+(n-100)*10,144,10,20)
+                }''')
             url="https://groundfly-motion.invalid/"
             context.route("**/*",lambda r:r.fulfill(status=200,content_type="text/html",body=html))
         page=context.new_page()

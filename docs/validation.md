@@ -48,7 +48,7 @@ The recording shows the actual WPF surfaces over a neutral background until Edge
 
 **Failures matter.** In [one shorter request](https://github.com/Wimen/groundfly/actions/runs/50278820781) and [its repeat](https://github.com/Wimen/groundfly/actions/runs/50279558990), the model answered in text without issuing the selection tool. No page was opened. Later code separates result titles from instructions and can keep the task for a spoken choice. [Scripted RTC checks](../tests/Groundfly.Tests/SpokenChoiceTests.cs) cover corrections, repeated omissions, reordered choices, conflicting events and ending the task.
 
-The recorded run ended at `wuziqi.xuecan.net`. That board uses HTML elements outside the tested single-canvas path. The next recording starts on a different site. The two experiments do not demonstrate a continuous search-to-game session.
+The recorded run ended at `wuziqi.xuecan.net`. That board uses HTML elements outside the tested single-canvas path. The completed game below starts on a different site. Neither recording shows automated discovery followed by a full game.
 
 ### Letting the user choose
 
@@ -63,6 +63,29 @@ In [a three-turn run](https://github.com/Wimen/groundfly/actions/runs/5029008359
 The original trial driver logged the second-turn permission check before applying the spoken third-turn grant. The final receipts and independent document reads establish what happened. [An earlier attempt](https://github.com/Wimen/groundfly/actions/runs/50289707093) ended with a provider image error before dispatch. [Two](https://github.com/Wimen/groundfly/actions/runs/50285753917) [other trials](https://github.com/Wimen/groundfly/actions/runs/50286123062) reached a matching address without the expected title. A [separate read-only check](https://github.com/Wimen/groundfly/actions/runs/50287144025) found a verification screen. A matching URL alone cannot prove the requested page is usable.
 
 [Windows checks](https://github.com/Wimen/groundfly/actions/runs/50291602658) cover interstitials, empty viewports and a return to the same browser after focus changes. On [a page with overlapping canvases](https://github.com/Wimen/groundfly/actions/runs/50277609531), Windows accessibility did not establish which surface accepted input. The read-only probe found no eligible input target in 20 samples. Reaching that page does not establish that an automatic game can start.
+
+## One session from launch to a position handoff
+
+**Incomplete game** · [109-second recording](voice/voice-handback.mp4) · [Windows run](https://github.com/Wimen/groundfly/actions/runs/50329180693) · [App](https://github.com/Wimen/groundfly/tree/bcc5c91706bf5413a24c4a16ec17194c9ef43978/src) · [Driver](https://github.com/Wimen/groundfly/blob/9be0d741740dd42ba8b3f5a9582ef8a5267f5a8f/tests/Groundfly.Windows.Tests/WebTrial.cs) · [Simulated participant](https://github.com/Wimen/groundfly/blob/9be0d741740dd42ba8b3f5a9582ef8a5267f5a8f/tests/browser/user_handoff.py)
+
+Three synthetic utterances went through the same microphone stream and WebRTC peer. The second asked the assistant to search, leave site selection to the user and then play white. The test participant scrolled the real search page, chose a visible heading for a previously reviewed site and set up a two-player game. Groundfly sent zero video frames during that hold. A third utterance handed back control. The participant used native mouse input for black. An independent observer read site history. The app received no site records or suggested moves from the test.
+
+| Event | Measured result |
+| --- | --- |
+| “Open the browser” | Foreground Edge verified 4.04 s after speech |
+| Search for Gomoku | Search verified after 9.16 s, explicit handback requested after 12.72 s |
+| “I opened the board, continue” | Model chose visual waiting after 6.73 s |
+| Black H8 | White I7 observed 7.64 s after release |
+| Black G8 | One repeated position withheld, then white J7 observed after 13.76 s |
+| Black I8 | Three conflicting proposals withheld. No third white input. Video paused and the microphone stayed open. |
+
+The test required an independent site verdict and an assistant finish. It failed. The last prompt in the recording asks the user to take over. [Offline checks](../tests/Groundfly.Tests/PositionHandoffTests.cs) cover spoken resumption after this position hold. The recording ends before a person takes over and cannot confirm live recovery.
+
+In [a prior session](https://github.com/Wimen/groundfly/actions/runs/50326081528), Omni invited the user to move but selected an explicit voice hold. In [another](https://github.com/Wimen/groundfly/actions/runs/50327696391), the model returned text without the requested action. The updated receipt identifies the end of an explicit hold and the tool expected next. The provider still decides which action to propose. A [spoken choice test](../tests/Groundfly.Tests/SpokenChoiceTests.cs) verifies that a clean text omission on a monitored page can keep the task open for a new voice instruction.
+
+This view combines Edge and WPF on a neutral background with the three input clips at their recorded offsets. The source has 699 desktop samples with a median interval of 158 ms. The export holds each sample for its original duration, masks the search provider's tracking parameters and keeps the original audio timeline. No filler narration, cuts or speed changes. This is a synthetic microphone test on a hosted Windows desktop. It does not assess physical headset quality.
+
+Recording SHA-256 `76eb860ec348ffd3e422eff5828683317899449a33f8e9cddca7cb1b12bdfafe`. The driver and the app share source tree `7ff1ae36c4a51898c80cd0fa0678aaca33b42d38`.
 
 ## Turn-taking on a live page
 

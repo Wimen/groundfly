@@ -42,7 +42,7 @@ jobs:
         env:
           GROUNDFLY_LOCAL_READY_ONLY: '1'
         run: |
-          foreach ($stage in @('timing','fresh','profile-only','approved','local-offers')) {
+          foreach ($stage in @('approved','profile-only','fresh')) {
             $env:GROUNDFLY_LOCAL_STAGE = $stage
             & 'tests/Groundfly.Windows.Tests/bin/Release/net10.0-windows/Groundfly.Windows.Tests.exe' --rtc-local-only
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

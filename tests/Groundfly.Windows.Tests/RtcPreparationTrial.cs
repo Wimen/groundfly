@@ -224,15 +224,26 @@ internal sealed partial class RtcAcceptance
             try
             {
                 var manager=new DesktopHost();
+                long show=clock.ElapsedMilliseconds;
                 Require(manager.Start());
+                long started=clock.ElapsedMilliseconds;
+                long before=Process.GetCurrentProcess().PrivateMemorySize64;
+                Log($"dock_visible_mode={mode} show_ms={started-show} private_mib={before/1048576}");
                 if(mode=="approved")
                 {
                     var flags=BindingFlags.Instance|BindingFlags.NonPublic;
                     var reservation=(RtcPreparation)typeof(DesktopHost).GetField("preparation",flags)!.GetValue(manager)!;
                     var host=(RtcHost)typeof(RtcPreparation).GetField("waiting",flags)!.GetValue(reservation)!;
                     Require(await host.Prepared.WaitAsync(TimeSpan.FromSeconds(20)));
+                    long prepared=clock.ElapsedMilliseconds;
+                    var impact=(Process.GetCurrentProcess().PrivateMemorySize64-before)/1048576;
+                    Log($"first_dock_local_environment_ms={prepared-started} private_delta_mib={impact} profiles={Profiles()} webviews={Extra().Count}");
                     Require(Profiles()==1 && Extra().Count==0);
-                    await CheckSockets(Extra());
+                    for(int i=0;i<8;i++)
+                    {
+                        await CheckSockets(Extra());
+                        await Task.Delay(275);
+                    }
                 }
                 else
                 {

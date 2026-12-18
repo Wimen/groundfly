@@ -390,6 +390,13 @@ public partial class DesktopBar
         async Task<bool> StillCurrent(CancellationToken cancel)
         {
             if (Interrupted() || seen==null) return false;
+            // Browser titles can settle while an inference is outstanding.
+            // Retire its proposal, then re-read. Never authorize a write
+            // from a prior title, even when every client pixel is identical.
+            if (browser!=null && seen.Target==target && !dispatch.Busy &&
+                seen.Stamp.Revision==dispatch.ScreenRevision &&
+                seen.Stamp.Title!=WindowCatalog.TitleStamp(target) &&
+                BrowserWindow.IsBrowser(target,chromiumOnly:true)) return false;
             Current();
             var original=seen;
             try
@@ -428,7 +435,7 @@ public partial class DesktopBar
             var next=await Read(cancel);
             CollaborationView? first=null;
             bool same=seen!=null && await SameObservation(seen,next,cancel);
-            bool checkingPage=browser?.NeedsLandingCheck(next.Target)==true;
+            bool checkingPage=browser?.NeedsLandingCheck(next.Frame?.Scope)==true;
             if (checkingPage || seen!=null && !same && (waitingForUser || browser?.ReadingResults!=true))
             {
                 if (waitingForUser && !Interrupted())
@@ -455,11 +462,14 @@ public partial class DesktopBar
                         // A loading browser page must not end the voice
                         // session. Require explicit handback and a stable
                         // pair even after the next revision clears 'seen'.
-                        if (browser!=null && BrowserWindow.IsBrowser(next.Target,chromiumOnly:true))
+                        if (browser!=null && next.Frame?.Scope is { } movingScope &&
+                            BrowserWindow.IsBrowser(next.Target,chromiumOnly:true))
                         {
                             control.CheckObservation(observed);
-                            browser.HandBack(next.Target);
-                            explicitWait=await browser.CheckLandingAsync(next,cancel) ?? BrowserSearch.Moving;
+                            browser.HandBack(movingScope);
+                            var message=await browser.CheckLandingAsync(next,cancel);
+                            control.CheckObservation(observed);
+                            explicitWait=message ?? BrowserSearch.Moving;
                             control.Hold(observed);
                             control.CheckObservation(observed);
                         }
@@ -487,7 +497,7 @@ public partial class DesktopBar
                         control.Hold(observed);
                         control.CheckObservation(observed);
                     }
-                    browser.AcceptLanding(next.Target);
+                    browser.AcceptLanding(next.Frame!.Scope!.Value);
                 }
                 bool searching=browser.ReadingResults;
                 await browser.ReadAsync(next,cancel);
@@ -505,7 +515,8 @@ public partial class DesktopBar
                     }
                     if (browser.ReadingResults && !browser.HasResults && browser.Next==null)
                     {
-                        explicitWait=browser.BoundPage ? "没找到可核对的链接，请打开你想用的页面" : "还没看清搜索页，请确认当前标签页";
+                        explicitWait=browser.Interruption ?? (browser.BoundPage ?
+                            "没找到可核对的链接，请打开你想用的页面" : "还没看清搜索页，请确认当前标签页");
                         control.Hold(observed);
                         control.CheckObservation(observed);
                     }
@@ -859,7 +870,7 @@ public partial class DesktopBar
             {
                 // Redirects and verification screens require handback.
                 // Do not repeat the open or retain the old result IDs.
-                browser!.HandBack(selected);
+                browser!.HandBack(view.Frame!.Scope!.Value);
                 explicitWait=receipt.Message;
                 if (control.Hold(observed))
                 {

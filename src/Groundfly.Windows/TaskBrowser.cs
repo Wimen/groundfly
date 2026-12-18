@@ -19,7 +19,10 @@ internal sealed class TaskBrowser(string goal)
     bool retry;
     bool handback;
     bool foreground;
-    DesktopTarget? pendingLanding;
+    // A foreground change creates a new DesktopTarget. Keep pending
+    // browser checks across Alt+Tab and resize, without matching a new
+    // process that later inherits the handle. Lifetime is one bounded task.
+    readonly HashSet<(nint Handle,int Pid,long Start)> pendingLandings=[];
     string request=goal;
 
     internal static bool Handles(DesktopCommand? command) =>
@@ -31,6 +34,7 @@ internal sealed class TaskBrowser(string goal)
         query!=null ? " 本屏没有可核对的标题，可以继续向下查看。" : "";
     internal bool HasResults => Rows.Length>0;
     internal bool BoundPage => page!=null;
+    internal string? Interruption { get; private set; }
     internal BrowserSearch.ResultPage? Next => advances<2 && page?.Scroll is { CanAdvance:true } ? page : null;
     internal bool ReadingResults => query!=null;
     internal string Evidence => !HasResults ?
@@ -39,28 +43,22 @@ internal sealed class TaskBrowser(string goal)
         (Next!=null ? "不合适用 scroll 下翻或 await_user 请用户选择。" : "不合适用 await_user 请用户选择。");
     internal bool Allows(string words) => !used && TaskSearch.FromRequest(request,words);
 
-    internal void HandBack(DesktopTarget target)
+    internal void HandBack(ControlScope scope)
     {
         Retire();
-        pendingLanding=target;
+        pendingLandings.Add((scope.Handle,scope.Pid,scope.ProcessStart));
     }
 
     // A page handback also retires any previous search controls. Only
     // a fresh read of the same desktop window can clear a page check.
-    internal bool NeedsLandingCheck(DesktopTarget target) => pendingLanding==target;
-    internal void AcceptLanding(DesktopTarget target)
-    {
-        if (NeedsLandingCheck(target)) pendingLanding=null;
-    }
+    internal bool NeedsLandingCheck(ControlScope? scope) => scope is { } s &&
+        pendingLandings.Contains((s.Handle,s.Pid,s.ProcessStart));
+    internal void AcceptLanding(ControlScope scope) =>
+        pendingLandings.Remove((scope.Handle,scope.Pid,scope.ProcessStart));
     internal async Task<string?> CheckLandingAsync(CollaborationView current,CancellationToken ct)
     {
-        if (pendingLanding==null) return null;
-        if (pendingLanding!=current.Target)
-        {
-            pendingLanding=null;
-            return null;
-        }
-        if (current.Frame?.Scope is not { } scope || current.Tick==null) return BrowserSearch.Pending;
+        if (current.Frame?.Scope is not { } scope || !NeedsLandingCheck(scope) ||
+            current.Tick==null) return BrowserSearch.Pending;
         using var timeout=CancellationTokenSource.CreateLinkedTokenSource(ct);
         timeout.CancelAfter(1800);
         var token=timeout.Token;
@@ -76,7 +74,7 @@ internal sealed class TaskBrowser(string goal)
     {
         // A correction can choose among these results or request a new
         // search. In either case revoke all rows and read the document again.
-        if (page!=null) beforeHandback=page;
+        beforeHandback??=page;
         page=null;
         foreground=false;
         handback=retry=query!=null;
@@ -95,20 +93,20 @@ internal sealed class TaskBrowser(string goal)
     // coordinate, or a row number from before the pause for dispatch.
     internal bool Reordered()
     {
-        if (page==null || beforeHandback==null) return false;
-        bool changed=!beforeHandback.SameChoices(page);
+        // A resample can happen after the first matching read but before
+        // the spoken proposal is dispatched. Keep the same ordered set
+        // bound until a verified scroll, selection or explicit re-choice.
+        if (page==null || beforeHandback==null || beforeHandback.SameChoices(page)) return false;
         beforeHandback=null;
-        if (changed)
-        {
-            used=true;
-            request=string.Empty;
-        }
-        return changed;
+        used=true;
+        request=string.Empty;
+        return true;
     }
 
     internal void Retire()
     {
         foreground=false;
+        Interruption=null;
         beforeHandback=page=null;
         query=null;
         origin=null;
@@ -122,7 +120,7 @@ internal sealed class TaskBrowser(string goal)
         if (command is { Action:DesktopAction.Scroll,Value:"down" } && scope==searched && Next!=null)
         {
             advances++;
-            page=null;
+            beforeHandback=page=null;
             retry=true;
             return;
         }
@@ -138,13 +136,21 @@ internal sealed class TaskBrowser(string goal)
     internal async Task ReadAsync(CollaborationView current,CancellationToken ct)
     {
         page=null;
+        Interruption=null;
         foreground=current.Frame?.Scope!=null && !used && BrowserWindow.IsBrowser(current.Target,chromiumOnly:true);
         if (query==null) return;
-        if (current.Frame?.Scope is not { } scope || current.Tick==null || scope!=searched)
+        if (handback && current.Target.Handle!=searched?.Handle)
         {
-            if (handback && current.Target.Handle!=searched?.Handle) Retire();
+            Retire();
             return;
         }
+        if (current.Frame?.Scope is not { } scope || current.Tick==null || searched is not { } initial)
+            return;
+        // The same browser can move between monitors during an explicit
+        // pause. Only a verified read of the original tab and document may
+        // establish new geometry. Never carry over result coordinates.
+        if (scope!=initial && (!handback || scope.Handle!=initial.Handle || scope.Pid!=initial.Pid ||
+            scope.ProcessStart!=initial.ProcessStart || scope.Desktop!=initial.Desktop)) return;
         if (origin is not { } stamp) return;
         foreground=true;
         bool first=retry;
@@ -161,6 +167,12 @@ internal sealed class TaskBrowser(string goal)
             {
                 var sample=await Task.Run(()=>BrowserSearch.Inspect(current.Target,token,words,stamp),token)
                     .WaitAsync(token);
+                if (sample.Interruption!=null)
+                {
+                    page=null;
+                    Interruption=sample.Interruption;
+                    return;
+                }
                 if (sample.Left)
                 {
                     if (resumed) Retire();
@@ -168,6 +180,7 @@ internal sealed class TaskBrowser(string goal)
                 }
                 if (sample.Found is { } observed && observed.Current(scope,current.Tick))
                 {
+                    searched=scope;
                     page=observed;
                     if (HasResults || Next!=null && n>=1) return;
                 }

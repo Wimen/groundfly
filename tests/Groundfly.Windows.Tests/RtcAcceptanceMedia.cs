@@ -240,7 +240,15 @@ internal sealed partial class RtcAcceptance
                 if(Has("decode","corrupt","format","base64","编码")) return "image_encoding";
                 if(Has("empty","no image","missing","not found","未收到","没有")) return "image_missing";
                 if(Has("too many","maximum","频率","interval","second","frequency","fps")) return "image_cadence";
-                if(Has("audio","音频","voice","前","after","before")) return "image_order";
+                if(Has("audio","音频","voice"))
+                {
+                    if(Has("before","first","prior","先","之前")) return "media_prerequisite";
+                    if(Has("after","following","之后")) return "media_sequence";
+                    if(Has("buffer","append","pcm","输入")) return "media_input";
+                    if(Has("commit","final","end","vad")) return "media_boundary";
+                    return "audio_and_image";
+                }
+                if(Has("前","after","before")) return "image_sequence";
                 if(Has("resolution","width","height","pixels","分辨率")) return "image_dimensions";
                 return "image_other";
             }

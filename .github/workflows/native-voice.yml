@@ -31,7 +31,7 @@ jobs:
           dotnet-version: '10.0.x'
       - name: Build the isolated test driver
         run: dotnet build tests/Groundfly.Windows.Tests -c Release
-      - name: Check one authenticated native session on the data channel
+      - name: Check one synthetic utterance with no physical microphone or desktop input
         timeout-minutes: 2
         env:
           DASHSCOPE_API_KEY: ${{ secrets.DASHSCOPE_API_KEY }}

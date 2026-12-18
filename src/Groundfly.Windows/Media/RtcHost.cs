@@ -229,7 +229,8 @@ internal sealed class RtcHost : QwenRtcConnection.IRawPeer
                 ReleaseChannels = CoreWebView2ReleaseChannels.Stable,
                 // The non-activating page can never receive a mouse gesture.
                 // Only this opt-in peer gets an autoplay policy, for its lifetime.
-                AdditionalBrowserArguments = playback ? "--autoplay-policy=no-user-gesture-required" : "",
+                AdditionalBrowserArguments = "--disable-background-networking" +
+                    (playback ? " --autoplay-policy=no-user-gesture-required" : ""),
                 AreBrowserExtensionsEnabled = false,
                 ExclusiveUserDataFolderAccess = true,
                 IsCustomCrashReportingEnabled = true

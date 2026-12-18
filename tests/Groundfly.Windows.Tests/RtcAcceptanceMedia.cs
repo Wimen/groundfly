@@ -110,7 +110,12 @@ internal sealed partial class RtcAcceptance
                         if(packet.GetProperty("type").GetString()=="conversation.item.create")
                         {
                             using var result=JsonDocument.Parse(packet.GetProperty("item").GetProperty("output").GetString()!);
-                            if(test.taskTrial)
+                            if(test.webTrial)
+                            {
+                                if(Volatile.Read(ref Receipts)==0)
+                                    Require(result.RootElement.GetProperty("outcome").GetString()=="Done");
+                            }
+                            else if(test.taskTrial)
                                 test.CheckTaskReceipt(packet.GetProperty("item"),result.RootElement,Volatile.Read(ref Receipts)+1);
                             else
                             {
@@ -181,6 +186,15 @@ internal sealed partial class RtcAcceptance
                             default: return original;
                         }
                         test.Log("server="+kind);
+                        if(test.webTrial)
+                        {
+                            if(kind=="session.created") Require(Interlocked.Increment(ref sessions)==1);
+                            if(kind=="input_audio_buffer.speech_started")
+                                Require(Starts<=2 && Starts==Volatile.Read(ref test.webTurn));
+                            if(kind=="response.done" && Volatile.Read(ref test.webTask)==0)
+                                test.CheckWebProposal(packet.RootElement.GetProperty("response"),Starts,BoundInputs,Receipts);
+                            if(kind=="error") test.Log("server_error="+Rejection(packet.RootElement));
+                        }
                         if(test.taskTrial && kind=="session.created") Require(Interlocked.Increment(ref sessions)==1);
                         if(test.taskTrial && kind=="session.updated") Acknowledged(packet.RootElement);
                         if(test.taskTrial && kind=="error")

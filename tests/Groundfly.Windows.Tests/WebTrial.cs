@@ -1,0 +1,340 @@
+using System.Diagnostics;
+using System.IO;
+using System.Security.Cryptography;
+using System.Text.Json;
+using System.Text.RegularExpressions;
+using System.Windows;
+using System.Windows.Automation;
+using System.Windows.Interop;
+using System.Windows.Threading;
+using Groundfly.Core;
+using Groundfly.Windows;
+using NAudio.Wave;
+using static Groundfly.Windows.Native;
+
+static partial class Program
+{
+    internal static byte[][] WebClips()
+    {
+        var open=LoadFixture("WebAudio/browser.wav","C1A75F8A111AB2D539A8090A8B5293048A42A42A895B750D7DB73DC204175D6D");
+        var file=File.ReadAllBytes(Path.Combine(AppContext.BaseDirectory,"WebAudio","search.wav"));
+        // The second utterance contains both the public search and the
+        // collaboration request. Keep the existing 5 s fixture limit elsewhere.
+        if(Convert.ToHexString(SHA256.HashData(file))!="607B3D3D9CD7AB74F5888688799114D7D8BCEE34A8C7FE8465B7A95AAE3D6943")
+            throw new InvalidDataException();
+        using var reader=new WaveFileReader(new MemoryStream(file));
+        if(reader.WaveFormat is not { Encoding:WaveFormatEncoding.Pcm, SampleRate:16000,
+            Channels:1, BitsPerSample:16 } || reader.Length is <160000 or >360000)
+            throw new InvalidDataException();
+        var ask=new byte[reader.Length];
+        reader.ReadExactly(ask);
+        return [open,ask];
+    }
+}
+
+// Two synthetic microphone utterances on one clean, disposable Windows VM.
+// No navigation, selection, model prompt, extra speech, or screenshots in
+// the driver. A denied search or destination is a failed trial, never an
+// invitation to patch the reply, choose a different link or retry.
+internal sealed partial class RtcAcceptance
+{
+    bool webTrial;
+    int webTurn,webOffers,webTask;
+    static bool OpenEdge(DesktopCommand step) =>
+        step is { Action:DesktopAction.OpenApp, Value:"default" or "edge", Target:null, Point:null };
+
+    internal static int WebTrial()
+    {
+        var test=new RtcAcceptance { webTrial=true };
+        try
+        {
+            Require(Env("GROUNDFLY_WEB_APPROVED")=="1" && !MeetingFilm.Requested);
+            var (profile,visual)=test.Configure();
+            Require(!profile.Playback && !visual && !test.taskTrial && test.silent==null);
+            var app=new Application { ShutdownMode=ShutdownMode.OnExplicitShutdown };
+            app.Startup+=async (_,_)=>{
+                int result=1;
+                try
+                {
+                    await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+                    await test.StartWeb(profile);
+                    test.Log("PASS two utterances on one peer: launched Edge, searched, opened a model-selected reviewed result");
+                    result=0;
+                }
+                catch(Exception error) { test.Failure(error); }
+                finally { app.Shutdown(result); }
+            };
+            return app.Run();
+        }
+        catch(Exception error) { test.Failure(error); return 1; }
+    }
+
+    // Inspect only in memory. Nothing from a rejected provider message,
+    // query, page caption, tab, result title, or URL enters the log.
+    void CheckWebProposal(JsonElement response,int starts,int bound,int posted)
+    {
+        var turn=Volatile.Read(ref webTurn);
+        var calls=response.GetProperty("output").EnumerateArray()
+            .Where(e=>RealtimeResponse.Str(e,"type")=="function_call").ToArray();
+        var plan=calls.Length==1 && RealtimeResponse.Str(calls[0],"name")=="propose_steps" &&
+            RealtimeResponse.Str(calls[0],"arguments") is { } args ? DesktopPlan.Decode(args) : null;
+        var step=plan?.Steps is [var item] ? item : null;
+        bool ok=turn==1 ? step!=null && OpenEdge(step)
+            : turn==2 && step is { Action:DesktopAction.Collaborate, Target:null, Point:null };
+        Log($"web turn={turn} model={step?.Action.ToString() ?? "none"} allowed={ok} confirmed={bound}");
+        Require(ok && turn==starts && turn==bound && posted==turn-1 &&
+            Interlocked.Increment(ref webOffers)==turn);
+    }
+
+    async Task StartWeb(CloudProfile profile)
+    {
+        Stage("clean-desktop");
+        using var budget=new CancellationTokenSource(TimeSpan.FromSeconds(105));
+        var ct=budget.Token;
+        Require(DesktopScreen.CanInteract() && DesktopScreen.Count==1 && BrowserLaunch.FixtureStart==null &&
+            BrowserSearch.FixtureAllowsSearch==null && BrowserSearch.FixtureAllowsDestination==null);
+        var browser=BrowserLaunch.Resolve("default",ct) ?? throw new InvalidOperationException();
+        Require(browser.Name=="Edge" && WindowCatalog.Find("Edge",ct).Length==0 &&
+            WindowCatalog.Find("default",ct,browser).Length==0);
+        var clips=Program.WebClips();
+        var bar=new DesktopBar(DesktopTarget.ForDesktop(0));
+        try
+        {
+            bar.PrepareVoiceEntry();
+            bar.Show();
+            bar.Activate();
+            await Task.Delay(450,ct);
+            Require(bar.IsActive && bar.CurrentTarget.Background && DesktopScreen.Exclude(bar) &&
+                GetForegroundWindow()==new WindowInteropHelper(bar).Handle);
+            var frame=await Task.Run(()=>DesktopScreen.Capture(),ct);
+            AudioWorkers.Prepare();
+            Stage("webrtc");
+            var host=await RtcHost.CreateAsync(ct,profile.Playback);
+            var trace=new TracePeer(host,this);
+            await using var peer=await QwenRtcConnection.OpenAsync(trace,profile.Options,profile.DashScopeKey!,ct,profile.Playback);
+            Require(peer.SupportsPixels);
+            await ExerciseWeb(profile,browser,bar,frame,clips,trace,peer,ct);
+        }
+        finally
+        {
+            // Do not release either guard to a late background operation.
+            BrowserSearch.FixtureAllowsSearch=_=>false;
+            BrowserSearch.FixtureAllowsDestination=_=>false;
+            if(bar.IsVisible) bar.Close();
+        }
+    }
+
+    async Task ExerciseWeb(CloudProfile profile,BrowserLaunch browser,DesktopBar bar,WindowFrame frame,
+        byte[][] clips,TracePeer trace,QwenRtcConnection peer,CancellationToken ct)
+    {
+        using var stop=CancellationTokenSource.CreateLinkedTokenSource(ct);
+        var start=DateTime.UtcNow.ToFileTimeUtc();
+        var mic=new Replay(clips,this);
+        int proposals=0,local=0,plans=0,searches=0,opens=0,confirmed=0,previews=0;
+        long speechEnd()=>Interlocked.Read(ref mic.ClipEnd);
+        long elapsed()=>clock.ElapsedMilliseconds-speechEnd();
+        bool failed=false,launched=false;
+        DesktopTarget? edge=null;
+        string? query=null,selected=null;
+        WindowChoice VerifyEdge()
+        {
+            var app=edge ?? throw new InvalidOperationException();
+            var windows=WindowCatalog.Find("Edge",ct,browser);
+            Require(bar.CurrentTarget==app && !app.Background && app.Visible && app.Handle==GetForegroundWindow()
+                && browser.Matches(app.Handle) && InputSurface.Available(app.Handle) && windows.Length==1
+                && windows[0].Handle==app.Handle && !windows[0].Minimized && windows[0].Pid==app.Pid &&
+                windows[0].ProcessStart>=start);
+            using var process=Process.GetProcessById(app.Pid);
+            Require(!process.HasExited && process.ProcessName.Equals("msedge",StringComparison.OrdinalIgnoreCase)
+                && process.StartTime.ToFileTimeUtc()==windows[0].ProcessStart);
+            return windows[0];
+        }
+
+        // These checks run in the worker just before a native dispatch. The
+        // selected tab and link must still match the production UIA evidence.
+        BrowserSearch.FixtureAllowsSearch=words=>
+        {
+            bool permit=!stop.IsCancellationRequested && edge!=null && GetForegroundWindow()==edge.Handle &&
+                webTask==1 && words==query && WebScope.Query(words) && Interlocked.Increment(ref searches)==1;
+            Log($"search_guard={permit}");
+            return permit;
+        };
+        BrowserSearch.FixtureAllowsDestination=uri=>
+        {
+            bool permit=!stop.IsCancellationRequested && edge!=null && GetForegroundWindow()==edge.Handle &&
+                webTask==1 && confirmed==1 && WebScope.Reviewed(uri) && Interlocked.Increment(ref opens)==1;
+            if(permit) Volatile.Write(ref selected,uri.AbsoluteUri);
+            Log($"reviewed_destination={permit}");
+            return permit;
+        };
+        bar.StepFailed+=ex=>{ failed=true; Log("step_failure="+ex.GetType().Name); };
+        bar.ConfirmationAvailable+=_=>{ failed=true; Log("manual_review_required"); };
+        bar.DispatchStarted+=_=>Interlocked.Increment(ref attempts);
+        void Preview(DesktopMatch match)
+        {
+            Require(webTurn==1 && webOffers==1 && ++previews==1 && OpenEdge(match.Command) &&
+                match.Method==Mechanism.Switch && match.Evidence!=null && match.Destination==null &&
+                match.Application?.Name=="Edge" && match.RequireUniqueDestination && bar.Following && !bar.Ready);
+            Log($"edge_preview_after_ms={elapsed()}");
+        }
+        void AppliedResult(Applied result)
+        {
+            Log($"edge_receipt={result.Outcome} after_ms={elapsed()}");
+            Require(!launched && previews==1 && webTurn==1 && attempts==1 &&
+                result.Outcome==Outcome.Done && browser.Matches(GetForegroundWindow()));
+            launched=true;
+        }
+        void Reply(QwenReply reply)
+        {
+            if(reply==QwenReply.Proposal) proposals++;
+            if(reply==QwenReply.LocalReceipt) local++;
+            Log($"desktop_reply={reply}");
+        }
+        bar.CollaborationReceipt+=(step,receipt)=>
+        {
+            Log($"native_receipt={step.Action} outcome={receipt.Outcome} after_ms={elapsed()}");
+            if(receipt.Outcome!=Outcome.Done || confirmed!=plans-1 ||
+                !(step.Action=="web_search" && searches==1 && confirmed==0 ||
+                  step.Action=="open_result" && opens==1 && selected!=null && confirmed==1))
+            { failed=true; return; }
+            confirmed++;
+        };
+
+        async Task RunTask(string goal,TaskIntervention control,CancellationToken token)
+        {
+            Require(Interlocked.Increment(ref webTask)==1 && webTurn==2 && webOffers==2 && launched);
+            VerifyEdge();
+            var planner=control.TrackPlanner ?? throw new InvalidOperationException();
+            Log($"task_invitation_after_ms={elapsed()}");
+            async Task<Collaboration.Decision?> Plan(Collaboration.Turn turn,byte[] jpeg,Action current,CancellationToken cancel)
+            {
+                // End observation at verified navigation. Do not ask the model
+                // to make an opening move or start a third provider request.
+                if(confirmed==2) await Task.Delay(Timeout.InfiniteTimeSpan,cancel);
+                Require(!failed && plans==confirmed && plans<2);
+                VerifyEdge();
+                Stage(plans==0?"choose-query":"choose-result");
+                var answer=await planner.ProposeAsync(turn,jpeg,current,cancel);
+                current();
+                VerifyEdge();
+                bool ok=plans==0 ? answer is { Action:"web_search" } && WebScope.Query(answer.Value)
+                    : answer is { Action:"open_result" } && WebScope.Row(answer.Value);
+                Log($"task_step={plans+1} proposal={answer?.Action ?? "none"} allowed={ok} after_ms={elapsed()}");
+                if(!ok) { failed=true; throw new InvalidOperationException(); }
+                if(++plans==1)
+                {
+                    query=answer!.Value;
+                    Log($"query_words chinese={query.Contains("五子棋")} two_players={query.Contains("双人") || query.Contains("两人")} "+
+                        $"shared_screen={query.Contains("同屏")} local={query.Contains("本地") || query.Contains("同机")}");
+                }
+                else Log("model_result_id="+answer!.Value); // already constrained to r1 through r10
+                Stage(plans==1?"search-dispatch":"result-dispatch");
+                return answer;
+            }
+            var report=await bar.RunCollaborationAsync(goal,Plan,token,control:control,observer:new TaskScreenReader(profile));
+            Log($"task_report={report.Reason} actions={report.Actions}");
+            if(confirmed!=2) failed=true;
+        }
+
+        Stage("desktop-media");
+        var session=bar.RunDesktopSessionAsync(peer,mic,frame,true,stop.Token,Preview,AppliedResult,
+            replyCompleted:Reply,spokenTask:RunTask);
+        async Task WaitUntil(Func<bool> predicate,int seconds)
+        {
+            var limit=clock.ElapsedMilliseconds+seconds*1000L;
+            while(!predicate())
+            {
+                if(session.IsCompleted) { await session; throw new InvalidOperationException(); }
+                if(clock.ElapsedMilliseconds>limit) throw new TimeoutException();
+                Require(bar.IsVisible && !failed);
+                await Task.Delay(35,ct);
+            }
+        }
+        try
+        {
+            await WaitUntil(()=>bar.CurrentViewSent && trace.Frames>0 && trace.AudioBlocks>3,15);
+            Require(await peer.WaitForEncoderAsync(ct));
+            Stage("speak-launch");
+            Volatile.Write(ref webTurn,1);
+            Volatile.Write(ref mic.Requested,1);
+            await WaitUntil(()=>trace.Receipts==1 && local==1 && launched,23);
+            Require(proposals==1 && trace.Starts==1 && trace.BoundInputs==1 && attempts==1);
+            Stage("launched-edge");
+            edge=bar.CurrentTarget;
+            var first=VerifyEdge();
+            var stamp=first;
+            int stable=0,before=trace.Frames;
+            for(int i=0;i<55 && stable<14;i++)
+            {
+                await Task.Delay(100,ct);
+                var next=VerifyEdge();
+                stable=stamp.Title==next.Title && bar.CurrentViewSent && !bar.CanSkip ? stable+1 : 0;
+                stamp=next;
+            }
+            Require(stable>=14 && trace.Frames>before && mic.DeviceStarts==1 && mic.DeviceStops==0);
+            Log("verified_edge=True foreground=True new_process=True");
+            Stage("speak-search-and-collaborate");
+            Volatile.Write(ref webTurn,2);
+            Volatile.Write(ref mic.Requested,2);
+            await WaitUntil(()=>confirmed==2,68);
+            Stage("independent-document-readback");
+            var destination=Volatile.Read(ref selected) ?? throw new InvalidOperationException();
+            Require(await Task.Run(()=>DocumentMatches(first,destination),ct).WaitAsync(TimeSpan.FromSeconds(5),ct));
+            Require(!failed && VerifyEdge().ProcessStart==first.ProcessStart && proposals==2 &&
+                trace.Starts==2 && trace.BoundInputs==2 && trace.Receipts>=3 &&
+                searches==1 && opens==1 && plans==2 && mic.DeviceStarts==1 && mic.DeviceStops==0);
+            Log($"verified_document=True same_edge=True after_ms={elapsed()}");
+        }
+        finally
+        {
+            stop.Cancel();
+            try { await session.WaitAsync(TimeSpan.FromSeconds(4)); }
+            catch(OperationCanceledException) when(stop.IsCancellationRequested) {}
+            finally
+            {
+                Log($"web_totals starts={trace.Starts} bound={trace.BoundInputs} mic={mic.DeviceStarts} "+
+                    $"desktop_proposals={proposals} task={webTask} task_plans={plans} search={searches} "+
+                    $"open={opens} confirmed={confirmed} frames={trace.Frames} pcm={trace.AudioBlocks}");
+            }
+        }
+        Require(mic.DeviceStops==1);
+    }
+
+    static bool DocumentMatches(WindowChoice initial,string selected)
+    {
+        if(GetForegroundWindow()!=initial.Handle) return false;
+        var root=AutomationElement.FromHandle(initial.Handle);
+        if(root.Current.ProcessId!=initial.Pid) return false;
+        var documents=root.FindAll(TreeScope.Descendants,new AndCondition(
+            new PropertyCondition(AutomationElement.ControlTypeProperty,ControlType.Document),
+            new PropertyCondition(AutomationElement.IsOffscreenProperty,false)));
+        var matches=documents.Cast<AutomationElement>().Where(d=>d.Current.ProcessId==initial.Pid &&
+            !d.Current.IsPassword && d.GetCurrentPropertyValue(ValuePattern.ValueProperty,true) is string address &&
+            address==selected && (d.Current.Name.Contains("五子棋") ||
+                d.Current.Name.Contains("Gomoku",StringComparison.OrdinalIgnoreCase))).ToArray();
+        return matches.Length==1 && GetForegroundWindow()==initial.Handle;
+    }
+}
+
+// Admission tests are independent of result order, ranking and matching.
+// A query and result identifier can originate only in an Omni tool message.
+internal static class WebScope
+{
+    static readonly string[] ReviewedPages=[
+        "https://playgomokuonline.com/zh-hans/play/",
+        "https://theworldatplay.com/zh-CN/gomoku",
+        "https://gomoku.plyyard.com/zh/board/",
+        "https://gomoku.plyyard.com/board/",
+        "https://wuziqi.xuecan.net/"
+    ];
+    static readonly Regex PublicWords=new(
+        @"\A(?:五子棋|双人|两人|同屏|在线玩|在线|本地|同机|对战|对弈|对局|游戏|联网|网页|版|网站|免费|中文|无登录|玩|gomoku|two|2|player|players|local|same|screen|online|play|free|game|browser| )+\z",
+        RegexOptions.IgnoreCase|RegexOptions.CultureInvariant|RegexOptions.NonBacktracking);
+    internal static bool Query(string words) =>
+        words.Length is >=3 and <=40 && words==words.Trim() && !words.Contains("  ") &&
+        (words.Contains("五子棋") || words.Contains("gomoku",StringComparison.OrdinalIgnoreCase)) &&
+        PublicWords.IsMatch(words);
+    internal static bool Row(string value) => Regex.IsMatch(value,@"\Ar(?:[1-9]|10)\z");
+    internal static bool Reviewed(Uri page) => page.IsAbsoluteUri && ReviewedPages.Contains(page.OriginalString,StringComparer.Ordinal)
+        && page.OriginalString==page.AbsoluteUri;
+}

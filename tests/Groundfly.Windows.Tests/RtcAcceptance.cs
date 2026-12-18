@@ -47,7 +47,8 @@ internal sealed partial class RtcAcceptance
             Env("GITHUB_ACTIONS")=="true" && Env("GITHUB_REPOSITORY")=="Wimen/groundfly" &&
             Env("RUNNER_ENVIRONMENT")=="github-hosted" && Env("RUNNER_OS")=="Windows" &&
             Env("GITHUB_WORKFLOW")=="Native WebRTC voice check" && Env("GITHUB_EVENT_NAME")=="workflow_dispatch" &&
-            Env("GITHUB_REF")=="refs/heads/main" && Env("GITHUB_RUN_ATTEMPT")=="1" &&
+            Env("GITHUB_REF")==(webTrial ? "refs/heads/test/web-trial" : "refs/heads/main") &&
+            Env("GITHUB_RUN_ATTEMPT")=="1" &&
             Env("GROUNDFLY_RTC_WINDOW_LIVE")=="1" && Env("GROUNDFLY_RTC_VISUAL_FOLLOWUP") is null or "" or "0" or "1");
         bool visual=Env("GROUNDFLY_RTC_VISUAL_FOLLOWUP")=="1";
         Require(Env("GROUNDFLY_RTC_TASK_TRIAL") is null or "" or "0" or "1");

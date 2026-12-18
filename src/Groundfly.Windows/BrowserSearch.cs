@@ -10,13 +10,13 @@ namespace Groundfly.Windows;
 // constructs a provider URL, issues a shell command or changes the clipboard.
 internal static partial class BrowserSearch
 {
-    internal static bool ValidQuery(string? text)
-    {
-        if (text is not { Length: >= 2 and <= 72 } || text.Trim() != text || text.Contains("  ") ||
-            !text.Any(char.IsLetter) || text.Any(c => c != ' ' && !char.IsLetterOrDigit(c))) return false;
-        return text.Split(' ',2)[0].ToLowerInvariant() is not
-            ("cmd" or "powershell" or "pwsh" or "bash" or "wscript" or "cscript" or "mshta" or "javascript" or "localhost");
-    }
+    internal static bool ValidQuery(string? text) => TaskSearch.Valid(text);
+#if GROUNDFLY_FIXTURES
+    // A test harness can narrow what its isolated browser may visit. It
+    // cannot supply a different query, destination, or access grant.
+    internal static Func<string,bool>? FixtureAllowsSearch { get; set; }
+    internal static Func<Uri,bool>? FixtureAllowsDestination { get; set; }
+#endif
 
     internal static bool SearchPage(Uri page, string query)
     {
@@ -190,6 +190,9 @@ internal static partial class BrowserSearch
     internal static Applied Search(DesktopTarget target, string query, DesktopDispatch.Ticket ticket)
     {
         if (!ValidQuery(query)) throw new ArgumentException("请输入简短的搜索词。",nameof(query));
+#if GROUNDFLY_FIXTURES
+        if (FixtureAllowsSearch?.Invoke(query)==false) throw new InvalidOperationException();
+#endif
         var browser = new Browser(target,ticket.Token);
         if (browser.Address() == null || browser.Tab() is not { } original)
             throw new InvalidOperationException("未找到浏览器的地址栏或活动标签页。");

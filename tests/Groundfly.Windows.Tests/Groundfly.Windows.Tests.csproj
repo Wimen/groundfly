@@ -12,6 +12,7 @@
     <None Update="orange-bar.wav;blue-bar.wav;meeting.wav;initial-title.wav;revised-title.wav;final-title.wav;speech-vision.wav;task-pause.wav;task-continue.wav;task-stop.wav;text-size.wav;switch-notepad.wav;note-title.wav;note-newline.wav;note-revise.wav;note-append.wav" CopyToOutputDirectory="PreserveNewest" />
     <None Update="task-office.wav;task-visible.wav" CopyToOutputDirectory="PreserveNewest" />
     <None Update="LaunchAudio/launch-browser.wav;LaunchAudio/launch-notepad.wav" CopyToOutputDirectory="PreserveNewest" />
+    <None Update="WebAudio/browser.wav;WebAudio/search.wav" CopyToOutputDirectory="PreserveNewest" />
     <None Update="desktop-target.ps1" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>

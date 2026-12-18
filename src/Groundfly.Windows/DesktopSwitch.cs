@@ -42,6 +42,16 @@ public partial class DesktopBar
         if (command.Action == DesktopAction.Switch)
         {
             if (command!=new DesktopCommand(DesktopAction.Switch,command.Value)) return ([],null);
+            // A packaged app can be hosted by a different process. Use its
+            // verified identity for the lookup, but never return a launch
+            // target unless an existing window matches. A switch cannot open.
+            if (InstalledApps.Product(command.Value) is { } product)
+            {
+                var installed=InstalledApps.Resolve(product,ct);
+                if (installed==null) return ([],null);
+                var matches=WindowCatalog.Find(product,ct,installed);
+                return (matches,matches.Length==0 ? null : installed);
+            }
             // Search all open browsers first. The OS default need not be
             // open, and a choice between windows always belongs to the user.
             var windows=WindowCatalog.Find(command.Value,ct);

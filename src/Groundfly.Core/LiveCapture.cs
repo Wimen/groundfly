@@ -606,7 +606,7 @@ internal sealed class PcmStream(LiveCapture input, Func<Action?>? captureStart =
 
 // One capture clock and interruption queue. The transport owns the number
 // of physical output lanes. This actor owns what can be captured and when.
-internal sealed partial class LiveMedia : IDisposable
+internal sealed class LiveMedia : IDisposable
 {
     readonly LiveCapture input;
     readonly PcmStream mic;

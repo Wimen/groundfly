@@ -9,7 +9,7 @@ public sealed class TaskIntervention
 {
     readonly Lock gate=new();
     TaskCompletionSource? held;
-    long revision, speechBarrier, spokenResume;
+    long revision, speechBarrier;
     string? update;
     bool awaitingControl, watching, rebaseWait, choosing;
     long? missedControl, missedPosition;
@@ -49,10 +49,6 @@ public sealed class TaskIntervention
     public long Revision { get { lock (gate) return revision; } }
     internal long SpeechBarrier { get { lock (gate) return speechBarrier; } }
     public bool Current(long expected) { lock (gate) return held==null && revision==expected; }
-    internal bool SpokenResume(long expected)
-    {
-        lock (gate) return held==null && revision==expected && expected>0 && spokenResume==expected;
-    }
     // A revised request can replace the words allowed for a browser
     // search. Never expose a pending or already superseded correction.
     public string? PendingInstruction(long expected)
@@ -229,7 +225,6 @@ public sealed class TaskIntervention
             signal=held;
             held=null;
             speechBarrier=++revision;
-            if (spokenCall!=null) spokenResume=revision;
             if (instruction!=null) update=instruction;
         }
         signal.TrySetResult();

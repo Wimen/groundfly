@@ -258,6 +258,11 @@ internal sealed class BrowserResultFixture(CancellationToken ct) : IDisposable
         var page=await Task.Run(()=>BrowserSearch.ReadPage(target,ct,"weekly report"),ct);
         if (page is not { Rows.Length:0,Scroll.CanAdvance:true })
             throw new InvalidOperationException($"Empty search viewport was not measurable, rows={page?.Rows.Length} offset={page?.Scroll?.Offset}");
+        var empty=new TaskBrowser("weekly report");
+        empty.Complete(new(DesktopAction.WebSearch,"weekly report"),searchScope,page.Stamp);
+        await empty.ReadAsync(CollaborationView.Read(target,dispatch.ScreenRevision,false,true,ct),ct);
+        if (empty.Titles is not [] || empty.HasResults || empty.Next==null)
+            throw new InvalidOperationException("A verified empty viewport must be distinct from an unbound page");
         if (!BrowserSearch.Inspect(target,ct,"weekly report",original.Stamp).Left ||
             BrowserSearch.Inspect(target,ct,"weekly report",page.Stamp).Left)
             throw new InvalidOperationException("Reloading identical search words must retire the original document");
@@ -293,5 +298,45 @@ internal sealed class BrowserResultFixture(CancellationToken ct) : IDisposable
         catch (DesktopDispatch.InputChanged) { }
         if (claims!=1) throw new InvalidOperationException("Stale scroll acquired input");
         Console.WriteLine("PASS / empty search viewport, speech veto, verified document scroll and stale position refusal");
+
+        empty.Resume("open the first one");
+        var shown=CollaborationView.Read(target,dispatch.ScreenRevision,false,true,ct);
+        await empty.ReadAsync(shown,ct);
+        if (!empty.Reordered() || empty.Titles is not ["Public weather report"])
+            throw new InvalidOperationException("New headings inherited an ordinal from an empty viewport");
+        var gatePermit=Permit();
+        var navigate=dispatch.RunAsync(t=>BrowserSearch.Open(target,next.Rows[0],t,gatePermit),ct,
+            onClaim:()=>claims++,expectedRevision:gatePermit.ObservedScreen);
+        var gate=fixture.Serve(Report,"""
+            <!doctype html><title>Public weather report</title><link rel=icon href="data:,">
+            <h1>Verify you are human</h1>
+            """);
+        if (await Task.WhenAny(navigate,gate)==navigate && (await navigate).Outcome!=Outcome.Unverified)
+            throw new InvalidOperationException("Premature navigation receipt");
+        await gate;
+        var held=await navigate;
+        if (claims!=2 || held is not { Outcome:Outcome.Unverified,CanReview:true,Message:BrowserSearch.Verification } ||
+            held.GestureTick!=LastInputTick())
+            throw new InvalidOperationException("A matching HTTPS address with a verification page was accepted");
+        empty.HandBack(target);
+        empty.Resume(null);
+        var waiting=CollaborationView.Read(target,dispatch.ScreenRevision,false,true,ct);
+        if (empty.Titles!=null || empty.ReadingResults || !empty.NeedsLandingCheck(target) ||
+            await empty.CheckLandingAsync(waiting,ct)!=BrowserSearch.Verification ||
+            await empty.CheckLandingAsync(waiting with {Tick=null},ct)!=BrowserSearch.Pending)
+            throw new InvalidOperationException("Resuming before verification cleared a pending handback");
+        await fixture.Send("Page.navigate",new { url=Report });
+        await fixture.Serve(Report,"""
+            <!doctype html><title>Public weather report</title><link rel=icon href="data:,">
+            <h1>Weather</h1><p>Security check</p>
+            """);
+        await Task.Delay(650,ct);
+        var ready=CollaborationView.Read(target,dispatch.ScreenRevision,false,true,ct);
+        if (await empty.CheckLandingAsync(ready,ct)!=null || !empty.NeedsLandingCheck(target))
+            throw new InvalidOperationException("Normal document content was treated as a verification screen");
+        empty.AcceptLanding(target);
+        if (empty.NeedsLandingCheck(target) || claims!=2 || ready.Tick!=waiting.Tick)
+            throw new InvalidOperationException("Verification handback replayed a gesture");
+        Console.WriteLine("PASS / exact URL with verification heading held, early handback refused, fresh page checked without input");
     }
 }

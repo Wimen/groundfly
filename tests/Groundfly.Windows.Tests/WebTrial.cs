@@ -19,7 +19,9 @@ static partial class Program
         var ask=LoadFixture("WebAudio/search.wav","58E0C3C491466C47CAE074B140B50748C9948EA0F4B07740CC40255F9816A91F");
         // 那就打开第一个吧。 Only after a text-only response with visible titles.
         var choose=LoadFixture("WebAudio/choose.wav","7428E55ACEDC3C56489A4B20A9AB4A0243D35384C35EE8FE25F035676FAC3BD1");
-        return [open,ask,choose];
+        // 往下翻一页，我自己选。 Only on an empty, scrollable result view.
+        var next=LoadFixture("WebAudio/next.wav","B5D8D2E35318890EA380CAC6D0C516A738E2D5308FE01FFACB9A83E52E2E2FCA");
+        return [open,ask,choose,next];
     }
 }
 
@@ -49,7 +51,7 @@ internal sealed partial class RtcAcceptance
                 {
                     await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
                     await test.StartWeb(profile,null);
-                    test.Log($"PASS utterances={test.webTurn} one peer launched Edge, searched and verified a reviewed result");
+                    test.Log($"PASS utterances={test.webTurn} live voice choice check completed");
                     result=0;
                 }
                 catch(Exception error)
@@ -180,7 +182,8 @@ internal sealed partial class RtcAcceptance
         long elapsed()=>clock.ElapsedMilliseconds-speechEnd();
         bool failed=false,launched=false,landed=false,offered=false;
         int scrolls=0,retired=0;
-        int clarification=0;
+        int clarification=0,visible=-1;
+        bool instructedScroll=false,heldGate=false;
         TaskIntervention? pendingSelection=null;
         DesktopTarget? edge=null;
         string? query=null,selected=null;
@@ -241,6 +244,13 @@ internal sealed partial class RtcAcceptance
         bar.CollaborationReceipt+=(step,receipt)=>
         {
             Log($"native_receipt={step.Action} outcome={receipt.Outcome} after_ms={elapsed()}");
+            if(step.Action=="open_result" && opens==1 && selected!=null && confirmed==1+scrolls &&
+                webTurn==3 && receipt is {Outcome:Outcome.Unverified,CanReview:true,Message:BrowserSearch.Verification})
+            {
+                heldGate=true;
+                Log("verification_hold=true");
+                return;
+            }
             if (receipt.Outcome==Outcome.Stale && step.Action=="scroll" && receipt.VerifiedScrollPercent==null)
                 return;
             if(receipt.Outcome!=Outcome.Done || confirmed!=plans-1 ||
@@ -278,7 +288,8 @@ internal sealed partial class RtcAcceptance
             {
                 // End observation at verified navigation. Do not ask the model
                 // to make an opening move or start a third provider request.
-                if(landed) await Task.Delay(Timeout.InfiniteTimeSpan,cancel);
+                if(landed || heldGate || instructedScroll && confirmed==plans && scrolls>0)
+                    await Task.Delay(Timeout.InfiniteTimeSpan,cancel);
                 if (plans==confirmed+1 && confirmed>0 && turn.Receipt=="Stale" && opens==0 && searches==1)
                 {
                     // The page changed before dispatch. An old proposal
@@ -292,12 +303,13 @@ internal sealed partial class RtcAcceptance
                 Stage(plans==0?"choose-query":"choose-result");
                 using var facts=JsonDocument.Parse(turn.Text);
                 bool listed=facts.RootElement.TryGetProperty("search_results",out var rows);
+                visible=listed ? rows.GetArrayLength() : -1;
                 var view=listed ? string.Join(" ",rows.EnumerateArray().Select(row=>row.GetProperty("title").GetString())) : "";
                 if (plans>0) Log($"title_topics keyword={view.Contains("五子棋")} two={view.Contains("双人")} play={view.Contains("玩")} known={view.Contains("Plyyard",StringComparison.OrdinalIgnoreCase)}");
                 Log($"visible_rows={(listed ? rows.GetArrayLength() : 0)} reconsider={turn.Reconsidering}");
                 if (webTurn==3)
                 {
-                    Require(listed && rows.GetArrayLength()>=1 && control.Current(turn.Intervention));
+                    Require(listed && (instructedScroll ? visible==0 : visible>0) && control.Current(turn.Intervention));
                     Log($"choice_observation=True revised={facts.RootElement.TryGetProperty("user_update",out _)}");
                 }
                 var answer=await planner.ProposeAsync(turn,jpeg,current,cancel);
@@ -311,7 +323,8 @@ internal sealed partial class RtcAcceptance
                 bool ok=plans==0 ? answer is { Action:"web_search" } && WebScope.Query(answer.Value)
                     : answer is { Action:"scroll",Value:"down" } && scrolls<2;
                 Log($"task_step={plans+1} proposal={answer?.Action ?? "none"} allowed={ok} after_ms={elapsed()}");
-                if(webTurn==3) ok=answer is { Action:"open_result",Value:"r1" };
+                if(webTurn==3) ok=instructedScroll ? answer is {Action:"scroll", Value:"down"} && scrolls==0 :
+                    answer is { Action:"open_result",Value:"r1" };
                 if(!ok) { failed=true; throw new InvalidOperationException(); }
                 if(++plans==1)
                 {
@@ -384,10 +397,25 @@ internal sealed partial class RtcAcceptance
                     trace.Starts==2 && trace.BoundInputs==2 && plans==confirmed);
                 VerifyEdge();
                 Stage("spoken-selection");
+                Require(visible>=0 && (visible!=0 || scrolls==0));
+                instructedScroll=visible==0;
+                if(instructedScroll) clips[2]=clips[3];
+                Log("clarification_request="+(instructedScroll?"next_page":"open_first"));
                 clarification=1;
                 Volatile.Write(ref webTurn,3);
                 Volatile.Write(ref mic.Requested,3);
-                await WaitUntil(()=>landed && confirmed==2+scrolls,32);
+                await WaitUntil(()=>landed && confirmed==2+scrolls || heldGate ||
+                    instructedScroll && scrolls==1 && confirmed==2,32);
+                if(heldGate || instructedScroll)
+                {
+                    await Task.Delay(1000,ct);
+                    Require(!failed && VerifyEdge().ProcessStart==first.ProcessStart &&
+                        mic.DeviceStarts==1 && mic.DeviceStops==0 && searches==1 && trace.Starts==3 && trace.BoundInputs==3 &&
+                        (heldGate ? opens==1 && held.Paused && confirmed==1+scrolls :
+                            opens==0 && confirmed==2 && plans==2 && scrolls==1));
+                    Log($"verified_voice_handback=true next_page={instructedScroll} held_verification={heldGate} mic_open=true");
+                    return;
+                }
             }
             Stage("independent-document-readback");
             var destination=Volatile.Read(ref selected) ?? throw new InvalidOperationException();

@@ -280,6 +280,8 @@ public partial class DesktopBar
                 if (control.EndingTask) TaskStatus("正在结束任务",dispatch.Busy ? "正在核对最后一步" : "");
                 else if (control.RepeatSpokenChoice)
                     TaskStatus("还没选中网页","请再说一次要打开的标题",wrap:true);
+                else if (control.NeedsSpokenChoice && browser is { BoundPage:true,HasResults:false })
+                    TaskStatus("这屏没有可选标题","说「往下看」，或滚动后说「继续」",wrap:true);
                 else if (control.NeedsSpokenChoice && explicitWait!=null)
                     TaskStatus(explicitWait,"请重新说出要打开的标题",wrap:true);
                 else if (control.NeedsSpokenChoice)
@@ -426,7 +428,8 @@ public partial class DesktopBar
             var next=await Read(cancel);
             CollaborationView? first=null;
             bool same=seen!=null && await SameObservation(seen,next,cancel);
-            if (seen!=null && !same && (waitingForUser || browser?.ReadingResults!=true))
+            bool checkingPage=browser?.NeedsLandingCheck(next.Target)==true;
+            if (checkingPage || seen!=null && !same && (waitingForUser || browser?.ReadingResults!=true))
             {
                 if (waitingForUser && !Interrupted())
                 {
@@ -447,11 +450,45 @@ public partial class DesktopBar
                         break;
                     }
                     next=stable;
-                    if (!editing && retry==9) throw new LocalMiss("画面仍在变化，请稍后再试。");
+                    if (!editing && retry==9)
+                    {
+                        // A loading browser page must not end the voice
+                        // session. Require explicit handback and a stable
+                        // pair even after the next revision clears 'seen'.
+                        if (browser!=null && BrowserWindow.IsBrowser(next.Target,chromiumOnly:true))
+                        {
+                            control.CheckObservation(observed);
+                            browser.HandBack(next.Target);
+                            explicitWait=await browser.CheckLandingAsync(next,cancel) ?? BrowserSearch.Moving;
+                            control.Hold(observed);
+                            control.CheckObservation(observed);
+                        }
+                        throw new LocalMiss("画面仍在变化，请稍后再试。");
+                    }
                 }
             }
             if (browser!=null && !waitingForUser)
             {
+                if (checkingPage)
+                {
+                    string? reason=await browser.CheckLandingAsync(next,cancel);
+                    control.CheckObservation(observed);
+                    if (reason==null)
+                    {
+                        var current=await Read(cancel);
+                        if (next.Tick!=current.Tick || !await SameObservation(next,current,cancel))
+                            reason=BrowserSearch.Moving;
+                        else next=current;
+                    }
+                    control.CheckObservation(observed);
+                    if (reason!=null)
+                    {
+                        explicitWait=reason;
+                        control.Hold(observed);
+                        control.CheckObservation(observed);
+                    }
+                    browser.AcceptLanding(next.Target);
+                }
                 bool searching=browser.ReadingResults;
                 await browser.ReadAsync(next,cancel);
                 if (searching)
@@ -820,11 +857,10 @@ public partial class DesktopBar
                 !Interrupted() && navigationTick==LastInputTick() && !limit.IsCancellationRequested &&
                 target==selected && selected.Handle==GetForegroundWindow() && request==source && IsVisible)
             {
-                // A stable redirect is neither a verified destination nor a
-                // reason to repeat the open. The user must hand the new page
-                // back. No old result IDs survive, even during the hold.
-                browser!.Retire();
-                explicitWait="网页已跳转，请确认当前页面";
+                // Redirects and verification screens require handback.
+                // Do not repeat the open or retain the old result IDs.
+                browser!.HandBack(selected);
+                explicitWait=receipt.Message;
                 if (control.Hold(observed))
                 {
                     draft=null;

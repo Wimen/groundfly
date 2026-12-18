@@ -19,12 +19,13 @@ internal sealed class TaskBrowser(string goal)
     bool retry;
     bool handback;
     bool foreground;
+    DesktopTarget? pendingLanding;
     string request=goal;
 
     internal static bool Handles(DesktopCommand? command) =>
         command?.Action is DesktopAction.WebSearch or DesktopAction.OpenResult;
 
-    internal string[]? Titles => HasResults ? Rows.Select(row=>row.Title).ToArray() : null;
+    internal string[]? Titles => page?.Rows.Select(row=>row.Title).ToArray();
     internal string Facts => HasResults ? " 当前还在搜索结果页。可见的标题及临时编号在 search_results。" :
         !foreground ? "" : !used ? " 浏览器已在前台。可按用户要求用 web_search 搜索。" :
         query!=null ? " 本屏没有可核对的标题，可以继续向下查看。" : "";
@@ -38,11 +39,44 @@ internal sealed class TaskBrowser(string goal)
         (Next!=null ? "不合适用 scroll 下翻或 await_user 请用户选择。" : "不合适用 await_user 请用户选择。");
     internal bool Allows(string words) => !used && TaskSearch.FromRequest(request,words);
 
+    internal void HandBack(DesktopTarget target)
+    {
+        Retire();
+        pendingLanding=target;
+    }
+
+    // A page handback also retires any previous search controls. Only
+    // a fresh read of the same desktop window can clear a page check.
+    internal bool NeedsLandingCheck(DesktopTarget target) => pendingLanding==target;
+    internal void AcceptLanding(DesktopTarget target)
+    {
+        if (NeedsLandingCheck(target)) pendingLanding=null;
+    }
+    internal async Task<string?> CheckLandingAsync(CollaborationView current,CancellationToken ct)
+    {
+        if (pendingLanding==null) return null;
+        if (pendingLanding!=current.Target)
+        {
+            pendingLanding=null;
+            return null;
+        }
+        if (current.Frame?.Scope is not { } scope || current.Tick==null) return BrowserSearch.Pending;
+        using var timeout=CancellationTokenSource.CreateLinkedTokenSource(ct);
+        timeout.CancelAfter(1800);
+        var token=timeout.Token;
+        try
+        {
+            return await Task.Run(()=>BrowserSearch.CheckLanding(current.Target,scope,current.Tick,token),token)
+                .WaitAsync(token);
+        }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested) { return BrowserSearch.Pending; }
+    }
+
     internal void Resume(string? correction)
     {
         // A correction can choose among these results or request a new
         // search. In either case revoke all rows and read the document again.
-        if (HasResults) beforeHandback=page;
+        if (page!=null) beforeHandback=page;
         page=null;
         foreground=false;
         handback=retry=query!=null;

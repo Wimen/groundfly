@@ -27,7 +27,7 @@ jobs:
           dotnet-version: '10.0.x'
       - name: Build the isolated test driver
         run: |
-          if ((git rev-parse HEAD:src) -ne '58b210e03e954d659eea66fc242d4786042df946') { throw 'Wrong app' }
+          if ((git rev-parse HEAD:src) -ne 'a283cf93efb814d827d2103c9face90f99004cec') { throw 'Wrong app' }
           dotnet build tests/Groundfly.Windows.Tests -c Release
       - name: Verify a title selection and optionally clarify the choice by voice
         timeout-minutes: 3

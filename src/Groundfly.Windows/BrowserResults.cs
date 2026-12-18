@@ -173,7 +173,8 @@ internal static partial class BrowserSearch
 
         // A result may open a new tab or navigate in place. A redirect to
         // another URL is not proof that the requested content was reached.
-        string? previous=null;
+        (string Page,string Title)? previous=null;
+        string? handback=null;
         Uri? landed=null;
         long since = 0;
         if (browser.Until(10000,() =>
@@ -184,21 +185,27 @@ internal static partial class BrowserSearch
             if (browser.Tab() is not { } selected ||
                 (!Automation.Compare(tab,selected) && !browser.Preserved(tab)) ||
                 browser.Page() is not { } current || Automation.Compare(doc,current) ||
-                PageUrl(current) is not { } next || next.AbsoluteUri==page.AbsoluteUri ||
-                string.IsNullOrWhiteSpace(current.Current.Name)) return false;
-            string stamp=PageStamp(selected,current,next);
+                PageUrl(current) is not { } next || next.AbsoluteUri==page.AbsoluteUri) return false;
+            string title=current.Current.Name;
+            if (string.IsNullOrWhiteSpace(title)) return false;
+            var stamp=(PageStamp(selected,current,next),title);
             if (!browser.Selected(selected) || PageUrl(current)?.AbsoluteUri!=next.AbsoluteUri) return false;
             previous=stamp;
             landed=next;
             if (prior!=stamp) since=Environment.TickCount64;
             // Do not bless the first nonempty title from an intermediate
             // redirect. Wait longer for a different URL before handing back.
-            return Environment.TickCount64-since >= (Exact(next,match.Destination) ? 900 : 1700);
+            if (Environment.TickCount64-since < (Exact(next,match.Destination) ? 900 : 1700)) return false;
+            handback=Interruption(current);
+            return browser.Selected(selected) && browser.Page() is { } active && Automation.Compare(current,active) &&
+                active.Current.Name==title && PageUrl(active)?.AbsoluteUri==next.AbsoluteUri;
         }))
         {
+            if (handback!=null)
+                return new(Outcome.Unverified,handback) { GestureTick=browser.Tick,CanReview=true };
             if (landed!=null && Exact(landed,match.Destination))
                 return new(Outcome.Done,"已打开所选搜索结果。") { GestureTick=browser.Tick };
-            return new(Outcome.Unverified,"网页已跳转，请核对打开的页面。") { GestureTick=browser.Tick,CanReview=true };
+            return new(Outcome.Unverified,"网页已跳转，请确认当前页面") { GestureTick=browser.Tick,CanReview=true };
         }
         return new(Outcome.Unverified,"已点击搜索结果，尚未核对打开的页面。") { GestureTick=browser.Tick };
     }

@@ -236,10 +236,11 @@ public sealed class QwenTrackPlanner
                 check();
             });
             var decision=await request.Task.WaitAsync(TimeSpan.FromSeconds(18),ct);
-            // A verified selection view can keep its task. Do not parse a
+            // A verified search view can keep its task, even when a card
+            // fills the viewport above the first result. Do not parse a
             // text answer, replay the receipt, or solicit another inference.
             // Superseded or ambiguous replies must never enter this path.
-            if (decision==null && discarded && preceding==null && turn.HasChoices &&
+            if (decision==null && discarded && preceding==null && turn.HasSearchPage &&
                 accepted!=null && turn.Number<Collaboration.MaxFrames && !turn.Moved.IsCancellationRequested &&
                 !ct.IsCancellationRequested && guard() && cleanLane?.Invoke()==true &&
                 Volatile.Read(ref spokenCall)==null && media.Quiet && control.HoldForChoice(turn.Intervention))

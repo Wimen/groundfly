@@ -21,8 +21,9 @@ public static partial class Collaboration
     // task state. In particular, a cleared text editor is not a checkpoint.
     public sealed record View(byte[] Image,string Facts,bool CompleteState=false,bool UserResumed=false)
     {
-        // Ordered titles from this verified view only. Link identities,
-        // destinations and invocation authority remain in the browser host.
+        // Null means no verified search page. An empty array means we are
+        // still on that page, with no selectable headings in the viewport.
+        // Link identities and invocation authority stay in the browser host.
         public string[]? ResultTitles { get; init; }
         // A visual reaction alone (e.g. animation) cannot grant a second
         // pointer action. This is local evidence, never sent to the model.
@@ -81,7 +82,7 @@ public static partial class Collaboration
         internal bool CompleteState { get; }
         internal bool ChangedAfterDrawing { get; init; }
         internal bool ParticipantActed { get; init; }
-        internal bool HasChoices { get; }
+        internal bool HasSearchPage { get; }
         internal bool AfterVerifiedAction => CompleteState && Receipt=="Done" && last?.Command!=null;
         internal TaskTools Tools => TaskTools.Desktop;
         internal bool HasGoal(string requested) => goal==requested;
@@ -117,16 +118,16 @@ public static partial class Collaboration
                 data["lastAction"]=new { action=last.Action,value=last.Value };
             if (progress!=null) data["progress"]=progress;
             if (userUpdate!=null) data["user_update"]=userUpdate;
-            HasChoices=titles is {Length:>0};
-            if (HasChoices)
-                data["search_results"]=titles!.Select((title,i)=>new {id="r"+(i+1),title});
+            HasSearchPage=titles!=null;
+            if (titles!=null)
+                data["search_results"]=titles.Select((title,i)=>new {id="r"+(i+1),title});
             Text=JsonSerializer.Serialize(data,Json);
         }
 
         // The prior observation consumed its own response, but no tool was
         // called. A new VAD control must supply a new ID and fresh pixels.
         internal bool Revisits(Turn omitted) =>
-            omitted.HasChoices && ReferenceEquals(session,omitted.session) && goal==omitted.goal &&
+            omitted.HasSearchPage && ReferenceEquals(session,omitted.session) && goal==omitted.goal &&
             Number==omitted.Number+1 && Number<=MaxFrames && Intervention>omitted.Intervention &&
             ReferenceEquals(last,omitted.last) && Receipt==omitted.Receipt;
 
@@ -214,7 +215,7 @@ public static partial class Collaboration
             if (control?.Current(revision)==false) continue;
             QwenTurn.CheckImage(current.Image);
             if (current.Facts.Length>4096 || current.ResultTitles is { } titles &&
-                (titles.Length is <1 or >10 || titles.Any(t=>!DesktopCommand.Literal(t,160))))
+                (titles.Length>10 || titles.Any(t=>!DesktopCommand.Literal(t,160))))
                 return End(Stop.Invalid);
             // A question during a visual wait is not permission to act.
             // Establish a new baseline, including edits made during speech,

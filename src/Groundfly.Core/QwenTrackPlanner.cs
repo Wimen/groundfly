@@ -139,7 +139,9 @@ public sealed class QwenTrackPlanner
         try
         {
             Current();
-            string focus=accepted?.Action=="wait" ? goal+"。正在等待："+accepted.Value : goal;
+            string focus=turn.ParticipantActed
+                ? goal+"。参与者在助手之后又操作了一次。重点核对画面所示的当前操作者和是否结束，照抄可见的状态提示，描述当前图形位置。"
+                : accepted?.Action=="wait" ? goal+"。正在等待："+accepted.Value : goal;
             var observed=await turn.ReadChangedView!(video,focus,Current,limit.Token);
             Current();
             if (!Enum.IsDefined(observed.Source) || !DesktopCommand.Literal(observed.Detail,640))

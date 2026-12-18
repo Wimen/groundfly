@@ -40,7 +40,11 @@ static partial class CollaborationTests
             {
                 receipts.Add(turn.Receipt);
                 using var data=JsonDocument.Parse(turn.Text);
-                if (data.RootElement.GetProperty("facts").GetString()!.Contains("参与者操作")) notices++;
+                var facts=data.RootElement.GetProperty("facts").GetString()!;
+                if (facts.Contains("参与者操作")) notices++;
+                if (turn.ParticipantActed != facts.Contains("本帧已包含两次变化") ||
+                    turn.ParticipantActed != facts.Contains("参与者操作"))
+                    throw new Exception("The visual observer and the planner disagree about input order");
                 if (turn.Text.Contains("ParticipantAfterDispatch",StringComparison.OrdinalIgnoreCase))
                     throw new Exception("Host evidence escaped into the wire payload");
                 if (reads==1) return turn.Tools.Decode(Visual);

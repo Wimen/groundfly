@@ -160,12 +160,15 @@ internal sealed class BrowserResultFixture(CancellationToken ct) : IDisposable
             throw new InvalidOperationException("Unexpected headings or search context");
 
         var dispatch=new DesktopDispatch();
+        var control=new TaskIntervention();
+        BrowserSearch.InputPermit Permit() => new(control,control.Revision,dispatch,dispatch.ScreenRevision);
         int claims=0;
         async Task Reject(DesktopDispatch.PreviewInput? input)
         {
             try
             {
-                await dispatch.RunAsync(t=>BrowserSearch.Open(target,rows[0],t),ct,
+                var guard=Permit();
+                await dispatch.RunAsync(t=>BrowserSearch.Open(target,rows[0],t,guard),ct,
                     onClaim:()=>claims++,previewInput:input);
             }
             catch (InvalidOperationException) { return; }
@@ -173,7 +176,25 @@ internal sealed class BrowserResultFixture(CancellationToken ct) : IDisposable
         }
         await Reject(new(1,()=>2));
         Console.WriteLine("FIXTURE stale preview rejected");
-        var action=dispatch.RunAsync(t=>BrowserSearch.Open(target,rows[0],t),ct,onClaim:()=>claims++);
+        // A spoken intervention does not affect LastInputInfo. Invalidate
+        // the permission at the actual claim. A stale invoke would navigate
+        // the test page and consume the fixture's single pending response.
+        var initialTick=LastInputTick();
+        foreach (bool search in new[] { true,false })
+        {
+            var before=Permit();
+            var stopped=await dispatch.RunAsync(t=>search ?
+                BrowserSearch.Search(target,"weekly report",t,before) :
+                BrowserSearch.Open(target,rows[0],t,before),ct,
+                onClaim:()=>control.PauseForSpeech(),expectedRevision:before.ObservedScreen);
+            if (stopped.Outcome!=Outcome.Unverified || !control.Paused || !control.Resume(control.Revision) ||
+                !edge.Owns(GetForegroundWindow()) || LastInputTick()!=initialTick ||
+                !BrowserSearch.Results(target,ct,"weekly report").Any(r=>r.Matches(rows[0])))
+                throw new InvalidOperationException("A spoken pause allowed browser input after the claim");
+        }
+        Console.WriteLine("PASS / speech veto at claim preserved the same search tab, result and input tick");
+        var allowed=Permit();
+        var action=dispatch.RunAsync(t=>BrowserSearch.Open(target,rows[0],t,allowed),ct,onClaim:()=>claims++);
         var landing=fixture.Serve(Report,"<!doctype html><title>Public weather report</title><link rel=icon href='data:,'><h1>Weather</h1>");
         if (await Task.WhenAny(action,landing)==action && (await action).Outcome!=Outcome.Done)
             throw new InvalidOperationException("No verified document change");

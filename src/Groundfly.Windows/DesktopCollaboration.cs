@@ -758,10 +758,11 @@ public partial class DesktopBar
                         !await SameObservation(view,fresh,cancel,canvas.Surface)) return Outcome.Stale;
                     Current();
                     if (Interrupted()) return Outcome.Stale;
+                    var permit=new BrowserSearch.InputPermit(control,expected,dispatch,view.Stamp.Revision);
                     receipt=await dispatch.RunAsync(ticket=>command.Action switch
                         {
-                            DesktopAction.WebSearch=>BrowserSearch.Search(selected,command.Value,ticket),
-                            DesktopAction.OpenResult=>BrowserSearch.Open(selected,result!,ticket),
+                            DesktopAction.WebSearch=>BrowserSearch.Search(selected,command.Value,ticket,permit),
+                            DesktopAction.OpenResult=>BrowserSearch.Open(selected,result!,ticket,permit),
                             _=>canvas==null ? selected.Commit(match,selected.Handle,tick,ticket) : canvas.Send(ticket)
                         },
                         limit.Token,dispatchSession,DispatchStarted is { } started ? ()=>started(match) : null,

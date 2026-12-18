@@ -122,7 +122,7 @@ internal static partial class BrowserSearch
         catch (Exception ex) when (ex is ElementNotAvailableException or COMException) { return []; }
     }
 
-    internal static Applied Open(DesktopTarget target, Result choice, DesktopDispatch.Ticket ticket)
+    internal static Applied Open(DesktopTarget target, Result choice, DesktopDispatch.Ticket ticket,InputPermit permit)
     {
         var browser = new Browser(target,ticket.Token);
         const string changed = "页面或搜索结果已变化，请重新查看。";
@@ -136,8 +136,7 @@ internal static partial class BrowserSearch
 #if GROUNDFLY_FIXTURES
         if (FixtureAllowsDestination?.Invoke(match.Destination)==false) throw new InvalidOperationException();
 #endif
-        browser.Check();
-        ticket.Claim();
+        browser.Claim(ticket,permit);
         // A preview observer may have yielded while claiming the ticket.
         // Recheck the exact element and its target, never another item with
         // the same title, immediately before invoking the provider.
@@ -146,8 +145,7 @@ internal static partial class BrowserSearch
             match.Element.Current.Name.Trim() != choice.Title ||
             PageUrl(match.Element)?.AbsoluteUri != match.Destination.AbsoluteUri)
             return new(Outcome.Unverified,"页面已变化，未点击搜索结果。");
-        browser.Check();
-        click.Invoke();
+        browser.Write(click.Invoke,last:true);
 
         // A result may open a new tab or navigate in place. A redirect to
         // another URL is not proof that the requested content was reached.

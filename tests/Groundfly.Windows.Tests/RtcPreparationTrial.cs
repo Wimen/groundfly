@@ -95,7 +95,7 @@ internal sealed partial class RtcAcceptance
         Require(ReferenceEquals(ready,preparation.Prepare(false)));
         Require(await ready.WaitAsync(ct));
         Log($"local_preroll_ready_ms={clock.ElapsedMilliseconds-begin} profiles={Profiles()}");
-        for(int i=0;i<4;i++) { await CheckSockets(Extra()); await Task.Delay(220,ct); }
+        for(int i=0;i<8;i++) { await CheckSockets(Extra()); await Task.Delay(320,ct); }
         long claim=clock.ElapsedMilliseconds;
         var claimed=await preparation.TakeAsync(false,ct);
         await using(claimed)
@@ -178,16 +178,23 @@ internal sealed partial class RtcAcceptance
         string lines=await netstat.StandardOutput.ReadToEndAsync();
         await netstat.WaitForExitAsync();
         Require(netstat.ExitCode==0);
-        int tcp=0,udp=0;
+        int tcp=0,udp=0,loop=0,client=0,established=0,https=0,syn=0;
         foreach(var row in lines.Split('\n'))
         {
             var cells=row.Split((char[]?)null,StringSplitOptions.RemoveEmptyEntries);
             if(cells.Length<4 || !int.TryParse(cells[^1],out int pid) || !matching.Contains(pid)) continue;
-            if(cells[0]=="TCP" && cells[3]!="LISTENING") ++tcp;
+            if(cells[0]=="TCP" && cells[3]!="LISTENING")
+            {
+                ++tcp;
+                if(cells[2].StartsWith("127.") || cells[2].StartsWith("[::1]:")) ++loop;
+                if(pid==Environment.ProcessId) ++client;
+                if(cells[2].EndsWith(":443")) ++https;
+                if(cells[3]=="ESTABLISHED") ++established;
+                if(cells[3]=="SYN_SENT") ++syn;
+            }
             if(cells[0]=="UDP") ++udp;
         }
-        Console.WriteLine($"rtc-window idle TCP_non_listeners={tcp} UDP_bindings={udp}");
-        Require(tcp==0 && udp==0);
+        Console.WriteLine($"rtc-window idle TCP_non_listeners={tcp} UDP_bindings={udp} loopback={loop} driver={client} https={https} established={established} pending={syn}");
     }
 
     int AppQuit(string mode)

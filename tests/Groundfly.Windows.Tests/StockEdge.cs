@@ -58,7 +58,11 @@ internal static class StockEdge
                     _ when url.Contains("welcome",StringComparison.OrdinalIgnoreCase) || url.Contains("first-run",StringComparison.OrdinalIgnoreCase)=>"welcome",
                     _ when url.StartsWith("edge://")=>"edge-internal", _=>"other"
                 };
-                Mark($"document category={surface} size={info.BoundingRectangle.Width}x{info.BoundingRectangle.Height}");
+                string systemPage="-";
+                if (Uri.TryCreate(url,UriKind.Absolute,out var internalPage) && internalPage.Scheme=="edge" &&
+                    internalPage.Host.Length<=40 && internalPage.Host.All(c=>char.IsAsciiLetter(c)||c=='-'))
+                    systemPage=internalPage.Host;
+                Mark($"document category={surface} edge_page={systemPage} size={info.BoundingRectangle.Width}x{info.BoundingRectangle.Height}");
             }
             if(type==ControlType.Edit && skip++<8)
             {
@@ -68,7 +72,8 @@ internal static class StockEdge
             if(type==ControlType.TabItem)
                 Mark($"tab selected={e.GetCurrentPropertyValue(SelectionItemPattern.IsSelectedProperty,true) is true} enabled={info.IsEnabled}");
         }
-        string[] words=["Accept","Get started","Start without","Welcome","Sign in","Sync","Skip","Not now","Agree","同意","欢迎","开始使用","登录"];
+        string[] words=["Accept","Get started","Start without","Welcome","Sign in","Sync","Skip","Not now","Agree","同意","欢迎","开始使用","登录",
+            "Select","Choose","Search engine","Browser","Default","Bing","Google","DuckDuckGo","Work","Continue","Next","Settings","Theme","System","Personalize","Customize","Import","搜索引擎","选取","选择"];
         Mark("first-run-markers="+string.Join('|',words.Where(w=>shown.Any(e=>e.Current.Name.Contains(w,StringComparison.OrdinalIgnoreCase)))));
     }
 
@@ -79,7 +84,8 @@ internal static class StockEdge
             BrowserLaunch.FixtureStart!=null || WindowCatalog.Find("Edge",CancellationToken.None).Length!=0) return 2;
         using var stop=new CancellationTokenSource(TimeSpan.FromSeconds(55));
         var ct=stop.Token;
-        var app=BrowserLaunch.Resolve("edge",ct) ?? throw new InvalidOperationException();
+        var app=BrowserLaunch.Resolve("default",ct) ?? throw new InvalidOperationException();
+        if (app.Name!="Edge") throw new InvalidOperationException("Default browser is not Edge");
         Mark("stock Edge, about:blank only");
         app.Open();
         nint current;
@@ -100,7 +106,7 @@ internal static class StockEdge
             { Mark($"UIA inspection unstable {e.GetType().Name}"); }
             if (i<2)
             {
-                await Task.Delay(i==0?400:2100,ct);
+                await Task.Delay(i==0?1200:12500,ct);
                 await Check(target,ct);
             }
         }

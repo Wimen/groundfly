@@ -423,7 +423,7 @@ def choice(ctx, args, log):
     p.set_default_timeout(5500)
     row = p.locator("h2 a, h3 a").filter(has_text=re.compile("五子棋"))
     target = None
-    for scroll in range(4):
+    for scroll in range(6):
         guard_page(p, args.pid, args.hwnd)
         candidates = [r for r in row.all() if r.is_visible() and
                       r.evaluate("""(el, u) => {
@@ -436,7 +436,7 @@ def choice(ctx, args, log):
         if candidates:
             target=candidates[0]
             break
-        if scroll < 3:
+        if scroll < 5:
             p.mouse.move(12,220)
             p.mouse.wheel(0,370)
             p.wait_for_timeout(480)
@@ -567,7 +567,7 @@ def main():
                 log("closed")
         except Exception as err:
             log("failed",category=type(err).__name__,line=next((t.lineno for t in reversed(
-                __import__('traceback').extract_tb(err.__traceback__)) if t.filename.endswith('user_handoff.py')),0))
+                __import__('traceback').extract_tb(err.__traceback__)) if t.filename.endswith('user_handoff.py') and t.name!='require'),0))
             (a.sync/"failed").touch(exist_ok=True)
             return 1
     return 0

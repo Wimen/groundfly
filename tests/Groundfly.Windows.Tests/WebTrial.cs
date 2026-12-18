@@ -14,8 +14,8 @@ static partial class Program
     internal static byte[][] WebClips()
     {
         var open=LoadFixture("WebAudio/browser.wav","C1A75F8A111AB2D539A8090A8B5293048A42A42A895B750D7DB73DC204175D6D");
-        // 帮我搜索五子棋，等我打开棋盘后，陪我下一局。我先下黑棋，你下白棋。
-        var ask=LoadFixture("WebAudio/search.wav","0926781A65AD9B3D89E2512A251C3F0AAFEA9CD0E5A7F31D530693A7EF1778A0");
+        // 帮我搜索五子棋，让我自己选。然后陪我下五子棋，我先下黑棋，你下白棋。
+        var ask=LoadFixture("WebAudio/search.wav","CF7005E021D4D0D19D09369E77F846BF13B24CE7ABDAFF2D6DAE526244F3D505");
         // 我已经打开棋盘了，继续吧。
         var choose=LoadFixture("WebAudio/choose.wav","306D744A2E6F2E883181364FFBC946CEDE711613E4BB35033DAD3731A51D0021");
         return [open,ask,choose];
@@ -276,7 +276,7 @@ internal sealed partial class RtcAcceptance
             var planner=control.TrackPlanner ?? throw new InvalidOperationException();
             ongoing=control;
             control.Changed+=()=>Log($"control paused={control.Paused} choice={control.NeedsSpokenChoice} revision={control.Revision}");
-            Log($"task_subject={goal.Contains("五子棋")} roles={goal.Contains("黑") && goal.Contains("白")} after_ms={elapsed()}");
+            Log($"task_subject={goal.Contains("五子棋")} roles={goal.Contains("黑") && goal.Contains("白")} choose={goal.Contains("选")} after_ms={elapsed()}");
             async Task<Collaboration.Decision?> Plan(Collaboration.Turn turn,byte[] jpeg,Action current,CancellationToken cancel)
             {
                 Require(!failed && ++plans<=29);

@@ -171,7 +171,7 @@ internal sealed partial class RtcAcceptance
         long speechEnd()=>Interlocked.Read(ref mic.ClipEnd);
         long elapsed()=>clock.ElapsedMilliseconds-speechEnd();
         bool failed=false,launched=false,landed=false;
-        int scrolls=0;
+        int scrolls=0,retired=0;
         DesktopTarget? edge=null;
         string? query=null,selected=null;
         WindowChoice VerifyEdge()
@@ -231,6 +231,8 @@ internal sealed partial class RtcAcceptance
         bar.CollaborationReceipt+=(step,receipt)=>
         {
             Log($"native_receipt={step.Action} outcome={receipt.Outcome} after_ms={elapsed()}");
+            if (receipt.Outcome==Outcome.Stale && step.Action=="scroll" && receipt.VerifiedScrollPercent==null)
+                return;
             if(receipt.Outcome!=Outcome.Done || confirmed!=plans-1 ||
                 !(step.Action=="web_search" && searches==1 && confirmed==0 ||
                   step.Action=="scroll" && step.Value=="down" && scrolls<2 && receipt.VerifiedScrollPercent!=null &&
@@ -254,6 +256,14 @@ internal sealed partial class RtcAcceptance
                 // End observation at verified navigation. Do not ask the model
                 // to make an opening move or start a third provider request.
                 if(landed) await Task.Delay(Timeout.InfiniteTimeSpan,cancel);
+                if (plans==confirmed+1 && confirmed>0 && turn.Receipt=="Stale" && opens==0 && searches==1)
+                {
+                    // The page changed before dispatch. An old proposal
+                    // consumes its own receipt, never a physical action.
+                    Require(++retired<=3);
+                    plans--;
+                    Log($"retired_proposal={retired} verified_scrolls={scrolls}");
+                }
                 Require(!failed && plans==confirmed && plans<4);
                 VerifyEdge();
                 Stage(plans==0?"choose-query":"choose-result");
@@ -346,7 +356,7 @@ internal sealed partial class RtcAcceptance
             Require(stableReads==2);
             Stage("verify-independent-counts");
             Require(!failed && VerifyEdge().ProcessStart==first.ProcessStart && proposals==2 &&
-                trace.Starts==2 && trace.BoundInputs==2 && trace.Receipts==3+scrolls &&
+                trace.Starts==2 && trace.BoundInputs==2 && trace.Receipts==3+scrolls+retired &&
                 searches==1 && opens==1 && plans==2+scrolls && mic.DeviceStarts==1 && mic.DeviceStops==0);
             Log($"verified_document=True same_edge=True after_ms={elapsed()}");
             verified=true;

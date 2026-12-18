@@ -87,6 +87,31 @@ internal sealed partial class RtcAcceptance
             var matches=root.FindAll(TreeScope.Descendants,new AndCondition(new PropertyCondition(AutomationElement.ControlTypeProperty,kind),
                 new PropertyCondition(prop,val)));
             Console.WriteLine($"targets role={kind.ProgrammaticName} count={matches.Count}");
+            if(kind==ControlType.Document)
+            {
+                var scope=ControlScope.Read(target);
+                var valid=ChromiumAccessibility.RendererFor(scope,out var active);
+                var point=new System.Windows.Point(scope.Client.Left+scope.Client.Width/2,scope.Client.Top+scope.Client.Height/2);
+                var leaf=AutomationElement.FromPoint(point);
+                AutomationElement? hit=null;
+                while(leaf!=null && !Automation.Compare(root,leaf))
+                {
+                    if(leaf.Current.ControlType==ControlType.Document) hit=leaf;
+                    leaf=TreeWalker.RawViewWalker.GetParent(leaf);
+                }
+                var ids=new HashSet<string>();
+                Console.WriteLine($"target renderer={valid && active!=0} atPoint={hit!=null} ownroot={leaf!=null}");
+                foreach(AutomationElement d in matches.Cast<AutomationElement>().Take(6))
+                {
+                    var parent=TreeWalker.RawViewWalker.GetParent(d);
+                    var window=parent?.Current.NativeWindowHandle??0;
+                    var ok=d.GetCurrentPropertyValue(ValuePattern.ValueProperty,true) is "https://playgomokuonline.com/zh-hans/play/";
+                    bool unique=ids.Add(string.Join('.',d.GetRuntimeId()));
+                    bool current=hit!=null && Automation.Compare(d,hit);
+                    var retired=window!=0 && ChromiumAccessibility.RetiredRenderer(scope,window);
+                    Console.WriteLine($"target doc unique={unique} bound={ok} current={current} enabled={parent?.Current.IsEnabled} retired={retired} same={window==active} clipped={parent?.Current.IsOffscreen} native={window!=0}");
+                }
+            }
             foreach(AutomationElement item in matches.Cast<AutomationElement>().Take(5))
             {
                 var info=item.Current;

@@ -4,7 +4,7 @@
 
 ## Current Windows build
 
-**Groundfly 0.2.0 is a voice-only Windows x64 candidate.** Clicking the wing opens setup or starts a Qwen 3.8 Omni session over [WebRTC](../src/Groundfly.Windows/Media/DesktopMedia.cs). The app has no text launcher or WebSocket fallback.
+**Groundfly 0.1.0 (WebRTC) is a voice-only Windows x64 candidate.** The earlier 0.1.0 download used a different transport. Identify this rebuild by its installer checksum. Clicking the wing opens setup or starts a Qwen 3.8 Omni session over [WebRTC](../src/Groundfly.Windows/Media/DesktopMedia.cs). The app has no text launcher or WebSocket fallback.
 
 | Check | Evidence for this candidate |
 | --- | --- |
@@ -97,7 +97,7 @@ The live Qwen trials used WebSockets, synthetic speech or typed goals and contro
 
 [Edge to Notepad](v0.1.0/Edge-Notepad-Native.mp4) · [Four edits](v0.1.0/Notepad-Native.mp4) · [Edge log](https://github.com/Wimen/groundfly/actions/runs/49999614235/job/154122460588) · [Editing log](https://github.com/Wimen/groundfly/actions/runs/49999655366/job/154122597171)
 
-Each [0.1.0](#groundfly-010) recording used one connection and four synthetic Mandarin requests. The median delay from speech end to a mark or preview was **1.71 seconds** across eight turns. Seven actions reached verified readback in a median **2.18 seconds**. Both videos preserve the waits and combine test windows with overlays at their measured positions. The Edge clip shows one requested move.
+Each [earlier 0.1.0](#groundfly-010) recording used one connection and four synthetic Mandarin requests. The median delay from speech end to a mark or preview was **1.71 seconds** across eight turns. Seven actions reached verified readback in a median **2.18 seconds**. Both videos preserve the waits and combine test windows with overlays at their measured positions. The Edge clip shows one requested move.
 
 ### Spoken correction
 

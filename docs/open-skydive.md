@@ -1,6 +1,6 @@
 # When the desktop can respond before a plan is ready
 
-> **Earlier engineering notes.** For the 0.2.0 voice app, see the [current architecture](architecture.md) and [validation record](validation.md#current-windows-build).
+> **Earlier engineering notes.** For the 0.1.0 voice app, see the [current architecture](architecture.md) and [validation record](validation.md#current-windows-build).
 
 [Available commands](architecture.md#commands-available-to-the-model) · [Skydive and OpenDive](skydive-notes.md) · [Windows validation](validation.md)
 

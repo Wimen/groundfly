@@ -1,6 +1,6 @@
 # Opening apps and switching windows
 
-> **Earlier engineering notes.** For the 0.2.0 voice app, see the [current architecture](architecture.md) and [validation record](validation.md#current-windows-build).
+> **Earlier engineering notes.** For the 0.1.0 voice app, see the [current architecture](architecture.md) and [validation record](validation.md#current-windows-build).
 
 [Architecture](architecture.md) · [Windows tests](validation.md) · [中文使用说明](../README.zh-CN.md)
 

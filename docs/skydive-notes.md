@@ -1,6 +1,6 @@
 # Skydive interaction design and Windows implementation
 
-> **Earlier engineering notes.** For the 0.2.0 voice app, see the [current architecture](architecture.md) and [validation record](validation.md#current-windows-build).
+> **Earlier engineering notes.** For the 0.1.0 voice app, see the [current architecture](architecture.md) and [validation record](validation.md#current-windows-build).
 
 [Windows architecture](architecture.md) · [Window switching](windows-automation.md) · [Validation](validation.md)
 

@@ -10,18 +10,18 @@
 
 Open a blank note. Ask Groundfly to write a heading, wait while you add a paragraph, then help with the next step. You can interrupt a preview, switch apps or ask for an arrow instead of a click. A small wing at the top of the desktop is the only launcher.
 
-**0.2.0 · Windows x64 candidate** · The new voice path uses Qwen 3.8 Omni over WebRTC. The desktop UI is in Simplified Chinese. [Verification status](docs/validation.md#current-windows-build) distinguishes local media tests, Windows testing and live model results.
+**0.1.0 · Windows x64 candidate** · The new voice path uses Qwen 3.8 Omni over WebRTC. The desktop UI is in Simplified Chinese. [Verification status](docs/validation.md#current-windows-build) distinguishes local media tests, Windows testing and live model results.
 
 ## Get started
 
-1. Under [Releases](https://github.com/Wimen/groundfly/releases), choose the **0.2.0** Windows x64 package if available. Exit any earlier copy. Extract the ZIP and run `Groundfly-Setup.exe` as a standard user. The unsigned installer includes .NET. Voice also requires the [Evergreen WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/).
+1. Under [Releases](https://github.com/Wimen/groundfly/releases), choose the **0.1.0** Windows x64 package if available. Exit any earlier copy. Extract the ZIP and run `Groundfly-Setup.exe` as a standard user. The unsigned installer includes .NET. Voice also requires the [Evergreen WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/).
 2. Click the wing or press **Ctrl+Alt+G**. Paste the **API Key** and **API Host** from the same [Qwen Beijing workspace](https://bailian.console.aliyun.com/cn-beijing/). The second field also accepts a workspace ID or the compatible Base URL. The model is `qwen3.8-omni-flash-realtime`.
 3. Select **在本机加密保存** to remember the settings under your Windows account, or leave it off to keep the key in memory. Click **完成配置**, then click the wing and grant desktop collaboration. If Windows blocks the microphone, enable microphone access for desktop apps and retry.
 4. Wait for **正在听**. Say “Open Notepad.” Once the empty document is visible, say “Type Project review.” Watch the preview and check the actual document.
 
 <p align="center">
-  <img src="docs/v0.2.0/welcome.png" alt="First launch with the wing and a short voice guide" width="350">
-  <img src="docs/v0.2.0/setup.png" alt="First-run credentials for a Beijing workspace" width="365">
+  <img src="docs/voice/welcome.png" alt="First launch with the wing and a short voice guide" width="350">
+  <img src="docs/voice/setup.png" alt="First-run credentials for a Beijing workspace" width="365">
 </p>
 <p align="center"><sub>First launch and setup from the Windows app running under Wine.</sub></p>
 
@@ -59,7 +59,7 @@ Windows captures the screen and microphone. A dedicated WebView2 peer carries au
 
 [Edge to Notepad](docs/v0.1.0/Edge-Notepad-Native.mp4) · [Editing a note](docs/v0.1.0/Notepad-Native.mp4) · [Gomoku recording](docs/Gomoku-Match.mp4)
 
-These recordings predate the WebRTC client. The [board trial](docs/validation.md#one-invitation-on-the-public-board) used a tested website and a simulated opponent. Its model chose moves. Site-specific evidence checked the result. The recording starts on the board and omits launch time. It offers no performance estimate for 0.2.0.
+These recordings predate the WebRTC client. The [board trial](docs/validation.md#one-invitation-on-the-public-board) used a tested website and a simulated opponent. Its model chose moves. Site-specific evidence checked the result. The recording starts on the board and omits launch time. It offers no performance estimate for 0.1.0.
 </details>
 
 ## Build and inspect

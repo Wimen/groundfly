@@ -8,18 +8,18 @@
   <a href="docs/validation.md">验证记录</a>
 </p>
 
-**0.2.0 · Windows x64 体验候选版**。桌面顶部只留一个翼标。点开后直接说话，可以在不同应用之间切换，也可以让 Groundfly 只画箭头，把操作留给你。
+**0.1.0 · Windows x64 体验候选版**。桌面顶部只留一个翼标。点开后直接说话，可以在不同应用之间切换，也可以让 Groundfly 只画箭头，把操作留给你。
 
 ## 第一次使用
 
-1. 退出旧版，在 [Releases](https://github.com/Wimen/groundfly/releases) 中找到 **0.2.0** 的 Windows 安装包。解压后双击 `Groundfly-Setup.exe`，用普通用户安装。安装包内置 .NET，尚未做代码签名。语音需要 [Microsoft Edge WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/)。
+1. 退出旧版，在 [Releases](https://github.com/Wimen/groundfly/releases) 中找到 **0.1.0** 的 Windows 安装包。解压后双击 `Groundfly-Setup.exe`，用普通用户安装。安装包内置 .NET，尚未做代码签名。语音需要 [Microsoft Edge WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/)。
 2. 点翼标或按 **Ctrl+Alt+G**。在[百炼北京控制台](https://bailian.console.aliyun.com/cn-beijing/)复制 **API Key**。点开页面顶部的业务空间，复制同一空间的 **API Host**。第二栏也接受业务空间 ID 或兼容模式的 Base URL，三者填一个即可。
 3. 想下次直接用，勾选「在本机加密保存」。点「完成配置」，再点翼标。如果 Windows 禁用了麦克风，请按引导允许桌面应用访问麦克风。
 4. 首次使用时，选择操作方式，点「允许并开始」。看到「正在听」，试着说「打开记事本」。等空白页出现再说「输入项目复盘」，看预览和实际输入是否一致。
 
 <p align="center">
-  <img src="docs/v0.2.0/welcome.png" alt="首次使用的简短说明" width="350">
-  <img src="docs/v0.2.0/setup.png" alt="填写 API Key 和业务空间地址" width="365">
+  <img src="docs/voice/welcome.png" alt="首次使用的简短说明" width="350">
+  <img src="docs/voice/setup.png" alt="填写 API Key 和业务空间地址" width="365">
 </p>
 <p align="center"><sub>界面来自兼容环境中运行的 Groundfly Windows 程序。</sub></p>
 

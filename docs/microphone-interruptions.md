@@ -28,7 +28,7 @@ Each correction began 350 ms into the preview. At Fast, only 80 ms remained. The
 
 ## What happens after an interruption?
 
-In 0.2.0, [Qwen 3.8 Omni receives audio and video over WebRTC](../src/Groundfly.Windows/Media/DesktopMedia.cs). A [task pause](../src/Groundfly.Core/TaskVoice.cs) invalidates the previous observation. A late reply cannot resume a newer pause. A [desktop receipt](../src/Groundfly.Core/DesktopProgress.cs) distinguishes issued steps from verified changes. If the session ends unexpectedly, check the document before clicking the wing to start again.
+In 0.1.0, [Qwen 3.8 Omni receives audio and video over WebRTC](../src/Groundfly.Windows/Media/DesktopMedia.cs). A [task pause](../src/Groundfly.Core/TaskVoice.cs) invalidates the previous observation. A late reply cannot resume a newer pause. A [desktop receipt](../src/Groundfly.Core/DesktopProgress.cs) distinguishes issued steps from verified changes. If the session ends unexpectedly, check the document before clicking the wing to start again.
 
 To reproduce the replay and run the offline tests, use the .NET 10 SDK from the repository root. No key or microphone is required.
 
@@ -37,4 +37,4 @@ dotnet run --file docs/measure-preview.cs
 dotnet run --project tests/Groundfly.Tests -c Release
 ```
 
-The [earlier live correction trial](validation.md#spoken-correction) used a WebSocket build. See [current validation](validation.md#current-windows-build) for the status of 0.2.0.
+The [earlier live correction trial](validation.md#spoken-correction) used a WebSocket build. See [current validation](validation.md#current-windows-build) for the status of 0.1.0.

@@ -7,7 +7,7 @@
     <RootNamespace>Groundfly.Windows</RootNamespace>
     <Product>Groundfly</Product>
     <Description>Voice-first Windows desktop assistant powered by Qwen Omni</Description>
-    <Version>0.2.0</Version>
+    <Version>0.1.0</Version>
     <ApplicationIcon>Assets/Groundfly.ico</ApplicationIcon>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <PublishReferencesDocumentationFiles Condition="'$(PublishSingleFile)' == 'true'">false</PublishReferencesDocumentationFiles>

@@ -1,4 +1,4 @@
-# Groundfly 0.2.0 for Windows
+# Groundfly 0.1.0 for Windows
 
 [English guide](../README.md) · [简体中文](../README.zh-CN.md) · [Installation](../installer/README.md) · [Bundled instructions](START.txt)
 
@@ -10,7 +10,7 @@ Groundfly takes spoken requests through Qwen 3.8 Omni over WebRTC. You need a mi
 
 ## Controls
 
-<img src="v0.2.0/hover.png" alt="Configured wing on hover showing the microphone, settings and exit" width="330">
+<img src="voice/hover.png" alt="Configured wing on hover showing the microphone, settings and exit" width="330">
 
 | Action | How |
 | --- | --- |
@@ -33,7 +33,7 @@ If another app owns a shortcut, use the wing or the controls on the bar.
 
 ## Earlier builds and research
 
-These guides and recordings include earlier interfaces and development tests. Typed commands, provider comparisons and WebSocket sessions are outside the 0.2.0 Windows app.
+These guides and recordings include earlier interfaces and development tests. Typed commands, provider comparisons and WebSocket sessions are outside the 0.1.0 Windows app.
 
 - [Earlier Windows results](validation.md#earlier-windows-evidence) · [Document editing](desktop-editing.md) · [Windows automation](windows-automation.md) · [Gomoku recording](Gomoku-Match.mp4)
 - [Provider comparisons](voice-trials.md) · [Skydive design notes](skydive-notes.md) · [Streaming a two-step request](open-skydive.md)

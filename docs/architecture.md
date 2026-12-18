@@ -1,6 +1,6 @@
 # Windows voice architecture
 
-**Groundfly 0.2.0** uses one WebRTC connection for a spoken desktop session. Qwen interprets the microphone and screen, proposes actions and chooses when to wait. The foreground Windows process owns consent, overlays, targeting and the last check before input. Each side has different evidence about what happened.
+**Groundfly 0.1.0** uses one WebRTC connection for a spoken desktop session. Qwen interprets the microphone and screen, proposes actions and chooses when to wait. The foreground Windows process owns consent, overlays, targeting and the last check before input. Each side has different evidence about what happened.
 
 [English Mermaid source](flow.mmd) · [中文架构图](windows-flow.zh-CN.png) · [中文 Mermaid](windows-flow.zh-CN.mmd) · [Implementation review](architecture-review.md) · [Validation](validation.md)
 

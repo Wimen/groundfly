@@ -1,4 +1,4 @@
-Groundfly 0.2.0    Windows x64
+Groundfly 0.1.0    Windows x64
 https://github.com/Wimen/groundfly
 
 Quick start

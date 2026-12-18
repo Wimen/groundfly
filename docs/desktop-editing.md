@@ -1,6 +1,6 @@
 # Continue a note without retyping it
 
-> **Earlier engineering notes.** For the 0.2.0 voice app, see the [current architecture](architecture.md) and [validation record](validation.md#current-windows-build).
+> **Earlier engineering notes.** For the 0.1.0 voice app, see the [current architecture](architecture.md) and [validation record](validation.md#current-windows-build).
 
 [Setup](../README.md#get-started) · [中文说明](../README.zh-CN.md) · [Windows checks](validation.md) · [Window focus](windows-automation.md#what-happens-when-the-active-app-changes)
 

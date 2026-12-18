@@ -51,7 +51,7 @@ public sealed class QwenTrackPlanner
     {
         get
         {
-            var plan=JsonSerializer.SerializeToElement(Collaboration.TaskTools.Desktop.Configuration);
+            var plan=JsonSerializer.SerializeToElement(Collaboration.TaskTools.Live.Configuration);
             var speech=JsonSerializer.SerializeToElement(TaskVoice.ControlTool(true));
             return new
             {
@@ -117,7 +117,7 @@ public sealed class QwenTrackPlanner
     bool NeedsView(Collaboration.Turn turn) => turn.ReadChangedView!=null && accepted!=null &&
         (turn.ChangedAfterDrawing || turn.Receipt is "Changed" or "Resumed" or "HandedBack" or "Stale" or "Rejected" or "Dispatched" ||
             turn.Receipt=="Done" && accepted.Command?.Action is DesktopAction.Switch or DesktopAction.OpenApp
-                or DesktopAction.Scroll or DesktopAction.Click);
+                or DesktopAction.Scroll or DesktopAction.Click or DesktopAction.OpenResult or DesktopAction.WebSearch);
 
     async Task<Collaboration.Evidence> ReadAsync(Collaboration.Turn turn,QwenVideoFrame video,
         Action check,CancellationToken ct)
@@ -282,7 +282,7 @@ public sealed class QwenTrackPlanner
         {
             if (response==null || Str(end,"id")!=response.Id) return false;
             var arguments=response.Finish(end);
-            var step=submitted!.Tools.Decode(arguments);
+            var step=Collaboration.TaskTools.Live.Decode(arguments);
             // Arguments can arrive before a cancelled or inconsistent final.
             // Do not issue even a terminal receipt for an unconfirmed call.
             bool matched=arguments!=null && response.CallId is { } call && calls.Add(call);

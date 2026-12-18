@@ -216,7 +216,7 @@ static partial class ConversationTests
             wire.End("invite");
             Proposal(wire,"invite",args:JsonSerializer.Serialize(new {steps=new[]{new { action="collaborate",value=request }}}));
             var update=(await Next("session.update")).Packet.GetProperty("session");
-            var generic=JsonSerializer.SerializeToElement(TaskTools.Desktop.Configuration);
+            var generic=JsonSerializer.SerializeToElement(TaskTools.Live.Configuration);
             if (!JsonElement.DeepEquals(update.GetProperty("tools")[0],generic.GetProperty("tools")[0]) ||
                 !update.GetProperty("instructions").GetString()!.EndsWith(generic.GetProperty("instructions").GetString()!,StringComparison.Ordinal) ||
                 setup.GetProperty("instructions").GetString()!.Contains("棋") ||

@@ -133,6 +133,9 @@ internal static partial class BrowserSearch
         if (match == null || !match.Element.TryGetCurrentPattern(InvokePattern.Pattern,out var pattern) ||
             pattern is not InvokePattern click || !choice.Current(browser.Scope,browser.Tick))
             throw new InvalidOperationException(changed);
+#if GROUNDFLY_FIXTURES
+        if (FixtureAllowsDestination?.Invoke(match.Destination)==false) throw new InvalidOperationException();
+#endif
         browser.Check();
         ticket.Claim();
         // A preview observer may have yielded while claiming the ticket.

@@ -8,7 +8,7 @@ namespace Groundfly.Core;
 // continuation returns its result and issues response.create. A host may
 // attach a read-only observation to that result. Only this peer can plan
 // actions. The LiveConversation reader owns all response and call IDs.
-public sealed class QwenTrackPlanner
+public sealed partial class QwenTrackPlanner
 {
     readonly TaskIntervention control;
     readonly LiveMedia media;
@@ -193,6 +193,8 @@ public sealed class QwenTrackPlanner
             check();
             if (!guard()) throw new InvalidDataException("Overlapping RTC response");
             string? handoff=Volatile.Read(ref spokenCall);
+            var stamp=RetrySpokenPlan && turn.RecheckResume!=null && !freshChoice && handoff!=null
+                ? media.ResumeFrame(video) : null;
             string id=handoff ?? preceding ?? throw new InvalidDataException("Missing spoken handback");
             using var data=JsonDocument.Parse(turn.Text);
             var result=new Dictionary<string,object>
@@ -250,10 +252,13 @@ public sealed class QwenTrackPlanner
                     throw new InvalidDataException("RTC continuation interrupted");
                 check();
             });
-            var decision=await request.Task.WaitAsync(TimeSpan.FromSeconds(18),ct);
+            var started=Stopwatch.GetTimestamp();
+            var decision=await request.Task.WaitAsync(ResponseLimit,ct);
+            if (decision==null && discarded && preceding==null && stamp!=null && cleanOmission)
+                decision=await RetryOnceAsync(turn,stamp,started,check,ct);
             // A search or monitored continuation can keep its task after
             // an unambiguous non-action. Never parse or display a
-            // text answer, replay the receipt, or solicit another inference.
+            // text answer or replay the receipt.
             // Superseded or ambiguous replies must never enter this path.
             if (decision==null && discarded && preceding==null && turn.CanAskAgain &&
                 accepted!=null && turn.Number<Collaboration.MaxFrames && !turn.Moved.IsCancellationRequested &&
@@ -329,9 +334,11 @@ public sealed class QwenTrackPlanner
             // Arguments can arrive before a cancelled or inconsistent final.
             // Do not issue even a terminal receipt for an unconfirmed call.
             bool matched=arguments!=null && response.CallId is { } call && calls.Add(call);
+            if (retrying && matched && !evidence!.SingleTool(end,arguments!)) matched=false;
             if (matched) preceding=response.CallId;
             else step=null;
             discarded=step==null && evidence!.Discardable(end,matched ? arguments : null);
+            cleanOmission=RetrySpokenPlan && discarded && !matched && evidence!.PureText(end);
             evidence=null;
             response=null;
             submitted=null;
@@ -406,7 +413,7 @@ public sealed class QwenTrackPlanner
 
     // Only classify omissions that can be retired without inferring what
     // the model meant. Text is never displayed, parsed or replayed.
-    sealed class ReplyEvidence
+    sealed partial class ReplyEvidence
     {
         bool tool,message,tainted;
         string? call,text;
@@ -415,6 +422,7 @@ public sealed class QwenTrackPlanner
         internal void Observe(JsonElement packet)
         {
             if (tainted) return;
+            ObserveItem(packet);
             string? type=Str(packet,"type");
             if (type is "response.output_item.added" or "response.output_item.done")
             {

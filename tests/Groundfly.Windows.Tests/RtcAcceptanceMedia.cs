@@ -98,6 +98,8 @@ internal sealed partial class RtcAcceptance
                     using(var body=JsonDocument.Parse(data.GetProperty("json").GetString()!))
                     {
                         var packet=body.RootElement;
+                        if(test.webTrial && packet.GetProperty("type").GetString()=="response.create")
+                            test.Log($"create_on_peer turn={Volatile.Read(ref test.webTurn)} receipts={Receipts}");
                         if(test.taskTrial && packet.GetProperty("type").GetString()=="session.update")
                             Configuration(packet.GetProperty("session"));
                         if(test.taskTrial && packet.GetProperty("type").GetString()=="response.create")

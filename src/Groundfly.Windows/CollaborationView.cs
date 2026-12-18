@@ -59,8 +59,8 @@ internal sealed record CollaborationView(DesktopTarget Target, WindowFrame? Fram
         return scope.Client.Contains(area) && scope.Frame.Contains(area) ? area : null;
     }
 
-    // A model-supplied pixel can only become a cue. Keep it out of native
-    // control lookup, even if its description happens to match a button.
+    // A guide is display-only. Real input requires a separate, one-use
+    // browser canvas binding, never a match on the supplied text.
     internal DesktopMatch? Guide(DesktopCommand command)
     {
         if (command is not { Action:DesktopAction.Click, Point:{ } point } || Target.Background ||

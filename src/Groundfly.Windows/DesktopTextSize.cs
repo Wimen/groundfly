@@ -21,8 +21,6 @@ public partial class DesktopBar
             waitingForApply?.TrySetResult(tick);
     }
 
-    sealed class SettingsInterrupted(string reason) : OperationCanceledException(reason);
-
     void ReportSettingFailure(Exception error)
     {
 #if GROUNDFLY_FIXTURES
@@ -30,39 +28,17 @@ public partial class DesktopBar
         // test driver. Never relay provider messages or window contents.
         if (Environment.GetEnvironmentVariable(ProfileStore.FixtureFolderVariable)!=null)
             System.Windows.Automation.AutomationProperties.SetItemStatus(TaskTitle,
-                error is SettingsInterrupted ? error.Message : error.GetType().Name);
+                error is ApprovalInterrupted ? error.Message : error.GetType().Name);
 #endif
         if (error is not OperationCanceledException) StepFailed?.Invoke(error);
     }
 
-    // Activating another input queue can return before Windows has given it
-    // the foreground. Request the transfer once, only from our own strip.
-    internal sealed class SettingsFocus(nint strip,nint settings,uint approval)
-    {
-        bool requested;
-
-        internal bool Ready(nint foreground,uint? tick,bool available,Func<nint,bool> activate)
-        {
-            if (!available || strip==0 || settings==0 || strip==settings)
-                throw new SettingsInterrupted("window-changed");
-            if (tick!=approval) throw new SettingsInterrupted("new-input");
-            if (foreground==settings) return true;
-            if (foreground!=strip && !(requested && foreground==0)) throw new SettingsInterrupted("focus-lost");
-            if (!requested)
-            {
-                requested=true;
-                if (!activate(settings)) throw new SettingsInterrupted("focus-denied");
-            }
-            return false;
-        }
-    }
-
     async Task<uint> FocusSettingsAsync(SystemTextSize.State before,uint? approval,CancellationTokenSource source)
     {
-        if (approval is not uint tick) throw new SettingsInterrupted("missing-input");
+        if (approval is not uint tick) throw new ApprovalInterrupted("missing-input");
         var host=taskHandle;
         var page=before.Target;
-        var transfer=new SettingsFocus(host,page.Handle,tick);
+        var transfer=new ApprovalFocus(host,page.Handle,tick);
         changingSettings=true;
         long deadline=Environment.TickCount64+400;
         while (Environment.TickCount64<deadline)
@@ -74,7 +50,7 @@ public partial class DesktopBar
             if (transfer.Ready(GetForegroundWindow(),LastInputTick(),available,SetForegroundWindow)) return tick;
             await Task.Delay(20,source.Token);
         }
-        throw new SettingsInterrupted("focus-timeout");
+        throw new ApprovalInterrupted("focus-timeout");
     }
 
     // Only a verified change gets a return path. It lives on this receipt

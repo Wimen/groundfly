@@ -32,12 +32,20 @@ public partial class DesktopBar
     ScreenTimeline? screens;
     (LiveIntent Intent, EditorSurface Surface, DesktopScreen.Layout Layout)? editBinding;
     internal bool CurrentViewSent => screens?.Latest?.Revision == dispatch.ScreenRevision;
+
+    // A task invitation has no input arguments or location. The track
+    // planner starts by requesting a newer frame. It cannot reuse this
+    // observation as permission for a click, edit or settings change.
+    internal static bool CanObserveAgain(DesktopCommand command,FrameCheck view,bool onTracks) =>
+        onTracks && view==FrameCheck.Review &&
+        command==new DesktopCommand(DesktopAction.Collaborate,command.Value);
     internal event Action<IntentProgress>? IntentChanged;
 
     void InvalidateView()
     {
         utterance?.Cancel();
         dispatch.InvalidateScreen();
+        if (screens!=null && !voiceInTask && LiveState.Text=="正在听") RefreshListening();
     }
 
     bool firstSamples;
@@ -190,6 +198,24 @@ public partial class DesktopBar
 
     void SkipTurn(object sender, RoutedEventArgs e) => CancelLivePlan();
 
+    // The meter and video acknowledgement may reach the dispatcher in
+    // either order. Neither callback owns an in-flight answer or preview.
+    const string WaitingForView = "正在获取画面", EarlySpeech = "听到了，正在获取画面";
+    internal static string? ListeningStatus(VoicePhase phase,bool samples,bool currentView) => phase switch
+    {
+        VoicePhase.Starting or VoicePhase.Hearing or VoicePhase.Interrupted or VoicePhase.Listening =>
+            samples && currentView ? "正在听" :
+            phase==VoicePhase.Hearing ? EarlySpeech :
+            samples ? WaitingForView : "准备中",
+        _ => null
+    };
+
+    void RefreshListening()
+    {
+        if (ListeningStatus(phase,firstSamples,CurrentViewSent) is { } label)
+            ShowPhase(label,working:label!="正在听");
+    }
+
     void SetPhase(VoicePhase phase)
     {
         if (phase != VoicePhase.Thinking) RetireDraft();
@@ -197,9 +223,7 @@ public partial class DesktopBar
         if (phase is VoicePhase.Hearing or VoicePhase.Thinking or VoicePhase.Starting)
             Volatile.Write(ref localSkipUntil,0);
         ShowSkipControl();
-        if (phase == VoicePhase.Starting) ShowPhase("准备中", working: true);
-        if (phase is VoicePhase.Hearing or VoicePhase.Interrupted or VoicePhase.Listening)
-            ShowPhase(firstSamples ? "正在听" : "准备中", working: !firstSamples);
+        RefreshListening();
         if (phase == VoicePhase.Thinking) ShowPhase("思考中", working: true);
         if (phase == VoicePhase.Reviewing) ShowPhase("核对中", working: true);
         if (phase == VoicePhase.Interrupted)
@@ -225,7 +249,7 @@ public partial class DesktopBar
         if (!firstSamples)
         {
             firstSamples = true;
-            ShowPhase("正在听");
+            RefreshListening();
         }
         long until = Volatile.Read(ref localSkipUntil);
         if (until != 0)
@@ -238,7 +262,7 @@ public partial class DesktopBar
 
     string InterruptedHint => dispatch.Busy || RequireFreshReview
         ? "后续已停止，之前的操作可能已生效。请核对窗口。"
-        : "本轮已停止，仍在听";
+        : "本轮已停止";
 
     internal void CancelLivePlan()
     {
@@ -681,6 +705,25 @@ public partial class DesktopBar
         }
     }
 
+    // Presentation only. An unsuccessful reset must not replace a more
+    // specific readback warning or leave a stale invitation to speak.
+    internal void SettleTaskStrip(bool resumed)
+    {
+        if (!resumed)
+        {
+            if (awaitingVoiceReturn && CollaborationOpen && IsVisible)
+                TaskStatus("语音已结束","按 Esc 收起，再点翼标开始");
+            return;
+        }
+        awaitingVoiceReturn=false;
+        EndTaskKeys();
+        CloseOverlay();
+        TaskMic.Visibility=TaskStrip.Visibility=Visibility.Collapsed;
+        TaskMicLevel.Opacity=0;
+        TaskResume.IsEnabled=false;
+        ComposerCard.Visibility=Visibility.Visible;
+    }
+
     // Called only after the original desktop tool set has been acknowledged.
     // The same host, display grant, microphone and RTC peer must still exist.
     bool ResumeListening(WindowFrame approved,bool subtitles,CancellationTokenSource? owner,CancellationToken ct)
@@ -690,12 +733,7 @@ public partial class DesktopBar
             !ReferenceEquals(desktopFrame,approved) || !FrameCurrent(approved) || !DesktopScreen.CanInteract() ||
             !TaskForeground() || dispatch.Busy || RequireFreshReview || taskControl!=null) return false;
         var result=TaskDetail.Text;
-        EndTaskKeys();
-        CloseOverlay();
-        TaskMic.Visibility=TaskStrip.Visibility=Visibility.Collapsed;
-        TaskMicLevel.Opacity=0;
-        TaskResume.IsEnabled=false;
-        ComposerCard.Visibility=Visibility.Visible;
+        SettleTaskStrip(resumed:true);
         utterance?.Cancel();
         utterance=null;
         drawing=null;
@@ -706,7 +744,7 @@ public partial class DesktopBar
         BeginFollowing(approved,subtitles,ct,afterTask:true);
         if (!Following) return false;
         SetCaption(null);
-        ShowSession("正在听",ShareMode.Live);
+        ShowSession(WaitingForView,ShareMode.Live);
         Hint.Text=result;
         FitDisplay(VisualTreeHelper.GetDpi(this).DpiScaleX);
         if (subtitles) _=LearnControlsAsync(ct);
@@ -753,6 +791,7 @@ public partial class DesktopBar
         string? guideHint = null;
         DesktopTarget? spokenOver = null;
         var timeline = screens = new ScreenTimeline();
+        bool onTracks=taskVoice!=null && wire is IQwenLiveConnection && frame.Screen!=null && scopedSource==null;
         int? spokenTitle = null;
         void BeginIntent(DesktopTarget? appAtStart, long revision, int? title)
         {
@@ -896,9 +935,11 @@ public partial class DesktopBar
                 if (plan.Steps is [{ Action:DesktopAction.Collaborate or DesktopAction.TextSize } task])
                 {
                     current.Token.ThrowIfCancellationRequested();
-                    bool permitted=task.Action==DesktopAction.TextSize
-                        ? wire is not IMossWire && view==FrameCheck.Current : canPreview;
                     bool withVoice=task.Action==DesktopAction.Collaborate && taskVoice!=null;
+                    bool observeAgain=automatic && wire is not IMossWire && withVoice && CanObserveAgain(task,view,onTracks);
+                    bool permitted=task.Action==DesktopAction.TextSize
+                        ? wire is not IMossWire && view==FrameCheck.Current : canPreview || observeAgain;
+                    trace?.Invoke($"invitation frame={view} fresh_read={observeAgain} permitted={permitted}");
                     if (!permitted || guidance || review != null || !withVoice && handoff == null ||
                         voiceEntry && task.Action==DesktopAction.Collaborate && !withVoice || !Following || !OwnsFocus() ||
                         RequireFreshReview || dispatch.Busy)
@@ -1067,7 +1108,7 @@ public partial class DesktopBar
                 originalSource.CancelAfter(remaining);
                 sharedUntil=Environment.TickCount64+(long)remaining.TotalMilliseconds;
             } : null,
-            TaskOnTracks=taskVoice!=null && wire is IQwenLiveConnection && frame.Screen!=null && scopedSource==null,
+            TaskOnTracks=onTracks,
             CapturePixels=wire is QwenRtcConnection { SupportsPixels:true } && frame.Screen!=null && scopedSource==null
                 ? VideoPixels : null,
             ScreenRevision = () => dispatch.ScreenRevision,
@@ -1129,8 +1170,9 @@ public partial class DesktopBar
             },
             Observed = uploaded =>
             {
-                if (uploaded && CurrentViewSent && LiveState.Text == "正在看新画面" && firstSamples)
-                    ShowPhase("正在听");
+                if (uploaded && !voiceInTask && skipRequests==skips && !ct.IsCancellationRequested &&
+                    firstSamples && LiveState.Text is WaitingForView or EarlySpeech or "正在看新画面")
+                    RefreshListening();
             }
         };
         try
@@ -1142,6 +1184,7 @@ public partial class DesktopBar
             else
                 await new QwenTurn(wire).ConverseDesktopAsync(capture,RunPlan,ct,guidance,detection);
             if (voiceInTask && taskVoice?.Stopped==true && IsVisible) Close();
+            else if (voiceInTask) SettleTaskStrip(resumed:false);
         }
         finally
         {

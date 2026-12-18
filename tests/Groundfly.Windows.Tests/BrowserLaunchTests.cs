@@ -85,6 +85,18 @@ internal static class BrowserLaunchTests
 
     internal static async Task Run()
     {
+        var first = new WindowChoice((nint)1,42,1234,"msedge","",false);
+        var ready = first with { Title = "Ready" };
+        bool CanRaise(WindowChoice[] windows, uint? tick = 8) =>
+            WindowCatalog.Opening.CanRaise((42,1234),first,windows,8,tick);
+        if (!CanRaise([ready]) || CanRaise([]) || CanRaise([ready,first]) ||
+            CanRaise([ready],9) || CanRaise([ready],null) ||
+            WindowCatalog.Opening.CanRaise((42,1234),first,[ready],null,null) ||
+            WindowCatalog.Opening.CanRaise((41,1234),first,[ready],8,8) ||
+            WindowCatalog.Opening.CanRaise((42,4567),first,[ready],8,8) ||
+            CanRaise([ready with { Handle = (nint)2 }]) || CanRaise([ready with { Minimized = true }]) ||
+            CanRaise([ready with { Pid = 43 }]) || CanRaise([ready with { ProcessStart = 1235 }]))
+            throw new InvalidOperationException("Browser foreground recovery lost identity, uniqueness or user input");
         if (BrowserLaunch.Resolve("cmd.exe",CancellationToken.None) != null ||
             BrowserLaunch.Resolve("https://example.com",CancellationToken.None) != null)
             throw new InvalidOperationException("A browser choice escaped the fixed aliases");
@@ -159,7 +171,17 @@ internal static partial class DesktopFollowTests
             var previews = new List<DesktopMatch>();
             int starts = 0;
             bar.IntentChanged += e => { if (e.Stage==IntentStage.Begin) starts++; };
-            var session = bar.RunDesktopSessionAsync(wire,replay.Audio(),frame,true,ct,previews.Add);
+            var session = bar.RunDesktopSessionAsync(wire,replay.Audio(),frame,true,ct,previews.Add,receipt =>
+            {
+                if (receipt.Outcome != Outcome.Unverified) return;
+                var reason = receipt.Message.StartsWith("尚未看到",StringComparison.Ordinal) ? "no-window" :
+                    receipt.Message.Contains("未到前台",StringComparison.Ordinal) ? "background" :
+                    receipt.Message.Contains("窗口尚未就绪",StringComparison.Ordinal) ? "not-ready" :
+                    receipt.Message.Contains("任务栏",StringComparison.Ordinal) ? "refused" :
+                    receipt.Message.Contains("到前台",StringComparison.Ordinal) ? "unstable" : "interrupted";
+                Console.Error.WriteLine($"Launch unverified phase={reason} started={edge.Started} " +
+                    $"edge-in-front={edge.Owns(GetForegroundWindow())}");
+            });
 
             async Task Wait(Func<bool> state)
             {
@@ -193,7 +215,7 @@ internal static partial class DesktopFollowTests
                 if (outcome != (skip ? "Stopped" : "Done") || claims != index)
                 {
                     Console.Error.WriteLine($"Launch receipt: focus={bar.FocusOwner()} active={bar.IsActive} " +
-                        $"view={bar.CurrentViewSent} hint={bar.Hint.Text}");
+                        $"view={bar.CurrentViewSent} started={edge.Started}");
                     throw new InvalidOperationException();
                 }
             }
@@ -208,6 +230,13 @@ internal static partial class DesktopFollowTests
                     !BrowserWindow.IsBrowser(browser) || previews[1].Destination!=null) throw new InvalidOperationException();
                 OpenStage = "Edge settling";
                 await BrowserLaunchTests.WaitForEdgeAsync(bar,browser,edge,session,ct);
+                foreach (var alias in new[]{"浏览器","browser","default","Edge","Microsoft Edge","msedge"})
+                {
+                    var (matches,identity)=DesktopBar.ResolveSwitch(new(DesktopAction.Switch,alias),ct);
+                    if (matches is not [var match] || match.Handle!=browser.Handle ||
+                        identity is not BrowserLaunch || !identity.Matches(browser.Handle))
+                        throw new InvalidOperationException("Browser switch lost the original Edge window");
+                }
                 await Step(2,"open_app","记事本");
                 var editor = bar.CurrentTarget;
                 OpenStage = "Notepad identity";
@@ -226,6 +255,32 @@ internal static partial class DesktopFollowTests
                     previews[4].Destination?.Handle!=browser.Handle || !edge.Owns(browser.Handle) ||
                     await Task.Run(()=>Read(editor),ct)!="开局记录") throw new InvalidOperationException();
                 Console.WriteLine("PASS / F8 blocked launch, desktop opened Edge, opened Notepad, wrote and verified text and reused Edge");
+
+                OpenStage = "independent launch guard";
+                var independent = previews[2] with { RequireUniqueDestination=true };
+                if (!DesktopBar.IndependentLaunch(independent) ||
+                    DesktopBar.IndependentLaunch(independent with { Application=null }) ||
+                    DesktopBar.IndependentLaunch(independent with { RequireUniqueDestination=false }) ||
+                    DesktopBar.IndependentLaunch(independent with { Command=new(DesktopAction.Switch,"记事本") }) ||
+                    DesktopBar.IndependentLaunch(independent with { Command=new(DesktopAction.OpenApp,"记事本",Point:new(1,2)) }) ||
+                    DesktopBar.IndependentLaunch(previews[3]))
+                    throw new InvalidOperationException("Launch exception reached a page-dependent gesture");
+                OpenStage = "movement before launch preview";
+                await Wait(()=>bar.CurrentViewSent && !bar.CanSkip);
+                replay.BeginDrawing(5);
+                await Wait(()=>starts==6);
+                var input=LastInputTick();
+                FloatingTests.MoveDuringSpeech(browser);
+                await Wait(()=>input!=LastInputTick());
+                replay.FinishDrawing(5,"""{"action":"open_app","value":"记事本"}""");
+                await Wait(()=>bar.Ready || wire.Receipts>5);
+                if (!bar.Ready || previews.Count!=6 || previews[5].RequireUniqueDestination || claims!=4)
+                    throw new InvalidOperationException("Movement must keep the choice without launching");
+                bar.CancelLivePlan();
+                await Wait(()=>wire.Receipts==6);
+                if (wire.Outcomes[5]!="Stopped" || claims!=4 || GetForegroundWindow()!=browser.Handle)
+                    throw new InvalidOperationException("A withdrawn approval switched windows");
+                Console.WriteLine("PASS / moving before the launch preview offered a cancellable choice without stealing focus");
             }
             finally
             {

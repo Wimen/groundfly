@@ -11,7 +11,7 @@ public interface IChartSurface
     bool TryEdit(MonthEdit month);
 }
 
-public enum Outcome { Done, Pointed, Stopped, Duplicate, Rejected, LostFocus, Stale, Unverified }
+public enum Outcome { Done, Pointed, Stopped, Duplicate, Rejected, LostFocus, Stale, Unverified, Dispatched }
 
 // All calls must be on the owning UI dispatcher. There is no await between
 // checking the generation, re-resolving the target, and dispatching one edit.

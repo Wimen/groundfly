@@ -11,15 +11,50 @@ public sealed class TaskIntervention
     TaskCompletionSource? held;
     long revision, speechBarrier;
     string? update;
-    bool awaitingControl;
+    bool awaitingControl, watching, rebaseWait, choosing;
+    long? missedControl, missedPosition;
+    EndRequest? ending;
 
     public QwenTrackPlanner? TrackPlanner { get; internal set; }
     public event Action? Changed;
+    // A side question may only display text. Its payload has no target,
+    // coordinates, app command, instruction update or handback flag.
+    public readonly record struct Answer(long Revision,string Text,bool OnScreen,bool Watching);
+    public event Action<Answer>? Answered;
+    internal readonly record struct EndRequest(long Revision,string Call);
+    internal EndRequest? Ending { get { lock (gate) return ending; } }
+    public bool EndingTask => Ending!=null;
+    internal bool OwnsEnd(EndRequest request)
+    {
+        lock (gate) return ending==request && revision==request.Revision && !awaitingControl && held!=null;
+    }
     public bool Paused { get { lock (gate) return held!=null; } }
-    public bool CanResume { get { lock (gate) return held!=null && !awaitingControl; } }
+    public bool CanResume { get { lock (gate) return held!=null && !awaitingControl && ending==null; } }
+    public bool NeedsSpokenChoice { get { lock (gate) return choosing; } }
+    public bool NeedsPositionHelp { get { lock (gate) return held!=null && missedPosition==revision; } }
+    public bool RepeatControl { get { lock (gate) return missedControl==revision; } }
+    public bool RepeatSpokenChoice { get { lock (gate) return choosing && missedControl==revision; } }
+    internal bool MissedControl(long expected)
+    {
+        lock (gate)
+        {
+            // A superseded utterance must never change a newer hold's UI.
+            if (!awaitingControl || held==null || expected!=revision || ending!=null) return false;
+            missedControl=expected;
+        }
+        Changed?.Invoke();
+        return true;
+    }
+    public bool RestoringWait { get { lock (gate) return held==null && watching && rebaseWait; } }
     public long Revision { get { lock (gate) return revision; } }
     internal long SpeechBarrier { get { lock (gate) return speechBarrier; } }
     public bool Current(long expected) { lock (gate) return held==null && revision==expected; }
+    // A revised request can replace the words allowed for a browser
+    // search. Never expose a pending or already superseded correction.
+    public string? PendingInstruction(long expected)
+    {
+        lock (gate) return held==null && revision==expected ? update : null;
+    }
     // Only a pre-dispatch check may signal a retired observation. Once a
     // native effect has been issued, its actual readback must be settled.
     internal sealed class Superseded : Exception { }
@@ -36,8 +71,13 @@ public sealed class TaskIntervention
         lock (gate)
         {
             held??=new(TaskCreationOptions.RunContinuationsAsynchronously);
+            if (!speech) choosing=false;
             value=++revision;
-            if (!speech) speechBarrier=value;
+            if (!speech)
+            {
+                speechBarrier=value;
+                watching=rebaseWait=false;
+            }
         }
         Changed?.Invoke();
         return value;
@@ -51,13 +91,28 @@ public sealed class TaskIntervention
     }
     // A tool asking for an explicit hold must not overwrite a newer pause
     // or a correction that arrived between display and the state transition.
-    public bool Hold(long expected)
+    public bool Hold(long expected) => Hold(expected,false,false);
+    internal bool HoldForChoice(long expected) => Hold(expected,true,false);
+    public bool RecheckSelection(long expected) => Hold(expected,true,true);
+    internal bool HoldForPosition(long expected) => Hold(expected,false,false,position:true);
+    bool Hold(long expected,bool choice,bool clearSelection,bool position=false)
     {
         lock (gate)
         {
-            if (revision!=expected || held!=null) return false;
+            if (revision!=expected || held!=null || choice && TrackPlanner==null) return false;
             held=new(TaskCreationOptions.RunContinuationsAsynchronously);
+            if (choice)
+            {
+                // There is no outstanding call for a button to answer. Only
+                // a new, attributed control may own a fresh observation.
+                choosing=awaitingControl=true;
+                // Keep a pending spoken choice through a text omission.
+                // Never reuse it after the host reports reordered results.
+                if (clearSelection) update=null;
+            }
+            watching=rebaseWait=false;
             speechBarrier=++revision;
+            if (position) missedPosition=revision;
         }
         Changed?.Invoke();
         return true;
@@ -75,6 +130,9 @@ public sealed class TaskIntervention
                 held=new(TaskCreationOptions.RunContinuationsAsynchronously);
                 speechBarrier=++revision;
             }
+            // Never infer a return to passive observation across a second,
+            // unresolved utterance. It could itself have requested a pause.
+            if (awaitingControl) watching=rebaseWait=false;
             awaitingControl=true;
         }
         Changed?.Invoke();
@@ -83,10 +141,72 @@ public sealed class TaskIntervention
     {
         lock (gate)
         {
-            if (held==null || expected!=revision || !awaitingControl || TrackPlanner==null) return false;
+            if (held==null || expected!=revision || ending!=null || !awaitingControl || TrackPlanner==null) return false;
             TrackPlanner.Handoff(spokenCall);
-            awaitingControl=false;
+            watching=rebaseWait=awaitingControl=choosing=false;
         }
+        Changed?.Invoke();
+        return true;
+    }
+    // Only a displayed visual wait may resume observation after a question.
+    // Never infer this from a proposal that may still be in flight.
+    internal void Watch(long expected,bool active)
+    {
+        lock (gate) if (revision==expected && held==null) watching=active;
+    }
+    internal bool TakeWaitBaseline(long expected)
+    {
+        lock (gate)
+        {
+            if (revision!=expected || held!=null || !watching || !rebaseWait) return false;
+            rebaseWait=false;
+            return true;
+        }
+    }
+    internal bool AcceptQuery(long expected,string spokenCall,string text,bool onScreen)
+    {
+        TaskCompletionSource? wake=null;
+        Answer answer;
+        Action<Answer> show;
+        lock (gate)
+        {
+            if (held==null || expected!=revision || ending!=null || !awaitingControl ||
+                TrackPlanner==null || Answered is not { } listener) return false;
+            show=listener;
+            // Like pause, this call owns at most one future observation.
+            // A subsequent spoken control replaces it without a second receipt.
+            TrackPlanner.Handoff(spokenCall);
+            awaitingControl=choosing=false;
+            if (watching)
+            {
+                wake=held;
+                held=null;
+                speechBarrier=++revision;
+                rebaseWait=true;
+            }
+            answer=new(revision,text,onScreen,watching);
+        }
+        try
+        {
+            Changed?.Invoke();
+            show(answer);
+        }
+        finally { wake?.TrySetResult(); }
+        return true;
+    }
+    internal bool EndTask(long expected,string spokenCall)
+    {
+        TaskCompletionSource wake;
+        lock (gate)
+        {
+            if (held==null || expected!=revision || ending!=null || !awaitingControl || TrackPlanner==null) return false;
+            ending=new(expected,spokenCall);
+            watching=rebaseWait=awaitingControl=choosing=false;
+            wake=held;
+        }
+        // Keep input revoked. Let any issued operation finish its readback
+        // before the next observer boundary acknowledges the end request.
+        wake.TrySetResult();
         Changed?.Invoke();
         return true;
     }
@@ -97,8 +217,8 @@ public sealed class TaskIntervention
         TaskCompletionSource signal;
         lock (gate)
         {
-            if (held==null || expected!=revision || awaitingControl && spokenCall==null) return false;
-            awaitingControl=false;
+            if (held==null || expected!=revision || ending!=null || awaitingControl && spokenCall==null) return false;
+            watching=rebaseWait=awaitingControl=choosing=false;
             // Publish ownership before the observer can see this hold lift.
             // A stale speech result must never claim the next observation.
             if (spokenCall!=null) TrackPlanner?.Handoff(spokenCall);
@@ -120,7 +240,7 @@ public sealed class TaskIntervention
             Task wait;
             lock (gate)
             {
-                if (held==null) return (revision,update);
+                if (held==null || ending!=null) return (revision,update);
                 wait=held.Task;
             }
             await wait.WaitAsync(ct);
@@ -182,6 +302,12 @@ public sealed class TaskVoice(Func<string,TaskIntervention,CancellationToken,Tas
         else matched();
         Control.AwaitControl();
     }
+    internal bool MissingDirective()
+    {
+        long stamp=speech;
+        speech=0;
+        return stamp!=0 && Control.MissedControl(stamp);
+    }
 
     // The microphone is already streaming. Only update the tool and its
     // instructions. Reconfiguring the active audio format or VAD can abort
@@ -194,25 +320,53 @@ public sealed class TaskVoice(Func<string,TaskIntervention,CancellationToken,Tas
             用户明确要求调整当前任务并继续，例如“把这一行改成周三”时用 revise，instruction 只填用户刚说的原话，不做任何推断。不明确、提问、否定继续、背景说话、无关内容或切换任务都用 pause。
             不执行桌面操作，不调用其他工具，不复述先前任务。每次只提交这次语音的一个决定。除 revise 外不要传 instruction。
             """,
-        tools=new[]{new {type="function",function=new {
-            name=Tool,description="控制当前任务。只听取最新一句语音。",
-            parameters=new {type="object",required=new[]{"action"}, additionalProperties=false,
-                properties=new {action=new {type="string",@enum=new[]{"pause","resume","stop","revise"}},
-                    instruction=new {type="string",maxLength=120}}}
-        }}}
+        tools=new[]{ControlTool(false)}
     };
+
+    internal static object ControlTool(bool onTracks)
+    {
+        string[] actions=onTracks ? ["pause","resume","stop","revise","end_task","query"]
+            : ["pause","resume","stop","revise"];
+        var fields=new Dictionary<string,object>
+        {
+            ["action"]=new {type="string",@enum=actions},
+            ["instruction"]=new {type="string",maxLength=120}
+        };
+        if (onTracks)
+        {
+            fields["reply"]=new {type="string",maxLength=80,description="仅 query，向用户简短回答"};
+            fields["screen_note"]=new {type="string",maxLength=80,description="仅 query，在屏幕旁留一句话"};
+        }
+        return new {type="function",function=new {
+            name=Tool,description="控制当前任务。只听取最新一句语音。",
+            parameters=new {type="object",required=new[]{"action"},additionalProperties=false,properties=fields}
+        }};
+    }
 
     internal string Apply(string? arguments,string? spokenCall=null)
     {
-        if (arguments is not {Length:>0 and <=1024} || speech==0) return "ignored";
+        if (speech==0) return "ignored";
         long stamp=speech;
         speech=0;
+        var state=ApplyDirective(arguments,spokenCall,stamp);
+        if (state=="ignored") Control.MissedControl(stamp);
+        return state;
+    }
+
+    string ApplyDirective(string? arguments,string? spokenCall,long stamp)
+    {
+        if (arguments is not {Length:>0 and <=1024}) return "ignored";
         try
         {
             using var doc=JsonDocument.Parse(arguments,new JsonDocumentOptions{AllowDuplicateProperties=false,MaxDepth=3});
             var data=doc.RootElement;
             if (data.ValueKind!=JsonValueKind.Object || !Control.Paused) return "ignored";
-            var action=RealtimeResponse.Str(data,"action");
+            string? Field(string name)
+            {
+                try { return RealtimeResponse.Str(data,name); }
+                catch (InvalidOperationException) { return null; } // Unpaired Unicode escape.
+            }
+            var action=Field("action");
             // A confirmed pause keeps its own tool pending for a later
             // manual handback. It cannot grant control over a newer hold.
             if (action=="pause" && data.EnumerateObject().Count()==1)
@@ -221,13 +375,21 @@ public sealed class TaskVoice(Func<string,TaskIntervention,CancellationToken,Tas
                 return spokenCall!=null && Control.AcceptPause(stamp,spokenCall) ? "paused" : "ignored";
             }
             if (Control.Revision!=stamp) return "ignored";
+            if (action=="query" && spokenCall!=null && data.EnumerateObject().Count()==2)
+            {
+                bool note=data.TryGetProperty("screen_note",out _);
+                var reply=Field(note ? "screen_note" : "reply");
+                return DesktopCommand.Literal(reply,80) && Control.AcceptQuery(stamp,spokenCall,reply!.Trim(),note)
+                    ? "answered" : "ignored";
+            }
             if (action=="revise" && data.EnumerateObject().Count()==2 &&
-                RealtimeResponse.Str(data,"instruction") is { } text && Control.Resume(stamp,text,spokenCall))
+                Field("instruction") is { } text && Control.Resume(stamp,text,spokenCall))
                 return "revised";
             if (data.EnumerateObject().Count()!=1) return "ignored";
             if (action=="stop") { Stopped=true; return "stopped"; }
             return action switch
             {
+                "end_task" when spokenCall!=null && Control.EndTask(stamp,spokenCall)=>"ending",
                 "resume" when Control.Resume(stamp,null,spokenCall)=>"resumed",
                 _=>"ignored"
             };

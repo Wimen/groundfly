@@ -25,6 +25,9 @@ internal sealed class LiveConversation<T>(
     int unbound;
     Task? drainDeadline;
     RealtimeResponse? response;
+    // The two tools share one provider session. A proposed action on a
+    // speech turn can only earn a rejection, never a desktop dispatch.
+    RealtimeResponse? misroutedPlan;
     ProposalHint? hint;
     DraftStream? draft;
     readonly HashSet<string> draftCalls = [];
@@ -42,7 +45,8 @@ internal sealed class LiveConversation<T>(
     long? taskSpeechStart, speechEndSample;
     bool? imageAtStop;
     Task? taskRun;
-    bool endedByVoice, unsafeReturn;
+    bool endedByVoice;
+    volatile bool unsafeReturn;
     TaskCompletionSource? controlReady;
     Action? renewListening;
 
@@ -67,7 +71,7 @@ internal sealed class LiveConversation<T>(
             input.ListeningWindow?.Invoke(remaining);
         }
         if (window!=null) renewListening=()=>Renew(false);
-        using var media = new LiveMedia(wire, input);
+        using var media = new LiveMedia(wire,input,desktop:typeof(T)==typeof(DesktopPlan));
         Task? audio = null, listening = null, screens = null, skip = null;
         Task<bool>? onset = null;
         Task<string>? packet = null;
@@ -317,6 +321,7 @@ internal sealed class LiveConversation<T>(
         hasPreview = false;
         if (response != null && !summary) interruptedResponse = response.Id;
         response = null;
+        misroutedPlan = null;
         // Only a response.created supplies the server's response ID. If it is
         // still in flight we must consume it before binding a later response.
         if (awaiting != Awaiting.Nothing) awaiting = Awaiting.Obsolete;
@@ -368,7 +373,8 @@ internal sealed class LiveConversation<T>(
         {
             // Return this invitation with the first fresh observation. The
             // next tool remains on this peer throughout the entire task.
-            active.Control.TrackPlanner=trackTask=new(active.Goal,active.Control,media,callId!,IdleResponse);
+            active.Control.TrackPlanner=trackTask=new(active.Goal,active.Control,media,callId!,IdleResponse,
+                ()=>!unsafeReturn && !endedByVoice && interruptedResponse==null && drainDeadline==null);
             callId=null;
             return result;
         }
@@ -589,7 +595,7 @@ internal sealed class LiveConversation<T>(
                     else if (blind && speaking != skipped)
                     {
                         input.Update(VoicePhase.Listening);
-                        input.Status("第一张画面还未传完，未执行操作。请稍后再说一次。");
+                        input.Status("刚才还没看到画面，未执行操作。请稍后再说一次。");
                     }
                     ClearCaption();
                     reviewItem = null;
@@ -632,7 +638,7 @@ internal sealed class LiveConversation<T>(
                     bool retry=skipped!=speaking;
                     await InterruptAsync(media,ct,silence:true);
                     media.NewAudioBuffer(speechEndSample);
-                    media.AcceptScreens();
+                    if (!media.GateDesktop) media.AcceptScreens();
                     interruptedResponse=id;
                     skipped=speaking=reviewItem=null;
                     imageAtStop=null;
@@ -662,6 +668,8 @@ internal sealed class LiveConversation<T>(
                 if (awaiting is Awaiting.Proposal or Awaiting.Summary)
                 {
                     response = new RealtimeResponse(id, voice!=null ? TaskVoice.Tool : tool);
+                    misroutedPlan = trackTask!=null && voice!=null && awaiting==Awaiting.Proposal
+                        ? new RealtimeResponse(id,QwenTurn.PlanTool) : null;
                     draft?.Clear();
                     draft = null;
                     summary = awaiting == Awaiting.Summary;
@@ -693,6 +701,7 @@ internal sealed class LiveConversation<T>(
                 if (trackTask?.Record(e)==true) break;
                 if (response != null && !summary && Str(e, "response_id") == response.Id)
                 {
+                    misroutedPlan?.Record(e);
                     if (response.Record(e))
                     {
                         hint?.Complete(e);
@@ -726,6 +735,8 @@ internal sealed class LiveConversation<T>(
                 }
                 ReportUsage(end);
                 var completed = response;
+                var wrongTool = misroutedPlan;
+                misroutedPlan = null;
                 // The real proposal, caption and execution paths own the
                 // display from now on. No draft grants action authority.
                 draft?.Clear();
@@ -746,12 +757,18 @@ internal sealed class LiveConversation<T>(
                     {
                         var state=voice.Apply(directive,idForTask);
                         if (state=="stopped") { endedByVoice=true; break; }
-                        // The planner will answer this control call once, with
-                        // the fresh observation. A terminal ack here would
-                        // close the turn before the observation can be sent.
-                        if (trackTask!=null && state is ("resumed" or "revised" or "paused")) break;
+                        // The planner owns this call until a fresh observation
+                        // or a settled end-of-task receipt. Never answer twice.
+                        if (trackTask!=null && state is ("resumed" or "revised" or "paused" or "answered" or "ending")) break;
                         await media.SendAsync(QwenTurn.Receipt(idForTask,
                             state=="ignored" ? Outcome.Rejected : Outcome.Done,true),ct);
+                    }
+                    else if (trackTask!=null && voice.MissingDirective() &&
+                        wrongTool?.Finish(end)!=null && wrongTool.CallId is { } rejected && calls.Add(rejected))
+                    {
+                        // Match both the argument packet and final output. A
+                        // rejection supplies no observation or response.create.
+                        await media.SendAsync(QwenTurn.Receipt(rejected,Outcome.Rejected,true),ct);
                     }
                     break;
                 }

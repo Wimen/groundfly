@@ -182,6 +182,7 @@ internal sealed class FrameWrite(long started, long captured, int waitMs, Func<l
     ScreenTimeline.Observation? observation = null)
 {
     long encoded, sending;
+    internal long Started => started;
     internal long Sent { get; private set; }
     bool Current => readRevision == null || readRevision() == revision;
     internal ValueTask<bool> WaitAsync(SocketGate gate, CancellationToken ct, bool avoidQueue = false)
@@ -616,26 +617,40 @@ internal sealed class LiveMedia : IDisposable
     readonly TaskCompletionSource firstAudio = new(TaskCreationOptions.RunContinuationsAsynchronously);
     Task? detached;
     int bufferVersion, audioVersion = -1;
+    // A continuous device supplies quiet PCM between utterances. An
+    // explicitly supplied clip can end at the very first block instead.
+    readonly bool liveTracks;
+    const int AudioLeadSamples=160*16; // 160 ms at 16 kHz
 
-    internal LiveMedia(IRealtimeWire wire, LiveCapture input)
+    internal bool GateDesktop { get; }
+
+    internal LiveMedia(IRealtimeWire wire, LiveCapture input, bool desktop = false)
     {
         this.input = input;
         mic = new(input,()=>input.TaskVoice is { Active:true } speech
             ? speech.Capture() : input.CaptureUtteranceStart?.Invoke());
         output = new(wire,input,mic,ReadyForImage);
         peer = wire as IQwenLiveConnection;
+        liveTracks = peer!=null && input.Audio is MicrophoneInput;
+        GateDesktop = desktop && liveTracks;
         speaker = peer is IQwenSpokenConnection { Playback:true } spoken ? spoken : null;
     }
 
     // Freeze WSS image submissions immediately at the end of speech.
-    // RTC continues to observe, but LiveIntent has sealed this turn already.
+    // A VAD boundary can also start a new provider-side RTC media buffer.
+    // Keep sampling locally. Retire older frames and let new microphone
+    // samples lead the next upload, even if speech_stopped precedes commit.
     public bool EndSpeech()
     {
-        Volatile.Write(ref responsePending,1);
+        Volatile.Write(ref publishAfter,long.MaxValue);
+        if (liveTracks) Interlocked.Increment(ref bufferVersion);
         return output.HasSentImage;
     }
 
-    int responsePending;
+    // Inference may share the provider's media buffer. Hold new desktop
+    // submissions, not capture or audio. Never flush a capture that began
+    // while a reply was outstanding, even if it completes after the reply.
+    long publishAfter;
     public long Captured => mic.Captured;
     public void ArmPreview(CancellationTokenSource current) => mic.ArmPreview(current);
     public Task ReleasePreview() => mic.ReleasePreview();
@@ -643,7 +658,7 @@ internal sealed class LiveMedia : IDisposable
     public bool NewAudioBuffer(long? closedAt)
     {
         mic.ForgetStart(closedAt, out bool corrected);
-        Volatile.Write(ref responsePending, 1);
+        Volatile.Write(ref publishAfter,long.MaxValue);
         Interlocked.Increment(ref bufferVersion);
         return corrected;
     }
@@ -652,15 +667,26 @@ internal sealed class LiveMedia : IDisposable
         // A static screen may have been sent during the quiet lead-in.
         // Offer one current image with the actual speech, even when its
         // pixels are unchanged. The one-per-second limit spans turns.
-        if (newUtterance) Interlocked.Increment(ref bufferVersion);
-        Volatile.Write(ref responsePending, 0);
+        if (newUtterance && !output.SeparateTracks) Interlocked.Increment(ref bufferVersion);
+        if (Volatile.Read(ref publishAfter)==long.MaxValue)
+            Volatile.Write(ref publishAfter,GateDesktop ? Stopwatch.GetTimestamp() : 0);
     }
     bool VideoAuthorized => input.TaskVoice is not { Active:true } active ||
         active.Control.TrackPlanner is { Capture:true };
-    bool ReadyForImage(int version) => VideoAuthorized &&
-        stopVideo?.IsCancellationRequested != true && (output.SeparateTracks ||
-        Volatile.Read(ref responsePending) == 0 && version == Volatile.Read(ref bufferVersion) &&
-        version == Volatile.Read(ref audioVersion));
+    bool ReplyAllowsImage(long started)
+    {
+        if (!GateDesktop) return output.SeparateTracks || Volatile.Read(ref publishAfter)==0;
+        // The task owns its own response IDs. Waiting for a desktop VAD
+        // reply here could strand a resumed task in FreshAsync.
+        if (input.TaskVoice is {Active:true} active)
+            return active.Control.TrackPlanner?.AllowsImage(started)==true;
+        return started>=Volatile.Read(ref publishAfter);
+    }
+    bool ReadyForImage(int version,long started) => VideoAuthorized &&
+        stopVideo?.IsCancellationRequested != true &&
+        ReplyAllowsImage(started) &&
+        (output.SeparateTracks && !liveTracks ||
+            version==Volatile.Read(ref bufferVersion) && version==Volatile.Read(ref audioVersion));
     public Task<bool> NextOnset(CancellationToken ct) => mic.NextOnset(ct);
     public bool ClaimOnset() => mic.ClaimOnset();
     internal bool Quiet => mic.Quiet;
@@ -707,11 +733,18 @@ internal sealed class LiveMedia : IDisposable
     {
         output.BindAudioSender();
         long position = 0;
+        int generation=-1;
+        long start=0;
         await foreach (var pcm in mic.ReadAll(ct))
         {
             int version = Volatile.Read(ref bufferVersion);
             await output.SendAudioAsync(new(pcm,position),ct);
+            // Read the generation before the write. A late acknowledgment
+            // can only credit its original buffer. Do not sleep, substitute
+            // silence, or stop audio, the control lane or the encoder.
+            if (generation!=version) { start=position; generation=version; }
             position += pcm.Length / 2;
+            if (liveTracks && position-start<AudioLeadSamples) continue;
             Volatile.Write(ref audioVersion, version);
             firstAudio.TrySetResult();
         }
@@ -738,9 +771,8 @@ internal sealed class LiveMedia : IDisposable
 
     async Task CaptureScreensAsync(CancellationToken ct)
     {
-        // Both Qwen transports require audio first. Wait once for acceptance
-        // of a real microphone block (even quiet PCM), not speech or remote
-        // delivery. The RTC video lane is independent after this point.
+        // A local writer acknowledgment does not prove remote delivery.
+        // Never wait for speech. Silent microphone blocks count as audio.
         await firstAudio.Task.WaitAsync(ct);
         var reports = new FrameReports(input.FrameSent);
         var interval = TimeSpan.FromMilliseconds(output.SeparateTracks ? 500 : 1000);
@@ -759,7 +791,7 @@ internal sealed class LiveMedia : IDisposable
             var observing = input.Observed != null || input.Timeline != null;
             // A detached planner owns its own window captures. An in-band
             // planner keeps the same video track, except during a hold.
-            if (VideoAuthorized && (observing || ReadyForImage(version)))
+            if (VideoAuthorized && (observing || ReadyForImage(version,Stopwatch.GetTimestamp())))
             {
                 var revision = input.ScreenRevision?.Invoke() ?? 0;
                 var started = Stopwatch.GetTimestamp();
@@ -774,7 +806,7 @@ internal sealed class LiveMedia : IDisposable
                     ? input.Timeline?.Observe(revision,started,raw.Bgrx.Span,raw.Width,raw.Height,workArea)
                     : input.Timeline?.Observe(revision,started,jpeg,workArea:workArea);
                 var uploaded = false;
-                if (ReadyForImage(version) && !output.DeferFrame && (lastSent == null ||
+                if (ReadyForImage(version,started) && !output.DeferFrame && (lastSent == null ||
                     Stopwatch.GetElapsedTime(lastSent.Value) >= interval) &&
                     (output.SeparateTracks || version != lastVersion || revision != lastRevision || !jpeg.AsSpan().SequenceEqual(lastFrame)))
                 {
@@ -791,7 +823,7 @@ internal sealed class LiveMedia : IDisposable
                         if (input.ScreenRevision==null || revision==input.ScreenRevision())
                             input.TaskVoice?.Control.TrackPlanner?.FrameWritten(video);
                     }
-                    else if (ReadyForImage(version))
+                    else if (ReadyForImage(version,started))
                     {
                         input.Observed?.Invoke(false);
                         await frame.PaceAfterDrop(ct);

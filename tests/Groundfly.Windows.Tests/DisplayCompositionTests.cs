@@ -8,8 +8,33 @@ using static Groundfly.Windows.DisplayMap;
 // Runs off the dispatcher like production capture. No real display is read.
 internal static class DisplayCompositionTests
 {
+    static void CheckTransportGeometry()
+    {
+        foreach (var (width,height) in new[] { (320,240), (640,480), (1024,768), (1280,900), (720,1280), (1279,721) })
+        {
+            byte[] data=new byte[width*height*4];
+            for (int i=0; i<width*height; i++)
+                data[4*i+(i%width<width/2 ? 0 : 2)]=255;
+            var source=new QwenPixels(data,width,height);
+            var outgoing=RtcSurface.Fit(source);
+            if (width*height<=RtcSurface.MaxPixels)
+            {
+                if (outgoing!=source) throw new InvalidOperationException("Small frames must keep the original buffer");
+                continue;
+            }
+            if (!outgoing.Valid || outgoing.Width*outgoing.Height>RtcSurface.MaxPixels ||
+                outgoing.Width%2!=0 || outgoing.Height%2!=0 ||
+                Math.Abs((double)outgoing.Width/width-(double)outgoing.Height/height)>0.004 ||
+                width==1024 && (outgoing.Width!=640 || outgoing.Height!=480) ||
+                outgoing.Bgrx.Span[0]!=255 || outgoing.Bgrx.Span[^2]!=255 ||
+                outgoing.Bgrx.Span[3]!=255 || data[3]!=0)
+                throw new InvalidOperationException("Transport copy lost an edge, source identity, or aspect ratio");
+        }
+    }
+
     internal static void Run()
     {
+        CheckTransportGeometry();
         var bounds = new Rect(-540,0,1500,900);
         var layout = new DesktopScreen.Layout(bounds, (1,new Rect(0,0,960,540)), (2,new Rect(-540,0,540,900)));
         CheckProjection(layout);

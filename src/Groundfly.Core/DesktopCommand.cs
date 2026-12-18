@@ -8,7 +8,8 @@ namespace Groundfly.Core;
 public enum DesktopAction
 {
     Point, Click, Fill, Scroll, Key, Explain, Check, Uncheck, Switch,
-    Append, NewLine, ReplaceLast, Annotation, ScreenNote, OpenApp, Collaborate, TextSize
+    Append, NewLine, ReplaceLast, Annotation, ScreenNote, OpenApp, Collaborate, TextSize,
+    WebSearch, OpenResult, OpenLink, ChooseOption
 }
 public enum MarkerShape { Box, Circle, Arrow }
 public readonly record struct ImagePoint(int X, int Y);
@@ -34,6 +35,10 @@ public sealed record DesktopCommand(DesktopAction Action, string Value, string? 
         DesktopAction.Point => (Shape switch { MarkerShape.Circle => "圈出 ", MarkerShape.Arrow => "指向 ", _ => "指出 " }) + Value,
         DesktopAction.Click => "点击 " + Value,
         DesktopAction.Switch => "切换到 " + Value,
+        DesktopAction.WebSearch => "搜索「" + Value + "」",
+        DesktopAction.OpenResult => Target == null ? "打开搜索结果" : "打开「" + Target + "」",
+        DesktopAction.OpenLink => Target == null ? "打开网页链接" : "打开「" + Target + "」",
+        DesktopAction.ChooseOption => Target == null ? "选择网页选项" : "选择「" + Target + "」",
         DesktopAction.OpenApp => Value switch
         {
             "edge" => "打开 Edge", "chrome" => "打开 Chrome", "firefox" => "打开 Firefox",

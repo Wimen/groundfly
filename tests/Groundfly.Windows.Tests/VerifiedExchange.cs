@@ -24,13 +24,22 @@ static partial class Program
                 LoadFixture("note-revise.wav","C561C7745F27762B6415BC806FF49486B87C83816F6F6DCE9776E90BCD016120"),
                 LoadFixture("note-append.wav","2417F3426A988D10844D3C01289F44DC72D13601B80143B836EE44B53DC29C27")]
             : throw new ArgumentOutOfRangeException(nameof(trial));
-        readonly int[] start = [5,-1,-1,-1];
+        readonly int[] start = [live==null && trial==Trial.Launch ? -1 : 5,-1,-1,-1];
         byte[] image = initial;
         volatile int current;
         readonly Channel<string> events = Channel.CreateUnbounded<string>();
         volatile int blocks;
         internal int SentBlocks => blocks;
         int utterances, images;
+        volatile bool launchReady;
+        internal bool WaitingForLaunchFrame => live==null && trial==Trial.Launch && !launchReady;
+        internal void StartLaunchReplay()
+        {
+            if (!WaitingForLaunchFrame || current!=0 || Volatile.Read(ref images)==0 || utterances!=0 ||
+                End[0]!=0 || Volatile.Read(ref start[0])!=-1)
+                throw new PracticeFailure("offline launch crossed the first screen boundary");
+            launchReady=true;
+        }
         bool created;
         string? pending;
         internal readonly long[] End = new long[4];
@@ -61,6 +70,7 @@ static partial class Program
         AudioHandoff peak;
         int peakBlock;
         long peakCaptureLag;
+        long peakDriverEntry, peakValidated;
         ReplayMicrophone? device;
 
         void ReportTiming(int i,long lag)
@@ -78,6 +88,8 @@ static partial class Program
                 $"pace {Ms(p.Dequeued,p.Paced)}, prepare {Ms(p.Paced,p.Waiting)}, " +
                 $"wait for socket {Ms(p.Waiting,p.Acquired)}, check permission {Ms(p.Acquired,p.Checked)}";
             Mark($"turn {i+1}, at peak sender slip in ms, {Stages(peak)}");
+            Mark($"turn {i+1}, peak permission to replay {Ms(peak.Checked,peakDriverEntry)} ms, " +
+                $"replay validation {Ms(peakDriverEntry,peakValidated)} ms");
             // The single sender cannot start another packet before this call
             // returns. Report recovery once, off the capture thread.
             var last = device!.LastHandoff;
@@ -128,8 +140,10 @@ static partial class Program
             {
                 if (stop.WaitOne(0)) return;
                 int i = current;
-                if (start[i] < 0) Volatile.Write(ref start[i], block+5);
-                var offset = (block-start[i])*FrameSize;
+                // Keep paced silence flowing while the first offline launch
+                // frame warms up. Never hold the audio sender or the socket.
+                if (start[i] < 0 && !WaitingForLaunchFrame) Volatile.Write(ref start[i], block+5);
+                var offset = start[i]<0 ? -FrameSize : (block-start[i])*FrameSize;
                 var pcm = clips[i];
                 if (offset >= 0 && offset < pcm.Length)
                 {
@@ -193,7 +207,13 @@ static partial class Program
                     if (Calls >= clips.Length || Calls != current || Calls+1 != utterances || pending != null || Volatile.Read(ref images) == 0 ||
                         End[Calls] == 0 || blocks < start[Calls]+Length(Calls) ||
                         e.GetProperty("name").GetString() != "propose_steps")
+                    {
+                        if (live==null && trial==Trial.Launch)
+                            throw new PracticeFailure($"offline launch proposal: turn={current+1}, calls={Calls}, " +
+                                $"starts={utterances}, pending={pending!=null}, frames-after-start={Volatile.Read(ref images)}, " +
+                                $"blocks={blocks}, clip-ended={End[current]!=0}, expected-end={start[current]+Length(current)}");
                         throw new PracticeFailure("unexpected proposal or incomplete media");
+                    }
                     // Only the requested proposals may reach a real
                     // desktop. A mismatch fails before execution.
                     var json = e.GetProperty("arguments").GetString();
@@ -220,6 +240,7 @@ static partial class Program
         int Length(int i) => (clips[i].Length+FrameSize-1)/FrameSize;
         public async Task SendAsync(string json,CancellationToken ct)
         {
+            var entered = Stopwatch.GetTimestamp();
             using var doc = JsonDocument.Parse(json);
             var e = doc.RootElement;
             var type = e.GetProperty("type").GetString();
@@ -260,7 +281,9 @@ static partial class Program
                         sendSlip = Math.Abs(lag);
                         peak = device!.LastHandoff;
                         peakBlock = block-first+1;
-                        peakCaptureLag = lag - (long)Math.Round(Stopwatch.GetElapsedTime(peak.Captured).TotalMilliseconds);
+                        peakDriverEntry = entered;
+                        peakValidated = Stopwatch.GetTimestamp();
+                        peakCaptureLag = lag - (long)Math.Round(Stopwatch.GetElapsedTime(peak.Captured,peakValidated).TotalMilliseconds);
                     }
                     if (offset + n == clips[i].Length) finalLag = lag;
                 }

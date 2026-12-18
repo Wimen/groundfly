@@ -66,6 +66,29 @@ The original trial driver logged the second-turn permission check before applyin
 
 ## A full game after the user selects a site
 
+[Watch from the first spoken request to the return to listening, 157 s](voice/voice-turns.mp4) · [Windows trial](https://github.com/Wimen/groundfly/actions/runs/50332711448) · [Driver](https://github.com/Wimen/groundfly/blob/cebda137a02ad865a7197fa0235c1bd2fb452863/tests/Groundfly.Windows.Tests/WebTrial.cs)
+
+Three synthetic requests opened Edge, searched the web with site choice reserved for the user, and continued after the user set up local play. A test participant chose a visible heading on a public search page and changed the game mode. The assistant sent no video frames during that hold. At 00:44 a short invitation appeared beside the board. After that the participant and Omni took turns without another utterance.
+
+| Black (native test input) | White (Qwen Omni) | Black release to white in site history |
+| --- | --- | --- |
+| H8 | J7 | 6.72 s |
+| G8 | J8 | 7.12 s |
+| I8 | J9 | 6.94 s |
+| F8 | G9 | 7.25 s |
+| H7 | L8 | 6.88 s |
+| H9 | L9 | 7.11 s |
+| H6 | L11 | 6.99 s |
+| H10 | The site and the assistant reported a black win | Game over after 15 moves |
+
+All seven white moves came from Omni tool calls. A separate observer read site history and verified the outcome. Black followed a fixed priority list and skipped occupied positions. No moves, rules or site records were supplied to the app by the test. This run used the same app source as the next two recordings. The updated driver supplied the outer microphone lifetime and required the peer to resume sending media after the verdict. It observed four new video frames on the original connection with no microphone restart. This driver used injected speech and an isolated Edge profile, without a physical microphone or a fresh installation.
+
+Median time to observe white was 6.99 s. The next invitation took a further 5.33 s after local dispatch readback. Across board decisions from frame four onward, a fresh observation took a median 3.95 s and the planner responded in another 0.98 s. The participant waited for each invitation. These are separate measurements, not a guarantee for users who play immediately.
+
+The recording preserves the elapsed time of 1,012 desktop samples (median gap 160 ms, maximum 282 ms). It shows Edge and Groundfly on a neutral background, with the three synthetic inputs at their measured offsets. Only temporary search tracking parameters are masked. SHA-256 `fcbdd8883bd9391902c61bd9d78911f7986267cd9b73f4e9c43c4f1ccc51b4ff`.
+
+### An earlier run that stopped listening
+
 [Watch the uncut 145 s session](voice/voice-game.mp4) · [Windows trial](https://github.com/Wimen/groundfly/actions/runs/50330898214) · [Driver](https://github.com/Wimen/groundfly/blob/a108058ac3cdec97144b67a596ecd1302c32f345/tests/Groundfly.Windows.Tests/WebTrial.cs) · [Test participant](https://github.com/Wimen/groundfly/blob/a108058ac3cdec97144b67a596ecd1302c32f345/tests/browser/user_handoff.py)
 
 The user explicitly asked to choose the site. Three synthetic requests shared one RTC peer. Edge came to the foreground 4.25 s after the first request. Groundfly verified a web search 8.79 s after the second and paused for the user. A test participant scrolled the results, selected a visible heading for a reviewed site and opened a two-player board. The mic stayed open and no video frames were sent during the hold. After “I opened the board, continue,” the first on-screen invitation appeared in 8.10 s. Play continued without further speech.

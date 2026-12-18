@@ -10,9 +10,9 @@
 
 **Groundfly 0.1.0** adds a small wing at the top of your desktop. Ask it to mark a control, open an app or edit a note. Watch the preview, interrupt a request or take over at any point. The interface is in Simplified Chinese.
 
-**Windows recordings from the development branch** · [From “Open the browser” to game over · 145 s](docs/voice/voice-game.mp4) · [When the assistant needs help · 109 s](docs/voice/voice-handback.mp4)
+**Windows recordings from the development branch** · [From “Open the browser” to listening again · 157 s](docs/voice/voice-turns.mp4) · [When the assistant needs help · 109 s](docs/voice/voice-handback.mp4)
 
-In both live sessions, a simulated user picks a search result, opens a local two-player board and plays black. Omni chooses white. In the first recording the site declares black the winner and Groundfly reports the result. In the second, repeated targeting errors stop play. Both use synthetic speech and preserve elapsed time. In the 0.1.0 installer you still click the canvas yourself. [Measurements and limitations](docs/validation.md#a-full-game-after-the-user-selects-a-site)
+In both live sessions, a simulated user picks a search result, opens a local two-player board and plays black. Omni chooses white. In the first recording Omni plays seven white moves, the site declares black the winner and Groundfly returns to listening. In the second, repeated targeting errors stop play. Both use synthetic speech and preserve elapsed time. In the 0.1.0 installer you still click the canvas yourself. [Measurements and limitations](docs/validation.md#a-full-game-after-the-user-selects-a-site)
 
 <p align="center">
   <img src="docs/voice/listening.png" alt="Listening for a voice request" width="365">

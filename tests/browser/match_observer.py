@@ -52,7 +52,7 @@ def permitted(home, number):
     return marker(home / f"wait-{number}")
 
 
-def foreground(title):
+def foreground(title, *, opening=False):
     """Verify the top-level browser before publishing its HWND or clicking."""
     if sys.platform != "win32":
         return 0  # local headless harness only
@@ -70,6 +70,21 @@ def foreground(title):
     hwnd = user.GetForegroundWindow()
     pid = w.DWORD()
     name = c.create_unicode_buffer(32768)
+    if opening:
+        candidates = []
+        enum = c.WINFUNCTYPE(w.BOOL, w.HWND, w.LPARAM)
+        user.IsWindowVisible.argtypes = [w.HWND]
+        @enum
+        def scan(window, data):
+            if (user.IsWindowVisible(window) and user.GetClassNameW(window, name, len(name)) and
+                    name.value == "Chrome_WidgetWin_1" and user.GetWindowTextW(window, name, len(name)) and
+                    title and title in name.value):
+                candidates.append(window)
+            return True
+        user.EnumWindows.argtypes = [enum, w.LPARAM]
+        user.EnumWindows(scan, 0)
+        require(len(candidates) == 1, "no unique isolated Edge title")
+        hwnd = candidates[0]
     require(hwnd and user.GetClassNameW(hwnd, name, len(name)) and
             name.value == "Chrome_WidgetWin_1", "browser not foreground")
     require(user.GetWindowTextW(hwnd, name, len(name)) and title and title in name.value,
@@ -109,10 +124,10 @@ def prepare(board):
     # A fresh Edge profile can update its native title shortly after load.
     for _ in range(12):
         try:
-            return foreground(page.title())
+            return foreground(page.title(), opening=True)
         except RuntimeError:
             page.wait_for_timeout(100)
-    return foreground(page.title())
+    return foreground(page.title(), opening=True)
 
 
 def terminal(page):

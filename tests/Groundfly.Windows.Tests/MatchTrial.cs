@@ -60,6 +60,11 @@ internal sealed partial class RtcAcceptance
     async Task StartMatch(CloudProfile profile)
     {
         Stage("independent-player");
+        var welcome=new Window { Width=340, Height=90, Title="Groundfly · Windows",
+            WindowStartupLocation=WindowStartupLocation.CenterScreen };
+        welcome.Show();
+        welcome.Activate();
+        await Task.Delay(220);
         byte[] clip=Program.MatchRequest();
         using var player=Process.Start(new ProcessStartInfo("python",
             "-B tests/browser/match_observer.py --sync match-signal --seconds 220 --rounds 0 --delay-ms 2400")
@@ -70,6 +75,16 @@ internal sealed partial class RtcAcceptance
             while(!Has("ready") && !player.HasExited && !Has("failed")) await Task.Delay(120,preparation.Token);
             Require(Has("ready") && !Has("failed") && !player.HasExited);
             nint hwnd=nint.Parse(File.ReadAllText(Flag("hwnd")));
+            var page=new DesktopTarget(hwnd);
+            using var browser=Process.GetProcessById(page.Pid);
+            Require(page.Visible && browser.ProcessName.Equals("msedge",StringComparison.OrdinalIgnoreCase)
+                && BrowserWindow.IsBrowser(page,chromiumOnly:true));
+            Stage("activate-page");
+            welcome.Activate();
+            Native.SetForegroundWindow(hwnd);
+            await Task.Delay(400);
+            welcome.Close();
+            await Task.Delay(350);
             var edge=DesktopTarget.ForDesktop(hwnd);
             Stage("independent-window");
             Require(edge.Handle==hwnd && edge.Visible && Native.GetForegroundWindow()==hwnd &&

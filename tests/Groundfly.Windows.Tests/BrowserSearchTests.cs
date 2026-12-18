@@ -76,6 +76,8 @@ internal static class BrowserSearchTests
             var hit=element.TryGetClickablePoint(out var pt);
             bool contains=Get(ControlType.Document).Any(d=>d.Current.BoundingRectangle.Contains(element.Current.BoundingRectangle));
             string host=Uri.TryCreate(href,UriKind.Absolute,out var link)?link.Host:"none";
+            if (contains && Uri.CheckHostName(host)==UriHostNameType.Dns && host.Length<64)
+                Console.WriteLine($"SEARCH public result host={host}");
             Console.WriteLine($"SEARCH probe parentPID={element.Current.ProcessId==browser.Pid} clickable={hit} contains={contains} bing={host.EndsWith(".bing.com")}");
             Console.WriteLine($"SEARCH link name={element.Current.Name.Length} keyword={element.Current.Name.Contains("五子棋")} invoke={invoke} https={href?.StartsWith("https:")} chain={string.Join('/',levels)}");
         }

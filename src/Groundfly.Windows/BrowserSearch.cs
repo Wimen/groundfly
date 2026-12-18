@@ -89,7 +89,7 @@ internal static partial class BrowserSearch
             ct.ThrowIfCancellationRequested();
             if (Scope != ControlScope.Read(target) || !InputSurface.Available(target.Handle) ||
                 GetForegroundWindow() != target.Handle || Tick == null || LastInputTick() != Tick ||
-                new[] { 1,2,4,5,6,13,0x10,0x11,0x12,0x54,0x5b,0x5c }.Any(k => GetAsyncKeyState(k)<0))
+                new[] { 1,2,4,5,6,13,0x10,0x11,0x12,0x4b,0x54,0x5b,0x5c }.Any(k => GetAsyncKeyState(k)<0))
                 throw new DesktopDispatch.InputChanged();
         }
 
@@ -160,22 +160,24 @@ internal static partial class BrowserSearch
             "edge://newtab/" or "edge://newtab" or "edge://new-tab-page/" or
             "chrome://newtab/" or "chrome://newtab" or "chrome://new-tab-page/";
 
-        // The only possible keyboard inputs are Ctrl+T and Enter. If Windows
+        // Only fixed Ctrl+T, Ctrl+K and Enter can be sent. If Windows
         // accepts only a prefix, release just the keys that prefix left down.
-        internal void Gesture(bool newTab)
+        internal enum Shortcut : ushort { NewTab=0x54, Search=0x4b, Submit=13 }
+        internal void Gesture(Shortcut shortcut)
         {
+            bool modified = shortcut != Shortcut.Submit;
             var ctrl = new WindowNavigation.Input { Type=1, Code=0x11 };
-            var key = new WindowNavigation.Input { Type=1, Code=(ushort)(newTab ? 0x54 : 13) };
+            var key = new WindowNavigation.Input { Type=1, Code=(ushort)shortcut };
             var up = key with { Flags=2 };
             var release = ctrl with { Flags=2 };
-            WindowNavigation.Input[] strokes = newTab ? [ctrl,key,up,release] : [key,up];
+            WindowNavigation.Input[] strokes = modified ? [ctrl,key,up,release] : [key,up];
             int size = Marshal.SizeOf<WindowNavigation.Input>();
             Check();
             uint sent = SendInput((uint)strokes.Length,strokes,size);
             if (sent != strokes.Length)
             {
-                if (sent == (newTab ? 2 : 1)) SendInput(1,[up],size);
-                if (newTab && sent is > 0 and < 4) SendInput(1,[release],size);
+                if (sent == (modified ? 2 : 1)) SendInput(1,[up],size);
+                if (modified && sent is > 0 and < 4) SendInput(1,[release],size);
                 throw new InvalidOperationException("浏览器未完整接收按键，已停止。");
             }
             Tick = LastInputTick();
@@ -190,7 +192,7 @@ internal static partial class BrowserSearch
             throw new InvalidOperationException("未找到浏览器的地址栏或活动标签页。");
         browser.Check();
         ticket.Claim();
-        browser.Gesture(newTab:true);
+        browser.Gesture(Browser.Shortcut.NewTab);
         if (!browser.Until(14000,() => browser.Tab() is { } active && browser.Address() is { } edit &&
                 browser.Fresh(original,active,edit)) ||
             browser.Tab() is not { } tab || browser.Address() is not { } field ||
@@ -198,17 +200,21 @@ internal static partial class BrowserSearch
             value.Current.IsReadOnly || !browser.Fresh(original,tab,field))
             return new(Outcome.Unverified,"无法确认新标签页，未输入搜索词。");
 
-        // The browser's forced-search prefix disambiguates single words from
-        // intranet hosts. Never accept an autocompleted address or suggestion.
-        string phrase = "? " + query;
+        // Request the browser's native search mode, with no punctuation in
+        // the query itself. Never accept an address or an autocompletion.
+        browser.Gesture(Browser.Shortcut.Search);
+        if (!browser.Until(1500,() => browser.Preserved(original) && browser.Selected(tab) &&
+                field.Current.HasKeyboardFocus && value.Current.Value.Trim() is "" or "?") ||
+            browser.Address() is not { } search || !Automation.Compare(search,field))
+            return new(Outcome.Unverified,"无法确认浏览器搜索框，未输入搜索词。");
         browser.Check();
-        value.SetValue(phrase);
-        if (!browser.Until(1400,() => value.Current.Value == phrase && field.Current.HasKeyboardFocus) ||
+        value.SetValue(query);
+        if (!browser.Until(1400,() => value.Current.Value == query && field.Current.HasKeyboardFocus) ||
             !browser.Preserved(original) || !browser.Selected(tab) || browser.Address() is not { } address ||
-            !Automation.Compare(field,address) || !field.Current.HasKeyboardFocus || value.Current.Value != phrase)
+            !Automation.Compare(field,address) || !field.Current.HasKeyboardFocus || value.Current.Value != query)
             return new(Outcome.Unverified,"搜索词未能核对，已保留新标签页。");
 
-        browser.Gesture(newTab:false);
+        browser.Gesture(Browser.Shortcut.Submit);
         if (!browser.Until(9000,() => browser.Preserved(original) && browser.Selected(tab) &&
                 browser.Page() is { } doc && PageUrl(doc) is { } url && SearchPage(url,query)))
             return new(Outcome.Unverified,"搜索已提交，尚未核对网页。请查看浏览器。") { GestureTick=browser.Tick };

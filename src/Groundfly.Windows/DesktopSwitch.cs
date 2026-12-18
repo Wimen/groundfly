@@ -33,9 +33,23 @@ public partial class DesktopBar
         ? hwnd == window.Handle && GetWindowThreadProcessId(hwnd,out var pid) != 0 && pid == window.Pid
         : opening?.Activating(hwnd) == true;
 
-    static (WindowChoice[] Windows, IAppLaunch? App) ResolveSwitch(DesktopCommand command, CancellationToken ct)
+    internal static bool IndependentLaunch(DesktopMatch match) =>
+        match is { Method:Mechanism.Switch, RequireUniqueDestination:true, Application.CanPreview:true } &&
+        match.Command == new DesktopCommand(DesktopAction.OpenApp,match.Command.Value);
+
+    internal static (WindowChoice[] Windows, IAppLaunch? App) ResolveSwitch(DesktopCommand command, CancellationToken ct)
     {
-        if (command.Action == DesktopAction.Switch) return (WindowCatalog.Find(command.Value,ct),null);
+        if (command.Action == DesktopAction.Switch)
+        {
+            if (command!=new DesktopCommand(DesktopAction.Switch,command.Value)) return ([],null);
+            // Search all open browsers first. The OS default need not be
+            // open, and a choice between windows always belongs to the user.
+            var windows=WindowCatalog.Find(command.Value,ct);
+            if (windows is [var only] && InstantCommand.BrowserAlias(command.Value)!=null &&
+                WindowCatalog.ResolveBrowser(only.App,ct) is { } browser && browser.Matches(only.Handle))
+                return (windows,browser);
+            return (windows,null);
+        }
         if (command != new DesktopCommand(DesktopAction.OpenApp,command.Value)) return ([],null);
         IAppLaunch? app = command.Value switch
         {
@@ -60,7 +74,18 @@ public partial class DesktopBar
         using var limit = CancellationTokenSource.CreateLinkedTokenSource(ct);
         limit.CancelAfter(2600);
         var token = limit.Token;
-        var (choices,application) = await Task.Run(() => ResolveSwitch(command,token),token).WaitAsync(token);
+        WindowChoice[] choices;
+        IAppLaunch? application;
+        try
+        {
+            (choices,application) = await Task.Run(() => ResolveSwitch(command,token),token).WaitAsync(token);
+        }
+        catch (OperationCanceledException) when (limit.IsCancellationRequested && !ct.IsCancellationRequested)
+        {
+            if (generation != version || target != selected || !OwnsFocus()) throw;
+            Hint.Text = "查找应用超时，请再试一次。";
+            return false;
+        }
         ct.ThrowIfCancellationRequested();
         if (generation != version || target != selected || !OwnsFocus()) throw new OperationCanceledException();
         if (choices.Length == 0 && application == null)
@@ -81,7 +106,8 @@ public partial class DesktopBar
             ActionLabel.Text = "切到哪个窗口？";
             Hint.Text = "";
             Chooser.Visibility = Visibility.Visible;
-            Choices.ItemsSource = choices.Select((w,i) => new Destination(w,w.Title,
+            Choices.ItemsSource = choices.Select((w,i) => new Destination(w,w.Title.Length==0
+                ? application?.Name ?? WindowCatalog.DisplayName(w.Handle,w.App) : w.Title,
                 $"{i+1}   ·   {WindowCatalog.DisplayName(w.Handle,w.App)}" + (w.Minimized ? "   ·   已最小化" : ""))).ToArray();
             Position();
         }
@@ -113,7 +139,8 @@ public partial class DesktopBar
             match = pending = WithEvidence(match,turn,1);
         ActionLabel.Text = choice == null ? $"打开 {application!.Name}" :
             $"切换到 {application?.Name ?? WindowCatalog.DisplayName(choice.Handle,choice.App)}";
-        Hint.Text = choice?.Title ?? (automatic ? "即将打开" : "确认后打开应用");
+        Hint.Text = choice is { Title.Length:>0 } ? choice.Title :
+            choice!=null ? (automatic ? "即将切换" : "确认后切换窗口") : (automatic ? "即将打开" : "确认后打开应用");
         Position();
         Confirm.IsEnabled = !automatic;
         notify?.Invoke(match);
@@ -146,7 +173,12 @@ public partial class DesktopBar
         }
         catch (OperationCanceledException)
         {
-            if (approval==gate) InterruptPlan();
+            if (approval==gate)
+            {
+                InterruptPlan();
+                if (IsVisible && !ct.IsCancellationRequested)
+                    Hint.Text = "未能确认应用状态，请检查前台窗口。";
+            }
             return Outcome.Stopped;
         }
         catch (DesktopDispatch.InputChanged changed)
@@ -186,6 +218,7 @@ public partial class DesktopBar
             throw new InvalidOperationException();
         using var limit = CancellationTokenSource.CreateLinkedTokenSource(ct);
         var next = match.Destination;
+        if (next==null && match.Command.Action!=DesktopAction.OpenApp) throw new InvalidOperationException();
         var launch = next == null ? new WindowCatalog.Opening(match.Application ?? throw new InvalidOperationException()) : null;
         limit.CancelAfter(launch == null ? 3000 : 9000);
         switching = next;
@@ -196,7 +229,8 @@ public partial class DesktopBar
         try
         {
             var receipt = await dispatch.RunAsync(ticket => launch != null ? launch.Run(foreground,ticket,source) :
-                    WindowCatalog.Activate(match.Destination!,foreground,ticket,uniqueRequest,source,match.Application),
+                    WindowCatalog.Activate(match.Destination!,foreground,ticket,uniqueRequest,source,match.Application,
+                        switchOnly:match.Command.Action==DesktopAction.Switch),
                 limit.Token,dispatchSession,DispatchStarted is { } started ? () => started(match) : null,
                 match.Evidence?.LocalRevision, input);
             // The focus change was issued. Any loss of identity now leaves an

@@ -21,6 +21,9 @@ public static partial class Collaboration
     // task state. In particular, a cleared text editor is not a checkpoint.
     public sealed record View(byte[] Image,string Facts,bool CompleteState=false,bool UserResumed=false)
     {
+        // An overlay belongs to this observation. It never reaches the
+        // application executor, even on a host without a drawing surface.
+        public Func<DesktopCommand,CancellationToken,Task<Outcome>>? ShowDrawing { get; init; }
         public ReadChange? ReadChangedView { get; init; }
         // A read-only check can veto a contradiction, never replace the proposal.
         public Func<Decision,string?>? Conflict { get; init; }
@@ -63,6 +66,7 @@ public static partial class Collaboration
         internal CancellationToken Moved { get; init; }
         public bool Reconsidering => Receipt=="Rejected";
         internal bool CompleteState { get; }
+        internal bool ChangedAfterDrawing { get; init; }
         internal bool AfterVerifiedAction => CompleteState && Receipt=="Done" && last?.Command!=null;
         internal TaskTools Tools => TaskTools.Desktop;
         internal bool HasGoal(string requested) => goal==requested;
@@ -105,7 +109,9 @@ public static partial class Collaboration
             ReferenceEquals(previous.session,session) && previous.goal==goal && ReferenceEquals(last,step) &&
             Number==previous.Number+1 && Number<=MaxFrames &&
             (previous.Refused!=null ? Receipt=="Rejected" && ReferenceEquals(previous.Refused,step) :
-                !step.Terminal && (step.Waiting ? Receipt is "Changed" or "Resumed" : Receipt is "Done" or "Stale" or "HandedBack" or "AlreadySatisfied"));
+                !step.Terminal && (step.Waiting ? Receipt is "Changed" or "Resumed" :
+                    step.IsDrawing ? Receipt is "Displayed" or "Stale" :
+                    Receipt is "Done" or "Stale" or "HandedBack" or "AlreadySatisfied"));
     }
 
     // At most one local comparison runs at a time. No transient frame
@@ -196,7 +202,9 @@ public static partial class Collaboration
             var turn=new Turn(session,frames,goal,facts,last,receipt,current.CompleteState,update,
                 progress.Snapshot(frames,waits))
             {
-                Intervention=revision,CanCheck=current.Conflict!=null || current.StillCurrent!=null,
+                Intervention=revision,CanCheck=current.Conflict!=null || current.StillCurrent!=null || current.ShowDrawing!=null,
+                ChangedAfterDrawing=receipt=="Displayed" && prior!=null &&
+                    (interrupted || current.Facts!=prior.Facts || !current.Image.AsSpan().SequenceEqual(prior.Image)),
                 ReadChangedView=current.ReadChangedView,Moved=moved?.Token ?? default
             };
             Stage(Phase.Observed);
@@ -240,6 +248,8 @@ public static partial class Collaboration
             token.ThrowIfCancellationRequested();
             if (step==null) return End(Stop.Invalid);
             Stage(Phase.Proposed);
+            bool repeat=receipt=="Displayed" && !turn.ChangedAfterDrawing && step.IsDrawing &&
+                step.Command==last?.Command && step.Action!="annotation";
             prior=current;
             last=step;
             lastRevision=revision;
@@ -276,6 +286,7 @@ public static partial class Collaboration
             // Only unissued proposals can be reconsidered on an unchanged
             // screen. The new frame still spends budget and gets a new ID.
             conflict=step.Action=="blocked" ? null : current.Conflict?.Invoke(step);
+            if (repeat) conflict="这条标注已显示。请等待用户或继续下一步。";
             if (conflict==null && control!=null && turn.CanCheck && verifiedEdit!=null &&
                 step.Command==verifiedEdit)
                 conflict="相同输入已核对成功，本轮没有重复写入。请核对剩余目标，不确定时请用户接手。";
@@ -286,8 +297,39 @@ public static partial class Collaboration
                 Stage(Phase.Withheld);
                 continue;
             }
-            objections=0;
-            if (!step.Terminal && (frames>=MaxFrames || !step.Waiting && actions>=MaxActions)) return End(Stop.Limit);
+            if (!step.IsDrawing) objections=0;
+            if (!step.Terminal && (frames>=MaxFrames || !step.Waiting && !step.IsDrawing && actions>=MaxActions)) return End(Stop.Limit);
+            if (step.IsDrawing)
+            {
+                if (current.ShowDrawing==null) return End(Stop.Invalid);
+                Outcome result;
+                try { result=await current.ShowDrawing(step.Command!,token).WaitAsync(token); }
+                catch (TaskIntervention.Superseded) when (control?.Current(revision)==false) { result=Outcome.Stale; }
+                token.ThrowIfCancellationRequested();
+                if (result==Outcome.Stale || control?.Current(revision)==false)
+                {
+                    Stage(Phase.Withheld);
+                    receipt="Stale";
+                }
+                else if (result==Outcome.Pointed)
+                {
+                    objections=0;
+                    Stage(Phase.Presented);
+                    display(step);
+                    receipt="Displayed";
+                }
+                else
+                {
+                    if (result!=Outcome.Rejected || ++objections>2 || !turn.Reject(step)) return End(Stop.Invalid);
+                    conflict="未显示这条标注。请重新确认位置或标注编号，也可以直接等待用户。";
+                    Stage(Phase.Withheld);
+                    receipt="Rejected";
+                }
+                // Capture exclusion means a successful drawing does not
+                // change app pixels. The model still owes the next decision.
+                refreshView=true;
+                continue;
+            }
             // A point on a picture can be shown to the user, but has no
             // independent control identity or automatic write receipt.
             bool visual=step.Command?.Point!=null;

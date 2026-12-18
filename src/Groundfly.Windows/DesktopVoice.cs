@@ -45,7 +45,7 @@ public partial class DesktopBar
     volatile VoicePhase phase;
     long localSkipUntil;
     internal bool CanSkip => livePlan != null || skipRequests != null &&
-        (phase is VoicePhase.Hearing or VoicePhase.Thinking or VoicePhase.Reviewing || Highlighted ||
+        (phase is VoicePhase.Hearing or VoicePhase.Thinking or VoicePhase.Reviewing || Highlighted || VisibleNotes!=null ||
             Volatile.Read(ref localSkipUntil) > Environment.TickCount64);
 
     static bool AdjustVoice => (Keyboard.Modifiers & ModifierKeys.Shift) != 0;
@@ -243,6 +243,7 @@ public partial class DesktopBar
     internal void CancelLivePlan()
     {
         if (!CanSkip) return;
+        DropNotes();
         RetireDraft();
         InvalidateView();
         Volatile.Write(ref localSkipUntil,0);
@@ -359,6 +360,7 @@ public partial class DesktopBar
 
     void EndSharing()
     {
+        DropNotes();
         EndTaskSkip();
         TaskMic.Visibility=Visibility.Collapsed;
         TaskMicLevel.Opacity=0;
@@ -782,6 +784,13 @@ public partial class DesktopBar
             IsWindowVisible(owner) && !IsIconic(owner) && DesktopScreen.IsCurrent(frame) &&
             ReferenceEquals(desktopFrame,frame) && !ct.IsCancellationRequested;
         var displays = scopedSource == null && frame.Screen is { Count: > 1 } multi ? new LiveDisplays(multi) : null;
+        void DisplayChanged()
+        {
+            bool active = utterance is { Open:true };
+            InvalidateView();
+            if (active && !ct.IsCancellationRequested)
+                Hint.Text = "已切换屏幕，请在新屏幕上重新说一次。";
+        }
         // Compute optional local evidence on the detached, unscaled desktop
         // bitmap. The encoder still receives the entire original image.
         EditorSurface? observedEditor=null;
@@ -807,7 +816,7 @@ public partial class DesktopBar
         {
             if (!FrameCurrent(frame) || scopedSource!=null || frame.Screen==null)
                 throw new InvalidOperationException("Source changed");
-            var view = displays?.Prepare(target, dispatch.ScreenRevision, InvalidateView);
+            var view = displays?.Prepare(target, dispatch.ScreenRevision, DisplayChanged);
             var selected=target;
             return await Task.Run(() => CaptureDesktop(selected,view,
                 compose=>DesktopScreen.CaptureVideo(frame,compose)), token).WaitAsync(token);
@@ -818,7 +827,7 @@ public partial class DesktopBar
             // An isolated integration session can supply a narrower source.
             // Never fall back to a desktop image if its capture fails.
             if (scopedSource != null) return await scopedSource(token);
-            var view = displays?.Prepare(target, dispatch.ScreenRevision, InvalidateView);
+            var view = displays?.Prepare(target, dispatch.ScreenRevision, DisplayChanged);
             var selected=target;
             var changed = await Task.Run(() => frame.Screen != null ?
                 CaptureDesktop(selected,view,compose=>DesktopScreen.Capture(frame,compose)) :
@@ -842,7 +851,11 @@ public partial class DesktopBar
             }
             if (intent is not { Open:true } || intent != utterance || token.IsCancellationRequested)
                 return Outcome.Stopped;
-            if (Following && spokenTitle != WindowCatalog.TitleStamp(target))
+            // A single, argument-free launch is independent of the source
+            // document. ResolveSwitch still verifies the app identity.
+            bool appOnly = plan.Steps is [var launch] &&
+                launch == new DesktopCommand(DesktopAction.OpenApp,launch.Value);
+            if (Following && !appOnly && spokenTitle != WindowCatalog.TitleStamp(target))
             {
                 InvalidateView();
                 InterruptPlan();

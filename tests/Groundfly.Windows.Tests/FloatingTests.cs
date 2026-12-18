@@ -304,7 +304,17 @@ static partial class FloatingTests
     struct MouseInput
     {
         [FieldOffset(0)] public uint Type;
+        [FieldOffset(8)] public int Dx;
         [FieldOffset(20)] public uint Flags;
+    }
+
+    internal static void MoveDuringSpeech(DesktopTarget owner)
+    {
+        if (!DayRecorder.Allowed || Environment.GetEnvironmentVariable("GITHUB_ACTIONS")!="true" ||
+            !Environment.Is64BitProcess || GetForegroundWindow()!=owner.Handle ||
+            !InputSurface.Available(owner.Handle) ||
+            SendInput(1,[new() { Flags=1, Dx=2 }],Marshal.SizeOf<MouseInput>())!=1)
+            throw new InvalidOperationException("Unable to move the pointer on the isolated desktop");
     }
 
     internal static void SettingsEscape(DesktopTarget settings)

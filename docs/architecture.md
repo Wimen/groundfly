@@ -65,6 +65,8 @@ sequenceDiagram
 | Control | One selected DataChannel carries Qwen events. The first `session.updated` unlocks the tracks. The first local PCM submission completes before desktop video starts. The desktop defaults to semantic VAD. Further tool updates keep the negotiated media and VAD unchanged. |
 | Timing | Local capture times, screen revisions and sender statistics constrain stale decisions. The application has no server acknowledgment of which frame the model selected, custom H.264 SEI, forced keyframe or hardware encoder guarantee. |
 
+[Desktop video](../src/Groundfly.Windows/Media/RtcSurface.cs) keeps the full field of view and scales the WebRTC copy to at most 307,200 pixels. Chromium adapts bitrate within the two-frame-per-second budget. Local change detection and a separate read-only view retain the original capture. A [1024 × 768 trial](https://github.com/Wimen/groundfly/actions/runs/50255347468) hit a frame length limit of 262144. [Reducing only the transport copy](https://github.com/Wimen/groundfly/actions/runs/50255073175) let the same microphone sample open Notepad. These client settings cannot guarantee the encoded size of every frame.
+
 The WebRTC peer never sends manual audio or image buffer commits. A failed peer closes the session. The optional [connection check](../src/Groundfly.Core/QwenConnectionCheck.cs) opens a disposable peer with a built-in Mandarin clip and a random five-digit challenge. The dialog requires a completed, matching answer before it reports success. It opens no microphone, captures no screen and cannot run tools. It tests model access at that moment. It cannot establish device access or future service availability.
 
 The [Qwen WebRTC guide](https://help.aliyun.com/zh/model-studio/omni-realtime-webrtc-access) describes the dedicated workspace host, signaling and DataChannel. The [WebRTC example](https://help.aliyun.com/zh/model-studio/best-practice-webrtc-omni-realtime) covers media order and video cadence. [Client events](https://help.aliyun.com/zh/model-studio/client-events) and [server events](https://help.aliyun.com/zh/model-studio/server-events) define tool output and continuation.
@@ -88,6 +90,12 @@ The [comparison test](../tests/browser/accessibility.py) uses CDP in a separate 
 | Overlays | A click-through [WPF layer](../src/Groundfly.Windows/GuideLayer.cs) draws outlines, circles, arrows and editable notes. No freehand ink or modification of document pixels. |
 
 Groundfly uses JSON function calls. [Intent tracking](../src/Groundfly.Core/LiveIntent.cs) represents provisional, incremental, complete and cancelled states locally. Incremental write-through could alter autosave or trigger suggestions, so a partial draft has no write authority.
+
+### Notes during a task
+
+An ordinary voice turn and an ongoing task share `point`, `screen_note` and `annotation`. [Persistent notes](../src/Groundfly.Windows/AnchoredNotes.cs) follow a foreground surface independently of the next click preview. Up to five lines can be appended and edited. Changing the window, title or client geometry retires the notes. These overlays pass mouse input through and are excluded from screen sharing.
+
+An ongoing task returns `Displayed` for a local mark. It can request another decision on unchanged pixels without certifying an edit. The overlay path has no input authority. [Protocol tests](../tests/Groundfly.Tests/CollaborationDrawingTests.cs) cover updates, rejection and handoff. This separation is also visible in [Joyride's label and command handling](https://github.com/fundotinc/joyride/blob/d30f86292e4580c4727d304abb671d8a27bccb26/kernel/runtime/skydive/session.mjs#L197-L215). Groundfly uses its own Qwen tool schema and Windows renderer.
 
 ### What streams before a write
 

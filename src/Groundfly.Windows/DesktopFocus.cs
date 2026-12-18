@@ -176,6 +176,7 @@ public partial class DesktopBar
 
     void AdoptForeground(DesktopTarget next)
     {
+        DropNotes();
         providerTick = null;
         learning?.Cancel();
         learning = null;

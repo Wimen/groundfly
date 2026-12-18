@@ -29,6 +29,10 @@ static partial class ConversationTests
             check(ProviderErrors.Classify(message) == expected && !ex.Message.Contains("do not echo") &&
                 ProviderErrors.Explain(ex) is { Length: > 0 } text && !text.Contains("do not echo"), $"safe error class {expected}");
         }
+        var tooLarge = JsonSerializer.SerializeToElement(new { type="error",
+            error=new { detail="frame length exceeds max 262144. do not echo" } });
+        check(ProviderErrors.Classify(tooLarge)==FailureKind.Image &&
+            !ProviderErrors.Reject(tooLarge).Message.Contains("do not echo"), "classify an RTC frame size rejection without leaking its content");
         await DesktopDetectors(check, timeout.Token);
         await LocalStart(check,timeout.Token);
         await SkipBeforeVad(check,timeout.Token);

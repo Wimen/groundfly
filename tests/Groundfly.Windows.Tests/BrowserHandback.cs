@@ -1,5 +1,4 @@
 using System.Text.Json;
-using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Threading;
@@ -9,21 +8,6 @@ using static Groundfly.Windows.Native;
 
 internal sealed partial class BrowserResultFixture
 {
-    [DllImport("user32.dll")] static extern nint GetAncestor(nint hwnd,uint flags);
-    [DllImport("user32.dll")] static extern nint WindowFromPoint(WindowNavigation.Point point);
-    [DllImport("oleacc.dll")] static extern int WindowFromAccessibleObject(
-        [MarshalAs(UnmanagedType.Interface)] Accessibility.IAccessible accessible,out nint hwnd);
-    [DllImport("oleacc.dll")] static extern int AccessibleObjectFromPoint(WindowNavigation.Point point,
-        [MarshalAs(UnmanagedType.Interface)] out Accessibility.IAccessible? accessible,
-        [MarshalAs(UnmanagedType.Struct)] out object? child);
-    static string Describe(ControlScope scope,nint h,nint renderer,nint point)
-    {
-        var owned=GetWindowThreadProcessId(h,out var pid)!=0 && pid==scope.Pid;
-        var ok=GetWindowRect(h,out var r);
-        return $"id={h} root={GetAncestor(h,2)==scope.Handle} owner={owned} nativeHit={h==point} "+
-            $"renderer={h==renderer} visible={IsWindowVisible(h)} enabled={InputSurface.Available(h)} "+
-            $"bounds={ok},{r.Left},{r.Top},{r.Right},{r.Bottom}";
-    }
     // The two pages differ by one paint layer. Both use a real Edge renderer
     // on a hosted desktop. Only the decoded model decisions are scripted.
     const string Drawing = """
@@ -70,82 +54,12 @@ internal sealed partial class BrowserResultFixture
             var screen=layout.Bounds;
             var point=new ImagePoint((int)Math.Round((center.X-screen.Left)*1000/(screen.Width-1)),
                 (int)Math.Round((center.Y-screen.Top)*1000/(screen.Height-1)));
-            var projected=CollaborationView.Project(scope,layout,1,point);
-            var tag=CanvasNode.At(center,bounds);
-            var canvas=BrowserCanvas.At(scope,center,ct);
-            var rendererKnown=ChromiumAccessibility.RendererFor(scope,out var renderer);
-            var nativePoint=WindowFromPoint(new(){X=(int)center.X,Y=(int)center.Y});
-            if(AccessibleObjectFromPoint(new(){X=(int)center.X,Y=(int)center.Y},out var accessible,out var child)==0 &&
-                accessible!=null && child is 0)
-            {
-                for(int n=0;n<6 && accessible!=null;n++)
-                {
-                    var ok=WindowFromAccessibleObject(accessible,out var own)==0;
-                    nint ia=CanvasNode.Owner(accessible);
-                    Console.WriteLine($"FIXTURE IA2 owner level={n} same={ia==renderer} root={ia==scope.Handle} valid={ia!=0}");
-                    Console.WriteLine($"FIXTURE MSAA level={n} hwnd={ok} "+Describe(scope,own,renderer,nativePoint));
-                    accessible=accessible.accParent as Accessibility.IAccessible;
-                }
-            }
-            Console.WriteLine("FIXTURE renderer "+Describe(scope,renderer,renderer,nativePoint));
-            Console.WriteLine("FIXTURE hit "+Describe(scope,nativePoint,renderer,nativePoint));
-            Console.WriteLine($"FIXTURE rendererKnown={rendererKnown} found={renderer!=0} usable={InputSurface.Available(renderer)} "+
-                $"current={GetForegroundWindow()==target.Handle} owner={InputSurface.Available(target.Handle)}");
-            bool good=projected is { } area && bounds.Contains(area) && tag;
-            if(good && renderer!=0)
-            {
-                var w=TreeWalker.RawViewWalker;
-                var renderRoot=AutomationElement.FromHandle(renderer);
-                var condition=new PropertyCondition(AutomationElement.ControlTypeProperty,ControlType.Document);
-                var found=renderRoot.FindAll(TreeScope.Descendants,condition).Cast<AutomationElement>().ToArray();
-                var desktop=AutomationElement.FromHandle(scope.Handle);
-                var docs=desktop.FindAll(TreeScope.Descendants,condition).Cast<AutomationElement>().ToArray();
-                var hit=AutomationElement.FromPoint(center);
-                for(int i=0;hit!=null && hit.Current.ControlType!=ControlType.Document && i<18;i++)hit=w.GetParent(hit);
-                Console.WriteLine($"FIXTURE accessible-renderer enabled={renderRoot.Current.IsEnabled} doc={found.Length} root-docs={docs.Length} "+
-                    $"same={renderRoot.Current.NativeWindowHandle==renderer} ready={canvas!=null}");
-                foreach(var doc in found.Concat(docs).Take(4))
-                {
-                    var parent=w.GetParent(doc);
-                    var owner=parent.Current.NativeWindowHandle;
-                    var url=doc.GetCurrentPropertyValue(ValuePattern.ValueProperty,true) is string link && link==Report;
-                    var same=hit!=null && Automation.Compare(doc,hit);
-                    var isChild=Automation.Compare(parent,renderRoot);
-                    var sameGraphic=doc.FindAll(TreeScope.Descendants,new PropertyCondition(AutomationElement.ControlTypeProperty,
-                        ControlType.Image)).Cast<AutomationElement>().Any(el=>Automation.Compare(el,AutomationElement.FromPoint(center)));
-                    Console.WriteLine($"FIXTURE found-doc same={same} url={url} child={isChild} owner={owner==renderer} graphic={sameGraphic} "+
-                        $"enabled={doc.Current.IsEnabled} parentEnabled={parent.Current.IsEnabled}");
-                }
-            }
-            if (!good || (canvas!=null)==stacked)
-            {
-                Console.WriteLine($"FIXTURE stacked={stacked} tag={tag} point={point} area={projected} center={center} " +
-                    $"fits={BrowserCanvas.Fits(scope,bounds,center)} bounds={bounds} ready={canvas!=null}");
-                var walker=TreeWalker.RawViewWalker;
-                var at=AutomationElement.FromPoint(center);
-                for(int i=0;i<12 && at!=null && !Automation.Compare(at,root);i++,at=walker.GetParent(at))
-                {
-                    var p=at.Current;
-                    if(p.NativeWindowHandle!=0)
-                        Console.WriteLine($"FIXTURE ancestor-native={i} "+Describe(scope,p.NativeWindowHandle,renderer,nativePoint));
-                    var siblings=new[]{walker.GetPreviousSibling(at),walker.GetNextSibling(at)};
-                    Console.WriteLine($"FIXTURE ancestor={i} type={p.ControlType.ProgrammaticName} process={p.ProcessId==scope.Pid} " +
-                        $"native={p.NativeWindowHandle!=0} renderer={renderer!=0 && p.NativeWindowHandle==renderer} class={p.ClassName} " +
-                        $"visible={!p.IsOffscreen} enabled={p.IsEnabled} bounds={p.BoundingRectangle} " +
-                        $"previous={siblings[0]?.Current.ControlType.ProgrammaticName} next={siblings[1]?.Current.ControlType.ProgrammaticName}");
-                }
-                if(!stacked)
-                {
-                    for(int n=0;n<5 && canvas==null;n++)
-                    {
-                        if(ct.WaitHandle.WaitOne(700))ct.ThrowIfCancellationRequested();
-                        canvas=BrowserCanvas.At(scope,center,ct);
-                        Console.WriteLine($"FIXTURE extra-sample={n} ready={canvas!=null} renderer-available={InputSurface.Available(renderer)}");
-                    }
-                }
-                if(!good || canvas!=null && stacked)
-                    throw new InvalidOperationException($"Unexpected browser binding for stacked={stacked}");
-            }
+            var binding=BrowserCanvas.At(scope,center,ct);
+            if (CollaborationView.Project(scope,layout,1,point) is not { } area || !bounds.Contains(area) ||
+                !ChromiumAccessibility.RendererFor(scope,out var renderer) || renderer==0 ||
+                !CanvasNode.At(center,bounds,out var owner) || owner!=renderer ||
+                (stacked ? binding!=null : binding?.Renderer!=renderer))
+                throw new InvalidOperationException($"Unexpected browser binding for stacked={stacked}");
             return point;
         },ct);
     }
@@ -161,7 +75,7 @@ internal sealed partial class BrowserResultFixture
         await fixture.Start(edge);
         await Task.Delay(600,ct);
         var single=await fixture.ShowDrawing(target,false);
-        Console.WriteLine("OBS / single Edge canvas inspected");
+        Console.WriteLine("PASS / unobstructed Edge canvas recognized without input");
         var point=await fixture.ShowDrawing(target,true);
         if (single!=point) throw new InvalidOperationException("Canvas moved");
         Console.WriteLine("PASS / aligned overlapping drawing layers at the same coordinate withheld");

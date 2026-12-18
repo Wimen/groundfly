@@ -146,7 +146,7 @@ static partial class Program
             return DesktopTests.Run(args[0] == "--speech-position-live", spokenVision: true, change: VisionChange.PositionOnly);
         if (args is ["--vision"] or ["--vision-live"]) return DesktopTests.Run(args[0] == "--vision-live", true);
         if (args is ["--desktop"] or ["--desktop-text-live"]) return DesktopTests.Run(args[0] == "--desktop-text-live");
-        if (args is not (["--only-settings"] or ["--chart-workspace"] or ["--excel-installed"] or ["--offline"] or ["--live"] or ["--correction"] or ["--correction-live"])) return 2;
+        if (args is not (["--only-edge"] or ["--only-settings"] or ["--chart-workspace"] or ["--excel-installed"] or ["--offline"] or ["--live"] or ["--correction"] or ["--correction-live"])) return 2;
         var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
         var window = new MainWindow(smoke: args[0] != "--excel-installed", previewMs: args[0] switch
         {
@@ -164,6 +164,13 @@ static partial class Program
                 {
                     if (args[0] == "--chart-workspace") await ChartWorkspaceTests.Run(window);
                     else await ChartWorkspaceTests.Installed(window);
+                    app.Shutdown(0);
+                    return;
+                }
+                if (args[0] == "--only-edge")
+                {
+                    if (!DayRecorder.Allowed) throw new InvalidOperationException();
+                    await BrowserLaunchTests.Run();
                     app.Shutdown(0);
                     return;
                 }

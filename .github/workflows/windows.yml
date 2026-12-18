@@ -1,5 +1,5 @@
 name: Windows validation
-run-name: Verify the installed 034f432 to ce09609 update as a standard user
+run-name: ${{ inputs.source_run == 'launches' && 'Measure six fresh Edge to Notepad sequences' || 'Verify the installed 034f432 to ce09609 update as a standard user' }}
 on:
   workflow_dispatch:
     inputs:
@@ -38,3 +38,32 @@ jobs:
           GROUNDFLY_FIRST_VOICE: '1'
           GROUNDFLY_TEST_WIZARD: '1'
         run: ./installer/test.ps1
+  launches:
+    if: github.repository == 'Wimen/groundfly' && github.ref == 'refs/heads/test/check-transport' && github.run_attempt == 1 && inputs.source_run == 'launches'
+    runs-on: windows-latest
+    permissions:
+      contents: read
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73
+        with:
+          dotnet-version: '10.0.x'
+      - name: Verify exact source and build the isolated launcher
+        run: |
+          if ((git rev-parse HEAD:src) -ne '31f4e4d19d9649e4ee93e39191f90f3f14899da2') { throw 'Wrong app' }
+          dotnet build tests/Groundfly.Windows.Tests -c Release
+      - name: Start with fresh windows and a new profile for each trial
+        shell: pwsh
+        run: |
+          $trials = 6
+          $good = 0
+          for ($i=1; $i -le $trials; $i++) {
+            Write-Host "Trial $i"
+            dotnet tests/Groundfly.Windows.Tests/bin/Release/net10.0-windows/Groundfly.Windows.Tests.dll --only-edge
+            if ($LASTEXITCODE -eq 0) { $good++ }
+          }
+          Write-Host "$good of $trials full launch sequences passed"
+          if ($good -ne $trials) { throw 'Launch checks failed' }

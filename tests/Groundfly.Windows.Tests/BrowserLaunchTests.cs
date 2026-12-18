@@ -26,9 +26,15 @@ internal static class BrowserLaunchTests
             long now = clock.ElapsedMilliseconds;
             // A stalled dispatcher is not evidence that the window was stable.
             if (previous is not { } last || last != sample || now - sampled > 250) since = now;
+            if (previous.HasValue && previous.Value.Title != sample.Title)
+                Console.WriteLine($"Edge title transition at {now} ms");
             previous = sample;
             sampled = now;
-            if (sample.Title != null && now - since >= 1250 && bar.CurrentViewSent && !bar.CanSkip) return;
+            if (sample.Title != null && now - since >= 1250 && bar.CurrentViewSent && !bar.CanSkip)
+            {
+                Console.WriteLine($"Edge test released request after {now} ms, stable {now-since} ms");
+                return;
+            }
             await Task.Delay(80,ct);
         }
         throw new TimeoutException("Edge title, geometry or desktop feed did not settle");

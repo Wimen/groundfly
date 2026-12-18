@@ -441,7 +441,18 @@ public partial class DesktopBar
                     if (!editing && retry==9) throw new LocalMiss("画面仍在变化，请稍后再试。");
                 }
             }
-            if (browser!=null && !waitingForUser) await browser.ReadAsync(next,cancel);
+            if (browser!=null && !waitingForUser)
+            {
+                bool searching=browser.ReadingResults;
+                await browser.ReadAsync(next,cancel);
+                if (searching)
+                {
+                    // Reading result headings may outlast a redirect. Offer
+                    // an up-to-date view and only IDs still bound to it.
+                    next=await Read(cancel);
+                    browser.Recheck(next);
+                }
+            }
             // A caret blink must not wake a waiting model. A rejected
             // proposal or explicit handback always gets a fresh observation.
             if (waitingForUser && seen!=null && (same || next.Equivalent(seen))) next=seen with { Tick=next.Tick };
@@ -603,6 +614,25 @@ public partial class DesktopBar
             {
                 if (browser==null || browser.Conflict(command,view)!=null || view.Frame?.Scope is not { } scope)
                     return Outcome.Stale;
+                if (command.Action==DesktopAction.WebSearch)
+                {
+                    // On first run the foreground browser can be a setup
+                    // wizard with no tabs. Never type into it or pick defaults.
+                    using var ready=CancellationTokenSource.CreateLinkedTokenSource(cancel);
+                    ready.CancelAfter(3200);
+                    var check=ready.Token;
+                    bool available=false;
+                    try { available=await Task.Run(()=>BrowserSearch.IsReady(selected,check),check).WaitAsync(check); }
+                    catch (OperationCanceledException) when (!cancel.IsCancellationRequested) { }
+                    cancel.ThrowIfCancellationRequested();
+                    Current();
+                    if (tick!=LastInputTick()) return PauseAction(step,cancel);
+                    if (!available)
+                    {
+                        explicitWait="先完成浏览器设置，或切到有地址栏的窗口";
+                        return PauseAction(step,cancel);
+                    }
+                }
                 result=browser.Find(command,scope,tick);
                 if (command.Action==DesktopAction.OpenResult && result==null) return Outcome.Stale;
                 match=new(result==null ? command : command with {Target=result.Title},

@@ -38,7 +38,8 @@ internal sealed partial class RtcAcceptance
         "SystemRoot","WINDIR","SystemDrive","ComSpec","OS","PATH","PATHEXT","TEMP","TMP","LOCALAPPDATA",
         "USERPROFILE","APPDATA","ProgramData","ProgramFiles","ProgramFiles(x86)","ProgramW6432",
         "CommonProgramFiles","CommonProgramFiles(x86)","CommonProgramW6432","NUMBER_OF_PROCESSORS",
-        "PROCESSOR_ARCHITECTURE","DOTNET_ROOT","DOTNET_ROOT_X64"
+        "PROCESSOR_ARCHITECTURE","DOTNET_ROOT","DOTNET_ROOT_X64",
+        "GITHUB_ACTIONS","GITHUB_WORKFLOW","RUNNER_ENVIRONMENT","GROUNDFLY_WEB_APPROVED"
     };
 
     (CloudProfile Profile,bool Visual) Configure()

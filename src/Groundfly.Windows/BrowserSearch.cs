@@ -96,7 +96,7 @@ internal static partial class BrowserSearch
                 throw new DesktopDispatch.InputChanged();
         }
 
-        // Poll for UIA state after a gesture. A delay never authorizes a retry.
+        // Poll only UIA state. A delay never authorizes a gesture or a retry.
         internal bool Until(int milliseconds, Func<bool> ready)
         {
             long end = Environment.TickCount64 + milliseconds;
@@ -148,6 +148,32 @@ internal static partial class BrowserSearch
              e.Current.Name is "地址和搜索栏" or "地址栏和搜索栏" or "地址和搜索列" or "地址和搜索框" or
                  "Address and search bar" or "Search or enter web address"));
 
+        // Chromium can expose an empty UIA tree briefly, or a first-run
+        // wizard indefinitely. Never use a shortcut to find out which it is.
+        internal AutomationElement? ReadyTab()
+        {
+            AutomationElement? original = null;
+            bool Ready()
+            {
+                try
+                {
+                    if (Tab() is not { } active) return false;
+                    if (original != null && !Automation.Compare(original,active))
+                        throw new DesktopDispatch.InputChanged();
+                    original = active;
+                    return active.Current.IsEnabled && !active.Current.IsOffscreen &&
+                        Address() is { } edit && edit.Current.IsKeyboardFocusable &&
+                        edit.TryGetCurrentPattern(ValuePattern.Pattern,out var pattern) &&
+                        pattern is ValuePattern value && !value.Current.IsReadOnly && Selected(active);
+                }
+                catch (Exception e) when (e is ElementNotAvailableException or COMException)
+                { return false; }
+            }
+            bool ready = Ready() || Until(1150,Ready);
+            Check();
+            return ready ? original : null;
+        }
+
         internal bool Fresh(AutomationElement original, AutomationElement active, AutomationElement field)
         {
             if (Automation.Compare(original,active) || !Preserved(original) || !Selected(active) ||
@@ -187,6 +213,21 @@ internal static partial class BrowserSearch
         }
     }
 
+    // Advisory, read-only preflight on a worker. The dispatch worker
+    // independently rechecks the native toolbar and the foreground owner.
+    internal static bool IsReady(DesktopTarget target, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        try { return new Browser(target,ct).ReadyTab() != null; }
+        catch (Exception e) when (e is InvalidOperationException or ArgumentException or
+            UnauthorizedAccessException or System.ComponentModel.Win32Exception or NotSupportedException or
+            ElementNotAvailableException or ElementNotEnabledException or TimeoutException or COMException)
+        {
+            ct.ThrowIfCancellationRequested();
+            return false;
+        }
+    }
+
     internal static Applied Search(DesktopTarget target, string query, DesktopDispatch.Ticket ticket)
     {
         if (!ValidQuery(query)) throw new ArgumentException("请输入简短的搜索词。",nameof(query));
@@ -194,7 +235,7 @@ internal static partial class BrowserSearch
         if (FixtureAllowsSearch?.Invoke(query)==false) throw new InvalidOperationException();
 #endif
         var browser = new Browser(target,ticket.Token);
-        if (browser.Address() == null || browser.Tab() is not { } original)
+        if (browser.ReadyTab() is not { } original)
             throw new InvalidOperationException("未找到浏览器的地址栏或活动标签页。");
         browser.Check();
         ticket.Claim();

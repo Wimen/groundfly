@@ -82,13 +82,13 @@ internal static partial class BrowserSearch
         return false;
     }
 
-    static Candidate[] Read(Browser browser, AutomationElement tab, AutomationElement document,
+    static Candidate[]? Read(Browser browser, AutomationElement tab, AutomationElement document,
         Uri page, CancellationToken ct)
     {
         var links = document.FindAll(TreeScope.Descendants,new AndCondition(
             new PropertyCondition(AutomationElement.ControlTypeProperty,ControlType.Hyperlink),
             new PropertyCondition(AutomationElement.IsOffscreenProperty,false)));
-        if (links.Count > 96) return [];
+        if (links.Count > 96) return null;
         var rows = new List<Candidate>();
         foreach (AutomationElement link in links)
         {
@@ -104,22 +104,32 @@ internal static partial class BrowserSearch
         }
         browser.Check();
         if (!browser.Selected(tab) || browser.Page() is not { } active || !Automation.Compare(active,document) ||
-            PageUrl(active)?.AbsoluteUri != page.AbsoluteUri) return [];
+            PageUrl(active)?.AbsoluteUri != page.AbsoluteUri) return null;
         return rows.GroupBy(c => c.Result.Title,StringComparer.OrdinalIgnoreCase)
             .Where(group => group.Count()==1).Select(group=>group.Single())
             .OrderBy(c=>c.Result.Bounds.Top).ThenBy(c=>c.Result.Bounds.Left).Take(10).ToArray();
     }
 
-    internal static Result[] Results(DesktopTarget target, CancellationToken ct, string? expectedQuery = null)
+    internal static Result[] Results(DesktopTarget target, CancellationToken ct, string? expectedQuery = null) =>
+        ReadPage(target,ct,expectedQuery)?.Rows ?? [];
+
+    internal static ResultPage? ReadPage(DesktopTarget target, CancellationToken ct, string? expectedQuery)
     {
         var browser = new Browser(target,ct);
         try
         {
             if (browser.Tab() is not { } tab || browser.Page() is not { } doc || PageUrl(doc) is not { } page ||
-                page.Query.Length == 0 || expectedQuery != null && !SearchPage(page,expectedQuery)) return [];
-            return Read(browser,tab,doc,page,ct).Select(c => c.Result).ToArray();
+                page.Query.Length == 0 || expectedQuery != null && !SearchPage(page,expectedQuery)) return null;
+            var position=Position(doc);
+            if (Read(browser,tab,doc,page,ct) is not { } links) return null;
+            var stamp=PageStamp(tab,doc,page);
+            var after=Position(doc);
+            if (!ScrollPosition.Aligned(position,after)) return null;
+            browser.Check();
+            return new(stamp,browser.Scope,browser.Tick,doc.Current.BoundingRectangle,after,
+                links.Select(c=>c.Result).ToArray());
         }
-        catch (Exception ex) when (ex is ElementNotAvailableException or COMException) { return []; }
+        catch (Exception ex) when (ex is ElementNotAvailableException or COMException) { return null; }
     }
 
     internal static Applied Open(DesktopTarget target, Result choice, DesktopDispatch.Ticket ticket,InputPermit permit)
@@ -129,7 +139,7 @@ internal static partial class BrowserSearch
         if (!choice.Current(browser.Scope,browser.Tick) || browser.Tab() is not { } tab ||
             browser.Page() is not { } doc || PageUrl(doc) is not { } page)
             throw new InvalidOperationException(changed);
-        var match = Read(browser,tab,doc,page,ticket.Token).SingleOrDefault(c => choice.Matches(c.Result));
+        var match = Read(browser,tab,doc,page,ticket.Token)?.SingleOrDefault(c => choice.Matches(c.Result));
         if (match == null || !match.Element.TryGetCurrentPattern(InvokePattern.Pattern,out var pattern) ||
             pattern is not InvokePattern click || !choice.Current(browser.Scope,browser.Tick))
             throw new InvalidOperationException(changed);

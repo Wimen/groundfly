@@ -167,7 +167,8 @@ internal sealed partial class RtcAcceptance
         int proposals=0,local=0,plans=0,searches=0,opens=0,confirmed=0,previews=0;
         long speechEnd()=>Interlocked.Read(ref mic.ClipEnd);
         long elapsed()=>clock.ElapsedMilliseconds-speechEnd();
-        bool failed=false,launched=false;
+        bool failed=false,launched=false,landed=false;
+        int scrolls=0;
         DesktopTarget? edge=null;
         string? query=null,selected=null;
         WindowChoice VerifyEdge()
@@ -196,7 +197,7 @@ internal sealed partial class RtcAcceptance
         BrowserSearch.FixtureAllowsDestination=uri=>
         {
             bool permit=!stop.IsCancellationRequested && edge!=null && GetForegroundWindow()==edge.Handle &&
-                webTask==1 && confirmed==1 && WebScope.Reviewed(uri) && Interlocked.Increment(ref opens)==1;
+                webTask==1 && confirmed==1+scrolls && WebScope.Reviewed(uri) && Interlocked.Increment(ref opens)==1;
             if(permit) Volatile.Write(ref selected,uri.AbsoluteUri);
             Log($"reviewed_destination={permit} site={WebScope.Site(uri)}");
             return permit;
@@ -229,8 +230,12 @@ internal sealed partial class RtcAcceptance
             Log($"native_receipt={step.Action} outcome={receipt.Outcome} after_ms={elapsed()}");
             if(receipt.Outcome!=Outcome.Done || confirmed!=plans-1 ||
                 !(step.Action=="web_search" && searches==1 && confirmed==0 ||
-                  step.Action=="open_result" && opens==1 && selected!=null && confirmed==1))
+                  step.Action=="scroll" && step.Value=="down" && scrolls<2 && receipt.VerifiedScrollPercent!=null &&
+                    confirmed==1+scrolls && opens==0 && searches==1 ||
+                  step.Action=="open_result" && opens==1 && selected!=null && confirmed==1+scrolls))
             { failed=true; return; }
+            if(step.Action=="scroll") scrolls++;
+            if(step.Action=="open_result") landed=true;
             confirmed++;
         };
 
@@ -245,8 +250,8 @@ internal sealed partial class RtcAcceptance
             {
                 // End observation at verified navigation. Do not ask the model
                 // to make an opening move or start a third provider request.
-                if(confirmed==2) await Task.Delay(Timeout.InfiniteTimeSpan,cancel);
-                Require(!failed && plans==confirmed && plans<2);
+                if(landed) await Task.Delay(Timeout.InfiniteTimeSpan,cancel);
+                Require(!failed && plans==confirmed && plans<4);
                 VerifyEdge();
                 Stage(plans==0?"choose-query":"choose-result");
                 using var facts=JsonDocument.Parse(turn.Text);
@@ -257,7 +262,8 @@ internal sealed partial class RtcAcceptance
                 current();
                 VerifyEdge();
                 bool ok=plans==0 ? answer is { Action:"web_search" } && WebScope.Query(answer.Value)
-                    : answer is { Action:"open_result" } && WebScope.Row(answer.Value);
+                    : answer is { Action:"open_result" } && WebScope.Row(answer.Value) ||
+                        answer is { Action:"scroll",Value:"down" } && scrolls<2;
                 Log($"task_step={plans+1} proposal={answer?.Action ?? "none"} allowed={ok} after_ms={elapsed()}");
                 if(!ok) { failed=true; throw new InvalidOperationException(); }
                 if(++plans==1)
@@ -266,13 +272,13 @@ internal sealed partial class RtcAcceptance
                     Log($"query_words chinese={query.Contains("五子棋")} two_players={query.Contains("双人") || query.Contains("两人")} "+
                         $"shared_screen={query.Contains("同屏")} local={query.Contains("本地") || query.Contains("同机")}");
                 }
-                else Log("model_result_id="+answer!.Value); // already constrained to r1 through r10
-                Stage(plans==1?"search-dispatch":"result-dispatch");
+                else if(answer!.Action=="open_result") Log("model_result_id="+answer.Value);
+                Stage(plans==1?"search-dispatch":answer!.Action=="scroll"?"advance-document":"result-dispatch");
                 return answer;
             }
             var report=await bar.RunCollaborationAsync(goal,Plan,token,control:control,observer:new TaskScreenReader(profile));
             Log($"task_report={report.Reason} actions={report.Actions}");
-            if(confirmed!=2) failed=true;
+            if(!landed || confirmed!=2+scrolls) failed=true;
         }
 
         Stage("desktop-media");
@@ -318,7 +324,7 @@ internal sealed partial class RtcAcceptance
             Stage("speak-search-and-collaborate");
             Volatile.Write(ref webTurn,2);
             Volatile.Write(ref mic.Requested,2);
-            await WaitUntil(()=>confirmed==2,68);
+            await WaitUntil(()=>landed && confirmed==2+scrolls,68);
             Stage("independent-document-readback");
             var destination=Volatile.Read(ref selected) ?? throw new InvalidOperationException();
             long until=clock.ElapsedMilliseconds+5200;
@@ -334,8 +340,8 @@ internal sealed partial class RtcAcceptance
             Require(stableReads==2);
             Stage("verify-independent-counts");
             Require(!failed && VerifyEdge().ProcessStart==first.ProcessStart && proposals==2 &&
-                trace.Starts==2 && trace.BoundInputs==2 && trace.Receipts>=3 &&
-                searches==1 && opens==1 && plans==2 && mic.DeviceStarts==1 && mic.DeviceStops==0);
+                trace.Starts==2 && trace.BoundInputs==2 && trace.Receipts==3+scrolls &&
+                searches==1 && opens==1 && plans==2+scrolls && mic.DeviceStarts==1 && mic.DeviceStops==0);
             Log($"verified_document=True same_edge=True after_ms={elapsed()}");
         }
         finally
@@ -347,7 +353,7 @@ internal sealed partial class RtcAcceptance
             {
                 Log($"web_totals starts={trace.Starts} bound={trace.BoundInputs} mic={mic.DeviceStarts} "+
                     $"desktop_proposals={proposals} task={webTask} task_plans={plans} search={searches} "+
-                    $"open={opens} confirmed={confirmed} frames={trace.Frames} pcm={trace.AudioBlocks}");
+                    $"open={opens} scrolls={scrolls} confirmed={confirmed} frames={trace.Frames} pcm={trace.AudioBlocks}");
             }
         }
         Require(mic.DeviceStops==1);

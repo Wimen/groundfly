@@ -90,12 +90,14 @@ internal sealed partial class RtcAcceptance
         Require(Extra().Count==0 && Profiles()==0);
         Stage("prepare-before-first-use");
         var preparation=new RtcPreparation();
+        long before=Process.GetCurrentProcess().PrivateMemorySize64;
         long begin=clock.ElapsedMilliseconds;
         var ready=preparation.Prepare(false);
         Require(ReferenceEquals(ready,preparation.Prepare(false)));
         Require(await ready.WaitAsync(ct));
         Log($"local_preroll_ready_ms={clock.ElapsedMilliseconds-begin} profiles={Profiles()}");
         for(int i=0;i<8;i++) { await CheckSockets(Extra()); await Task.Delay(320,ct); }
+        Log($"unclaimed_profiles={Profiles()} webviews={Extra().Count} driver_private_delta_mib={(Process.GetCurrentProcess().PrivateMemorySize64-before)/1048576}");
         long claim=clock.ElapsedMilliseconds;
         var claimed=await preparation.TakeAsync(false,ct);
         await using(claimed)
@@ -169,7 +171,7 @@ internal sealed partial class RtcAcceptance
     }
     static async Task CheckSockets(List<Usage> webviews)
     {
-        Require(webviews.Count>0);
+        Require(webviews.Count==0);
         var matching=webviews.Select(v=>v.Pid).Append(Environment.ProcessId).ToHashSet();
         using var netstat=Process.Start(new ProcessStartInfo(Path.Combine(Environment.SystemDirectory,"netstat.exe"),"-ano")
         {
@@ -195,6 +197,7 @@ internal sealed partial class RtcAcceptance
             if(cells[0]=="UDP") ++udp;
         }
         Console.WriteLine($"rtc-window idle TCP_non_listeners={tcp} UDP_bindings={udp} loopback={loop} driver={client} https={https} established={established} pending={syn}");
+        Require(tcp==0 && udp==0);
     }
 
     int AppQuit(string mode)
@@ -227,8 +230,8 @@ internal sealed partial class RtcAcceptance
                     var flags=BindingFlags.Instance|BindingFlags.NonPublic;
                     var reservation=(RtcPreparation)typeof(DesktopHost).GetField("preparation",flags)!.GetValue(manager)!;
                     var host=(RtcHost)typeof(RtcPreparation).GetField("waiting",flags)!.GetValue(reservation)!;
-                    Require(await host.Ready.WaitAsync(TimeSpan.FromSeconds(20)));
-                    Require(Profiles()==1 && Extra().Count>0);
+                    Require(await host.Prepared.WaitAsync(TimeSpan.FromSeconds(20)));
+                    Require(Profiles()==1 && Extra().Count==0);
                     await CheckSockets(Extra());
                 }
                 else

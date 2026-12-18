@@ -26,6 +26,8 @@ internal sealed class RtcHost : QwenRtcConnection.IRawPeer
     const int MaxEnvelope = 2_097_152, MaxQueuedChars = 4_194_304, MaxItems = 64;
     static readonly Lazy<bool> Loader = new(SelectLoader);
     readonly Channel<string> received = Channel.CreateBounded<string>(MaxItems);
+    readonly TaskCompletionSource<bool> prepared = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    readonly TaskCompletionSource activate = new(TaskCreationOptions.RunContinuationsAsynchronously);
     readonly TaskCompletionSource<bool> started = new(TaskCreationOptions.RunContinuationsAsynchronously);
     readonly TaskCompletionSource closing = new(TaskCreationOptions.RunContinuationsAsynchronously);
     readonly TaskCompletionSource exited = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -48,8 +50,8 @@ internal sealed class RtcHost : QwenRtcConnection.IRawPeer
         return await StartLocal(playback).WaitReadyAsync(ct).ConfigureAwait(false);
     }
 
-    // Loading the private in-memory document emits only "ready". Creating
-    // an RTCPeerConnection still requires an explicit start from native code.
+    // Prepare local loader and environment only. Creating a browser is
+    // gated separately because even an idle runtime can make requests.
     internal static RtcHost StartLocal(bool playback)
     {
         var host = new RtcHost(playback);
@@ -60,13 +62,15 @@ internal sealed class RtcHost : QwenRtcConnection.IRawPeer
     }
 
     internal bool Matches(bool sound) => sound == playback && !closing.Task.IsCompleted;
-    internal Task<bool> Ready => started.Task;
+    internal Task<bool> Prepared => prepared.Task;
     internal Task StopLocalAsync() { Retire(); return exited.Task; }
 
     internal async Task<RtcHost> WaitReadyAsync(CancellationToken ct)
     {
         try
         {
+            ct.ThrowIfCancellationRequested();
+            activate.TrySetResult();
             // A new WebView2 profile may take more than ten seconds on
             // first launch. Use one cancellable deadline for all callers.
             if (!await started.Task.WaitAsync(TimeSpan.FromSeconds(25),ct).ConfigureAwait(false) || closing.Task.IsCompleted)
@@ -94,6 +98,8 @@ internal sealed class RtcHost : QwenRtcConnection.IRawPeer
     void Retire()
     {
         if (!closing.TrySetResult()) return;
+        prepared.TrySetResult(false);
+        activate.TrySetResult();
         started.TrySetResult(false);
         received.Writer.TryComplete();
         while (received.Reader.TryRead(out _)) { }
@@ -245,8 +251,7 @@ internal sealed class RtcHost : QwenRtcConnection.IRawPeer
                 ReleaseChannels = CoreWebView2ReleaseChannels.Stable,
                 // The non-activating page can never receive a mouse gesture.
                 // Only this opt-in peer gets an autoplay policy, for its lifetime.
-                AdditionalBrowserArguments = "--disable-background-networking" +
-                    (playback ? " --autoplay-policy=no-user-gesture-required" : ""),
+                AdditionalBrowserArguments = playback ? "--autoplay-policy=no-user-gesture-required" : "",
                 AreBrowserExtensionsEnabled = false,
                 ExclusiveUserDataFolderAccess = true,
                 IsCustomCrashReportingEnabled = true
@@ -254,6 +259,9 @@ internal sealed class RtcHost : QwenRtcConnection.IRawPeer
             if (closing.Task.IsCompleted || !string.Equals(Path.TrimEndingDirectorySeparator(env.UserDataFolder),
                 folder.FullName,StringComparison.OrdinalIgnoreCase)) return;
             env.BrowserProcessExited += (_,_) => { released.TrySetResult(); Retire(); };
+            prepared.TrySetResult(true);
+            await activate.Task;
+            if (closing.Task.IsCompleted) return;
             var options = env.CreateCoreWebView2ControllerOptions();
             options.IsInPrivateModeEnabled = true;
             controller = await env.CreateCoreWebView2ControllerAsync(window.Handle,options);

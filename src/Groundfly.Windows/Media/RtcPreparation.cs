@@ -2,9 +2,9 @@ using System.Runtime.InteropServices;
 
 namespace Groundfly.Windows;
 
-// One never-used private renderer at most. No settings, connection, peer
+// One never-used private runtime environment at most. No settings, connection, peer
 // commands, permissions or device handles are passed into the reservation.
-// Claim transfers ownership once. Nothing can return a used renderer here.
+// Claim transfers ownership once. Nothing can return a used browser here.
 internal sealed class RtcPreparation(int lifetimeMs = 18_000)
 {
     readonly Lock gate = new();
@@ -27,7 +27,7 @@ internal sealed class RtcPreparation(int lifetimeMs = 18_000)
                 GetEnvironmentVariable("MOSS_API_KEY",0,0)!=0) return Task.FromResult(false);
             if (waiting != null)
             {
-                if (waiting.Matches(playback) && Environment.TickCount64 < until) return waiting.Ready;
+                if (waiting.Matches(playback) && Environment.TickCount64 < until) return waiting.Prepared;
                 Release();
                 return Task.FromResult(false);
             }
@@ -39,7 +39,7 @@ internal sealed class RtcPreparation(int lifetimeMs = 18_000)
                 {
                     lock (gate) if (waiting == host) Release();
                 }, null, lifetimeMs, Timeout.Infinite);
-                return host.Ready;
+                return host.Prepared;
             }
             catch (Exception) { Release(); return Task.FromResult(false); }
         }

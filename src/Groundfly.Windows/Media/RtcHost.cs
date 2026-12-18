@@ -22,6 +22,7 @@ internal sealed class MediaStartupException(bool missing=false) : IOException("M
 // signaling and interprets the envelope protocol. No host objects are exposed.
 internal sealed class RtcHost : QwenRtcConnection.IRawPeer
 {
+    internal static Action<string>? Probe;
     const string Page = "https://peer.groundfly.invalid/";
     const int MaxEnvelope = 2_097_152, MaxQueuedChars = 4_194_304, MaxItems = 64;
     static readonly Lazy<bool> Loader = new(SelectLoader);
@@ -45,22 +46,38 @@ internal sealed class RtcHost : QwenRtcConnection.IRawPeer
     public static async Task<RtcHost> CreateAsync(CancellationToken ct, bool playback = false)
     {
         ct.ThrowIfCancellationRequested();
+        return await StartLocal(playback).WaitReadyAsync(ct).ConfigureAwait(false);
+    }
+
+    // Loading the private in-memory document emits only "ready". Creating
+    // an RTCPeerConnection still requires an explicit start from native code.
+    internal static RtcHost StartLocal(bool playback)
+    {
         var host = new RtcHost(playback);
         var thread = new Thread(host.Run) { Name = "Groundfly media", IsBackground = true };
         thread.SetApartmentState(ApartmentState.STA);
-        thread.Start();
+        thread.UnsafeStart();
+        return host;
+    }
+
+    internal bool Matches(bool sound) => sound == playback && !closing.Task.IsCompleted;
+    internal Task<bool> Ready => started.Task;
+    internal Task StopLocalAsync() { Retire(); return exited.Task; }
+
+    internal async Task<RtcHost> WaitReadyAsync(CancellationToken ct)
+    {
         try
         {
             // A new WebView2 profile may take more than ten seconds on
             // first launch. Use one cancellable deadline for all callers.
-            if (!await host.started.Task.WaitAsync(TimeSpan.FromSeconds(25),ct).ConfigureAwait(false))
-                throw new MediaStartupException(host.missingRuntime);
+            if (!await started.Task.WaitAsync(TimeSpan.FromSeconds(25),ct).ConfigureAwait(false) || closing.Task.IsCompleted)
+                throw new MediaStartupException(missingRuntime);
             ct.ThrowIfCancellationRequested();
-            return host;
+            return this;
         }
         catch (TimeoutException)
         {
-            host.Retire();
+            Retire();
             ct.ThrowIfCancellationRequested();
             throw new MediaStartupException();
         }
@@ -68,7 +85,7 @@ internal sealed class RtcHost : QwenRtcConnection.IRawPeer
         {
             // Native controller creation is not cancelable. Complete cleanup
             // on its owning STA if a late completion follows cancellation.
-            host.Retire();
+            Retire();
             throw;
         }
     }
@@ -210,6 +227,7 @@ internal sealed class RtcHost : QwenRtcConnection.IRawPeer
         var released = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         try
         {
+            Probe?.Invoke("check-loader");
             if (closing.Task.IsCompleted || HasDebugOverride() || !Loader.Value) return;
             // No WS_VISIBLE on the owner. Keep the child controller active
             // without a taskbar entry, a focusable window or any device access.
@@ -223,6 +241,7 @@ internal sealed class RtcHost : QwenRtcConnection.IRawPeer
             // Keep this exact temporary directory pinned against a rename or
             // replacement until its contents have been removed.
             owner = PinDirectory(folder.FullName);
+            Probe?.Invoke("create-environment");
             env = await CoreWebView2Environment.CreateAsync(null,folder.FullName,new CoreWebView2EnvironmentOptions
             {
                 AllowSingleSignOnUsingOSPrimaryAccount = false,
@@ -235,17 +254,21 @@ internal sealed class RtcHost : QwenRtcConnection.IRawPeer
                 ExclusiveUserDataFolderAccess = true,
                 IsCustomCrashReportingEnabled = true
             });
+            Probe?.Invoke("environment-ready");
             if (closing.Task.IsCompleted || !string.Equals(Path.TrimEndingDirectorySeparator(env.UserDataFolder),
                 folder.FullName,StringComparison.OrdinalIgnoreCase)) return;
             env.BrowserProcessExited += (_,_) => { released.TrySetResult(); Retire(); };
             var options = env.CreateCoreWebView2ControllerOptions();
             options.IsInPrivateModeEnabled = true;
+            Probe?.Invoke("create-controller");
             controller = await env.CreateCoreWebView2ControllerAsync(window.Handle,options);
+            Probe?.Invoke("controller-ready");
             if (closing.Task.IsCompleted || !controller.CoreWebView2.Profile.IsInPrivateModeEnabled) return;
             controller.AllowExternalDrop = false;
             controller.Bounds = new System.Drawing.Rectangle(0,0,8,8);
             controller.IsVisible = true;
             page = controller.CoreWebView2;
+            Probe?.Invoke("load-private-page");
             LoadPeer(page,env);
             await closing.Task;
         }
@@ -272,6 +295,7 @@ internal sealed class RtcHost : QwenRtcConnection.IRawPeer
                 catch (Exception) { /* A failed renderer may no longer answer. */ }
             }
             page = null;
+            Probe?.Invoke("close-controller");
             try { controller?.Close(); } catch (Exception) { }
             try
             {
@@ -280,10 +304,12 @@ internal sealed class RtcHost : QwenRtcConnection.IRawPeer
                 // public five-second disposal deadline has already elapsed.
                 if (controller != null)
                 {
+                    Probe?.Invoke("await-browser-release");
                     cleanup = "waiting-for-browser";
                     try { await released.Task.WaitAsync(TimeSpan.FromSeconds(8)); }
                     catch (TimeoutException) { cleanup = "browser-timeout"; }
                 }
+                Probe?.Invoke("private-cleanup");
                 if (folder != null && owner != null && (controller == null || released.Task.IsCompleted))
                     await RemovePrivateFolder(folder,owner);
             }

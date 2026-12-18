@@ -42,6 +42,7 @@ internal sealed partial class RtcAcceptance
 
     async Task MeasureLocalOnly(CancellationToken ct)
     {
+        RtcHost.Probe=step=>Log($"native-stage={step} child_processes={Children().Count}");
         var original=Children().Select(x=>x.Pid).ToHashSet();
         var profiles=Directory.GetDirectories(Path.GetTempPath(),"groundfly-peer-*").ToHashSet(StringComparer.OrdinalIgnoreCase);
         List<Usage> Extra()=>Children().Where(x=>!original.Contains(x.Pid)).ToList();
@@ -73,7 +74,56 @@ internal sealed partial class RtcAcceptance
                 $"working_sets_mib={after.Sum(x=>x.Working)/1048576} profiles={Profiles()} no_extra_message=True");
             Require(Profiles()==1 && after.Count>0);
         }
-        foreach(string run in new[]{"cold","repeat","repeat2"})
+        Stage("prepare-before-first-use");
+        var preparation=new RtcPreparation();
+        long begin=clock.ElapsedMilliseconds;
+        var ready=preparation.Prepare(false);
+        Require(ReferenceEquals(ready,preparation.Prepare(false)));
+        Require(await ready.WaitAsync(ct));
+        Log($"local_preroll_ready_ms={clock.ElapsedMilliseconds-begin} profiles={Profiles()}");
+        await Task.Delay(650,ct);
+        long claim=clock.ElapsedMilliseconds;
+        var claimed=await preparation.TakeAsync(false,ct);
+        await using(claimed)
+        {
+            await Ready(claimed,ct);
+            Log($"claimed_ready_ms={clock.ElapsedMilliseconds-claim} profiles={Profiles()}");
+            Require(Profiles()==1);
+            await Idle(claimed);
+            await preparation.StopAsync(closing:true);
+            Require(claimed.Matches(false) && !await preparation.Prepare(false));
+            begin=clock.ElapsedMilliseconds;
+        }
+        await VerifyCleanup("prepared-claimed",begin);
+
+        Stage("early-close");
+        var early=new RtcPreparation();
+        var opening=early.Prepare(false);
+        await Task.Delay(100,ct);
+        begin=clock.ElapsedMilliseconds;
+        await early.StopAsync(closing:true).WaitAsync(ct);
+        Require(opening.IsCompleted && !await early.Prepare(false));
+        await VerifyCleanup("early-close",begin);
+
+        Stage("idle-expiration");
+        var expired=new RtcPreparation(2600);
+        var warming=expired.Prepare(false);
+        Require(await warming.WaitAsync(ct));
+        await Task.Delay(2750,ct);
+        begin=clock.ElapsedMilliseconds;
+        await expired.StopAsync(closing:true).WaitAsync(ct);
+        await VerifyCleanup("idle-expiration",begin);
+
+        Stage("cancel-before-claim");
+        var canceled=new RtcPreparation();
+        Require(await canceled.Prepare(false).WaitAsync(ct));
+        begin=clock.ElapsedMilliseconds;
+        try { await canceled.TakeAsync(false,new CancellationToken(true)); throw new InvalidOperationException(); }
+        catch(OperationCanceledException) {}
+        await canceled.StopAsync(closing:true).WaitAsync(ct);
+        await VerifyCleanup("cancel-before-claim",begin);
+
+        foreach(string run in new[]{"cold-after-use","repeat"})
         {
             Stage("create-"+run);
             long stop=0;
@@ -83,7 +133,7 @@ internal sealed partial class RtcAcceptance
             {
                 await Ready(host,ct);
                 Log($"ready={run} elapsed_ms={clock.ElapsedMilliseconds-start} profiles={Profiles()}");
-                if(run=="repeat2") await Idle(host);
+                if(run=="repeat") await Idle(host);
                 stop=clock.ElapsedMilliseconds;
             }
             await VerifyCleanup(run,stop);

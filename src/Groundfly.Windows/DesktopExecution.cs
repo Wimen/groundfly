@@ -88,6 +88,7 @@ public partial class DesktopBar
         var state=intent.Check(dispatch.ScreenRevision);
         // Expiry cannot be turned into a new confirmation opportunity.
         if (state==FrameCheck.Stale) throw new StaleView("expired");
+        if(EditorSurface.Trace) Console.WriteLine($"Probe ReviewNeeded state={state} binding={editBinding!=null} work={intent.WorkAreaCurrent(dispatch.ScreenRevision)} editor={SameEditor(intent,match)} frame={intent.Progress.Frame?.Sequence}");
         return state==FrameCheck.Review && !SameEditor(intent,match);
     }
 

@@ -791,11 +791,11 @@ public partial class DesktopBar
             sampledEditor=null;
             if (view!=null) return capture(view.Compose);
             if (!automatic || guidance || decider!=null || frame.Screen is not { Count:1 } layout ||
-                EditorSurface.TryBind(selected,layout) is not { } before) return capture(null);
+                EditorSurface.TryBind(selected,layout) is not { } before) return capture(EditorSurface.Trace ? original=>EditorSurface.Changes(original,null) : null);
             byte[]? hash=null;
             var result=capture(original=>
             {
-                hash=before.Fingerprint(original);
+                hash=before.Fingerprint(original); if(EditorSurface.Trace) EditorSurface.Changes(original,before);
                 return original;
             });
             if (hash!=null && before==EditorSurface.TryBind(selected,layout))

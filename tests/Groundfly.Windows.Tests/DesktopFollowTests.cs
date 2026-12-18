@@ -290,6 +290,8 @@ internal static partial class DesktopFollowTests
     {
         if (!bar.IsVisible || Native.GetForegroundWindow()!=note.Handle || bar.CurrentTarget.Handle!=note.Handle ||
             !DesktopScreen.Exclude(bar)) throw new InvalidOperationException("Expected Notepad in front after switching");
+        EditorSurface.Trace=true;
+        Console.WriteLine($"Probe direct bar={bar.Left},{bar.Top},{bar.ActualWidth},{bar.ActualHeight} frame={note.Frame}");
         var frame = await Task.Run(DesktopScreen.Capture);
         var replay = new Replay();
         var wire = new SessionWire(replay,_=>{});
@@ -311,6 +313,7 @@ internal static partial class DesktopFollowTests
                 match.Method is not (Mechanism.Fill or Mechanism.StandardEdit) ||
                 Native.GetForegroundWindow()!=note.Handle || bar.CurrentTarget.Handle!=note.Handle)
                 throw new InvalidOperationException("Unexpected request in direct voice replay");
+            Console.WriteLine($"Probe preview bar={bar.Left},{bar.Top},{bar.ActualWidth},{bar.ActualHeight} match={match.Method} bounds={match.Bounds}");
             previews++;
         }, result=> { if (result.Outcome==Outcome.Done) writes++; });
 

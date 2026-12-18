@@ -83,6 +83,12 @@ public static partial class Collaboration
         internal bool ChangedAfterDrawing { get; init; }
         internal bool ParticipantActed { get; init; }
         internal bool HasSearchPage { get; }
+        internal bool Monitored { get; init; }
+        // No input or uncertain delivery can be recovered from prose.
+        // Only a task already under active observation can request a new
+        // spoken turn after an otherwise clean response without a tool.
+        internal bool CanAskAgain => HasSearchPage || Monitored && ReadChangedView!=null &&
+            Receipt is "Resumed" or "Changed" or "Done" or "HandedBack" or "Displayed";
         internal bool AfterVerifiedAction => CompleteState && Receipt=="Done" && last?.Command!=null;
         internal TaskTools Tools => TaskTools.Desktop;
         internal bool HasGoal(string requested) => goal==requested;
@@ -130,9 +136,11 @@ public static partial class Collaboration
         // The prior observation consumed its own response, but no tool was
         // called. A new VAD control must supply a new ID and fresh pixels.
         internal bool Revisits(Turn omitted) =>
-            omitted.HasSearchPage && ReferenceEquals(session,omitted.session) && goal==omitted.goal &&
+            omitted.CanAskAgain && (omitted.HasSearchPage || Monitored && ReadChangedView!=null) &&
+            ReferenceEquals(session,omitted.session) && goal==omitted.goal &&
             Number==omitted.Number+1 && Number<=MaxFrames && Intervention>omitted.Intervention &&
-            ReferenceEquals(last,omitted.last) && Receipt==omitted.Receipt;
+            ReferenceEquals(last,omitted.last) &&
+            (Receipt==omitted.Receipt || last?.Waiting==true && omitted.Receipt=="Changed" && Receipt=="Resumed");
 
         internal bool Follows(Turn previous, Decision step) =>
             ReferenceEquals(previous.session,session) && previous.goal==goal && ReferenceEquals(last,step) &&
@@ -266,7 +274,7 @@ public static partial class Collaboration
                 progress.Snapshot(frames,waits),current.ResultTitles)
             {
                 Intervention=revision,CanCheck=current.Conflict!=null || current.StillCurrent!=null || current.ShowDrawing!=null,
-                ParticipantActed=participant,
+                ParticipantActed=participant,Monitored=current.StillCurrent!=null,
                 ChangedAfterDrawing=receipt=="Displayed" && prior!=null &&
                     (interrupted || participant || current.Facts!=prior.Facts || !current.Image.AsSpan().SequenceEqual(prior.Image)),
                 ReadChangedView=current.ReadChangedView,Moved=moved?.Token ?? default

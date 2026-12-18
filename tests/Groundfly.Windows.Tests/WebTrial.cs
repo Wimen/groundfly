@@ -413,12 +413,13 @@ internal sealed partial class RtcAcceptance
             Volatile.Write(ref webTurn,3);
             Volatile.Write(ref mic.Requested,3);
             await WaitUntil(()=>retired || Exists("failed") || participant.HasExited ||
-                ongoing.RepeatControl || ongoing.NeedsPositionHelp || heldAgain || (Exists("finished") && finished),140);
-            if(ongoing.NeedsPositionHelp || heldAgain)
+                ongoing.RepeatControl || ongoing.NeedsPositionHelp || heldAgain ||
+                (plans>=3 && ongoing.NeedsSpokenChoice) || (Exists("finished") && finished),140);
+            if(ongoing.NeedsPositionHelp || heldAgain || ongoing.NeedsSpokenChoice)
             {
                 int frozen=trace.Frames;
                 await Task.Delay(1750,ct);
-                Log($"position_help={ongoing.NeedsPositionHelp} still_open={mic.DeviceStops==0} held_frames={trace.Frames-frozen} awaiting_again={heldAgain}");
+                Log($"position_help={ongoing.NeedsPositionHelp} still_open={mic.DeviceStops==0} held_frames={trace.Frames-frozen} awaiting_again={heldAgain} no_step={ongoing.NeedsSpokenChoice}");
             }
             Require(finished && Exists("finished") && !Exists("failed") && !participant.HasExited);
             await WaitUntil(()=>retired,10);

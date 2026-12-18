@@ -31,7 +31,7 @@ jobs:
           gh api -H "Accept: application/octet-stream" repos/Wimen/groundfly/releases/assets/899591869 > old.zip
           echo '50564536c7fde74e09284c72ac447a6ff9278095a6aef7c944f333fa9ecbe084  old.zip' | sha256sum -c -
           mkdir -p artifacts/original
-          unzip -p old.zip Groundfly-Setup.exe > artifacts/original/Groundfly-Setup.exe
+          python -c 'import pathlib,zipfile; pathlib.Path("artifacts/original/Groundfly-Setup.exe").write_bytes(zipfile.ZipFile("old.zip").read("Groundfly-Setup.exe"))'
           echo '87f822aea9a24a00bff5f6decd2113bcffc9753a2f6949af5cba15c38394ba3a  artifacts/original/Groundfly-Setup.exe' | sha256sum -c -
       - name: Update existing 0.1.0 and verify the new settings button and preserved profile marker
         env:

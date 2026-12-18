@@ -118,7 +118,9 @@ internal sealed partial class RtcAcceptance
                     "open_result"=>"row","web_search"=>"search","click"=>"click","open_app"=>"open",
                     "wait"=>"wait","await_user"=>"hold","blocked"=>"blocked","finish"=>"done","scroll"=>"scroll",_=>"other"
                 } : "multiple";
-                Log($"web_step={tag} valid={Collaboration.TaskTools.Live.Decode(raw)!=null}");
+                // Decode once on the real path. This observer should not warm
+                // the product parser or stall the PCM sender during a cold JIT.
+                Log($"web_step={tag}");
             }
             catch (Exception) { Log("web_step=malformed"); }
         }

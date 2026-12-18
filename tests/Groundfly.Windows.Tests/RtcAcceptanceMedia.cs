@@ -77,7 +77,9 @@ internal sealed partial class RtcAcceptance
         public async Task SendPixelsAsync(int id,ReadOnlyMemory<byte> bgrx,int width,int height,long stamp,CancellationToken ct)
         {
             await host.SendPixelsAsync(id,bgrx,width,height,stamp,ct).ConfigureAwait(false);
-            if(Interlocked.Increment(ref Frames)==1) test.Log("first client pixels posted to WebView2");
+            int count=Interlocked.Increment(ref Frames);
+            if(count==1) test.Log("first client pixels posted to WebView2");
+            if(test.webTrial && count<=12) test.Log($"outgoing_frame={count} pcm_blocks={Volatile.Read(ref AudioBlocks)}");
         }
         public Task SendAsync(string envelope,CancellationToken ct)
         {
@@ -242,6 +244,7 @@ internal sealed partial class RtcAcceptance
                 if(Has("too many","maximum","频率","interval","second","frequency","fps")) return "image_cadence";
                 if(Has("audio","音频","voice"))
                 {
+                    if(Has("append image before append audio","image before audio")) return "image_precedes_audio";
                     if(Has("before","first","prior","先","之前")) return "media_prerequisite";
                     if(Has("after","following","之后")) return "media_sequence";
                     if(Has("buffer","append","pcm","输入")) return "media_input";

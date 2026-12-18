@@ -115,6 +115,7 @@ internal sealed partial class RtcAcceptance
             _ => "Guard"
         };
         if(error.Data[typeof(MediaStage)] is MediaStage media) Log("media="+media);
+        if (error is AudioDelayException lag) Log($"audio_queue={lag.Stage} age_ms={lag.AgeMs}");
         Log($"FAIL stage={stage} category={reason} native_dispatches={attempts}");
     }
 

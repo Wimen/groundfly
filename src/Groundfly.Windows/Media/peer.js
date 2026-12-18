@@ -212,7 +212,7 @@
         audio = pc.addTransceiver('audio', {direction: playback ? 'sendrecv' : 'sendonly'});
         // Match the 500 ms capture cadence. Without a frame-rate budget
         // Chromium's encoder can discard every other full-size desktop frame.
-        video = pc.addTransceiver('video', {direction: 'sendonly', sendEncodings: [{maxFramerate: 2}]});
+        video = pc.addTransceiver('video', {direction: 'sendonly', sendEncodings: [{maxFramerate: 2, maxBitrate: 1500000}]});
         prefer(audio, 'audio', ['audio/opus']);
         prefer(video, 'video', ['video/h264', 'video/vp8']);
         bind(pc.createDataChannel('oai-events'));

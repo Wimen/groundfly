@@ -96,7 +96,7 @@ public partial class DesktopBar
             ActionLabel.Text = "切到哪个窗口？";
             Hint.Text = "";
             Chooser.Visibility = Visibility.Visible;
-            Choices.ItemsSource = choices.Select((w,i) => new Destination(w,w.Title,
+            Choices.ItemsSource = choices.Select((w,i) => new Destination(w,w.Title.Length==0 ? application!.Name : w.Title,
                 $"{i+1}   ·   {WindowCatalog.DisplayName(w.Handle,w.App)}" + (w.Minimized ? "   ·   已最小化" : ""))).ToArray();
             Position();
         }
@@ -128,7 +128,8 @@ public partial class DesktopBar
             match = pending = WithEvidence(match,turn,1);
         ActionLabel.Text = choice == null ? $"打开 {application!.Name}" :
             $"切换到 {application?.Name ?? WindowCatalog.DisplayName(choice.Handle,choice.App)}";
-        Hint.Text = choice?.Title ?? (automatic ? "即将打开" : "确认后打开应用");
+        Hint.Text = choice is { Title.Length:>0 } ? choice.Title :
+            choice!=null ? (automatic ? "即将切换" : "确认后切换窗口") : (automatic ? "即将打开" : "确认后打开应用");
         Position();
         Confirm.IsEnabled = !automatic;
         notify?.Invoke(match);

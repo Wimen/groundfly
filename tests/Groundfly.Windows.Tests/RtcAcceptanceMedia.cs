@@ -114,7 +114,7 @@ internal sealed partial class RtcAcceptance
                 sample.Add(light);
             }
             int stamp=sample.ToHashCode();
-            test.Log($"pixels={width}x{height} black={high<12} mostly_black={color<width*height/1010} "+
+            test.Log($"source_pixels_before_RtcHost={width}x{height} black={high<12} mostly_black={color<width*height/1010} "+
                 $"flat={high-low<12} changed={lastSample!=null && lastSample!=stamp}");
             lastSample=stamp;
         }

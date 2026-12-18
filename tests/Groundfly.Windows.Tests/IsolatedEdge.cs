@@ -18,7 +18,7 @@ internal sealed class IsolatedEdge : IAsyncDisposable
             Environment.GetEnvironmentVariable("GITHUB_WORKFLOW") is not ("Windows validation" or "Groundfly model comparison") ||
             BrowserLaunch.FixtureStart != null || WindowCatalog.Find("Edge",CancellationToken.None).Length != 0)
             throw new InvalidOperationException("The test requires an isolated Windows desktop without an Edge window");
-        if(publicBoard!=null && (observe || publicBoard!=BrowserSearchTests.Ply))
+        if(publicBoard!=null && (observe || publicBoard is not (BrowserSearchTests.First or BrowserSearchTests.Second)))
             throw new InvalidOperationException();
         this.publicBoard=publicBoard;
         this.observe = observe;

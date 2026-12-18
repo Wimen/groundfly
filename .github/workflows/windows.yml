@@ -1,10 +1,10 @@
 name: Windows validation
-run-name: Read aligned image accessibility metadata and native hit tests
+run-name: Classify two public documents and visible accessibility surfaces
 on:
   workflow_dispatch:
     inputs:
       browser:
-        description: Observe a single approved page without pressing keys or moving the mouse
+        description: Classify two approved pages without input or screenshots
         type: boolean
         default: false
 permissions:
@@ -22,12 +22,12 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           path: snapshot
-          ref: 90db3bae2760fa042a12c08c451da9e19408e4a7
+          ref: a4d8d72fd44529ee86135cd64ced796c6f63346a
           persist-credentials: false
       - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73
         with:
           dotnet-version: '10.0.x'
-      - name: Build current search implementation with test-only observation
+      - name: Build test-only native observation
         shell: pwsh
         run: |
           $tests="snapshot/tests/Groundfly.Windows.Tests"
@@ -39,7 +39,7 @@ jobs:
           $source=$source.Replace($marker,'if (args is ["--observe-search"]) return BrowserSearchTests.Run().GetAwaiter().GetResult();'+[Environment]::NewLine+'        '+$marker)
           Set-Content -LiteralPath "$tests/Program.cs" -Value $source -Encoding utf8
           dotnet build $tests -c Release
-      - name: Compare public UIA and IA2 accessibility metadata without input
+      - name: Classify both public documents without input or changing the pages
         shell: pwsh
         env:
           SEARCH_PROFILE: '1'

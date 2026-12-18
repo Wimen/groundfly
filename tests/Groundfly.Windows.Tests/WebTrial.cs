@@ -178,7 +178,7 @@ internal sealed partial class RtcAcceptance
         int proposals=0,local=0,plans=0,searches=0,confirmed=0,previews=0;
         int whites=0,presented=0,waits=0,claims=0,blackRequests=0;
         bool failed=false,launched=false,finished=false,retired=false;
-        bool delegated=false,waiting=false,afterSearch=false;
+        bool delegated=false,waiting=false,afterSearch=false,heldAgain=false;
         long speechEnd()=>Interlocked.Read(ref mic.ClipEnd);
         long elapsed()=>clock.ElapsedMilliseconds-speechEnd();
         DesktopTarget? edge=null;
@@ -241,6 +241,7 @@ internal sealed partial class RtcAcceptance
             Log("presented="+step.Action);
             if(webTurn==2 && step.Waiting) waiting=true;
             if(webTurn!=3) return;
+            if(step.RequiresResume) heldAgain=true;
             if(step.Action=="click") ++presented;
             if(step.Action=="wait")
             {
@@ -288,6 +289,8 @@ internal sealed partial class RtcAcceptance
                 using var data=JsonDocument.Parse(turn.Text);
                 bool listed=data.RootElement.TryGetProperty("search_results",out var rows);
                 if(listed) Log("visible_rows="+rows.GetArrayLength());
+                if(data.RootElement.TryGetProperty("hold_released",out var status))
+                    Log("hold_released="+status.GetBoolean());
                 if(turn.Reconsidering)
                 {
                     // These categories contain no model text or page content.
@@ -410,12 +413,12 @@ internal sealed partial class RtcAcceptance
             Volatile.Write(ref webTurn,3);
             Volatile.Write(ref mic.Requested,3);
             await WaitUntil(()=>retired || Exists("failed") || participant.HasExited ||
-                ongoing.RepeatControl || ongoing.NeedsPositionHelp || (Exists("finished") && finished),140);
-            if(ongoing.NeedsPositionHelp)
+                ongoing.RepeatControl || ongoing.NeedsPositionHelp || heldAgain || (Exists("finished") && finished),140);
+            if(ongoing.NeedsPositionHelp || heldAgain)
             {
                 int frozen=trace.Frames;
                 await Task.Delay(1750,ct);
-                Log($"position_help={ongoing.NeedsPositionHelp} still_open={mic.DeviceStops==0} held_frames={trace.Frames-frozen}");
+                Log($"position_help={ongoing.NeedsPositionHelp} still_open={mic.DeviceStops==0} held_frames={trace.Frames-frozen} awaiting_again={heldAgain}");
             }
             Require(finished && Exists("finished") && !Exists("failed") && !participant.HasExited);
             await WaitUntil(()=>retired,10);

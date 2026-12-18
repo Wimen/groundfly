@@ -116,6 +116,9 @@ public static partial class Collaboration
             };
             if (CompleteState && receipt!="Rejected" && last!.Action is "wait" or "click")
                 data["lastAction"]=new { action=last.Action,value=last.Value };
+            // Only the pause was resolved. It says nothing about completion
+            // of the user's work. Never echo the old request or a page title.
+            if (receipt=="Resumed" && last?.RequiresResume==true) data["hold_released"]=true;
             if (progress!=null) data["progress"]=progress;
             if (userUpdate!=null) data["user_update"]=userUpdate;
             HasSearchPage=titles!=null;

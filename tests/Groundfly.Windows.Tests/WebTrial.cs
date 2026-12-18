@@ -265,7 +265,10 @@ internal sealed partial class RtcAcceptance
 
         Stage("desktop-media");
         var session=bar.RunDesktopSessionAsync(peer,mic,frame,true,stop.Token,Preview,AppliedResult,
-            replyCompleted:Reply,spokenTask:RunTask);
+            replyCompleted:Reply,spokenTask:RunTask,trace:message=>
+            {
+                if (message.StartsWith("invitation frame=",StringComparison.Ordinal)) Log(message);
+            });
         async Task WaitUntil(Func<bool> predicate,int seconds)
         {
             var limit=clock.ElapsedMilliseconds+seconds*1000L;

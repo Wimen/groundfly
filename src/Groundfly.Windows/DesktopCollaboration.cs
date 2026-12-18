@@ -487,7 +487,8 @@ public partial class DesktopBar
                 long version=observed;
                 try
                 {
-                    return await observer!.ReadAsync(before,scene,video,focus,current,active);
+                    return await observer!.ReadAsync(before,scene,video,focus,current,active,
+                        canvas:visualHistory.Surface!=null);
                 }
                 catch (Exception ex) when (TaskScreenReader.Unavailable(ex) && !active.IsCancellationRequested &&
                     control.Current(version))

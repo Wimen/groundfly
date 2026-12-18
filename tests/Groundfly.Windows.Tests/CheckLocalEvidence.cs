@@ -35,7 +35,11 @@ internal sealed partial class RtcAcceptance
                 var before=await Read();
                 await probe.RememberAsync(before,ct);
                 await Task.Delay(1100,ct);
-                var code=await doc.Publish(ct);
+                Console.WriteLine($"PROBE visible={target.Visible} foreground={Native.GetForegroundWindow()==target.Handle} bar={bar.IsVisible} current={doc.Current()} alive={!child.HasExited}");
+                await child.StandardInput.WriteLineAsync("publish");
+                var code=await child.StandardOutput.ReadLineAsync(ct) ?? "";
+                Require(code.Length==6);
+                if (Native.GetForegroundWindow()!=target.Handle) Native.SetForegroundWindow(target.Handle);
                 await Task.Delay(450,ct);
                 var now=await Read();
                 var detail=await probe.ReadAsync(before,now,ct);
@@ -56,9 +60,9 @@ internal sealed partial class RtcAcceptance
                 });
                 child.StandardInput.Close();
                 await child.WaitForExitAsync(ct);
-                bar.Close();
+                if(bar.IsVisible) bar.Close();
                 app.Shutdown(detail?.Contains(code)==true ? 0 : 1);
-            } catch(Exception ex){Console.WriteLine("PROBE failed "+ex.GetType().Name+" "+ex.StackTrace?.Split('\n')[0]);app.Shutdown(1);}
+            } catch(Exception ex){Console.WriteLine("PROBE failed "+ex.GetType().Name+" "+ex.StackTrace);app.Shutdown(1);}
         };
         return app.Run();
     }

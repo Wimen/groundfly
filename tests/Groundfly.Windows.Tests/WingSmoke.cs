@@ -105,10 +105,31 @@ static partial class FloatingTests
                     await Wait(owner,"OpenBar",configured ? "开始语音协作" : "配置语音");
                     if (!SetCursorPos((int)place.Left,(int)(place.Bottom+place.Height*2)))
                         throw new InvalidOperationException("Could not leave the wing");
-                    for (int i=0; i<50 && Find(owner,"ExitDock") != null; i++) await Task.Delay(40);
-                    var wing = (await Wait(owner,"OpenBar")).Current.BoundingRectangle;
-                    if (wing.IsEmpty || wing != place || configured && Find(owner,"ConfigDock") != null)
-                        throw new InvalidOperationException("The idle wing moved or remained expanded");
+                    // Reopening the non-activating dock under the pointer
+                    // can deliver a late MouseEnter before the 145 ms
+                    // retraction timer. UIA also exposes each button in a
+                    // separate read. Require the entire idle state to stay
+                    // settled, even when ExitDock was absent on the first read.
+                    var clock=Stopwatch.StartNew();
+                    long? idleSince=null;
+                    while (true)
+                    {
+                        var wing=Find(owner,"OpenBar")?.Current.BoundingRectangle ?? Rect.Empty;
+                        bool exit=Find(owner,"ExitDock")!=null;
+                        bool mic=Find(owner,"Voice")!=null;
+                        bool settings=Find(owner,"ConfigDock")!=null;
+                        long now=clock.ElapsedMilliseconds;
+                        if (!wing.IsEmpty && wing==place && !exit && !mic && settings!=configured)
+                        {
+                            idleSince??=now;
+                            if (now-idleSince>=200) break;
+                        }
+                        else idleSince=null;
+                        if (now>=2500)
+                            throw new InvalidOperationException($"Idle wing did not settle. Same bounds={wing==place}, "+
+                                $"configured={configured}, settings={settings}, microphone={mic}, exit={exit}");
+                        await Task.Delay(40);
+                    }
                     NoWingControls(owner,"ExitDock","Voice","QuickStartTitle","Key","ShareOnce","MicrophoneIssue");
                     NoGrant();
                 }

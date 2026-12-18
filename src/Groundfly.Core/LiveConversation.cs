@@ -71,7 +71,7 @@ internal sealed class LiveConversation<T>(
             input.ListeningWindow?.Invoke(remaining);
         }
         if (window!=null) renewListening=()=>Renew(false);
-        using var media = new LiveMedia(wire, input);
+        using var media = new LiveMedia(wire,input,desktop:typeof(T)==typeof(DesktopPlan));
         Task? audio = null, listening = null, screens = null, skip = null;
         Task<bool>? onset = null;
         Task<string>? packet = null;
@@ -638,7 +638,7 @@ internal sealed class LiveConversation<T>(
                     bool retry=skipped!=speaking;
                     await InterruptAsync(media,ct,silence:true);
                     media.NewAudioBuffer(speechEndSample);
-                    media.AcceptScreens();
+                    if (!media.GateDesktop) media.AcceptScreens();
                     interruptedResponse=id;
                     skipped=speaking=reviewItem=null;
                     imageAtStop=null;

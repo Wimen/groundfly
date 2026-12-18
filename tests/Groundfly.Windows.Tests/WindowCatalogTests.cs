@@ -35,7 +35,12 @@ internal static class WindowCatalogTests
             ("浏览器", "firefox", "MozillaWindowClass"), ("Microsoft Edge", "msedge", "Chrome_WidgetWin_1"),
             ("默认浏览器", "msedge", "Chrome_WidgetWin_1"), ("default", "chrome", "Chrome_WidgetWin_1"),
             ("火狐浏览器", "firefox", "MozillaWindowClass"), ("Edge 浏览器", "msedge", "Chrome_WidgetWin_1"),
+            ("Microsoft Notepad", "Notepad", "Notepad"), ("Windows 记事本", "Notepad", "Notepad"),
+            ("微软记事本", "Notepad", "Notepad"), ("Notepad.exe", "Notepad", "Notepad"),
+            ("微软Excel", "EXCEL", "XLMAIN"), ("微软Word", "WINWORD", "OpusApp"),
             ("Excel", "EXCEL", "XLMAIN"), ("Word", "WINWORD", "OpusApp"),
+            ("PPT", "Powerpnt", "PPTFrameClass"), ("Microsoft Paint", "mspaint", "MSPaintApp"),
+            ("windows explorer", "explorer", "ExploreWClass"), ("计算器", "calc", "CalcFrame"),
             ("文件资源管理器", "explorer", "CabinetWClass")
         })
         {

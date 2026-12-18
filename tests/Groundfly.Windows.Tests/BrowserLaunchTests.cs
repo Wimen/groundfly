@@ -237,6 +237,9 @@ internal static partial class DesktopFollowTests
                         identity is not BrowserLaunch || !identity.Matches(browser.Handle))
                         throw new InvalidOperationException("Browser switch lost the original Edge window");
                 }
+                var missing=DesktopBar.ResolveSwitch(new(DesktopAction.Switch,"Microsoft Notepad"),ct);
+                if (missing.Windows.Length!=0 || missing.App!=null)
+                    throw new InvalidOperationException("Missing window provided a launch target");
                 await Step(2,"open_app","记事本");
                 var editor = bar.CurrentTarget;
                 OpenStage = "Notepad identity";
@@ -244,6 +247,12 @@ internal static partial class DesktopFollowTests
                     GetForegroundWindow()!=editor.Handle || WindowCatalog.Find("记事本",ct) is not [var only] ||
                     only.Handle!=editor.Handle || launched.StartTime.ToFileTimeUtc()!=only.ProcessStart ||
                     previews[2].Destination!=null) throw new InvalidOperationException();
+                foreach (var alias in new[]{"记事本","Windows 记事本","Microsoft Notepad","notepad"})
+                {
+                    var (matches,identity)=DesktopBar.ResolveSwitch(new(DesktopAction.Switch,alias),ct);
+                    if (matches is not [var editorMatch] || editorMatch!=only || identity?.Matches(editor.Handle)!=true)
+                        throw new InvalidOperationException("App alias selected a different editor");
+                }
                 if (await Task.Run(()=>Read(editor),ct)!="")
                     throw new InvalidOperationException();
                 await Step(3,"type","开局记录");

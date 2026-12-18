@@ -98,23 +98,31 @@ internal static partial class InstalledApps
         }
     }
 
-    static IAppLaunch? Lookup(string request, CancellationToken ct) =>
-        request.ToLowerInvariant() switch
-        {
-            "记事本" or "微软记事本" or "windows 记事本" or "notepad" or "windows notepad" or "microsoft notepad"
-                => SystemApp("记事本","notepad.exe",Notepad,ct),
-            "计算器" or "微软计算器" or "calculator" or "calc" or "windows calculator"
-                => SystemApp("计算器","calc.exe",Calculator,ct),
-            "画图" or "微软画图" or "paint" or "mspaint" or "microsoft paint"
-                => SystemApp("画图","mspaint.exe",Paint,ct),
-            "资源管理器" or "文件资源管理器" or "文件管理器" or "file explorer" or "explorer" or "windows explorer"
-                => SystemApp("文件资源管理器","explorer.exe",null,ct),
-            "word" or "winword" or "microsoft word" or "微软word" => Office("Word","WINWORD.EXE",ct),
-            "excel" or "microsoft excel" or "微软excel" => Office("Excel","EXCEL.EXE",ct),
-            "powerpoint" or "power point" or "ppt" or "microsoft powerpoint" or "微软powerpoint"
-                => Office("PowerPoint","POWERPNT.EXE",ct),
-            _ => FromStart(request,ct)
-        };
+    // Use identical product names for opening and switching. Recognizing
+    // an alias is a pure lookup and never enumerates Start menu entries.
+    internal static string? Product(string request) => request.ToLowerInvariant() switch
+    {
+        "记事本" or "微软记事本" or "windows 记事本" or "notepad" or "windows notepad" or "microsoft notepad" => "记事本",
+        "计算器" or "微软计算器" or "calculator" or "calc" or "windows calculator" => "计算器",
+        "画图" or "微软画图" or "paint" or "mspaint" or "microsoft paint" => "画图",
+        "资源管理器" or "文件资源管理器" or "文件管理器" or "file explorer" or "explorer" or "windows explorer" => "文件资源管理器",
+        "word" or "winword" or "microsoft word" or "微软word" => "Word",
+        "excel" or "microsoft excel" or "微软excel" => "Excel",
+        "powerpoint" or "power point" or "ppt" or "microsoft powerpoint" or "微软powerpoint" => "PowerPoint",
+        _ => null
+    };
+
+    static IAppLaunch? Lookup(string request, CancellationToken ct) => Product(request) switch
+    {
+        "记事本" => SystemApp("记事本","notepad.exe",Notepad,ct),
+        "计算器" => SystemApp("计算器","calc.exe",Calculator,ct),
+        "画图" => SystemApp("画图","mspaint.exe",Paint,ct),
+        "文件资源管理器" => SystemApp("文件资源管理器","explorer.exe",null,ct),
+        "Word" => Office("Word","WINWORD.EXE",ct),
+        "Excel" => Office("Excel","EXCEL.EXE",ct),
+        "PowerPoint" => Office("PowerPoint","POWERPNT.EXE",ct),
+        _ => FromStart(request,ct)
+    };
 
     static Launch? SystemApp(string label, string exe, string? id, CancellationToken ct)
     {

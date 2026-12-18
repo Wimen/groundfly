@@ -243,18 +243,23 @@ static partial class ConversationTests
         int captured=0;
         var hold=new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var release=new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var duringReply=new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var afterReply=new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var voice=new TaskVoice((_,_,_)=>Task.CompletedTask);
         var source=Source(peer.Events,_=>{}) with
         {
             Audio=device, Observed=sent=>sampled.Enqueue(sent),
+            TaskVoice=voice, TaskOnTracks=true,
             CanSendAudioOffThread=()=>true, ReadMicrophoneOffThread=true,
             Snapshot=async token=>
             {
                 int n=Interlocked.Increment(ref captured);
                 if (n==2) { hold.TrySetResult(); await release.Task.WaitAsync(token); }
+                if (n==5) { duringReply.TrySetResult(); await afterReply.Task.WaitAsync(token); }
                 return [255,216,(byte)n,255,217];
             }
         };
-        using var media=new LiveMedia(peer,source);
+        using var media=new LiveMedia(peer,source,desktop:true);
         var pump=media.ListenAsync(ct);
         var send=media.AudioAsync(ct);
         var screen=media.ScreensAsync(ct);
@@ -280,9 +285,49 @@ static partial class ConversationTests
             check(peer.Video.Count==1 && sampled.Skip(1).All(ok=>!ok),
                 "an in-flight frame and PCM from before commit cannot release the next video buffer");
             await Blocks(1);
+            await duringReply.Task.WaitAsync(ct);
+            check(peer.Video.Count==1 && peer.Audio.Count==11 && sampled.Count==4,
+                "local observation and audio continue without publishing desktop video during an outstanding VAD reply");
+            media.AcceptScreens();
+            afterReply.TrySetResult();
             await peer.Events.WaitUntil(()=>peer.Video.Count>=2,ct);
-            check(peer.Video.ElementAt(1).Jpeg.Span[2]>=4 && peer.Audio.Count==11,
-                "local observation and audio continue as a new picture replaces the withheld one before response.done");
+            check(peer.Video.ElementAt(1).Jpeg.Span[2]>=6,
+                "a capture begun during inference cannot be published after response.done");
+
+            media.EndSpeech();
+            media.NewAudioBuffer(null);
+            await Blocks(4);
+            await peer.Events.WaitUntil(()=>sampled.Count>=8,ct);
+            check(peer.Video.Count==2,"a full PCM lead alone cannot release the new video buffer");
+            media.AcceptScreens(newUtterance:true);
+            await peer.Events.WaitUntil(()=>peer.Video.Count>=3,ct);
+            check(peer.Video.ElementAt(2).Jpeg.Span[2]>=9,"an accepted correction can resume video before the retired reply drains");
+
+            voice.Begin("Review the title");
+            var planner=voice.Control.TrackPlanner=new QwenTrackPlanner(voice.Goal,voice.Control,media,"invite",()=>true);
+            planner.Start();
+            var first=new Collaboration.Turn(new object(),1,voice.Goal,"title",null,"Initial");
+            var request=planner.ProposeAsync(first,[255,216,255,217],()=>{},ct);
+            await peer.Events.WaitFor("response.create",1,ct);
+            int sent=peer.Video.Count, samples=sampled.Count;
+            check(sent>=4 && planner.Unbound && !planner.AllowsImage(Stopwatch.GetTimestamp()) && planner.Begin("reply"),
+                "explicit continuations get fresh video before response.create and hold it even before response.created");
+            await Blocks(4);
+            check(!planner.Finish(JsonSerializer.SerializeToElement(new { id="other" }),[]),
+                "an unrelated response.done cannot drain a task request");
+            await peer.Events.WaitUntil(()=>sampled.Count>=samples+3,ct);
+            check(peer.Video.Count==sent && peer.Audio.Count==19 && !request.IsCompleted,
+                "task inference holds publication while microphone, local observation and control events remain live");
+            var entry=new { type="function_call",status="completed",name="propose_steps",call_id="wait",
+                arguments="""{"steps":[{"action":"wait","value":"Check the title"}]}""" };
+            var args=JsonSerializer.SerializeToElement(new { response_id="reply",entry.name,entry.call_id,entry.arguments });
+            var end=JsonSerializer.SerializeToElement(new { id="reply",status="completed",output=new[]{entry} });
+            long done=Stopwatch.GetTimestamp();
+            check(planner.Record(args) && planner.Finish(end,[]) && (await request)?.Action=="wait",
+                "only the task response's own confirmed tool can finish its continuation");
+            await peer.Events.WaitUntil(()=>peer.Video.Count>sent,ct);
+            check(peer.Video.ElementAt(sent).CaptureStarted>=done,
+                "the waiting task sees only freshly captured video after its response.done");
         }
         finally
         {

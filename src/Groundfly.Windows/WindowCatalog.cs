@@ -47,13 +47,15 @@ internal static class WindowCatalog
                 _ => false
             };
         // An unrelated window named "Word" must not impersonate an app alias.
-        return name switch
+        return InstalledApps.Product(name) switch
         {
-            "记事本" or "notepad" => process == "notepad" && windowClass == "Notepad",
-            "excel" or "microsoft excel" => process == "excel" && windowClass == "XLMAIN",
-            "word" or "microsoft word" or "winword" => process == "winword" && windowClass == "OpusApp",
-            "文件资源管理器" or "资源管理器" or "file explorer" or "explorer" =>
-                process == "explorer" && windowClass is "CabinetWClass" or "ExploreWClass",
+            "记事本" => process == "notepad" && windowClass == "Notepad",
+            "Excel" => process == "excel" && windowClass == "XLMAIN",
+            "Word" => process == "winword" && windowClass == "OpusApp",
+            "PowerPoint" => process == "powerpnt" && windowClass == "PPTFrameClass",
+            "画图" => process == "mspaint" && windowClass == "MSPaintApp",
+            "计算器" => (process is "calc" or "calculatorapp") && windowClass == "CalcFrame",
+            "文件资源管理器" => process == "explorer" && windowClass is "CabinetWClass" or "ExploreWClass",
             _ => process == name || request == title
         };
     }
@@ -291,7 +293,8 @@ internal static class WindowCatalog
         bool OwnsFocus() => ticket.InputCurrent && Focused(foreground,source);
         // A second matching window may have appeared during the preview.
         bool StillSelected() => uniqueRequest == null ? source == null && CurrentDesktop(ct).Contains(choice.Handle) :
-            Find(uniqueRequest,ct,switchOnly ? null : application) is [var only] && only == choice;
+            Find(uniqueRequest,ct,switchOnly && application is BrowserLaunch ? null : application)
+                is [var only] && only == choice;
         WindowChoice? ReadSelected() => Read(choice.Handle,
             switchOnly && choice.Title.Length==0 && application==null ? choice.App : null,application);
         if (!OwnsFocus() || application != null && (!application.IsCurrent(ct) || !application.Matches(choice.Handle)) ||

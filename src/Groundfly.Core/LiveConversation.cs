@@ -762,11 +762,9 @@ internal sealed class LiveConversation<T>(
                     if (!summary) input.Caption?.Invoke(null);
                     input.Update(VoicePhase.Listening);
                     var text = Reply(end, media.Playback);
-                    if (replacement)
-                        input.Status(text == null ? "上一条已停，没收到新操作，请再说一次" : "未执行新操作 · " + text);
-                    else if (!summary && input.CompleteEditsLocally && text != null)
-                        input.Status("仅回答，未操作 · " + text);
-                    else if (text != null && (!summary || allowSummary)) input.Status(text);
+                    // Reply text is for display. Only a tool result can confirm an action.
+                    if (text != null && (!summary || allowSummary)) input.Status(text);
+                    else if (replacement) input.Status("上一条已停，没收到新操作，请再说一次");
                     else if (!summary) input.Status("没有明确操作，请继续说");
                     input.ReplyCompleted?.Invoke(summary ? QwenReply.Summary :
                         text == null ? QwenReply.Empty : QwenReply.Explanation);
@@ -832,7 +830,7 @@ internal sealed class LiveConversation<T>(
                 };
                 if (text is not { Length: > 0 }) continue;
                 var display = string.Concat(text.Where(c => !char.IsControl(c)).Take(180)).Trim();
-                if (display.Length != 0) return "Qwen · " + display;
+                if (display.Length != 0) return display;
             }
         }
         return null;

@@ -237,8 +237,8 @@ static partial class ConversationTests
         wire.Begin("u2");
         wire.End("u2");
         wire.Text("r2", "请核对");
-        await wire.WaitUntil(() => messages.Contains("Qwen · 请核对"), timeout);
-        check(wire.Receipts.SequenceEqual(["Unverified"]) && !messages.Contains("Qwen · 已完成"),
+        await wire.WaitUntil(() => messages.Contains("请核对"), timeout);
+        check(wire.Receipts.SequenceEqual(["Unverified"]) && !messages.Contains("已完成"),
             "a confident summary cannot overwrite an unverified local receipt");
         stop.Cancel();
         try { await run; } catch (OperationCanceledException) when (stop.IsCancellationRequested) { }
@@ -390,7 +390,7 @@ static partial class ConversationTests
         wire.Begin("u2");
         wire.End("u2");
         wire.Reply("""{"type":"response.done","response":{"id":"r1","status":"completed","output":[]}}""");
-        await wire.WaitUntil(() => status.Contains("Qwen · 完成"), timeout);
+        await wire.WaitUntil(() => status.Contains("完成"), timeout);
         check(observed.SequenceEqual(["Orange"]) && wire.Receipts.SequenceEqual(["Stopped", "Done"]),
             "second utterance survives stale response and duplicate commit");
         await wire.WaitFor("input_image_buffer.append", 2, timeout);

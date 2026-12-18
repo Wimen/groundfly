@@ -49,7 +49,7 @@ static partial class ConversationTests
             FinalAudio("unrelated","过期提示");
             FinalAudio("explain","\n下一步在这里。\t");
             await events.WaitUntil(() => replies.Contains(QwenReply.Explanation),ct);
-            check(messages.SequenceEqual(["仅回答，未操作 · Qwen · 下一步在这里。"]) &&
+            check(messages.SequenceEqual(["下一步在这里。"]) &&
                 executions == 0 && events.Receipts.IsEmpty,
                 "only a matching final audio message becomes a caption, even when a transcript resembles a tool");
 
@@ -74,7 +74,7 @@ static partial class ConversationTests
             events.Created("summary");
             FinalAudio("summary","已标出位置。");
             await events.WaitUntil(() => replies.Contains(QwenReply.Summary),ct);
-            check(messages.Last() == "Qwen · 已标出位置。" && executions == 2 && peer.Silences == 1,
+            check(messages.Last() == "已标出位置。" && executions == 2 && peer.Silences == 1,
                 "a confirmed guide still gets one short spoken explanation after its tool receipt");
 
             events.Begin("skip");

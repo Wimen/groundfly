@@ -161,7 +161,7 @@ static partial class ConversationTests
                 await wire.WaitUntil(()=>replies.Count==2,ct);
                 check(replies.SequenceEqual([QwenReply.Proposal,result]) && attempted==1 &&
                     wire.Receipts.SequenceEqual(["Stopped"]) && !wire.Sent.Contains("response.create") &&
-                    (result==QwenReply.Explanation ? messages.Last().Contains("未执行新操作 · Qwen · 请指定位置") :
+                    (result==QwenReply.Explanation ? messages.Last()=="请指定位置" :
                         messages.Last().Contains("请再说一次")),
                     $"a matched {result} correction is visible without retries or false completion");
 
@@ -171,7 +171,7 @@ static partial class ConversationTests
                 await wire.WaitFor("response.create",1,ct);
                 wire.Text("four","已完成");
                 await wire.WaitUntil(()=>replies.Count==4,ct);
-                check(replies.Last()==QwenReply.Summary && messages.Last()=="Qwen · 已完成" &&
+                check(replies.Last()==QwenReply.Summary && messages.Last()=="已完成" &&
                     wire.Receipts.SequenceEqual(["Stopped","Done"]) && attempted==2,
                     $"a valid request after {result} still receives its own summary");
             }

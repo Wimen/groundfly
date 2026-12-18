@@ -463,8 +463,9 @@ static partial class ConversationTests
             wire.End("ask");
             wire.Text("answer","已切到日历");
             await wire.WaitUntil(()=>replies.Contains(QwenReply.Explanation),ct);
-            check(action==1 && messages.Last()=="仅回答，未操作 · Qwen · 已切到日历",
-                "an ungrounded text reply cannot pass for a verified Windows switch");
+            check(action==1 && messages.Last()=="已切到日历" && replies.Last()==QwenReply.Explanation &&
+                wire.Receipts.SequenceEqual(["Done"]),
+                "plain model text adds no action or local success receipt");
             wire.Begin("guide");
             wire.End("guide");
             Proposal(wire,"guide");
@@ -472,7 +473,7 @@ static partial class ConversationTests
             wire.Text("guide-summary","pointed");
             await wire.WaitUntil(()=>replies.Count==5,ct);
             check(wire.Receipts.SequenceEqual(["Done","Pointed"]) && replies.Count(r=>r==QwenReply.Summary)==1 &&
-                wire.LocalResults.SequenceEqual([true,false]) && messages.Last()=="Qwen · pointed",
+                wire.LocalResults.SequenceEqual([true,false]) && messages.Last()=="pointed",
                 "a local receipt leaves subsequent answers and guidance intact");
             var before = Volatile.Read(ref cleared);
             wire.Pcm.Writer.TryWrite(Sound);
@@ -482,7 +483,7 @@ static partial class ConversationTests
             wire.End("continue");
             wire.Text("next","next");
             await wire.WaitUntil(()=>replies.Count==6,ct);
-            check(!phases.Contains(VoicePhase.Interrupted) && messages.Last()=="仅回答，未操作 · Qwen · next",
+            check(!phases.Contains(VoicePhase.Interrupted) && messages.Last()=="next",
                 "speech after a finished guide clears its arrow without reporting a cancelled action");
         }
         finally

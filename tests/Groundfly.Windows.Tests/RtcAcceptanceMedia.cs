@@ -76,6 +76,23 @@ internal sealed partial class RtcAcceptance
 
         public async Task SendPixelsAsync(int id,ReadOnlyMemory<byte> bgrx,int width,int height,long stamp,CancellationToken ct)
         {
+            if(test.scaledTrial)
+            {
+                // Scale only the transport copy. Do not crop or modify any
+                // scene contents, timestamps, capture or action evidence.
+                Require(test.openTrial && width==1024 && height==768);
+                var raw=System.Windows.Media.Imaging.BitmapSource.Create(width,height,96,96,
+                    System.Windows.Media.PixelFormats.Bgra32,null,bgrx.ToArray(),width*4);
+                var scaled=new System.Windows.Media.Imaging.TransformedBitmap(raw,
+                    new System.Windows.Media.ScaleTransform(0.625,0.625));
+                var view=new System.Windows.Media.Imaging.FormatConvertedBitmap(scaled,
+                    System.Windows.Media.PixelFormats.Bgra32,null,0);
+                width=view.PixelWidth; height=view.PixelHeight;
+                Require(width==640 && height==480);
+                var packed=new byte[width*height*4];
+                view.CopyPixels(packed,width*4,0);
+                bgrx=packed;
+            }
             if(test.openTrial && Volatile.Read(ref Frames)<10) InspectFrame(bgrx.Span,width,height);
             await host.SendPixelsAsync(id,bgrx,width,height,stamp,ct).ConfigureAwait(false);
             if(Interlocked.Increment(ref Frames)==1) test.Log("first client pixels posted to WebView2");
@@ -262,7 +279,28 @@ internal sealed partial class RtcAcceptance
             var probe=string.Join(",",words.Where(word=>Has(word)));
             var code=nested && error.ValueKind==JsonValueKind.Object && error.TryGetProperty("code",out var c) &&
                 codes.Contains(c.ToString()) ? codes.Single(x=>x==c.ToString()) : "other";
-            return (nested ? "nested_" : "envelope_")+category+" fixed_status="+code+" fixed_flags="+probe;
+            string limits="";
+            if(nested && error.ValueKind==JsonValueKind.Object)
+            {
+                foreach(var field in error.EnumerateObject())
+                {
+                    if(field.Name is not ("type" or "message" or "code" or "param" or "status" or "detail" or "reason")) continue;
+                    var value=field.Value.ToString().ToLowerInvariant();
+                    if(!value.Contains("max") || !value.Contains("frame") || !value.Contains("length")) continue;
+                    string[] allowed=["256","512","640","768","1024","1280","2048","4096","8192","16384",
+                        "32768","65535","65536","102400","128000","131072","192000","194560","196608","200000",
+                        "204800","256000","262144","307200","512000","524288","786432","1000000","1048576",
+                        "2097152","3145728","4194304","8388608","16777216"];
+                    string[] units=["byte","pixel","dimension","length","width","height","kb","kib","mb","mib",
+                        "payload","packet","channel","websocket","exceed","larger","longer","size","limit"];
+                    var found=System.Text.RegularExpressions.Regex.Matches(value,@"[0-9]+")
+                        .Select(m=>m.Value).ToHashSet(StringComparer.Ordinal);
+                    limits=" fixed_units="+string.Join(",",units.Where(u=>value.Contains(u)))+
+                        " fixed_limits="+string.Join(",",allowed.Where(found.Contains));
+                    break;
+                }
+            }
+            return (nested ? "nested_" : "envelope_")+category+" fixed_status="+code+" fixed_flags="+probe+limits;
         }
 
         static string Rejection(JsonElement packet)

@@ -24,7 +24,7 @@ static partial class Program
 // The real application still parses, authorizes and executes every action.
 internal sealed partial class RtcAcceptance
 {
-    bool openTrial, reverseOpen, warmStart;
+    bool openTrial, reverseOpen, warmStart, scaledTrial;
     int openTurn, openOffers;
 
     internal static int OpenApps()
@@ -34,7 +34,8 @@ internal sealed partial class RtcAcceptance
         {
             Require(Env("GROUNDFLY_OPEN_ORDER") is "editor" or "browser" &&
                 Env("GROUNDFLY_OPEN_APPROVED")=="1" && !MeetingFilm.Requested);
-            Require(Env("GROUNDFLY_OPEN_WARMUP") is "off" or "video");
+            Require(Env("GROUNDFLY_OPEN_WARMUP") is "off" or "video" or "control");
+            probe.scaledTrial=Env("GROUNDFLY_OPEN_WARMUP")=="control";
             probe.warmStart=Env("GROUNDFLY_OPEN_WARMUP")=="video";
             var (profile,visual)=probe.Configure();
             Require(!visual && !probe.taskTrial && !profile.Playback && probe.silent==null);

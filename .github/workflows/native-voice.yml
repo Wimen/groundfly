@@ -13,9 +13,9 @@ on:
         type: boolean
         default: false
       silent:
-        description: Wait an extra 2.5 seconds before the first utterance, keeping original video and audio unchanged
+        description: Off uses original timing and pixels, video adds 2.5s silence, control scales only the 1024x768 video to 640x480
         type: choice
-        options: ['off', 'video']
+        options: ['off', 'video', 'control']
         default: 'off'
 permissions:
   contents: read

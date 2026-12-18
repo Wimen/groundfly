@@ -14,6 +14,9 @@ public partial class ConnectionDialog : Window
     readonly ConnectionDefaults existing;
     readonly bool hasStore, remembered, initialMotion;
     readonly string? currentKey, savedOtherKey;
+    readonly string initialAddress;
+    bool editing;
+    bool NeedsAddress => currentKey != null && initialAddress.Length == 0;
     const string Conflict = "请使用独立的百炼 API Key。";
 
     public bool FirstRun
@@ -24,24 +27,38 @@ public partial class ConnectionDialog : Window
             if (!value) return;
             WindowStartupLocation = WindowStartupLocation.CenterScreen;
             ShowInTaskbar = true;
-            Width = 520;
+            Width = 456;
+            Title = "Groundfly · 设置语音协作";
             TitleBar.Visibility = Preferences.Visibility = Visibility.Collapsed;
             Welcome.Visibility = Visibility.Visible;
             VoiceAccessNote.Text = "本机还保留着上次的语音授权。";
-            ClearButton.Visibility = CancelButton.Visibility = Visibility.Collapsed;
+            if (NeedsAddress)
+            {
+                SetupTitle.Text = "补全语音设置";
+                SetupHelp.Text = "已有密钥，请复制北京业务空间的 API Host。";
+            }
+            else if (currentKey != null)
+            {
+                SetupTitle.Text = "更新语音设置";
+                SetupHelp.Text = "沿用已有的密钥和地址，确认后使用新版语音模型。";
+            }
+            CancelButton.Visibility = Visibility.Collapsed;
             CancelButton.IsCancel = false;
             CloseButton.IsCancel = true;
             AutomationProperties.SetAutomationId(CloseButton, "CancelSetup");
             AutomationProperties.SetAutomationId(CancelButton, "FooterCancel");
             Footer.BorderThickness = new Thickness(0);
-            Footer.Padding = new Thickness(30,0,30,26);
-            Body.Margin = new Thickness(30,22,30,16);
-            Grid.SetColumn(SaveButton, 0);
-            Grid.SetColumnSpan(SaveButton, 3);
-            SaveButton.HorizontalAlignment = HorizontalAlignment.Stretch;
+            Footer.Padding = new Thickness(24,0,24,22);
+            Body.Margin = new Thickness(24,17,24,18);
+            if (ClearButton.Visibility != Visibility.Visible)
+            {
+                Grid.SetColumn(SaveButton, 0);
+                Grid.SetColumnSpan(SaveButton, 3);
+                SaveButton.HorizontalAlignment = HorizontalAlignment.Stretch;
+            }
             SaveButton.Content = "完成配置";
-            SaveButton.FontSize = 16;
-            SaveButton.Height = 48;
+            SaveButton.FontSize = 15;
+            SaveButton.Height = 42;
             SaveButton.Margin = new Thickness(0);
             UpdateReview();
         }
@@ -57,7 +74,8 @@ public partial class ConnectionDialog : Window
         VoiceAccess.Visibility = VoiceGrant.Exists ? Visibility.Visible : Visibility.Collapsed;
         // A review credential from an older provider was never approved
         // for realtime use. Require a fresh entry when switching to Qwen.
-        currentKey = existing.IsMoss == false ? existing.DashScopeKey : null;
+        currentKey = existing.IsMoss == false && CloudProfile.ValidDashScopeKey(existing.DashScopeKey)
+            ? existing.DashScopeKey : null;
         hasStore = ProfileStore.IsSaved;
         var stored = hasStore ? ProfileStore.Load() : null;
         savedOtherKey = stored?.MossKey;
@@ -67,50 +85,48 @@ public partial class ConnectionDialog : Window
         ClearButton.Visibility = hasStore || CloudProfile.Override != null ? Visibility.Visible : Visibility.Collapsed;
         ClearButton.Content = hasStore ? "删除本机配置" : "清除本次配置";
 
-        if (existing.IsMoss == false && existing.Options?.Model == DashScopeWire.EarlierModel)
+        // An older Qwen profile can keep its own eligible address and key.
+        // Do not prefill a public endpoint or a different workspace region.
+        initialAddress = existing.IsMoss == false &&
+            existing.Options is { Dedicated:true, Region:"cn", BaseUrl: { } url } ? url : "";
+        Base.Text = initialAddress;
+        Playback.IsChecked = existing.Playback;
+        if (currentKey == null)
         {
-            Qwen.Text = "Qwen 3.5 Omni";
-            Qwen.ToolTip = "Qwen3.5-Omni Flash Realtime";
+            FirstKeyLabel.Visibility = Visibility.Visible;
+            ReviewStatus.Visibility = KeyLabel.Visibility = EditCredentials.Visibility = Visibility.Collapsed;
+            Qwen.HorizontalAlignment = HorizontalAlignment.Right;
+            Qwen.FontSize = 13;
+            Qwen.FontWeight = FontWeights.Normal;
+            Qwen.Foreground = (Brush)FindResource("Muted");
         }
-        Base.Text = existing.Options?.BaseUrl ?? "";
-        Region.SelectedIndex = existing.Options?.Region == "sg" ? 1 : 0;
-        Pace.SelectedIndex = DesktopBar.PreviewMs switch { 1500 => 0, 430 => 2, _ => 1 };
+        Pace.SelectedIndex = DesktopBar.PreviewMs switch { PreviewTiming.Slow => 0, PreviewTiming.Fast => 2, _ => 1 };
         PointerMotion.IsChecked = initialMotion = PointerTrail.Animated;
         PointerMotion.IsEnabled = !SystemParameters.HighContrast;
-        UpdateReview();
-
+        ShowEditor(false);
         Key.PasswordChanged += (_, _) => UpdateReview();
         Remember.Checked += (_, _) => UpdateReview();
         Remember.Unchecked += (_, _) => UpdateReview();
-        Region.SelectionChanged += (_, _) => UpdateReview();
-        Base.TextChanged += (_, _) =>
-        {
-            if (!string.IsNullOrWhiteSpace(Base.Text))
-            {
-                try { Region.SelectedIndex = new DashScopeOptions(baseUrl: Base.Text).Region == "sg" ? 1 : 0; }
-                catch (ArgumentException) { /* Validate the complete address on save. */ }
-            }
-            UpdateReview();
-        };
+        Base.TextChanged += (_, _) => UpdateReview();
         Loaded += (_, _) =>
         {
             if (existing.ConflictingKeys) Report(Conflict, Key);
-            else if (existing.Options == null) Report("请在高级设置中检查百炼地域和 Base URL。");
-            if (FirstRun) Key.Focus();
+            else if (currentKey == null) Key.Focus();
+            else if (NeedsAddress) Base.Focus();
+            else if (FirstRun) SaveButton.Focus();
+        };
+        PreviewKeyDown += (_, e) =>
+        {
+            if (e.Key != System.Windows.Input.Key.Escape || !Removal.IsVisible) return;
+            e.Handled = true;
+            KeepSettings(this,new RoutedEventArgs());
         };
         SizeChanged += (_, _) =>
         {
             if (MaxWidth < 424 || Width < 424)
             {
                 Body.Margin = new Thickness(16,14,16,14);
-                Credentials.Padding = new Thickness(11,12,11,8);
                 Footer.Padding = new Thickness(16,FirstRun ? 0 : 12,16,16);
-            }
-            if (FirstRun && MaxHeight < 620)
-            {
-                Wing.Width = 168;
-                Wing.Height = 101;
-                Welcome.Margin = new Thickness(0,0,0,12);
             }
         };
         Closed += (_, _) => Key.Clear();
@@ -123,32 +139,46 @@ public partial class ConnectionDialog : Window
 
     void Dismiss(object sender, RoutedEventArgs e) => DialogResult = false;
 
+    void ToggleEditor(object sender, RoutedEventArgs e)
+    {
+        ShowEditor(!editing);
+        if (editing) Key.Focus();
+        else EditCredentials.Focus();
+    }
+
+    void ShowEditor(bool show)
+    {
+        editing = show;
+        KeyEntry.Visibility = currentKey == null || editing ? Visibility.Visible : Visibility.Collapsed;
+        Credentials.Visibility = currentKey == null || NeedsAddress || editing ? Visibility.Visible : Visibility.Collapsed;
+        EditCredentials.Content = editing ? "收起" : NeedsAddress ? "更换密钥" : "编辑";
+        AutomationProperties.SetName(EditCredentials, editing ? "收起密钥和地址" : NeedsAddress ? "更换密钥" : "编辑密钥和地址");
+        UpdateReview();
+    }
+
     void UpdateReview()
     {
         Error.Visibility = Visibility.Collapsed;
-        using var dashScope = Key.SecurePassword;
-        var remember = Remember.IsChecked == true;
-        const string reuse = "已配置，留空沿用或粘贴新密钥";
-        KeyHelp.Text = currentKey != null && (!remember || remembered) ? reuse : "粘贴从百炼控制台复制的 sk- 密钥";
-        KeyHelp.Visibility = dashScope.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
-        StorageNote.Text = remember ? "密钥只保存在本机，由当前 Windows 账户加密。"
-            : remembered ? "保存后将删除本机副本，当前会话仍可使用。"
-            : FirstRun ? "" : "退出后不保留本次填写的密钥。";
+        using var entered = Key.SecurePassword;
+        bool remember = Remember.IsChecked == true;
+        bool reenter = remember && !remembered && currentKey != null;
+        KeyHelp.Text = currentKey != null && !reenter ? "已配置，留空沿用或粘贴新密钥" : "粘贴 sk- 开头的完整密钥";
+        KeyHelp.Visibility = entered.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
+        BaseHelp.Visibility = Base.Text.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
+        StorageNote.Text = !remember && remembered ? "保存后移除本机副本，本次仍可使用。"
+            : reenter && entered.Length == 0 ? "保存到本机前，请重新粘贴 API Key。" : "";
         StorageNote.Visibility = StorageNote.Text.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
-        bool dedicated = false;
-        try { dedicated = new DashScopeOptions(Region.SelectedIndex == 1 ? "sg" : "cn", baseUrl: Base.Text).Dedicated; }
-        catch (ArgumentException) { /* An unfinished address cannot enable review. */ }
-        ReviewStatus.Text = dedicated && (dashScope.Length > 0 || currentKey != null)
-            ? "按住 Shift 点麦克风，可为本次协作开启百炼操作复核。"
-            : "留空使用默认地址。开启操作复核需要百炼专属地址。";
+        bool changed = entered.Length != 0 || initialAddress != Base.Text || remember != remembered;
+        ReviewStatus.Text = changed && !editing && !NeedsAddress ? "配置有未保存的更改" :
+            remembered ? "密钥已在本机加密保存" : "密钥仅在本次运行中使用";
     }
 
     void Report(string message, Control? field = null)
     {
+        if (field == Key && !Key.IsVisible || field == Base && !Base.IsVisible) ShowEditor(true);
         Error.Text = message;
         Error.Visibility = Visibility.Visible;
         if (field == null) return;
-        if (field == Region || field == Base) Bailian.IsExpanded = true;
         field.Focus();
         field.BringIntoView();
     }
@@ -171,17 +201,15 @@ public partial class ConnectionDialog : Window
         DashScopeOptions options;
         try
         {
-            options = new DashScopeOptions(Region.SelectedIndex == 1 ? "sg" : "cn",
-                existing.IsMoss == false ? existing.Options?.Model : null, Base.Text);
+            options = DashScopeOptions.FromConsole(Base.Text);
         }
-        catch (ArgumentException ex)
+        catch (ArgumentException)
         {
-            if (ex.ParamName == "region") Report("所选地域与 Base URL 不匹配，请检查地域。", Region);
-            else Report("请复制百炼的 HTTPS 地址，使用 /compatible-mode/v1 路径。", Base);
+            Report("请粘贴北京业务空间的 API Host 或 Base URL。", Base);
             return;
         }
 
-        var next = new CloudProfile(key, options);
+        var next = new CloudProfile(key, options, playback: Playback.IsChecked == true);
         var old = existing.Resolve(out _);
         bool changed = old != null && (old.RealtimeEndpoint != next.RealtimeEndpoint || old.Key != next.Key);
         if (Remember.IsChecked == true)
@@ -194,7 +222,7 @@ public partial class ConnectionDialog : Window
             if (changed && !ClearVoiceGrant()) return;
             // Preserve a previously saved second key without importing one
             // from the environment or exposing it to the active session.
-            if (!ProfileStore.Save(new CloudProfile(key, options, mossKey: savedOtherKey)))
+            if (!ProfileStore.Save(new CloudProfile(key, options, mossKey: savedOtherKey, playback: next.Playback)))
             {
                 Report("未能保存到本机。可以取消勾选，仅在本次运行中使用。");
                 return;
@@ -209,7 +237,18 @@ public partial class ConnectionDialog : Window
         CloudProfile.Override = next;
         if (!FirstRun)
         {
-            DesktopBar.PreviewMs = Pace.SelectedIndex switch { 0 => 1500, 2 => 430, _ => 850 };
+            var pace = Pace.SelectedIndex switch { 0 => PreviewTiming.Slow, 2 => PreviewTiming.Fast, _ => PreviewTiming.Normal };
+            if (pace != DesktopBar.PreviewMs)
+            {
+                // A locked preferences file cannot block a valid API key or
+                // change the authorization mode. Keep this session usable.
+                DesktopBar.PreviewMs = pace;
+                if (!PacePreference.Save(pace))
+                {
+                    Report("模型配置已更新，操作速度仅在本次运行中生效。");
+                    return;
+                }
+            }
             if (PointerMotion.IsEnabled && PointerMotion.IsChecked != initialMotion)
                 PointerTrail.MotionPreference = PointerMotion.IsChecked;
         }
@@ -231,7 +270,7 @@ public partial class ConnectionDialog : Window
         if (!ClearVoiceGrant()) return;
         Error.Visibility = Visibility.Collapsed;
         ResetVoice.Visibility = Visibility.Collapsed;
-        VoiceAccessNote.Text = "授权已撤销。下次点麦克风时会重新询问。";
+        VoiceAccessNote.Text = "授权已撤销。下次点翼标时会重新询问。";
     }
 
     internal void ClearSettings(object sender, RoutedEventArgs e)
@@ -246,6 +285,7 @@ public partial class ConnectionDialog : Window
         Error.Visibility = Actions.Visibility = Visibility.Collapsed;
         Removal.Visibility = Visibility.Visible;
         Body.IsEnabled = false;
+        KeepButton.Focus();
     }
 
     internal void KeepSettings(object sender, RoutedEventArgs e)

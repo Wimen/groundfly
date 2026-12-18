@@ -6,18 +6,26 @@
     <AssemblyName>Groundfly</AssemblyName>
     <RootNamespace>Groundfly.Windows</RootNamespace>
     <Product>Groundfly</Product>
-    <Description>Windows desktop assistant with optional Qwen Omni voice collaboration</Description>
-    <Version>0.1.0</Version>
+    <Description>Voice-first Windows desktop assistant powered by Qwen Omni</Description>
+    <Version>0.2.0</Version>
     <ApplicationIcon>Assets/Groundfly.ico</ApplicationIcon>
     <ApplicationManifest>app.manifest</ApplicationManifest>
+    <PublishReferencesDocumentationFiles Condition="'$(PublishSingleFile)' == 'true'">false</PublishReferencesDocumentationFiles>
   </PropertyGroup>
   <ItemGroup>
     <Resource Include="Assets/Wing.png" />
+    <EmbeddedResource Include="Media/peer.js" LogicalName="Groundfly.Media.peer.js" />
     <InternalsVisibleTo Include="Groundfly.Windows.Tests" Condition="'$(PublishSingleFile)' != 'true'" />
     <ProjectReference Include="../Groundfly.Core/Groundfly.Core.csproj"/>
     <PackageReference Include="NAudio.WinMM" Version="3.3.0" />
     <PackageReference Include="System.Speech" Version="10.0.16" />
     <PackageReference Include="SkiaSharp" Version="4.159.0" />
+    <!-- The offscreen media peer uses Core only. Let the .NET runtime
+         pack select the native loader for the target RID, without copying
+         the WPF/WinForms controls or additional architecture folders. -->
+    <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.4402.50"
+                      GeneratePathProperty="true" ExcludeAssets="build;buildTransitive" />
+    <Reference Include="Microsoft.Web.WebView2.Core" HintPath="$(PkgMicrosoft_Web_WebView2)/lib_manual/netcoreapp3.0/Microsoft.Web.WebView2.Core.dll" />
   </ItemGroup>
   <!-- Keep the gallery and its child windows in the development/test host only. -->
   <PropertyGroup Condition="'$(PublishSingleFile)' != 'true'">

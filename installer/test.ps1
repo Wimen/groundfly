@@ -11,6 +11,12 @@ if ($env:GITHUB_ACTIONS -ne 'true' -or $env:CI -ne 'true' -or $env:RUNNER_OS -ne
     throw 'Only the isolated, credential-free Groundfly Windows validation job may run this test.'
 }
 
+$firstVoice = $env:GROUNDFLY_FIRST_VOICE -eq '1'
+if ($firstVoice -and ($env:GROUNDFLY_TEST_WIZARD -ne '1' -or $env:DASHSCOPE_BASE_URL -or
+    $env:GROUNDFLY_PROVIDER -or $env:GROUNDFLY_MODEL -or $env:GROUNDFLY_REGION)) {
+    throw 'First voice needs the interactive wizard and a clean provider environment.'
+}
+
 if (!$ProbeId) {
     Add-Type -Path (Join-Path $PSScriptRoot 'StandardUser.cs')
     $id = [guid]::NewGuid()
@@ -94,25 +100,25 @@ function Test-ProbeDock([string]$File, [switch]$AlreadyOpened) {
     try {
         $null = Wait-ProbeControl $app 'OpenBar'
         $null = Wait-ProbeControl $app 'ConfigDock'
-        # A previous portable acceptance run can already have acknowledged
-        # this guide. On a clean account wait for it and dismiss it via UIA.
-        $close = Find-ProbeControl $app 'CloseQuickStart'
-        if (!$close -and ![IO.File]::Exists((Join-Path $data 'quick-start.dat'))) {
-            $close = Wait-ProbeControl $app 'CloseQuickStart'
-        }
-        if ($close) {
-            $close.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
-            Wait-ProbeControl $app 'QuickStartTitle' -Absent
-            Wait-ProbeControl $app 'CloseQuickStart' -Absent
-            Write-ProbeResult 'PASS / first-run guide dismissed before dock hover'
-        }
-        if ($AlreadyOpened -and $env:GROUNDFLY_FIRST_COMMAND -eq '1') {
+        if ($AlreadyOpened -and $firstVoice) {
             if ([GroundflyInstallerProbe]::FileSha256($File) -ne
                 [GroundflyInstallerProbe]::FileSha256((Join-Path $source 'Groundfly.exe'))) {
                 throw 'The installed application differs from the requested build.'
             }
-            . (Join-Path $PSScriptRoot 'FirstCommand.ps1')
-            Test-FirstCommand $app
+            . (Join-Path $PSScriptRoot 'FirstVoice.ps1')
+            Test-FirstVoice $app
+        } else {
+            # A previous portable run might already have acknowledged the guide.
+            $close = Find-ProbeControl $app 'CloseQuickStart'
+            if (!$close -and ![IO.File]::Exists($guide)) {
+                $close = Wait-ProbeControl $app 'CloseQuickStart'
+            }
+            if ($close) {
+                $close.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
+                Wait-ProbeControl $app 'QuickStartTitle' -Absent
+                Wait-ProbeControl $app 'CloseQuickStart' -Absent
+                Write-ProbeResult 'PASS / first-run guide dismissed before dock hover'
+            }
         }
         $timer = [Diagnostics.Stopwatch]::StartNew()
         do {
@@ -196,6 +202,7 @@ function Assert-ProbeShortcut([string]$Path) {
 function Assert-ProbeInstallation {
     Assert-ProbeIdle
     Assert-ProbeScope
+    Assert-ProbeData
     Assert-ProbeShortcut $menu
     $record = Get-ItemProperty -LiteralPath $registration
     if ($record.DisplayName -notlike 'Groundfly*' -or $record.DisplayVersion -ne $version -or
@@ -217,6 +224,43 @@ function Assert-ProbeInstallation {
     }
 }
 
+function Assert-ProbeData {
+    if ([IO.File]::ReadAllText($sentinel) -cne $ProbeId) { throw 'Setup changed user data.' }
+    if ($guideHash -and [GroundflyInstallerProbe]::FileSha256($guide) -ne $guideHash) {
+        throw 'Setup changed the first-use preference.'
+    }
+}
+
+function Invoke-ProbeUpdate([string]$Options = '') {
+    # Only on the clean test account. No application is running. Use a
+    # temporary opaque marker at the exact profile path, never real keys.
+    $profilePath = Join-Path $data 'profile.dat'
+    $bytes = [Text.Encoding]::ASCII.GetBytes($ProbeId)
+    $marker = [IO.File]::Open($profilePath, 'CreateNew', 'Write', 'None')
+    try {
+        try { $marker.Write($bytes, 0, $bytes.Length) } finally { $marker.Dispose() }
+        Invoke-ProbeSetup $setup $Options
+        Assert-ProbeInstallation
+        if ([IO.File]::ReadAllText($profilePath) -cne $ProbeId) { throw 'Updating changed the profile.' }
+    } finally {
+        if ([IO.File]::Exists($profilePath) -and [IO.File]::ReadAllText($profilePath) -ceq $ProbeId) {
+            [IO.File]::Delete($profilePath)
+        }
+    }
+}
+
+function Uninstall-ProbeApplication {
+    Invoke-ProbeSetup $uninstaller
+    $timer = [Diagnostics.Stopwatch]::StartNew()
+    while ($owned | Where-Object { Test-Path -LiteralPath $_ }) {
+        if ($timer.ElapsedMilliseconds -gt 8000) { throw 'Uninstall left program files, shortcuts or registry entries.' }
+        [Threading.Thread]::Sleep(120)
+    }
+    Assert-ProbeIdle
+    Assert-ProbeScope
+    Assert-ProbeData
+}
+
 try {
     Add-Type -Path (Join-Path $PSScriptRoot 'StandardUser.cs')
     if ($PSVersionTable.PSEdition -ne 'Desktop' -or ![GroundflyInstallerProbe]::IsStandardUser()) {
@@ -234,10 +278,16 @@ try {
     }
     $appInfo = [Diagnostics.FileVersionInfo]::GetVersionInfo((Join-Path $source 'Groundfly.exe'))
     $version = ($appInfo.ProductVersion -split '\+')[0]
+    $setupInfo = [Diagnostics.FileVersionInfo]::GetVersionInfo($setup)
+    if ($setupInfo.ProductVersion.Trim() -cne $version -or $appInfo.FileVersion -cne "$version.0") {
+        throw 'Installer and portable app versions disagree.'
+    }
     $local = [Environment]::GetFolderPath('LocalApplicationData')
     $destination = Join-Path $local 'Programs\Groundfly'
     $data = Join-Path $local 'Groundfly'
     $sentinel = Join-Path $data "installer-test-$ProbeId.dat"
+    $guide = Join-Path $data 'quick-start.dat'
+    $guideHash = $null
     $exe = Join-Path $destination 'Groundfly.exe'
     $uninstaller = Join-Path $destination 'unins000.exe'
     $menu = Join-Path ([Environment]::GetFolderPath('Programs','DoNotVerify')) 'Groundfly.lnk'
@@ -255,6 +305,12 @@ try {
         if (Test-Path -LiteralPath $path) { throw 'Refusing to modify an existing installation or profile.' }
     }
 
+    if ($firstVoice -and (Test-Path -LiteralPath $data) -and (
+        ((Get-Item -LiteralPath $data -Force).Attributes -band [IO.FileAttributes]::ReparsePoint) -or
+        [IO.Directory]::GetFileSystemEntries($data).Length -ne 0)) {
+        throw 'First voice requires an empty, local test profile.'
+    }
+    $newGuide = !(Test-Path -LiteralPath $guide)
     [IO.Directory]::CreateDirectory($data) | Out-Null
     [IO.File]::WriteAllText($sentinel, $ProbeId)
     $verifiedInstall = $false
@@ -266,35 +322,60 @@ try {
             finally { $start.Dispose() }
             Write-ProbeResult 'PASS / Chinese wizard, Install and Finish with the original default choices'
             Test-ProbeDock $exe -AlreadyOpened
+            $guideHash = [GroundflyInstallerProbe]::FileSha256($guide)
             Write-ProbeResult 'PASS / Finish opened exactly one installed Groundfly'
         } else { Invoke-ProbeSetup $setup }
         Assert-ProbeInstallation
         $verifiedInstall = $true
         if (Test-Path -LiteralPath $desktop) { throw 'The desktop shortcut must be opt-in.' }
         Write-ProbeResult 'PASS / default per-user install, payload hashes, Start menu, no login or desktop shortcut'
-        Invoke-ProbeSetup $setup '/TASKS="desktopicon"'
-        Assert-ProbeInstallation
+        Invoke-ProbeUpdate '/TASKS="desktopicon"'
         Assert-ProbeShortcut $desktop
         Write-ProbeResult 'PASS / in-place reinstall with the optional desktop shortcut'
         Test-ProbeDock $exe
         Assert-ProbeIdle
         $verifiedInstall = $false
-        Invoke-ProbeSetup $uninstaller
-        $timer = [Diagnostics.Stopwatch]::StartNew()
-        while ($owned | Where-Object { Test-Path -LiteralPath $_ }) {
-            if ($timer.ElapsedMilliseconds -gt 8000) { throw 'Uninstall left program files, shortcuts or registry entries.' }
-            [Threading.Thread]::Sleep(120)
-        }
-        Assert-ProbeIdle
-        Assert-ProbeScope
-        if ([IO.File]::ReadAllText($sentinel) -cne $ProbeId) { throw 'Uninstall changed user data.' }
+        Uninstall-ProbeApplication
         Write-ProbeResult 'PASS / silent uninstall retained user data and removed the app and its shortcuts'
+
+        # Optional release rehearsal. Normal validation must keep working
+        # after the 0.1.0 artifact expires. Never execute an unpinned file.
+        $previous = Join-Path $repo 'artifacts\previous\Groundfly-Setup.exe'
+        if ([IO.File]::Exists($previous)) {
+            if ([version]$version -le [version]'0.1.0' -or [GroundflyInstallerProbe]::FileSha256($previous) -ne
+                'c22a5f78da7d438c88f3bd750c021117f419f8b5a2c25983fad8b9899645f593') {
+                throw 'Expected the verified 2a5524a installer as the upgrade source.'
+            }
+            Invoke-ProbeSetup $previous '/TASKS="desktopicon"'
+            Assert-ProbeIdle
+            Assert-ProbeScope
+            Assert-ProbeShortcut $menu
+            Assert-ProbeShortcut $desktop
+            if ((Get-ItemProperty -LiteralPath $registration).DisplayVersion -cne '0.1.0' -or
+                [GroundflyInstallerProbe]::FileSha256($exe) -ne
+                '241cac4268b7a97f022b92069748c68c538f25bd46f29e176ff423db4c9b9b3f') {
+                throw 'Unexpected previous Groundfly installation.'
+            }
+            $verifiedInstall = $true
+            Invoke-ProbeUpdate
+            Assert-ProbeShortcut $desktop
+            Test-ProbeDock $exe
+            $verifiedInstall = $false
+            Uninstall-ProbeApplication
+            Write-ProbeResult "PASS / 0.1.0 to $version upgrade, preserved user profile and shortcuts, launch and uninstall"
+        }
     } finally {
         if ($verifiedInstall) {
             try { Invoke-ProbeSetup $uninstaller }
             catch { Write-ProbeResult 'Cleanup of the verified test installation failed.' }
         }
         [IO.File]::Delete($sentinel)
+        # Keep previous preferences. Only remove this probe's own verified
+        # marker, after all install, update and uninstall checks have run.
+        if ($newGuide -and $guideHash -and [IO.File]::Exists($guide) -and
+            [GroundflyInstallerProbe]::FileSha256($guide) -ceq $guideHash) {
+            [IO.File]::Delete($guide)
+        }
     }
 } catch {
     Write-ProbeResult "FAIL / installer probe line $($_.InvocationInfo.ScriptLineNumber), $($_.Exception.Message)"

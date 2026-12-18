@@ -6,6 +6,8 @@ namespace Groundfly.Windows;
 public partial class App : Application
 {
     Mutex? resident;
+    EventWaitHandle? locate;
+    RegisteredWaitHandle? launchListener;
 
     protected override void OnStartup(StartupEventArgs e)
     {
@@ -28,28 +30,51 @@ public partial class App : Application
         if (e.Args.Length != 0) { Shutdown(2); return; }
 #endif
         {
-            // Only the normal desktop entry point owns a dock. Keep the
-            // named handle open for this launch. No waiting, polling, or
-            // activation of the running copy, including during a call.
+            // The setup program also checks this per-session mutex. Only
+            // the normal desktop entry point owns it.
             ShutdownMode = ShutdownMode.OnExplicitShutdown;
+            var scope = new NamedWaitHandleOptions { CurrentUserOnly = true, CurrentSessionOnly = true };
+            bool first;
             try
             {
-                var scope = new NamedWaitHandleOptions { CurrentUserOnly = true, CurrentSessionOnly = true };
-                resident = new Mutex(false, "Groundfly.DesktopHost", scope, out bool first);
-                if (!first) { Shutdown(); return; }
+                resident = new Mutex(false, "Groundfly.DesktopHost", scope, out first);
             }
             catch (Exception error) when (error is IOException or UnauthorizedAccessException or WaitHandleCannotBeOpenedException)
             {
                 Shutdown(1);
                 return;
             }
+            // A second launch sends one bit, never a command or credentials.
+            // The cue is optional and cannot block startup or steal focus.
+            try
+            {
+                locate = new EventWaitHandle(false, EventResetMode.AutoReset, "Groundfly.LocateDock", scope);
+                if (!first) locate.Set();
+            }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException or WaitHandleCannotBeOpenedException)
+            {
+                // Single-instance enforcement is independent of this hint.
+            }
+            if (!first) { Shutdown(); return; }
             ShutdownMode = ShutdownMode.OnMainWindowClose;
-            if (!new DesktopHost().Start()) Shutdown(1);
+#if GROUNDFLY_FIXTURES
+            bool typed=e.Args is ["--typed-fixture"];
+            if (typed && !ProfileStore.AttachTypedFixture()) { Shutdown(2); return; }
+            var host = new DesktopHost(typed);
+#else
+            var host = new DesktopHost();
+#endif
+            if (!host.Start()) { Shutdown(1); return; }
+            if (locate != null)
+                launchListener = ThreadPool.RegisterWaitForSingleObject(locate,
+                    (_, _) => Dispatcher.InvokeAsync(host.Identify), null, Timeout.Infinite, executeOnlyOnce: false);
         }
     }
 
     protected override void OnExit(ExitEventArgs e)
     {
+        launchListener?.Unregister(null);
+        locate?.Dispose();
         resident?.Dispose();
         base.OnExit(e);
     }

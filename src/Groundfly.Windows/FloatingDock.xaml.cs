@@ -22,6 +22,12 @@ public partial class FloatingDock : Window
     Rect startRect;
     bool moved;
     bool? configured;
+    bool shortcutAvailable = true;
+#if GROUNDFLY_FIXTURES
+    // The gallery never calls SetConfigured. A resident test host must
+    // explicitly opt into its keyboard path when the profile is refreshed.
+    bool typedFixture = true;
+#endif
     internal bool VoiceReady => configured == true;
     bool expanded;
     bool introduced;
@@ -38,6 +44,11 @@ public partial class FloatingDock : Window
         this.restore = restore;
         this.quit = quit;
         InitializeComponent();
+#if GROUNDFLY_FIXTURES
+        DescribeWing();
+        State.MouseEnter += (_,_) => { if (origin == null) State.Text = "打字"; };
+        State.MouseLeave += (_,_) => State.Text = status;
+#endif
         Left = SystemParameters.WorkArea.Left + (SystemParameters.WorkArea.Width - Width) / 2;
         Top = SystemParameters.WorkArea.Top + 2;
         SourceInitialized += (_, _) =>
@@ -82,9 +93,22 @@ public partial class FloatingDock : Window
         };
     }
 
-    // Only the resident desktop host owns model setup. The separate
-    // examples window still uses the original keyboard and voice launcher.
-    internal void SetConfigured(bool ready)
+#if GROUNDFLY_FIXTURES
+    internal void SetConfigured(bool ready, bool typedFixture = false)
+    {
+        this.typedFixture = typedFixture;
+        if (typedFixture)
+        {
+            FirstHint.Text = "悬停翼标，点麦克风\n试试「打开记事本」";
+            AutomationProperties.SetName(FirstHint,FirstHint.Text.Replace("\n","，"));
+        }
+        Configure(ready);
+    }
+#else
+    internal void SetConfigured(bool ready) => Configure(ready);
+#endif
+
+    void Configure(bool ready)
     {
         if (configured == null)
         {
@@ -92,8 +116,6 @@ public partial class FloatingDock : Window
             State.Visibility = Orb.Visibility = Visibility.Collapsed;
             Wing.Visibility = Visibility.Visible;
             InputButton.Focusable = Voice.Focusable = true;
-            if (QuickStartItem.Visibility == Visibility.Visible)
-                InputButton.ToolTip = "点击打字，拖动移位，右键查看快速上手或退出";
             // ToggleButton normally calls Focus() on a mouse press, even
             // on a non-activating HWND. Keep keyboard/UIA activation and
             // route physical taps through the same guard as the wing.
@@ -110,11 +132,6 @@ public partial class FloatingDock : Window
                 Voice.Width + Voice.Margin.Right + ExitDock.Width + ExitDock.Margin.Right + Capsule.Margin.Right;
             Height = Capsule.Margin.Top + Wing.Height + Capsule.Margin.Bottom;
             Left = SystemParameters.WorkArea.Left + (SystemParameters.WorkArea.Width - Wing.Width) / 2 - Capsule.Margin.Left;
-            if (!SystemParameters.HighContrast)
-            {
-                Shell.SetResourceReference(Border.BackgroundProperty,"WingGlass");
-                Shell.BorderBrush = Brushes.White;
-            }
         }
         if (!introduced && ready)
         {
@@ -124,14 +141,23 @@ public partial class FloatingDock : Window
             if (configured == false)
             {
                 FirstHint.Visibility = Visibility.Visible;
+                RevealLabel(FirstHint);
+                introduction.Interval = TimeSpan.FromSeconds(3);
                 introduction.Start();
             }
         }
         configured = ready;
+        DescribeWing();
         ConfigLabel.Text = ready ? "设置" : "配置";
-        PreferencesItem.Header = ready ? "模型与偏好" : "配置模型";
+        // Keep setup discoverable before the first key. Afterwards the
+        // microphone is the closest target and preferences are secondary.
+        ConfigDock.Width = ready ? 34 : 60;
+        ConfigLabel.Visibility = ready ? Visibility.Collapsed : Visibility.Visible;
+        SettingsIcon.Margin = ready ? default : new Thickness(0,0,4,0);
+        PreferencesItem.Header = ready ? "设置" : "配置语音";
         AutomationProperties.SetName(ConfigDock, ConfigLabel.Text);
-        ConfigDock.Background = ready ? Brushes.Transparent : new SolidColorBrush(Color.FromArgb(20,40,106,251));
+        ConfigDock.Foreground = (Brush)FindResource(ready ? "Muted" : "Blue");
+        ConfigDock.Background = ready ? Brushes.Transparent : (Brush)FindResource("Mist");
         ConfigDock.Visibility = ready ? Visibility.Collapsed : Visibility.Visible;
         Voice.Visibility = Visibility.Collapsed;
         UpdateActions();
@@ -148,10 +174,23 @@ public partial class FloatingDock : Window
         AutomationProperties.SetHelpText(InputButton,label + "。" + previousHelp.Value.Help);
         InputButton.ToolTip = label + "\n" + previousHelp.Value.Tip;
         if (Voice.IsVisible || Capsule.IsMouseOver || IsKeyboardFocusWithin) return;
-        introduction.Stop();
+        EndIntroduction();
         FirstHint.Text = message;
         AutomationProperties.SetName(FirstHint,label);
         FirstHint.Visibility = Visibility.Visible;
+        RevealLabel(FirstHint);
+        introduction.Interval = TimeSpan.FromSeconds(5);
+        introduction.Start();
+    }
+
+    // A second launch should help locate the existing instance. Do not
+    // change focus, reveal controls or clear a more useful error message.
+    internal void Identify()
+    {
+        if (!IsVisible || configured == null || expanded || pressed != null || previousHelp != null && FirstHint.IsVisible) return;
+        EndIntroduction();
+        DockRunning.Visibility = Visibility.Visible;
+        RevealLabel(DockRunning);
         introduction.Interval = TimeSpan.FromSeconds(5);
         introduction.Start();
     }
@@ -160,6 +199,7 @@ public partial class FloatingDock : Window
     {
         introduction.Stop();
         FirstHint.Visibility = Visibility.Collapsed;
+        DockRunning.Visibility = Visibility.Collapsed;
     }
 
     // Delay only dismissal. During a quick diagonal pass to the microphone,
@@ -180,18 +220,29 @@ public partial class FloatingDock : Window
         Voice.Visibility = show && configured.Value ? Visibility.Visible : Visibility.Collapsed;
         ConfigDock.Visibility = show || !configured.Value ? Visibility.Visible : Visibility.Collapsed;
         ExitDock.Visibility = show && quit != null ? Visibility.Visible : Visibility.Collapsed;
-        var fade = show && PointerTrail.Animated
-            ? new DoubleAnimation(.12,1,TimeSpan.FromMilliseconds(105)) { FillBehavior = FillBehavior.Stop }
-            : null;
+        var fade = show ? Reveal() : null;
         Voice.BeginAnimation(OpacityProperty,fade);
         if (configured.Value) ConfigDock.BeginAnimation(OpacityProperty,fade);
         ExitDock.BeginAnimation(OpacityProperty,fade);
     }
 
+    static DoubleAnimation? Reveal() => PointerTrail.Animated
+        ? new DoubleAnimation(.12,1,TimeSpan.FromMilliseconds(105)) { FillBehavior = FillBehavior.Stop }
+        : null;
+
+    static void RevealLabel(UIElement label)
+    {
+        var fade = Reveal();
+        label.BeginAnimation(OpacityProperty,fade);
+        // A layered window can keep the previous narrow dirty rectangle.
+        // With motion off, refresh the revealed label after layout instead.
+        if (fade == null) _ = label.Dispatcher.InvokeAsync(label.InvalidateVisual,DispatcherPriority.ContextIdle);
+    }
+
     internal void SettingsShortcut(bool available)
     {
         PreferencesItem.InputGestureText = available ? "Ctrl+Alt+Shift+G" : "";
-        var hint = available ? "模型与偏好 · Ctrl+Alt+Shift+G" : "模型与偏好";
+        var hint = available ? "语音设置 · Ctrl+Alt+Shift+G" : "语音设置";
         ConfigDock.ToolTip = hint;
         AutomationProperties.SetHelpText(ConfigDock, hint);
     }
@@ -203,20 +254,18 @@ public partial class FloatingDock : Window
         return 3;
     }
 
-    void ShowKeyboard(object sender, MouseEventArgs e)
-    {
-        if (origin == null) State.Text = "打字";
-    }
-    void ShowStatus(object sender, MouseEventArgs e) => State.Text = status;
-    void OpenVoice(object? sender, EventArgs e)
-    {
-        if (configured != false) Open(true);
-    }
+    void OpenVoice(object? sender, EventArgs e) => Open(true);
+    void OpenWing(object sender, RoutedEventArgs e) => Open(false);
 
-    void OpenText(object sender, RoutedEventArgs e) => Open(false);
-
-    void Open(bool voice)
+    // Physical clicks, assistive technology and the microphone all use
+    // one launch path. A tap before setup must not open a dormant bar.
+    void Open(bool microphone)
     {
+        bool voice = true;
+#if GROUNDFLY_FIXTURES
+        if (typedFixture) voice = microphone;
+#endif
+        if (voice && configured == false) { restore(); return; }
         if (start(GetForegroundWindow(),voice)) return;
         if (configured == true) ShowNotice("暂时无法打开\n请回到应用再试");
         else status = State.Text = "重试";
@@ -229,7 +278,18 @@ public partial class FloatingDock : Window
     }
     internal void ShortcutUnavailable()
     {
-        const string hint = "快捷键已被占用。点击输入，拖动移位，右键设置或退出。";
+        shortcutAvailable = false;
+        DescribeWing();
+    }
+
+    void DescribeWing()
+    {
+        var action = VoiceReady ? "开始语音协作" : "配置语音";
+#if GROUNDFLY_FIXTURES
+        if (typedFixture) action = "输入指令";
+#endif
+        var hint = action + (shortcutAvailable ? " · Ctrl+Alt+G" : "") + "\n拖动移位，右键查看快速上手或退出";
+        AutomationProperties.SetName(InputButton,action);
         InputButton.ToolTip = hint;
         AutomationProperties.SetHelpText(InputButton,hint);
     }
@@ -256,7 +316,8 @@ public partial class FloatingDock : Window
 
     void Move(object sender, MouseEventArgs e)
     {
-        if (origin is not { } from || e.LeftButton != MouseButtonState.Pressed ||
+        if (pressed is not { } source || sender != source ||
+            origin is not { } from || e.LeftButton != MouseButtonState.Pressed ||
             !WindowNavigation.GetCursorPos(out var mouse)) return;
         if (sender == ExitDock)
         {
@@ -264,12 +325,14 @@ public partial class FloatingDock : Window
             moved |= DragDistance(from, mouse);
             return;
         }
-        if (!((UIElement)sender).IsMouseCaptured) return;
+        // If the inactive window cannot capture the mouse, follow a slow
+        // drag only while the pointer remains over the original control.
+        if (!source.IsMouseCaptured && !source.IsMouseOver) return;
         if (!moved)
         {
             if (!DragDistance(from, mouse)) return;
             moved = true;
-            ((FrameworkElement)sender).Cursor = Cursors.SizeAll;
+            source.Cursor = Cursors.SizeAll;
             State.Text = status;
         }
         SetWindowPos(Handle, -1, (int)startRect.Left + mouse.X - from.X, (int)startRect.Top + mouse.Y - from.Y, 0,0,0x11);

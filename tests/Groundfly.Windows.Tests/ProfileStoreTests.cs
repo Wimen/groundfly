@@ -18,8 +18,30 @@ static class ProfileStoreTests
         if (!condition) throw new InvalidOperationException($"Offline profile storage failed at {step}");
     }
 
+    static void CheckPace()
+    {
+        using var isolated = ProfileStore.UseTemporaryDirectoryForTests();
+        Check(PacePreference.Load() == PreviewTiming.Normal && !Directory.EnumerateFiles(isolated.Folder).Any(),
+            "Normal pace by default without creating a file");
+        foreach (int pace in new[] { PreviewTiming.Slow, PreviewTiming.Fast })
+        {
+            Check(PacePreference.Save(pace) && PacePreference.Load() == pace && !ProfileStore.IsSaved && !VoiceGrant.Exists,
+                "pace restored without an API key or a voice grant");
+            var path = Directory.GetFiles(isolated.Folder).Single();
+            using (File.Open(path, FileMode.Open, FileAccess.Read, FileShare.None))
+                Check(!PacePreference.Save(PreviewTiming.Normal) && PacePreference.Load() == PreviewTiming.Normal,
+                    "locked pace settings use Normal without changing the file");
+            Check(!PacePreference.Save(1) && PacePreference.Load() == pace, "unknown pace ignored");
+            File.WriteAllBytes(path, [2]);
+            Check(PacePreference.Load() == PreviewTiming.Normal, "damaged settings cannot enable fast pace");
+        }
+        Check(PacePreference.Save(PreviewTiming.Normal) && !Directory.EnumerateFiles(isolated.Folder).Any(),
+            "selecting Normal removes the pace override");
+    }
+
     internal static void Run()
     {
+        CheckPace();
         using var isolated = ProfileStore.UseTemporaryDirectoryForTests();
         var options = new DashScopeOptions("sg", DashScopeWire.EarlierModel, Dedicated);
         var qwen = new CloudProfile(DashScope, options, mossKey: Moss);
@@ -27,6 +49,18 @@ static class ProfileStoreTests
 
         Check(!ProfileStore.IsSaved && ProfileStore.Load() == null && ProfileStore.Forget() &&
             !Directory.EnumerateFileSystemEntries(isolated.Folder).Any(), "empty by default");
+        var rtc = new DashScopeOptions(baseUrl:"https://llm-example.cn-beijing.maas.aliyuncs.com/compatible-mode/v1");
+        foreach (bool playback in new[] { false,true })
+        {
+            var model = new CloudProfile(DashScope, rtc, playback:playback);
+            Check(ProfileStore.Save(model) && ProfileStore.Load() is { } stored &&
+                new ConnectionDefaults(stored,_=>null).Resolve(out _) is { } restored &&
+                restored.UseRtc && restored.Playback==playback && restored.RealtimeEndpoint==rtc.RtcEndpoint &&
+                restored.RealtimeEndpoint.Scheme=="https" && ProfileStore.Forget(),
+                "RTC media settings require the exact host and explicit speaker opt-in");
+        }
+        Check(!new CloudProfile(DashScope,options,playback:true).Playback && !moss.UseRtc &&
+            !new CloudProfile(DashScope,new DashScopeOptions()).UseRtc,"legacy profiles do not enable desktop voice");
         Check(ProfileStore.Save(qwen) && ProfileStore.IsSaved, "explicit save");
         var path = Directory.GetFiles(isolated.Folder).Single();
         var original = File.ReadAllBytes(path);

@@ -1,5 +1,7 @@
 # Running Qwen and MOSS trials on Windows
 
+> **Earlier engineering notes.** For the 0.2.0 voice app, see the [current architecture](architecture.md) and [validation record](validation.md#current-windows-build).
+
 [Windows validation](validation.md) · [Scenarios](validation.md#optional-live-checks) · [Architecture](architecture.md#realtime-adapters)
 
 The desktop app uses Qwen. MOSS-Live 1.1 is available only in development comparisons. The [release recordings](validation.md#voice-on-windows) use Qwen, synthetic Mandarin speech and isolated test windows.

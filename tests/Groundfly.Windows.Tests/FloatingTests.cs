@@ -7,7 +7,7 @@ using System.Windows.Automation.Text;
 using Groundfly.Windows;
 using static Groundfly.Windows.Native;
 
-// Exercises the actual package through UI Automation on a disposable hosted
+// Exercises the typed fixture through UI Automation on a disposable hosted
 // Windows runner. Only synthetic, unsaved documents. Never called by live jobs.
 static partial class FloatingTests
 {
@@ -35,7 +35,7 @@ static partial class FloatingTests
         [FieldOffset(12)] public uint Flags;
     }
 
-    // Crop only the actual packaged window on the same isolated desktop
+    // Crop only the typed fixture window on the same isolated desktop
     // used by RecordDesktop. The setup snapshot precedes all keyboard input.
     static async Task Snapshot(int owner, Func<bool> clean, string name, AutomationElement item,
         AutomationElement? last = null)
@@ -99,6 +99,32 @@ static partial class FloatingTests
         await WaitHit(owner,mic.Left+mic.Width/2,mic.Top+mic.Height/2,true);
     }
 
+    // A session-only placeholder. Never submit a request or persist it.
+    static async Task SaveSyntheticSetup(int owner, AutomationElement field, System.Windows.Rect location)
+    {
+        if (!DayRecorder.Allowed || !Environment.Is64BitProcess || !field.Current.IsPassword ||
+            ((TogglePattern)(await Wait(owner,"Remember")).GetCurrentPattern(TogglePattern.Pattern)).Current.ToggleState != ToggleState.Off)
+            throw new InvalidOperationException("Setup must have masked, session-only credentials");
+        field.SetFocus();
+        await Task.Delay(120);
+        var strokes = DummyKey.SelectMany(c=>new[]{
+            new KeyboardInput { Type=1, Scan=c, Flags=4 },new KeyboardInput { Type=1, Scan=c, Flags=6 }
+        }).ToArray();
+        GetWindowThreadProcessId(GetForegroundWindow(),out var pid);
+        if (pid!=owner || !field.Current.HasKeyboardFocus ||
+            SendKeys((uint)strokes.Length,strokes,Marshal.SizeOf<KeyboardInput>())!=strokes.Length)
+            throw new InvalidOperationException("First-run setup must own keyboard focus");
+        // InvokePattern does not move the pointer off the old Config
+        // button. A real hover there immediately replaces the hint.
+        if (!SetCursorPos((int)location.Left, (int)(location.Bottom + location.Height * 2)))
+            throw new InvalidOperationException("Could not move clear of the returning dock");
+        var address = await Wait(owner,"Base");
+        ((ValuePattern)address.GetCurrentPattern(ValuePattern.Pattern)).SetValue(
+            "https://llm-example.cn-beijing.maas.aliyuncs.com/compatible-mode/v1");
+        await Task.Delay(160);
+        await Click(owner,"SaveSetup");
+    }
+
     static async Task FirstLaunch(int owner, int[] owners, nint editor)
     {
         if (!DayRecorder.Allowed || !Environment.Is64BitProcess) throw new InvalidOperationException();
@@ -142,24 +168,21 @@ static partial class FloatingTests
 
         async Task ConfigureForSession()
         {
-            var field = await Setup();
-            field.SetFocus();
-            await Task.Delay(120);
-            // Only local synthetic input. Recording starts after both setup
-            // passes and the separate microphone prompt have been dismissed.
-            var strokes = DummyKey.SelectMany(c=>new[]{
-                new KeyboardInput { Type=1, Scan=c, Flags=4 },new KeyboardInput { Type=1, Scan=c, Flags=6 }
-            }).ToArray();
-            GetWindowThreadProcessId(GetForegroundWindow(),out var pid);
-            if (pid!=owner || !field.Current.HasKeyboardFocus ||
-                SendKeys((uint)strokes.Length,strokes,Marshal.SizeOf<KeyboardInput>())!=strokes.Length)
-                throw new InvalidOperationException("First-run setup must own keyboard focus");
-            // InvokePattern does not move the pointer off the old Config
-            // button. A real hover there immediately replaces the hint.
-            if (!SetCursorPos((int)location.Left, (int)(location.Bottom + location.Height * 2)))
-                throw new InvalidOperationException("Could not move clear of the returning dock");
-            await Task.Delay(160);
-            await Click(owner,"SaveSetup");
+            AutomationElement? original = null;
+            AutomationElement field;
+            if (introduced)
+            {
+                // Exercise setup from the composer after clearing the first
+                // session. The same command field should remain available.
+                await Front(editor);
+                await OpenBar(owner,editor);
+                original = await Wait(owner,"Command");
+                await Click(owner,"Voice");
+                field = await Wait(owner,"Key");
+                if (!field.Current.IsPassword) throw new InvalidOperationException("Expected protected input");
+            }
+            else field = await Setup();
+            await SaveSyntheticSetup(owner, field, location);
             if (!introduced)
             {
                 introduced = true;
@@ -174,40 +197,57 @@ static partial class FloatingTests
                 await Snapshot(owner,clean,"dock-guide",wing,guide);
                 for (int i=0; i<50 && Find(owner,"DockGuide") != null; i++) await Task.Delay(80);
             }
+            else
+            {
+                var ready = await Wait(owner,"Voice","开启语音");
+                var command = await Wait(owner,"Command");
+                if (original == null || !Automation.Compare(original,command) || Find(owner,"ShareOnce") != null ||
+                    ((TogglePattern)ready.GetCurrentPattern(TogglePattern.Pattern)).Current.ToggleState != ToggleState.Off)
+                    throw new InvalidOperationException("Saving setup replaced the composer or started a share");
+                ((ValuePattern)command.GetCurrentPattern(ValuePattern.Pattern)).SetValue("打开记事本");
+                await Wait(owner,"WindowTask");
+                await Press(owner,0x1b);
+                await Wait(owner,"OpenBar");
+                Console.WriteLine("PASS / setup enabled voice and step controls immediately without starting a session");
+            }
             await CheckDock(true);
         }
 
-        var quick = await Wait(owner,"QuickStartTitle");
-        var typing = (await Wait(owner,"QuickText","打开浏览器")).Current.Name;
-        var speaking = (await Wait(owner,"QuickSpeech","打开记事本")).Current.Name;
-        await Wait(owner,"QuickVoice","配置");
-        if (!typing.Contains("Enter") || !typing.Contains("无需密钥") || !speaking.Contains("正在听"))
-            throw new InvalidOperationException("Quick Start did not distinguish a local example from voice setup");
-        if (GetForegroundWindow() != editor || Find(owner,"Command") != null ||
-            Find(owner,"Key") != null || Find(owner,"ShareOnce") != null)
-            throw new InvalidOperationException("The quick guide opened another surface or took focus");
-        await Snapshot(owner,clean,"quick-start",quick);
-        await Click(owner,"CloseQuickStart");
-        for (int i=0;i<40 && Find(owner,"QuickStartTitle") != null;i++) await Task.Delay(40);
-        if (Find(owner,"QuickStartTitle") != null || GetForegroundWindow()!=editor)
-            throw new InvalidOperationException("Could not dismiss the quick guide without changing focus");
+        // Quick start belongs to the voice-only package. The test host
+        // exposes the old command surface exclusively under --typed-fixture.
+        if (Find(owner,"QuickStartTitle") != null || GetForegroundWindow() != editor)
+            throw new InvalidOperationException("Typed fixture displayed the guide or took focus");
         await CheckDock(false);
         await Snapshot(owner,clean,"dock-new",await Wait(owner,"OpenBar"),await Wait(owner,"ConfigDock"));
         await Hover(owner,false);
         await Snapshot(owner,clean,"dock-new-hover",await Wait(owner,"OpenBar"),await Wait(owner,"ExitDock"));
-        // Reopen the product guide through the real WPF context menu.
-        int cx = (int)(location.Left + location.Width/2), cy = (int)(location.Top + location.Height/2);
-        await MoveTo(owner,cx,cy);
-        await WaitHit(owner,cx,cy,true);
-        if (SendInput(2,[new() { Flags=8 },new() { Flags=16 }],Marshal.SizeOf<MouseInput>()) != 2)
-            throw new InvalidOperationException("Could not open the wing menu");
-        await Click(owner,"ShowQuickStart");
-        await Wait(owner,"QuickStartTitle");
+
+        // Open the composer on the same editor. A microphone tap with no
+        // key leads to setup, not an error requiring Esc and a second tap.
+        await Front(editor);
+        await OpenBar(owner,editor);
+        var composer = await Wait(owner,"Command");
+        await Wait(owner,"Voice","配置语音");
+        await Click(owner,"Voice");
+        var noKey = await Wait(owner,"Key");
+        noKey.SetFocus();
+        await Task.Delay(80);
+        GetWindowThreadProcessId(GetForegroundWindow(),out int focused);
+        if (focused != owner || !noKey.Current.HasKeyboardFocus || !noKey.Current.IsPassword)
+            throw new InvalidOperationException("Escape requires focus on the empty setup field");
+        SendEscape();
+        for (int i=0; i<50 && Find(owner,"Key") != null; i++) await Task.Delay(40);
+        var returned = await Wait(owner,"Command");
+        if (!Automation.Compare(composer,returned) || Find(owner,"Key") != null || Find(owner,"ShareOnce") != null ||
+            Find(owner,"QuickStartTitle") != null || Text(editor).Length != 0)
+            throw new InvalidOperationException("Closing setup replaced the composer, shared or changed the target");
+        await Press(owner,0x1b);
+        await Wait(owner,"OpenBar");
+        await CheckDock(false);
+        Console.WriteLine("PASS / cancelling setup in the typed fixture returned to the same composer");
+
         await Hover(owner,false);
         var empty = await Setup();
-        if (Find(owner,"QuickStartTitle") != null)
-            throw new InvalidOperationException("Guide covered setup");
-        Console.WriteLine("PASS / first-run quick guide dismissed and reopened from the dock menu without starting a share");
         await Snapshot(owner,clean,"dock-setup",empty);
         await Click(owner,"CancelSetup");
         await CheckDock(false);
@@ -230,7 +270,7 @@ static partial class FloatingTests
         await Click(owner,"ConfigDock");
         await Wait(owner,"Pace");
         if (Find(owner,"Model") != null || Find(owner,"Moss") != null || Find(owner,"MossKey") != null)
-            throw new InvalidOperationException("Unexpected provider choice in the Windows package");
+            throw new InvalidOperationException("Unexpected provider choice in the typed fixture");
         await Click(owner,"CancelSetup");
         await CheckDock(true);
         await Hover(owner);
@@ -382,15 +422,13 @@ static partial class FloatingTests
         start.Environment.Remove("MOSS_API_KEY");
         start.Environment.Remove("DASHSCOPE_API_KEY");
         start.Environment.Remove("DASHSCOPE_BASE_URL");
-        dock = args.Length == 0 && path == Environment.GetEnvironmentVariable("GROUNDFLY_PACKAGED_TEST");
+        dock = args.Length == 0 && path == TypedFixture;
         if (dock)
         {
             start.Environment.Remove("GROUNDFLY_PROVIDER");
             start.Environment.Remove("GROUNDFLY_REGION");
             start.Environment.Remove("GROUNDFLY_MODEL");
-            var local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
-            if (File.Exists(Path.Combine(local,"Groundfly","profile.dat")))
-                throw new InvalidOperationException("Dock test requires an isolated account without saved credentials");
+            ConfigureTypedFixture(start);
         }
         return Process.Start(start) ?? throw new InvalidOperationException("Fixture did not start");
     }
@@ -445,7 +483,7 @@ static partial class FloatingTests
     static async Task Click(int pid, string id)
     {
         var el = await Wait(pid, id);
-        if (id is "Confirm" or "Voice" or "ConfigDock" or "ExitDock")
+        if (id is "Confirm" or "Voice" or "ConfigDock" or "ExitDock" or "OpenBar" or "QuickVoice" or "CloseQuickStart")
         {
             var bounds = el.Current.BoundingRectangle;
             var x = (int)(bounds.Left+bounds.Width/2);
@@ -475,7 +513,7 @@ static partial class FloatingTests
         var bar = GetForegroundWindow();
         GetWindowThreadProcessId(bar,out var owner);
         if (owner != pid || !field.Current.HasKeyboardFocus || field.Current.IsPassword)
-            throw new InvalidOperationException("Only type into the packaged command field");
+            throw new InvalidOperationException("Only type into the typed fixture command field");
         // Let Windows handle text entry and caret advancement. Replacing
         // the full value and selecting a range on each keystroke introduces
         // several cross-process calls per character and visibly jumps the caret.
@@ -586,7 +624,9 @@ static partial class FloatingTests
         }
     }
 
-    static async Task ExitLifecycle(string path, Process home, Process practice, nint editor)
+    // Exercise the same native shutdown path on the typed test host and on
+    // the shipping app. Each caller supplies its own relaunch operation.
+    static async Task ExitLifecycle(Process home, nint editor, Func<Process> restart, Process? practice = null)
     {
         static async Task CleanExit(Process process)
         {
@@ -602,21 +642,31 @@ static partial class FloatingTests
             await Click(dock.Id,"ExitDock");
             await CleanExit(dock);
             CheckHotkeys(false);
-            if (GetForegroundWindow() != editor || practice.HasExited)
-                throw new InvalidOperationException("Exit affected another app or closed the independent practice window");
+            if (GetForegroundWindow() != editor || practice?.HasExited == true)
+                throw new InvalidOperationException("Exiting the dock affected the foreground app");
         }
 
-        using (var duplicate = Start(path,[],out _))
+        var idleWing = (await Wait(home.Id,"OpenBar")).Current.BoundingRectangle;
+        if (!SetCursorPos((int)idleWing.Left,(int)(idleWing.Bottom + 2*idleWing.Height)))
+            throw new InvalidOperationException("Could not move off the wing before relaunch");
+        for (int i=0; i<30 && Find(home.Id,"ExitDock") != null; i++) await Task.Delay(40);
+        if (Find(home.Id,"DockRunning") != null || Find(home.Id,"ExitDock") != null)
+            throw new InvalidOperationException("Expected a quiet dock before second launch");
+        using (var duplicate = restart())
         {
             try { await CleanExit(duplicate); }
             finally { if (!duplicate.HasExited) duplicate.Kill(); }
         }
-        if (home.HasExited || Find(home.Id,"OpenBar") == null || Find(home.Id,"Command") != null ||
+        var signal = (await Wait(home.Id,"DockRunning","已在运行")).Current.BoundingRectangle;
+        if (home.HasExited || signal.IsEmpty || signal.Left < idleWing.Right ||
+            (await Wait(home.Id,"OpenBar")).Current.BoundingRectangle != idleWing || Find(home.Id,"Command") != null ||
             Find(home.Id,"Key") != null || Find(home.Id,"ShareOnce") != null || GetForegroundWindow() != editor)
             throw new InvalidOperationException("Second launch disturbed the original dock");
 
         // A press on the cross followed by a drag to Settings does neither.
         await Hover(home.Id);
+        if (Find(home.Id,"DockRunning") != null)
+            throw new InvalidOperationException("The running hint blocked the dock actions");
         var cross = (await Wait(home.Id,"ExitDock")).Current.BoundingRectangle;
         var config = (await Wait(home.Id,"ConfigDock")).Current.BoundingRectangle;
         int x = (int)(cross.Left+cross.Width/2), y = (int)(cross.Top+cross.Height/2);
@@ -640,27 +690,38 @@ static partial class FloatingTests
         var idle = Stopwatch.StartNew();
         while (idle.ElapsedMilliseconds < 2000)
         {
-            foreach (var p in Process.GetProcessesByName(Path.GetFileNameWithoutExtension(path)))
+            foreach (var p in Process.GetProcessesByName("Groundfly"))
                 using (p)
-                    if (p.Id != practice.Id && !p.HasExited)
+                    if (p.Id != practice?.Id && !p.HasExited)
                         throw new InvalidOperationException("Unexpected process after dock exit");
             await Task.Delay(100);
         }
-        using var reopened = await Launch(path);
+        using var reopened = restart();
         try
         {
-            if (Find(reopened.Id,"QuickStartTitle") != null)
-                throw new InvalidOperationException("First-run guide reappeared after dismissal");
-            await QuitByMouse(reopened,false);
+            await Wait(reopened.Id,"ConfigDock","配置");
+            await Task.Delay(300);
+            if (Find(reopened.Id,"QuickStartTitle") != null || Find(reopened.Id,"Key") != null ||
+                Find(reopened.Id,"Command") != null || Find(reopened.Id,"ShareOnce") != null)
+                throw new InvalidOperationException("The relaunched dock should be idle and unconfigured");
+            if (practice != null) await QuitByMouse(reopened,false);
+            else
+            {
+                CheckHotkeys(true);
+                await WingMenu(reopened.Id,"ExitMenu");
+                await CleanExit(reopened);
+                CheckHotkeys(false);
+            }
         }
         finally { if (!reopened.HasExited) reopened.Kill(); }
-        Console.WriteLine("PASS / packaged single instance, cancelled exit drag, configured and fresh exit, hotkey release, no restart for 2 s and explicit relaunch");
+        var host = practice == null ? "published wing" : "typed fixture";
+        Console.WriteLine($"PASS / {host} single instance, cancelled exit drag, configured and fresh exit, hotkey release, no restart for 2 s and explicit relaunch");
     }
 
     internal static async Task<int> Run()
     {
         if (!DayRecorder.Allowed || Environment.GetEnvironmentVariable("GITHUB_ACTIONS") != "true") return 2;
-        var path = Environment.GetEnvironmentVariable("GROUNDFLY_PACKAGED_TEST")!;
+        var path = TypedFixture;
         using var practice = await Launch(Path.Combine(AppContext.BaseDirectory, "Groundfly.exe"), "--practice");
         using var note = await Launch(Path.Combine(Environment.SystemDirectory, "notepad.exe"));
         using var home = await Launch(path);
@@ -681,12 +742,14 @@ static partial class FloatingTests
             await Front(editor);
             await FirstLaunch(home.Id,owners,editor);
             await Front(editor);
-            await Hover(home.Id);
+            // Only the explicitly opened test composer should survive a
+            // cancelled voice prompt. A direct wing tap returns to standby.
+            await OpenBar(home.Id,editor);
+            var before = await Wait(home.Id,"Command");
             var mic = (TogglePattern)(await Wait(home.Id, "Voice")).GetCurrentPattern(TogglePattern.Pattern);
             if (mic.Current.ToggleState != ToggleState.Off) throw new InvalidOperationException("Unexpected capture state");
             var systemState = MicrophoneAccess.Check();
-            var folder = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"Groundfly");
-            var grant = Path.Combine(folder,"desktop-voice.dat");
+            var grant = Path.Combine(TypedProfile,"desktop-voice.dat");
             if (File.Exists(grant)) throw new InvalidOperationException("Unexpected grant before the first microphone click");
             await Click(home.Id,"Voice");
             if (systemState == Groundfly.Core.MicrophoneIssue.None)
@@ -694,7 +757,7 @@ static partial class FloatingTests
                 await Wait(home.Id,"ShareOnce","允许并开始");
                 await Wait(home.Id,"Scope","查看整个桌面");
                 await Click(home.Id,"Decline");
-                Console.WriteLine("PASS / portable first microphone tap offered product permission before capture");
+                Console.WriteLine("PASS / typed fixture first microphone tap offered product permission before capture");
             }
             else
             {
@@ -702,10 +765,10 @@ static partial class FloatingTests
                 if (Find(home.Id,"ShareOnce") != null || Find(home.Id,"Snapshot") != null)
                     throw new InvalidOperationException("Unexpected capture preview before microphone setup");
                 await Click(home.Id,"DismissMicrophoneHelp");
-                Console.WriteLine($"PASS / portable Windows microphone help first, {systemState}, no capture or application grant");
+                Console.WriteLine($"PASS / typed fixture Windows microphone help first, {systemState}, no capture or application grant");
             }
-            await Wait(home.Id,"Command");
-            if (File.Exists(grant)) throw new InvalidOperationException("Permission was saved without consent");
+            if (!Automation.Compare(before,await Wait(home.Id,"Command")) || File.Exists(grant))
+                throw new InvalidOperationException("Cancellation replaced the composer or saved permission");
             await Press(home.Id,0x1b);
             await Wait(home.Id,"OpenBar");
             await Front(editor);
@@ -728,7 +791,7 @@ static partial class FloatingTests
                 Find(home.Id,"Voice") != null) throw new InvalidOperationException("Premature edit or duplicate review");
             Mark("Shift+Enter preview only, first title withheld");
             await Task.Delay(830);
-            const string revised = "设计评审改到周五下午 3 点，记得带上新版本。";
+            string revised = "设计评审改到周五下午 3 点，记得带上新版本。";
             await Enter(home.Id,"输入 " + revised);
             Mark("revised title submitted with Enter");
             var readback = Stopwatch.StartNew();
@@ -740,7 +803,9 @@ static partial class FloatingTests
                 await Task.Delay(35);
             }
             Mark("Notepad readback verified");
-            await Task.Delay(830);
+            await Wait(home.Id,"Placeholder","已核对");
+            revised = await TakeOverNotepad(home.Id,note,editor,revised);
+            Mark("Human room edit preserved, caret returned to the start");
             if (!GetWindowRect(other,out var bounds)) throw new InvalidOperationException("Lost practice window");
             // The floating command bar may overlap part of this title.
             // Only click an exposed portion and stay away from caption buttons.
@@ -806,7 +871,7 @@ static partial class FloatingTests
             await Task.Delay(950);
             if (Text(editor) != revised || Text(other).Length != 0)
                 throw new InvalidOperationException("Cross-window mutation");
-            Console.WriteLine("PASS / packaged floating dock, corrected preview, real Notepad readback, manual app change, guidance and automatic switch back");
+            Console.WriteLine("PASS / typed fixture floating dock, corrected preview, real Notepad readback, manual app change, guidance and automatic switch back");
             finish.Cancel();
             await record;
             // Exercise the shipped command parser and foreground transfer,
@@ -817,9 +882,9 @@ static partial class FloatingTests
             await Wait(home.Id,"OpenBar");
             if (GetForegroundWindow() != editor || Text(editor) != revised ||
                 WindowCatalog.Find("记事本",CancellationToken.None) is not [var selected] || selected.Handle != editor)
-                throw new InvalidOperationException("Open did not reuse the packaged test's original editor");
-            Console.WriteLine("PASS / portable typed open reused the original Notepad window without changing the document");
-            await ExitLifecycle(path,home,practice,editor);
+                throw new InvalidOperationException("Open did not reuse the typed fixture's original editor");
+            Console.WriteLine("PASS / typed fixture open reused the original Notepad window without changing the document");
+            await ExitLifecycle(home,editor,() => Start(path,[],out _),practice);
             return 0;
         }
         finally

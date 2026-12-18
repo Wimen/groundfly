@@ -1,0 +1,231 @@
+using Groundfly.Core;
+using System.Collections.Concurrent;
+using System.Diagnostics;
+using System.Text.Json;
+using static Groundfly.Core.Collaboration;
+
+static partial class ConversationTests
+{
+    // Keep the existing media sinks, but retain the complete control envelopes
+    // and the last video write at each send. No second wire or provider.
+    sealed class TaskPeer(bool playback=false) : IQwenLiveConnection, IQwenSpokenConnection
+    {
+        internal readonly TrackPeer Tracks = new(playback:playback);
+        public bool Playback => playback;
+        public Task SilenceAsync(CancellationToken ct) => Tracks.SilenceAsync(ct);
+        internal readonly ConcurrentQueue<(JsonElement Packet,QwenVideoFrame Last)> Outgoing = new();
+        public Task<string> ReceiveAsync(CancellationToken ct) => Tracks.ReceiveAsync(ct);
+        public Task SendAudioAsync(QwenAudioBlock block,CancellationToken ct) => Tracks.SendAudioAsync(block,ct);
+        public Task SendVideoAsync(QwenVideoFrame image,CancellationToken ct) => Tracks.SendVideoAsync(image,ct);
+        public Task SuspendVideoAsync(CancellationToken ct) => Tracks.SuspendVideoAsync(ct);
+        public Task SendAsync(string json,CancellationToken ct)
+        {
+            ct.ThrowIfCancellationRequested();
+            Outgoing.Enqueue((JsonSerializer.Deserialize<JsonElement>(json),Tracks.Video.LastOrDefault()));
+            return Task.CompletedTask;
+        }
+    }
+
+    internal static async Task TrackTaskChecks(Action<bool,string> check)
+    {
+        var idle=new ListeningWindow(4500);
+        check(idle.OnSpeech(64500)==TimeSpan.Zero && idle.OnSpeech(64501)==TimeSpan.Zero,
+            "video alone cannot keep idle sharing open or revive an expired session");
+        var active=new ListeningWindow(0);
+        check(active.OnSpeech(59_999)==TimeSpan.FromSeconds(60) && active.OnSpeech(110_000)==TimeSpan.FromSeconds(60),
+            "a second voice request can finish beyond the old one-minute wall");
+        foreach (var at in new[]{160_000,210_000,250_000}) active.OnSpeech(at);
+        check(active.OnSpeech(289_000)==TimeSpan.FromSeconds(11) && active.OnSpeech(300_000)==TimeSpan.Zero,
+            "even continuous speech cannot extend open listening past its ceiling");
+        var stale=new ListeningWindow(5_000);
+        check(stale.OnSpeech(4_999)==TimeSpan.Zero && stale.OnSpeech(5_001)==TimeSpan.Zero,
+            "a reversed local clock cannot revive an expired deadline");
+        foreach (var scenario in new[]{"complete","vad","duplicate","revision"})
+            await ContinueOnTracks(scenario,check);
+        await TaskReturnChecks(check);
+    }
+
+    static async Task ContinueOnTracks(string scenario,Action<bool,string> check)
+    {
+        const string secret="LOCAL-DRAFT-792";
+        const string click="""{"steps":[{"action":"click","value":"Edit"}]}""";
+        const string finish="""{"steps":[{"action":"finish","value":"Done"}]}""";
+        using var stop=new CancellationTokenSource(TimeSpan.FromSeconds(14));
+        var ct=stop.Token;
+        var peer=new TaskPeer();
+        var tracks=peer.Tracks;
+        var wire=tracks.Events;
+        int screen=0, polls=0, invites=0, writes=0;
+        var windows=new List<TimeSpan>();
+        var shown=new ConcurrentQueue<string>();
+        var turns=new ConcurrentQueue<(long Started,JsonElement Data)>();
+        Report? result=null;
+        static byte[] Image(int tag)=>[255,216,(byte)tag,255,217];
+        var voice=new TaskVoice(async (goal,control,token)=>
+        {
+            var planner=control.TrackPlanner ?? throw new Exception("Missing live task planner");
+            var report=await RunAsync(goal,_=>
+            {
+                Interlocked.Increment(ref polls);
+                var state=Volatile.Read(ref screen);
+                return Task.FromResult(new View(Image(state),"surface-"+state,true));
+            },(turn,image,cancel)=>
+            {
+                turns.Enqueue((Stopwatch.GetTimestamp(),JsonSerializer.Deserialize<JsonElement>(turn.Text)));
+                return planner.ProposeAsync(turn,image,()=>cancel.ThrowIfCancellationRequested(),cancel);
+            },(step,_)=>
+            {
+                if (scenario!="complete" || step.Action!="type" || step.Value!=secret ||
+                    Interlocked.Increment(ref writes)!=1) throw new Exception("Stale or unexpected task write");
+                Volatile.Write(ref screen,4);
+                return Task.FromResult(Outcome.Done);
+            },step=>shown.Enqueue(step.Action), token,control);
+            result=report;
+            await planner.CompleteAsync(report,token);
+        });
+        var capture=Source(wire,_=>{}) with
+        {
+            TaskVoice=voice, TaskOnTracks=true, CompleteEditsLocally=true,
+            ListeningWindow=windows.Add,
+            Snapshot=_=>Task.FromResult(Image(100+Volatile.Read(ref screen)))
+        };
+        var run=new QwenTurn(peer).ConverseDesktopAsync(capture,(plan,_)=>
+        {
+            if (++invites!=1 || plan.Steps is not [{ Action:DesktopAction.Collaborate } invite])
+                throw new Exception("Task action escaped into the desktop callback");
+            voice.Begin(invite.Value);
+            return Task.FromResult(Outcome.Done);
+        },ct,vad:QwenVad.Server);
+
+        async Task<(JsonElement Packet,QwenVideoFrame Last)> Next(string type)
+        {
+            await wire.WaitUntil(()=>!peer.Outgoing.IsEmpty || run.IsCompleted,ct);
+            if (!peer.Outgoing.TryDequeue(out var sent))
+            {
+                await run;
+                throw new Exception("Missing RTC event: "+type);
+            }
+            if (sent.Packet.GetProperty("type").GetString()!=type ||
+                sent.Packet.GetRawText().Contains(secret,StringComparison.Ordinal))
+                throw new Exception("Unexpected RTC task packet or echoed edit");
+            return sent;
+        }
+        async Task Receipt(string id,int frame=0,string previous="")
+        {
+            var (packet,last)=await Next("conversation.item.create");
+            var item=packet.GetProperty("item");
+            var output=JsonSerializer.Deserialize<JsonElement>(item.GetProperty("output").GetString()!);
+            if (item.GetProperty("type").GetString()!="function_call_output" || item.GetProperty("call_id").GetString()!="call-"+id ||
+                output.GetProperty("outcome").GetString()!=(frame<=1 ? "Done" : previous))
+                throw new Exception("Wrong receipt for "+id);
+            if (frame==0)
+            {
+                if (!output.GetProperty("turn_complete").GetBoolean() || output.EnumerateObject().Count()!=2)
+                    throw new Exception("Incomplete terminal receipt");
+                return;
+            }
+            var observation=output.GetProperty("observation");
+            if (!turns.TryDequeue(out var turn) || !JsonElement.DeepEquals(observation,turn.Data) ||
+                output.EnumerateObject().Count()!=2 || last.CaptureStarted<turn.Started ||
+                !last.Jpeg.Span.SequenceEqual(Image(100+frame)) ||
+                observation.GetProperty("frame").GetInt32()!=frame || observation.GetProperty("goal").GetString()!="Review the title" ||
+                observation.GetProperty("facts").GetString()!="surface-"+frame ||
+                observation.GetProperty("previous").GetString()!=previous)
+                throw new Exception("Wrong task frame or observation for "+id);
+            await Next("response.create");
+        }
+        void Reply(string id,string name,string args,string? call=null)
+        {
+            wire.Created(id);
+            var entry=new {type="function_call",status="completed",name,call_id=call??"call-"+id,arguments=args};
+            wire.Reply(JsonSerializer.Serialize(new {type="response.function_call_arguments.done",response_id=id,name,entry.call_id,arguments=args}));
+            wire.Reply(JsonSerializer.Serialize(new {type="response.done",response=new {id,status="completed",output=new[]{entry}}}));
+        }
+        try
+        {
+            wire.Open();
+            wire.Pcm.Writer.TryWrite(Quiet);
+            var setup=(await Next("session.update")).Packet.GetProperty("session");
+            await wire.WaitUntil(()=>!tracks.Video.IsEmpty && !tracks.Audio.IsEmpty,ct);
+            wire.Begin("invite");
+            wire.End("invite");
+            Proposal(wire,"invite",args:"""{"steps":[{"action":"collaborate","value":"Review the title"}]}""");
+            var update=(await Next("session.update")).Packet.GetProperty("session");
+            if (setup.GetProperty("turn_detection").GetProperty("type").GetString()!="server_vad" ||
+                !update.EnumerateObject().Select(p=>p.Name).Order().SequenceEqual(["instructions","modalities","tools"]) ||
+                !update.GetProperty("modalities").EnumerateArray().Select(m=>m.GetString()).SequenceEqual(["text"]) ||
+                !update.GetProperty("tools").EnumerateArray().Select(t=>t.GetProperty("function").GetProperty("name").GetString())
+                    .Order().SequenceEqual(["control_task","propose_steps"]) || polls!=0 || tracks.Detaches!=0)
+                throw new Exception("Task handoff altered VAD, detached media or started without acknowledgment");
+            Volatile.Write(ref screen,1);
+            wire.Reply("""{"type":"session.updated"}""");
+            await Receipt("invite",1,"Start");
+
+            if (scenario=="vad")
+            {
+                // Neither response carries the originating audio ID. A new
+                // speech commit cannot inherit the unbound visual request.
+                wire.Begin("override");
+                wire.End("override");
+                Proposal(wire,"late",args:click);
+            }
+            else if (scenario=="duplicate")
+                Reply("duplicate","propose_steps",click,"call-invite");
+            else if (scenario=="revision")
+            {
+                long hold=voice.Control.Pause();
+                Volatile.Write(ref screen,2);
+                if (!voice.Control.Resume(hold)) throw new Exception("Resume failed");
+                Proposal(wire,"late",args:click);
+                await Receipt("late",2,"Stale");
+                Proposal(wire,"verified",args:finish);
+                await Receipt("verified");
+            }
+            else
+            {
+                Proposal(wire,"wait",args:"""{"steps":[{"action":"wait","value":"Open the editor"}]}""");
+                await wire.WaitUntil(()=>Volatile.Read(ref polls)>=3,ct);
+                check(peer.Outgoing.IsEmpty && writes==0 && shown.SequenceEqual(["wait"]),
+                    "an unchanged application remains under observation without another tool request");
+                Volatile.Write(ref screen,2);
+                await Receipt("wait",2,"Changed");
+                Proposal(wire,"hold",args:"""{"steps":[{"action":"await_user","value":"Say when ready"}]}""");
+                await wire.WaitUntil(()=>voice.Control.Paused,ct);
+                int frames=tracks.Video.Count, before=polls;
+                Volatile.Write(ref screen,3);
+                wire.Pcm.Writer.TryWrite(Quiet);
+                await wire.WaitUntil(()=>tracks.Audio.Count==2,ct);
+                await Task.Delay(600,ct); // straddle a complete 500 ms video interval
+                check(before==polls && frames==tracks.Video.Count && tracks.Detaches==0 && peer.Outgoing.IsEmpty &&
+                    tracks.Audio.Last().FirstSample==640 && !wire.MicClosed,
+                    "await_user stops observation and video publication while the same microphone continues");
+                wire.Begin("go");
+                wire.End("go");
+                Reply("go","control_task","""{"action":"resume"}""");
+                await Receipt("go");
+                await Receipt("hold",3,"Resumed");
+                Proposal(wire,"edit",args:"""{"steps":[{"action":"type","value":"LOCAL-DRAFT-792"}]}""");
+                await Receipt("edit",4,"Done");
+                Proposal(wire,"finished",args:finish);
+                await Receipt("finished");
+            }
+            await run.WaitAsync(ct);
+            check(windows.Count==2 && windows.All(t=>t==TimeSpan.FromSeconds(60)),
+                "only the accepted initial utterance renews listening, never task audio, video or receipts: "+scenario);
+            bool correct=scenario switch
+            {
+                "complete"=>result==new Report(Stop.Finished,4,1,2) && writes==1 && shown.SequenceEqual(["wait","await_user","type","finish"]),
+                "revision"=>result==new Report(Stop.Finished,2,0,0) && shown.SequenceEqual(["finish"]),
+                "duplicate"=>result?.Reason==Stop.Invalid && shown.IsEmpty,
+                _=>result==null && shown.IsEmpty
+            };
+            check(correct && invites==1 && peer.Outgoing.IsEmpty && turns.IsEmpty && tracks.Detaches==1 && wire.MicClosed,
+                "one RTC session preserves response ownership, fresh desktop frames, minimal receipts and final stop: "+scenario);
+        }
+        finally
+        {
+            stop.Cancel();
+            try { await run; } catch (OperationCanceledException) when (ct.IsCancellationRequested) { }
+        }
+    }
+}

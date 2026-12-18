@@ -130,7 +130,7 @@ public partial class DesktopBar
             if (guard != null)
             {
                 if (LivePanel.IsVisible) ShowPhase(pending?.Destination == null ? "即将打开" : "即将切换");
-                await Task.Delay(PreviewMs,ct);
+                await Task.Delay(PreviewTiming.For(request.Action, PreviewMs),ct);
             }
             else
             {

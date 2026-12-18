@@ -134,9 +134,12 @@ public sealed partial class MossTurn
                             // A late local onset within confirmed speech cannot own
                             // the next request. For an idle first turn keep only
                             // the local focus snapshot until MOSS reports speech.
-                            if (hearing) mic.ForgetStart();
-                            else if (active != null || displayed || completed || authorized || calls.Pending != null)
-                                await Begin(true);
+                            if (mic.ClaimOnset())
+                            {
+                                if (hearing) mic.ForgetStart();
+                                else if (active != null || displayed || completed || authorized || calls.Pending != null)
+                                    await Begin(true);
+                            }
                         }
                     }
                     if (packet.IsCompleted)

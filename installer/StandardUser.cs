@@ -99,10 +99,7 @@ public static class GroundflyInstallerProbe
         return "hovered";
     }
 
-    [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
-
-    // Read-only diagnostic on the current Settings window. Do not inspect
-    // unrelated windows, request a write handle or change desktop permissions.
+    // The installed process must inherit the test account's medium integrity.
     [DllImport("advapi32.dll")] static extern bool OpenProcessToken(IntPtr owner, int access, out IntPtr token);
 
     public static string AccessLevel(int pid)
@@ -123,27 +120,6 @@ public static class GroundflyInstallerProbe
             if(process!=IntPtr.Zero) CloseHandle(process);
             Marshal.FreeHGlobal(info);
         }
-    }
-
-    public static bool InFront(int owner)
-    {
-        int pid;
-        return GetWindowThreadProcessId(GetForegroundWindow(),out pid)!=0 && pid==owner;
-    }
-
-    public static IntPtr SettingsFront()
-    {
-        int pid;
-        IntPtr hwnd = GetForegroundWindow();
-        GetWindowThreadProcessId(hwnd, out pid);
-        try {
-            using(var process=Process.GetProcessById(pid))
-                if(process.ProcessName == "ApplicationFrameHost" || process.ProcessName == "SystemSettings") return hwnd;
-        }
-        catch(ArgumentException) {}
-        catch(InvalidOperationException) {}
-        catch(Win32Exception) {}
-        return IntPtr.Zero;
     }
 
     public static bool IsStandardUser()

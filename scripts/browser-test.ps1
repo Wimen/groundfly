@@ -1,4 +1,4 @@
-param([switch]$Build, [switch]$Short, [switch]$Qwen, [switch]$Conversation, [switch]$Handoff, [switch]$Match, [switch]$Packaged, [switch]$TaskVoice, [switch]$Vision, [switch]$Existing)
+param([switch]$Build, [switch]$Short, [switch]$Qwen, [switch]$Conversation, [switch]$Handoff, [switch]$Match, [switch]$TypedFixture, [switch]$TaskVoice, [switch]$Vision, [switch]$Existing)
 $ErrorActionPreference = "Stop"
 if ($env:RUNNER_ENVIRONMENT -ne "github-hosted" -or $env:GITHUB_ACTIONS -ne "true") {
     throw "Use the disposable hosted Windows desktop for input tests."
@@ -13,7 +13,7 @@ if ($Build) {
     if ($LASTEXITCODE) { throw "Playwright unavailable." }
     return
 }
-if ($Match -and !$Packaged) {
+if ($Match -and !$TypedFixture) {
     $arguments = @("--driver", "tests/Groundfly.Windows.Tests/bin/Release/net10.0-windows/Groundfly.Windows.Tests.dll")
     if ($Qwen) { $arguments += "--qwen" }
     if ($TaskVoice) { $arguments += "--voice" }
@@ -32,10 +32,11 @@ if ($Short) { $flags += "--short" }
 if ($Qwen) { $flags += "--qwen" }
 if ($Conversation) { $flags += "--conversation" }
 if ($Handoff) { $flags += "--handoff" }
-if ($Match) { $flags += "--match" }
-if ($Packaged) {
-    if ($Qwen -or !$Match) { throw "A packaged match runs offline." }
-    $flags += "--packaged"
+if ($TypedFixture) {
+    if (!$Match -or $Qwen -or $TaskVoice -or $Vision -or $Existing -or $Conversation -or $Handoff -or $Short) {
+        throw "The typed fixture requires a dedicated offline match."
+    }
+    $flags += "--typed-fixture"
 }
 python tests/browser/gomoku.py @flags
 if ($LASTEXITCODE) { throw "Browser acceptance check failed." }

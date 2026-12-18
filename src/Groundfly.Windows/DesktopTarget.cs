@@ -199,16 +199,17 @@ internal sealed partial class DesktopTarget
 
     // Only read-only highlights may expose a list of ambiguous matches. A
     // numbered selection does not weaken Find's unique-target rule for writes.
-    internal DesktopMatch[] PointCandidates(DesktopCommand command, CancellationToken ct)
+    internal DesktopMatch[] PointCandidates(DesktopCommand command, CancellationToken ct, Rect? projected = null)
     {
         if (command.Action != DesktopAction.Point) throw new InvalidOperationException();
         var points = new List<DesktopMatch>();
-        var result = Find(command, ct, points).Match;
+        var result = Find(command, ct, points, projected:projected).Match;
         return points.Count == 0 ? [result] : points.ToArray();
     }
 
     // Run UI Automation on a worker. Only inspect descendants of the selected window.
-    (DesktopMatch Match, AutomationElement? Element) Find(DesktopCommand command, CancellationToken ct, List<DesktopMatch>? points = null, EditorDraft? prior = null)
+    (DesktopMatch Match, AutomationElement? Element) Find(DesktopCommand command, CancellationToken ct,
+        List<DesktopMatch>? points = null, EditorDraft? prior = null, Rect? projected = null)
     {
         ct.ThrowIfCancellationRequested();
         var frame = Frame;
@@ -233,7 +234,7 @@ internal sealed partial class DesktopTarget
             if (marks.Length == 0)
             {
                 if (command.Point is not { } pixel) throw new InvalidOperationException("No matching control");
-                var area = Desktop ? DesktopScreen.Mark(pixel) : WindowNavigation.Mark(Handle, pixel);
+                var area = Desktop ? projected ?? DesktopScreen.Mark(pixel) : WindowNavigation.Mark(Handle, pixel);
                 return (new(command, frame, area, [], Mechanism.Highlight), null);
             }
             if (marks.Length > 1 && points == null) throw new InvalidOperationException("Ambiguous highlight");
@@ -313,6 +314,7 @@ internal sealed partial class DesktopTarget
     {
         if (command.Action == DesktopAction.Point) return Find(command,ct).Match;
         var scope = ControlScope.Read(this);
+        if (command.Action != DesktopAction.Key) ChromiumAccessibility.Prepare(this,scope,ct);
         var result = Find(command,ct,prior:prior).Match;
         if (ControlScope.Read(this) != scope) throw new InvalidOperationException("Window changed during lookup");
         return result with { Scope = scope };

@@ -4,25 +4,16 @@
  xmlns:local="clr-namespace:Groundfly.Windows"
  Title="Groundfly · 悬浮模式" Width="182" Height="86" ShowActivated="False" Topmost="True"
  ShowInTaskbar="False" AllowsTransparency="True" WindowStyle="None" ResizeMode="NoResize"
- Background="{x:Null}" FontFamily="Segoe UI, Microsoft YaHei UI" UseLayoutRounding="True">
+ Background="{x:Null}" FontFamily="Segoe UI Variable Text, Segoe UI, Microsoft YaHei UI" UseLayoutRounding="True">
  <Window.Resources>
-  <ResourceDictionary>
-   <ResourceDictionary.MergedDictionaries>
-    <ResourceDictionary Source="FloatingChrome.xaml"/>
-   </ResourceDictionary.MergedDictionaries>
-   <LinearGradientBrush x:Key="WingGlass" StartPoint="0,.1" EndPoint="1,.9">
-    <GradientStop Color="#F8FFFFFF" Offset="0"/>
-    <GradientStop Color="#F1F9FCFF" Offset=".65"/>
-    <GradientStop Color="#F8E8F3FF" Offset="1"/>
-   </LinearGradientBrush>
-  </ResourceDictionary>
+  <ResourceDictionary Source="FloatingChrome.xaml"/>
  </Window.Resources>
  <!-- Only the measured capsule paints pixels. Its left edge and the wing
       stay fixed when the controls to the right appear or disappear. -->
  <Grid x:Name="Capsule" Margin="16,10,16,18" HorizontalAlignment="Left" VerticalAlignment="Top">
   <Grid.ContextMenu>
    <ContextMenu>
-    <MenuItem x:Name="PreferencesItem" Header="模型与偏好" Click="Restore"/>
+    <MenuItem x:Name="PreferencesItem" Header="设置" Click="Restore"/>
     <MenuItem x:Name="QuickStartItem" Header="快速上手" Visibility="Collapsed"
       AutomationProperties.AutomationId="ShowQuickStart"/>
     <Separator/>
@@ -32,19 +23,18 @@
   <Border Style="{StaticResource Shadow}"/>
   <Border x:Name="Shell" Style="{StaticResource Shell}"/>
   <StackPanel x:Name="Actions" Margin="8" Orientation="Horizontal">
-    <Button x:Name="InputButton" AutomationProperties.AutomationId="OpenBar" AutomationProperties.Name="输入指令"
-      AutomationProperties.HelpText="点击输入指令，或在应用中按 Ctrl+Alt+G。悬停或右键可退出。" Focusable="False" Cursor="Hand"
+    <Button x:Name="InputButton" AutomationProperties.AutomationId="OpenBar" AutomationProperties.Name="配置语音"
+      Focusable="False" Cursor="Hand"
       FocusVisualStyle="{StaticResource RoundFocus}" ToolTipService.InitialShowDelay="1400"
-      ToolTip="点击打字，拖动移位，右键打开菜单"
       PreviewMouseLeftButtonDown="Grab" PreviewMouseMove="Move" PreviewMouseLeftButtonUp="Release"
-      LostMouseCapture="CancelDrag" Click="OpenText">
+      LostMouseCapture="CancelDrag" Click="OpenWing">
      <Button.Template><ControlTemplate TargetType="Button">
       <Border Background="Transparent" CornerRadius="21"><ContentPresenter/></Border>
      </ControlTemplate></Button.Template>
      <Grid>
       <local:PresenceOrb x:Name="Orb"/>
       <Grid x:Name="Wing" Width="58" Height="42" Visibility="Collapsed" IsHitTestVisible="False">
-       <Image Source="Assets/Wing.png" Width="55" Height="33" RenderOptions.BitmapScalingMode="HighQuality"/>
+       <local:PresenceOrb Width="36" Height="36" HorizontalAlignment="Center" VerticalAlignment="Center" RenderOptions.BitmapScalingMode="HighQuality"/>
       </Grid>
      </Grid>
     </Button>
@@ -54,14 +44,14 @@
       VerticalAlignment="Center" IsHitTestVisible="False" Foreground="{StaticResource Ink}" FontSize="12"
       LineHeight="16" LineStackingStrategy="BlockLineHeight"
       AutomationProperties.AutomationId="DockGuide" AutomationProperties.LiveSetting="Polite"
-      AutomationProperties.Name="悬停翼标，点麦克风，试试「打开记事本」">悬停翼标，点麦克风<LineBreak/>试试「打开记事本」</TextBlock>
+      AutomationProperties.Name="点翼标开始说话，试试「打开记事本」">点翼标开始说话<LineBreak/>试试「打开记事本」</TextBlock>
     <TextBlock Width="54" x:Name="State" Text="待机" AutomationProperties.LiveSetting="Polite"
       Foreground="{StaticResource Ink}" FontSize="14" VerticalAlignment="Center" TextAlignment="Center"
       Cursor="Hand" Background="Transparent" Padding="0,9"
-      MouseLeftButtonDown="Grab" MouseMove="Move" MouseLeftButtonUp="Release" LostMouseCapture="CancelDrag"
-      MouseEnter="ShowKeyboard" MouseLeave="ShowStatus"/>
+      MouseLeftButtonDown="Grab" MouseMove="Move" MouseLeftButtonUp="Release" LostMouseCapture="CancelDrag"/>
+    <local:VoiceSwitch x:Name="Voice" Requested="OpenVoice" Focusable="False"/>
     <Button x:Name="ConfigDock" Visibility="Collapsed" Cursor="Hand" Width="60" Margin="0,4,4,4"
-      Background="Transparent" Foreground="#2255CA" FocusVisualStyle="{StaticResource RoundFocus}"
+      Background="Transparent" Foreground="{StaticResource Blue}" FocusVisualStyle="{StaticResource RoundFocus}"
       AutomationProperties.AutomationId="ConfigDock" Click="Restore"
       PreviewMouseLeftButtonDown="Grab" PreviewMouseMove="Move" PreviewMouseLeftButtonUp="Release"
       LostMouseCapture="CancelDrag">
@@ -70,18 +60,23 @@
        <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
       </Border>
       <ControlTemplate.Triggers>
-       <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Surface" Property="Background" Value="#20286AFB"/></Trigger>
-       <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="Surface" Property="Background" Value="#20286AFB"/></Trigger>
+       <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Surface" Property="Background" Value="{StaticResource SoftHover}"/></Trigger>
+       <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="Surface" Property="Background" Value="{StaticResource SoftHover}"/></Trigger>
       </ControlTemplate.Triggers>
      </ControlTemplate></Button.Template>
      <StackPanel Orientation="Horizontal" IsHitTestVisible="False">
-      <Path Width="14" Height="14" Stretch="Uniform" Stroke="{Binding Foreground,ElementName=ConfigDock}"
+      <Path x:Name="SettingsIcon" Width="15" Height="15" Stretch="Uniform" Stroke="{Binding Foreground,ElementName=ConfigDock}"
         StrokeThickness="1.4" StrokeLineJoin="Round" Margin="0,0,4,0" VerticalAlignment="Center"
         Data="M8 1 L12 1 12.7 3.1 14.3 4 16.6 3.6 18.6 7 17 8.7 17 11.3 18.6 13 16.6 16.4 14.3 16 12.7 16.9 12 19 8 19 7.3 16.9 5.7 16 3.4 16.4 1.4 13 3 11.3 3 8.7 1.4 7 3.4 3.6 5.7 4 7.3 3.1 Z M13 10 A3 3 0 1 1 7 10 A3 3 0 1 1 13 10 Z"/>
       <TextBlock x:Name="ConfigLabel" FontSize="13" FontWeight="SemiBold" VerticalAlignment="Center"/>
      </StackPanel>
     </Button>
-    <local:VoiceSwitch x:Name="Voice" Requested="OpenVoice" Focusable="False"/>
+    <!-- Uses just the reserved hover width. The setup button remains in
+         its usual location even when a second launch points to the dock. -->
+    <TextBlock x:Name="DockRunning" Text="已在运行" Visibility="Collapsed" Width="70" Padding="0,0,7,0"
+      VerticalAlignment="Center" TextAlignment="Center" IsHitTestVisible="False"
+      Foreground="{StaticResource Ink}" FontSize="13"
+      AutomationProperties.AutomationId="DockRunning" AutomationProperties.LiveSetting="Polite"/>
     <Button x:Name="ExitDock" Visibility="Collapsed" Width="30" Height="30" Margin="0,0,6,0"
       Cursor="Hand" FocusVisualStyle="{StaticResource RoundFocus}" ToolTip="退出 Groundfly"
       AutomationProperties.AutomationId="ExitDock" AutomationProperties.Name="退出 Groundfly"
@@ -96,11 +91,11 @@
        </Border>
        <ControlTemplate.Triggers>
         <Trigger Property="IsMouseOver" Value="True">
-         <Setter TargetName="Surface" Property="Background" Value="#FFFFE6E6"/>
-         <Setter TargetName="Cross" Property="Stroke" Value="#AE2436"/>
+         <Setter TargetName="Surface" Property="Background" Value="{StaticResource DangerSurface}"/>
+         <Setter TargetName="Cross" Property="Stroke" Value="{StaticResource Danger}"/>
         </Trigger>
         <Trigger Property="IsKeyboardFocused" Value="True">
-         <Setter TargetName="Surface" Property="Background" Value="#20286AFB"/>
+         <Setter TargetName="Surface" Property="Background" Value="{StaticResource SoftHover}"/>
         </Trigger>
        </ControlTemplate.Triggers>
       </ControlTemplate>

@@ -13,6 +13,7 @@ static class ProviderSettingsTests
 {
     const string DashScope = "sk-offline-dashscope";
     const string Moss = "sk-offline-moss";
+    const string Beijing = "https://llm-example.cn-beijing.maas.aliyuncs.com/compatible-mode/v1";
     const string Dedicated = "https://llm-example.ap-southeast-1.maas.aliyuncs.com/compatible-mode/v1";
 
     static ConnectionDefaults Settings(string? provider = null, string? dashScope = null, string? moss = null,
@@ -36,8 +37,13 @@ static class ProviderSettingsTests
     static void Defaults()
     {
         Check(Settings().IsMoss == false && Settings().Resolve(out _) == null, "default setup");
-        Check(Settings(dashScope: DashScope).Resolve(out _) is { IsMoss: false, Key: DashScope, MossKey: null, DecisionKey: null },
-            "Qwen only needs its own credential");
+        Check(Settings(dashScope: DashScope).Resolve(out _) is { IsMoss: false, Key: DashScope, UseRtc: false, DecisionKey: null },
+            "a legacy key can be reused but cannot start desktop voice alone");
+        Check(Settings(dashScope: DashScope, address: Beijing).Resolve(out _) is
+            { IsMoss: false, Key: DashScope, UseRtc: true, Playback: false, DecisionKey: DashScope } configured &&
+            configured.RealtimeEndpoint.AbsoluteUri ==
+                "https://llm-example.cn-beijing.maas.aliyuncs.com/api/v1/webrtc/realtime?model=" + DashScopeWire.DefaultModel,
+            "only the dedicated Beijing address enables the default desktop model");
         Check(Settings(null, DashScope, Moss).Resolve(out _) is { IsMoss: false, Key: DashScope, DecisionKey: null },
             "default Qwen when both keys exist");
         Check(Settings(moss: Moss).Resolve(out _) is { IsMoss: true, Key: Moss, DecisionKey: null }, "MOSS alone");
@@ -85,41 +91,51 @@ static class ProviderSettingsTests
             CloudProfile.Override = null;
             await Onboarding(owner);
             var first = new ConnectionDialog(Settings()) { Owner = owner };
-            await Inspect(first, async () =>
+            await Inspect(first, () =>
             {
                 SingleKey(first);
-                Check(!first.Bailian.IsExpanded && first.Remember.IsChecked == false &&
-                    !first.Base.IsVisible && !first.Region.IsVisible && first.SaveButton.Content.Equals("保存"),
-                    "only the Qwen credential is visible by default");
-                await DesktopTests.SaveWindow(first, "settings-qwen");
-                first.Bailian.IsExpanded = true;
-                await DesktopTests.SaveWindow(first, "settings-qwen-advanced", first.Bailian);
-                first.Base.Text = Dedicated;
-                Check(first.Region.SelectedIndex == 1, "automatic region");
+                Check(first.Remember.IsChecked == false && first.Base.IsVisible && first.BaseHelp.IsVisible &&
+                    first.SaveButton.Content.Equals("保存") && first.Playback.IsChecked == false,
+                    "the only connection inputs are the key and its required address");
                 first.Key.Password = "sk-***masked";
                 first.Save(first, new RoutedEventArgs());
                 Check(first.IsVisible && CloudProfile.Override == null, "masked credential rejected");
                 first.Key.Password = DashScope;
+                first.Base.Text = new Uri(Beijing).Host;
                 first.Save(first, new RoutedEventArgs());
+                return Task.CompletedTask;
             });
-            Check(CloudProfile.Override is { IsMoss: false, Key: DashScope, DecisionKey: DashScope, MossKey: null } &&
+            Check(CloudProfile.ForDesktop() is { Key: DashScope, DecisionKey: DashScope, MossKey: null, Playback:false } &&
                 !ProfileStore.IsSaved && first.Key.Password.Length == 0, "secret cleared on close and not saved by default");
 
-            var second = new ConnectionDialog { Owner = owner, MaxHeight = 340, MaxWidth = 360 };
+            var second = new ConnectionDialog { Owner = owner };
             await Inspect(second, async () =>
             {
+                Check(second.EditCredentials.IsVisible && !second.Credentials.IsVisible && !second.Key.IsVisible &&
+                    !second.Base.IsVisible && !second.Remember.IsVisible && second.Playback.IsVisible &&
+                    second.Playback.IsChecked == false && second.Pace.IsVisible && second.PointerMotion.IsVisible,
+                    "configured settings foreground user preferences and hide credentials");
+                await DesktopTests.SaveWindow(second, "settings-qwen");
+                second.EditCredentials.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                second.UpdateLayout();
                 SingleKey(second);
-                Check(second.Key.Password.Length == 0 && second.KeyHelp.Text.Contains("留空沿用"),
-                    "configured secrets never echoed");
-                second.Bailian.IsExpanded = true;
-                await CheckCompact(second, second.SaveButton, second.Qwen, second.Key, second.Region, second.Base,
-                    second.Pace, second.PointerMotion);
+                Check(second.Key.Password.Length == 0 && second.KeyHelp.Text.Contains("留空沿用") &&
+                    second.Base.Text == Beijing, "configured secrets never echoed");
+                await DesktopTests.SaveWindow(second, "settings-credentials");
+                second.MaxHeight = 340;
+                second.MaxWidth = 360;
+                await CheckCompact(second, second.SaveButton, second.Qwen, second.Key, second.Base, second.Remember,
+                    second.Pace, second.PointerMotion, second.Playback);
                 await DesktopTests.SaveWindow(second, "settings-compact");
                 second.Pace.SelectedIndex = 2;
+                second.Playback.IsChecked = true;
+                second.EditCredentials.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                 second.Save(second, new RoutedEventArgs());
             });
-            Check(DesktopBar.PreviewMs == 430 && CloudProfile.Override is { Key: DashScope, DecisionKey: DashScope },
-                "fast pace and blank-key reuse");
+            Check(DesktopBar.PreviewMs == 430 && PacePreference.Load() == 430 && !ProfileStore.IsSaved &&
+                CloudProfile.ForDesktop() is { Key: DashScope, DecisionKey: DashScope, Playback:true },
+                "speaker opt-in and pace work without reentering the key");
+            await UpgradeProfiles(owner);
             await LegacyProfiles(owner);
             await Consent(owner);
             Console.WriteLine("PASS / Qwen-only settings, legacy credentials, optional review and compact consent");
@@ -136,8 +152,45 @@ static class ProviderSettingsTests
     {
         Check(dialog.Qwen.IsVisible && dialog.Qwen.Text == "Qwen 3.8 Omni" && dialog.Key.IsVisible &&
             dialog.FindName("Model") == null && dialog.FindName("MossKey") == null &&
+            dialog.FindName("Region") == null && dialog.FindName("Transport") == null &&
+            dialog.FindName("Bailian") == null &&
             dialog.FindName("MossPanel") == null && dialog.FindName("ReviewKey") == null,
             "one Qwen key, no provider picker or secondary credential");
+    }
+
+    static async Task UpgradeProfiles(MainWindow owner)
+    {
+        foreach (string? address in new string?[] { null, Dedicated, Beijing })
+        {
+            var prior = new CloudProfile(DashScope, new DashScopeOptions(model:DashScopeWire.EarlierModel,baseUrl:address));
+            Check(ProfileStore.Save(prior), "save a legacy Qwen profile");
+            CloudProfile.Override = ProfileStore.Load();
+            Check(CloudProfile.ForDesktop() == null, "an older Qwen profile cannot start a desktop call");
+            var setup = new ConnectionDialog { Owner=owner, FirstRun=true };
+            await Inspect(setup, async () =>
+            {
+                Check(setup.Remember.IsChecked == true && !setup.Key.IsVisible && !setup.Playback.IsVisible &&
+                    setup.EditCredentials.IsVisible && setup.ClearButton.IsVisible && setup.Key.Password.Length == 0,
+                    "upgrade reuses the existing encrypted key and supports editing or removal");
+                if (address != Beijing)
+                {
+                    Check(setup.Base.IsVisible && setup.Base.Text.Length == 0 && setup.SetupHelp.Text.Contains("北京"),
+                        "a missing or ineligible address is the only field to complete");
+                    if (address == null) await DesktopTests.SaveWindow(setup,"first-run-address");
+                    setup.Save(setup,new RoutedEventArgs());
+                    Check(setup.Error.IsVisible && ProfileStore.Load()?.Options.Model == DashScopeWire.EarlierModel,
+                        "failed address validation leaves the old profile unchanged");
+                    setup.Base.Text = address == null ? new Uri(Beijing).Host : "llm-example";
+                }
+                else Check(!setup.Base.IsVisible && setup.Base.Text == Beijing, "eligible legacy address is preserved");
+                setup.Save(setup,new RoutedEventArgs());
+            });
+            Check(CloudProfile.ForDesktop() is { UseRtc:true, Key:DashScope, Playback:false } &&
+                ProfileStore.Load() is { Options.Model:DashScopeWire.DefaultModel, Options.BaseUrl:Beijing, Key:DashScope },
+                "saving upgrades to the current model without asking for the saved key");
+        }
+        Check(ProfileStore.Forget(), "remove the test upgrade profile");
+        CloudProfile.Override = null;
     }
 
     static async Task LegacyProfiles(MainWindow owner)
@@ -160,6 +213,7 @@ static class ProviderSettingsTests
             Check(migrate.IsVisible && migrate.Error.IsVisible && !migrate.Error.Text.Contains("MOSS") &&
                 ProfileStore.Load() is { IsMoss: true, Key: Moss }, "rejected cross-provider key leaves storage intact");
             migrate.Key.Password = DashScope;
+            migrate.Base.Text = Beijing;
             migrate.Remember.IsChecked = true;
             migrate.Save(migrate, new RoutedEventArgs());
             return Task.CompletedTask;
@@ -172,7 +226,7 @@ static class ProviderSettingsTests
         var edit = new ConnectionDialog { Owner = owner };
         await Inspect(edit, () =>
         {
-            SingleKey(edit);
+            Check(!edit.Credentials.IsVisible && edit.EditCredentials.IsVisible, "active profile remains collapsed");
             Check(edit.Remember.IsChecked == true && edit.Key.Password.Length == 0, "recognizes saved Qwen key");
             edit.Save(edit, new RoutedEventArgs());
             return Task.CompletedTask;
@@ -190,25 +244,31 @@ static class ProviderSettingsTests
             SingleKey(first);
             Check(first.Welcome.IsVisible && first.Wing.Source != null && !first.Preferences.IsVisible &&
                 first.SaveButton.Content.Equals("完成配置") && !first.ClearButton.IsVisible &&
-                first.KeyHelp.Text.Contains("百炼控制台") && !first.ResetVoice.IsVisible &&
-                !first.Bailian.IsExpanded && first.Remember.IsChecked == false,
-                "first run starts with one field, no storage, no hidden preference changes");
+                first.SetupHelp.Text.Contains("百炼控制台") && first.SetupHelp.Text.Contains("北京") &&
+                first.Base.IsVisible && first.BaseHelp.IsVisible && !first.Playback.IsVisible &&
+                !first.ResetVoice.IsVisible && !first.EditCredentials.IsVisible && first.Remember.IsChecked == false,
+                "first run shows the key and its Base URL without opting into storage");
             await DesktopTests.SaveWindow(first, "first-run");
             first.MaxHeight = 360;
             first.MaxWidth = 360;
-            await CheckCompact(first, first.SaveButton, first.Qwen, first.Key, first.Remember);
+            await CheckCompact(first, first.SaveButton, first.Qwen, first.Key, first.Base, first.Remember);
             await DesktopTests.SaveWindow(first, "first-run-compact");
             first.Key.Password = DashScope;
             first.Save(first, new RoutedEventArgs());
+            Check(first.IsVisible && first.Error.IsVisible && first.Error.Text.Contains("Base URL") &&
+                CloudProfile.Override == null, "a missing address never enables desktop voice");
+            first.Base.Text = new Uri(Beijing).Host;
+            first.Save(first, new RoutedEventArgs());
         });
-        Check(!ProfileStore.IsSaved && CloudProfile.Override is { IsMoss: false, Key: DashScope, DecisionKey: null },
-            "one Qwen key works without an address or disk access");
+        Check(!ProfileStore.IsSaved && CloudProfile.ForDesktop() is { Key: DashScope, Playback: false },
+            "explicit Beijing setup without disk access");
 
         CloudProfile.Override = null;
         var environment = new ConnectionDialog(Settings("qwen", DashScope, Moss)) { Owner = owner };
         await Inspect(environment, () =>
         {
             Check(environment.Remember.IsChecked == false, "environment credentials never opt in");
+            environment.Base.Text = Beijing;
             environment.Remember.IsChecked = true;
             environment.Save(environment, new RoutedEventArgs());
             Check(environment.IsVisible && environment.Error.IsVisible && !ProfileStore.IsSaved,
@@ -218,7 +278,8 @@ static class ProviderSettingsTests
             environment.Save(environment, new RoutedEventArgs());
             return Task.CompletedTask;
         });
-        Check(DesktopBar.PreviewMs == 1500 && ProfileStore.Load() is { IsMoss: false, Key: DashScope, MossKey: null },
+        Check(DesktopBar.PreviewMs == 1500 && PacePreference.Load() == 1500 &&
+            ProfileStore.Load() is { IsMoss: false, Key: DashScope, MossKey: null },
             "preview pace applied, only the explicitly entered key remembered");
 
         var edit = new ConnectionDialog { Owner = owner };
@@ -227,11 +288,13 @@ static class ProviderSettingsTests
             Check(edit.Remember.IsChecked == true && edit.Key.Password.Length == 0 && edit.ClearButton.IsVisible &&
                 edit.Pace.SelectedIndex == 0, "stored settings are recognized without echoing credentials");
             await DesktopTests.SaveWindow(edit, "settings-remembered");
+            edit.EditCredentials.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             edit.Remember.IsChecked = false;
             edit.Pace.SelectedIndex = 1;
             edit.Save(edit, new RoutedEventArgs());
         });
-        Check(!ProfileStore.IsSaved && CloudProfile.Override?.Key == DashScope && DesktopBar.PreviewMs == 850,
+        Check(!ProfileStore.IsSaved && CloudProfile.Override?.Key == DashScope && DesktopBar.PreviewMs == 850 &&
+            PacePreference.Load() == 850,
             "unchecking removes the disk copy and preserves this session");
 
         CloudProfile.Override = null;
@@ -239,11 +302,12 @@ static class ProviderSettingsTests
         await Inspect(initial, () =>
         {
             initial.Key.Password = DashScope;
+            initial.Base.Text = Beijing;
             initial.Remember.IsChecked = true;
             initial.Save(initial, new RoutedEventArgs());
             return Task.CompletedTask;
         });
-        Check(ProfileStore.Load() is { IsMoss: false, Key: DashScope, DecisionKey: null }, "Qwen first run with one key");
+        Check(ProfileStore.Load() is { UseRtc: true, Key: DashScope, Playback:false }, "first run remembers a complete profile");
         var remove = new ConnectionDialog { Owner = owner };
         await Inspect(remove, async () =>
         {
@@ -256,7 +320,7 @@ static class ProviderSettingsTests
             remove.DeleteSettings(remove, new RoutedEventArgs());
         });
         Check(CloudProfile.Override == null && !ProfileStore.IsSaved, "explicit removal clears both copies");
-        Console.WriteLine("PASS / first launch, one-key setup, explicit persistence, environment isolation and removal");
+        Console.WriteLine("PASS / first launch, required address, explicit persistence, environment isolation and removal");
     }
 
     static async Task Consent(MainWindow owner)

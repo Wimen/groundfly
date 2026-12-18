@@ -13,7 +13,7 @@ using Groundfly.Windows;
 static class NativeEditingTests
 {
     const string Title = "工作记录 🚀", First = Title+"\r\n原定周五", Revised = Title+"\r\n改到周四",
-        Foreign = Title+"\r\n手动改动";
+        Foreign = Title+"\r\n手动改动", User = "\r\n\t用户补充 📝  \r\n";
 
     [DllImport("user32.dll", CharSet=CharSet.Unicode)]
     static extern nint CreateWindowEx(uint ex, string cls, string text, uint style, int x, int y, int w, int h,
@@ -21,6 +21,8 @@ static class NativeEditingTests
     [DllImport("user32.dll")] static extern nint SetFocus(nint hwnd);
     [DllImport("user32.dll")] static extern nint GetFocus();
     [DllImport("user32.dll", CharSet=CharSet.Unicode)] static extern nint SendMessage(nint hwnd, uint msg, nint w, nint l);
+    [DllImport("user32.dll", EntryPoint="SendMessageW", CharSet=CharSet.Unicode, ExactSpelling=true)]
+    static extern nint Insert(nint hwnd, uint msg, nint w, string text);
     [DllImport("user32.dll", CharSet=CharSet.Unicode)] static extern int GetWindowText(nint hwnd, StringBuilder text, int max);
     [DllImport("user32.dll", CharSet=CharSet.Unicode)] static extern bool SetWindowText(nint hwnd, string text);
     // Pointer-bearing Rich Edit messages belong only in this control's own
@@ -108,6 +110,9 @@ static class NativeEditingTests
                         SetWindowText(edit,Foreign);
                         Caret(Units());
                         break;
+                    case "blank": SetWindowText(edit,""); Caret(0); break;
+                    case "user": Insert(edit,0xC2,1,User); break;
+                    case "rename": host.Title += " (new document)"; break;
                     case "inspect": break;
                     default: app.Shutdown(1); return;
                 }
@@ -307,6 +312,54 @@ static class NativeEditingTests
             await State("inspect",Foreign);
             await Write(Revised,0,"attempt",null);
             await State("inspect",Foreign);
+            // Fresh blank document, then a verified native write. These
+            // observations must never alter the caret, focus or document.
+            await State("blank","");
+            await Write("",0,Title,fill:true);
+            await State("inspect",Title);
+            var item = AutomationElement.FromHandle(edit);
+            var scope = ControlScope.Read(target);
+            var bounds = item.Current.BoundingRectangle;
+            var id = item.GetRuntimeId();
+            var caption = WindowCatalog.TitleStamp(target);
+            EditorDraft Seed(Rect area, int[] runtime, Mechanism kind) =>
+                new(scope,area,runtime,edit,kind,null,TextDraft.Start(Title),caption);
+            var seed = Seed(bounds,id,Mechanism.StandardEdit);
+            Require(ReferenceEquals(seed,seed.TryContinue(target,ct)) &&
+                Seed(bounds,id,Mechanism.Fill).TryContinue(target,ct) == null &&
+                Seed(Rect.Empty,id,Mechanism.StandardEdit).TryContinue(target,ct) == null &&
+                Seed(bounds,[],Mechanism.StandardEdit).TryContinue(target,ct) == null,
+                "only the original native editor can continue");
+            await State("other",Title);
+            Require(seed.TryContinue(target,ct)==null,"handoff to a different focused control");
+            await State("focus",Title);
+            await State("select",Title,1,3);
+            Require(seed.TryContinue(target,ct)==null,"handoff over a selection");
+            await State("inspect",Title,1,3);
+            await State("home",Title,0,0);
+            Require(seed.TryContinue(target,ct)==null,"handoff with a moved caret");
+            await State("inspect",Title,0,0);
+            await State("end",Title);
+            await State("user",Title+User);
+            var resumed = seed.TryContinue(target,ct) ?? throw new InvalidOperationException("Missing user suffix");
+            Require(resumed.Draft.Text == Title+User && !resumed.Draft.CanReplaceLast &&
+                resumed.Draft.Continue(new(DesktopAction.ReplaceLast,"changed"),true,out _) == null &&
+                ReferenceEquals(resumed,resumed.TryContinue(target,ct)) && seed.Draft.Text == Title,
+                "user text retained exactly once without transferable replacement rights");
+            await State("inspect",Title+User);
+            bool cancelled=false;
+            try { resumed.TryContinue(target,new CancellationToken(true)); }
+            catch (OperationCanceledException) { cancelled=true; }
+            Require(cancelled,"a cancelled handoff returns no draft");
+            await State("foreign",Foreign);
+            Require(resumed.TryContinue(target,ct)==null,"a changed suffix cannot rebase the protected draft");
+            await State("blank","");
+            Require(seed.TryContinue(target,ct)==null,"a cleared document has no assistant prefix");
+            await Write("",0,Title,fill:true);
+            await State("rename",Title);
+            Require(seed.TryContinue(target,ct)==null,"title change at a stable HWND with identical text");
+            await State("inspect",Title);
+            Console.WriteLine($"PASS / {kind}, user handoff, native focus, selection, title, retained CRLF and stale edits");
             child.StandardInput.Close();
             await child.WaitForExitAsync(ct);
             Require(child.ExitCode==0,"fixture exit");

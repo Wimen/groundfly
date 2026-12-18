@@ -11,6 +11,7 @@ internal partial class MicrophoneHelp : Window
 {
     const string PrivacyPage = "ms-settings:privacy-microphone";
     const string SoundPage = "ms-settings:sound";
+    const string RuntimePage = "https://developer.microsoft.com/microsoft-edge/webview2/";
     readonly Action<string> launch;
     readonly string target;
 
@@ -41,6 +42,24 @@ internal partial class MicrophoneHelp : Window
         Title = "Groundfly · " + Heading.Text;
     }
 
+    // Use the same permission sheet for the other local prerequisite.
+    // Only an explicit click may open Microsoft's runtime information page.
+    internal MicrophoneHelp(Action<string>? openRuntime = null)
+    {
+        InitializeComponent();
+        DialogLayout.Fit(this);
+        target=RuntimePage;
+        launch=openRuntime ?? (page => Process.Start(new ProcessStartInfo(page) { UseShellExecute=true })?.Dispose());
+        Heading.Text="需要安装语音组件";
+        Title="Groundfly · "+Heading.Text;
+        Advice.Text="缺少 Microsoft Edge WebView2。\n安装后，再点翼标开始协作。";
+        Location.Text="在微软官网选择 Evergreen 运行时。";
+        Open.Content="前往微软官网";
+        Glyph.Data=System.Windows.Media.Geometry.Parse("M2,4 H20 V17 H2 Z M11,17 V21 M6,21 H16");
+        System.Windows.Automation.AutomationProperties.SetAutomationId(Heading,"MissingWebView2");
+        System.Windows.Automation.AutomationProperties.SetAutomationId(Open,"OpenRuntimePage");
+    }
+
     void MoveDialog(object sender, MouseButtonEventArgs e)
     {
         if (e.LeftButton == MouseButtonState.Pressed) DragMove();
@@ -56,7 +75,8 @@ internal partial class MicrophoneHelp : Window
         catch (Exception error) when (error is Win32Exception or InvalidOperationException or NotSupportedException
             or SecurityException or UnauthorizedAccessException)
         {
-            Fallback.Text = "无法自动打开。请按 Win + I，前往「" + PathFor(page) + "」。";
+            Fallback.Text = page==RuntimePage ? "浏览器未打开。请在微软官网搜索 WebView2 Runtime。" :
+                "无法自动打开。请按 Win + I，前往「" + PathFor(page) + "」。";
             Fallback.Visibility = Visibility.Visible;
             Dismiss.Content = "知道了";
             Fallback.BringIntoView();

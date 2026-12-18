@@ -95,6 +95,7 @@ static partial class ConversationTests
             for (int i = 0; i < 25; i++) await Pass(SpeechOnsetTests.Background);
             await mic.NextOnset(ct);
             mic.SkipStart();
+            check(!mic.ClaimOnset(), "a late channel wake cannot revive an onset retired by F8");
             await Pass(Sound);
             await Pass(Sound);
             await mic.NextOnset(ct);
@@ -105,6 +106,7 @@ static partial class ConversationTests
                 "noise recovery cannot rebind F8 to the second sound or change outgoing PCM");
             mic.ForgetStart();
             var current = mic.TakeStart(1000);
+            check(!mic.ClaimOnset(), "a provider start consumed before a delayed wake does not create a second interruption");
             current.Apply?.Invoke();
             check(!current.Skipped && owner == 2 && mic.TakeStart(1000).Apply == null,
                 "a delayed voice start binds the recovered sound to its own foreground exactly once");

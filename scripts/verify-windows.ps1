@@ -27,9 +27,11 @@ try {
 } finally { $stream.Dispose() }
 
 $version = $binary.VersionInfo.ProductVersion
+$release = ($version -split '\+')[0]
 $start = Get-Content -LiteralPath (Join-Path $Folder "START.txt") -TotalCount 1
 if ($binary.VersionInfo.ProductName -ne "Groundfly" -or !$version -or
-    $start -notmatch ('^Groundfly\s+' + [regex]::Escape(($version -split '\+')[0]) + '\s+Windows x64\s*$')) {
+    $start -cne "Groundfly $release    Windows x64" -or
+    ($release -match '^\d+\.\d+\.\d+$' -and $binary.VersionInfo.FileVersion -ne "$release.0")) {
     throw "Package instructions and executable version disagree."
 }
 if ($Commit -and $version -notmatch ('\+' + $Commit)) { throw "Wrong source revision." }

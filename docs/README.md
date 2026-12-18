@@ -1,21 +1,39 @@
-# Groundfly for Windows
+# Groundfly 0.2.0 for Windows
 
-[Get started](../README.md#get-started) · [中文使用说明](../README.zh-CN.md) · [Current Windows build](validation.md#current-windows-build)
+[English guide](../README.md) · [简体中文](../README.zh-CN.md) · [Installation](../installer/README.md) · [Bundled instructions](START.txt)
 
-## Try the app
+Groundfly takes spoken requests through Qwen 3.8 Omni over WebRTC. You need a microphone and the Microsoft Edge WebView2 Runtime.
 
-- [Installation](../installer/README.md) · [Text size and restore](validation.md#windows-setup-and-system-text) · [Watch a full game](Gomoku-Match.mp4)
-- [Quick Start](quick-start.png) and [desktop permissions](share-desktop.png)
-- [Point in Edge, play one stone and switch to Notepad](v0.1.0/Edge-Notepad-Native.mp4) · [Edit a note in four turns](v0.1.0/Notepad-Native.mp4)
-- [Supported apps](windows-automation.md#opening-an-application) · [Editing a document](desktop-editing.md) · [Interrupting an edit](microphone-interruptions.md)
-- [Windows validation and file hashes](validation.md) · [中文版实测与限制](review.zh-CN.md)
+1. Click the wing and enter the API Key and API Host from the same Beijing workspace. The host field also accepts its workspace ID or Base URL.
+2. Click the wing again and review desktop and microphone access.
+3. When the bar says **正在听**, say “Open Notepad.” Wait for the editor, then say “Type Project review.”
 
-## Understand the implementation
+## Controls
 
-- [Windows architecture](architecture.md) · [Commands available to the model](architecture.md#commands-available-to-the-model) · [Mermaid source](flow.mmd)
-- [Window tasks](architecture.md#window-tasks) · [Run the checks](validation.md#reproduce-the-window-task-tests) · [Live Qwen probe](validation.md#optional-live-qwen-window-probe)
-- [中文架构图](windows-flow.zh-CN.png) · [SVG](windows-flow.zh-CN.svg) · [Mermaid](windows-flow.zh-CN.mmd)
-- [Running voice trials](voice-trials.md) · [Skydive design references](skydive-notes.md) · [Research notes and tests](skydive-notes.md#what-skydive-research-adds) · [Streaming a two-step request](open-skydive.md)
-- [Bundled instructions](START.txt) · [Third-party notices](THIRD-PARTY-NOTICES.txt)
+<img src="v0.2.0/hover.png" alt="Configured wing on hover showing the microphone, settings and exit" width="330">
 
-[Earlier recordings, preview reports and benchmark data](https://github.com/Wimen/groundfly/tree/9138b55791d1fd089f8b04f7196ac1f3ca1d418a/docs) remain available in Git history.
+| Action | How |
+| --- | --- |
+| Start voice collaboration | Click the wing or press **Ctrl+Alt+G**. The shortcut closes an active session. |
+| Open settings while idle | Right-click the wing and choose **设置**, or press **Ctrl+Alt+Shift+G**. |
+| Review options for one session | Hover over the wing, then hold **Shift** and click the microphone. |
+| Interrupt a request | Press **F8** to skip a turn. During an ongoing voice task, it pauses the task. [How to resume](microphone-interruptions.md) |
+| End collaboration | Press **Esc** or use the stop control on the bar. |
+| Quit Groundfly | Right-click the wing and choose **退出 Groundfly**. |
+
+If another app owns a shortcut, use the wing or the controls on the bar.
+
+## Implementation and checks
+
+- [Windows architecture](architecture.md) and [implementation review](architecture-review.md) explain how the model proposes actions and Windows checks the results.
+- [Windows validation](validation.md) separates current results, checks still to run and earlier measurements.
+- [Office validation](office-validation.md) covers the LibreOffice test harness and manual Word and Excel checks.
+- The [guide to spoken corrections](microphone-interruptions.md) explains preview timing and local audio tests.
+- [Third-party notices](THIRD-PARTY-NOTICES.txt)
+
+## Earlier builds and research
+
+These guides and recordings include earlier interfaces and development tests. Typed commands, provider comparisons and WebSocket sessions are outside the 0.2.0 Windows app.
+
+- [Earlier Windows results](validation.md#earlier-windows-evidence) · [Document editing](desktop-editing.md) · [Windows automation](windows-automation.md) · [Gomoku recording](Gomoku-Match.mp4)
+- [Provider comparisons](voice-trials.md) · [Skydive design notes](skydive-notes.md) · [Streaming a two-step request](open-skydive.md)

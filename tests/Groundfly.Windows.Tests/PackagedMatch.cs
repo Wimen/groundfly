@@ -5,21 +5,20 @@ using static Groundfly.Windows.Native;
 
 static partial class FloatingTests
 {
-    // Exercise the unpacked executable as a first-time user. Only Groundfly
-    // can click the board. The independent site observer checks every stage.
-    internal static async Task PackagedMatch(DesktopTarget edge, BoardPage empty, string path, CancellationToken ct)
+    // Only the typed test host can click the board. The independent
+    // site observer checks every stage, including before approval.
+    internal static async Task TypedMatch(DesktopTarget edge, BoardPage empty, CancellationToken ct)
     {
         if (!DayRecorder.Allowed || !Environment.Is64BitProcess || !BrowserWindow.IsBrowser(edge,true) ||
-            path!=Path.GetFullPath("artifacts/app/Groundfly.exe") || !File.Exists(path) ||
-            path!=Environment.GetEnvironmentVariable("GROUNDFLY_PACKAGED_TEST") ||
-            empty.Grid.Cells.Any(c=>c!='.')) throw new BoardException("expected isolated package fixture");
-        using var home=await Launch(path);
+            !File.Exists(TypedFixture) || empty.Grid.Cells.Any(c=>c!='.'))
+            throw new BoardException("expected isolated typed fixture");
+        using var home=await Launch(TypedFixture);
         void Send(string message) { Console.WriteLine("GF:"+message); Console.Out.Flush(); }
         async Task Checkpoint(string report, string next)
         {
             Send(report);
             if (await Task.Run(Console.ReadLine,ct).WaitAsync(TimeSpan.FromSeconds(20),ct)!=next)
-                throw new BoardException("unexpected packaged test instruction");
+                throw new BoardException("unexpected typed test instruction");
         }
         async Task<BoardPage> Read() => await Task.Run(()=>BoardPage.Read(edge,ct,true),ct).WaitAsync(ct);
         async Task Escape()
@@ -31,15 +30,15 @@ static partial class FloatingTests
         }
         try
         {
-            if (Find(home.Id,"QuickStartTitle")!=null) await Click(home.Id,"CloseQuickStart");
+            await RequireTypedDock(home.Id);
             await Front(edge.Handle);
             await OpenBar(home.Id,edge.Handle);
             await Enter(home.Id,"陪我下五子棋");
-            await Wait(home.Id,"Hint","按 Esc 回到悬浮条，点击「配置」填写 API Key。");
+            await Wait(home.Id,"Hint","按 Esc 回到悬浮条，点「配置」完成语音设置。");
             await Task.Delay(1800,ct); // Let even the slowest automatic preview expire.
             if (Find(home.Id,"Confirm")!=null || Find(home.Id,"ShareOnce")!=null || Find(home.Id,"Key")!=null)
                 throw new BoardException("unexpected action or dialog without credentials");
-            await Checkpoint("PACKAGE EMPTY","PREVIEW H8");
+            await Checkpoint("FIXTURE EMPTY","PREVIEW H8");
             await Escape();
             await Hover(home.Id,configured:false);
             await Click(home.Id,"ConfigDock");
@@ -65,11 +64,11 @@ static partial class FloatingTests
                 throw new BoardException("expected exactly the requested black stone at H8");
             await Checkpoint("PLAYED H8","QUIT");
             await Task.Delay(2600,ct);
-            if (await Read()!=opening) throw new BoardException("package moved after Escape");
+            if (await Read()!=opening) throw new BoardException("fixture moved after Escape");
             await Hover(home.Id,configured:false);
             await Click(home.Id,"ExitDock");
             await home.WaitForExitAsync(ct).WaitAsync(TimeSpan.FromSeconds(5),ct);
-            if (home.ExitCode!=0) throw new BoardException("package did not exit cleanly");
+            if (home.ExitCode!=0) throw new BoardException("fixture did not exit cleanly");
             Console.WriteLine("PASS / explicit H8 preview and approval, one black stone, Escape, clean exit");
             Send("DONE");
         }

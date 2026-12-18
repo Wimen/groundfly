@@ -1,5 +1,16 @@
 using Groundfly.Core;
 
+if (args is ["--rtc-loopback"])
+{
+    try { await RtcLoopback.Run(); }
+    catch (Exception error)
+    {
+        Console.Error.WriteLine($"Native RTC probe failed ({error.GetType().Name})");
+        Environment.ExitCode = 1;
+    }
+    return;
+}
+
 int count = 0;
 void Check(bool result, string name)
 {
@@ -73,7 +84,9 @@ BrowserCommandTests.Run(Check);
 IntersectionGridTests.Run(Check);
 BoardPointTests.Run(Check);
 await CollaborationTests.Run(Check);
+await RtcConnectionTests.Run(Check);
 await ConversationTests.TaskVoiceChecks(Check);
+await ConversationTests.TrackTaskChecks(Check);
 await MonthlyTests.Run(Check);
 WorkbookTests.Run(Check);
 ExcelObjectTests.Run(Check);
@@ -81,6 +94,7 @@ SpeechOnsetTests.Run(Check);
 await VoiceTests.Run(Check);
 TextDraftTests.Run(Check);
 await PlanTests.Run(Check);
+await TypedRequestTests.Run(Check);
 await WindowTaskTests.Run(Check);
 await MossUsageTests.Run(Check);
 await MossTests.Run(Check);
@@ -89,6 +103,8 @@ await DecisionTests.Run(Check);
 await ConversationTests.Run(Check);
 await FrameTimingTests.Run(Check);
 await MediaFailureTests.Run(Check);
+AccessibilityWarmupTests.Run(Check);
+DisplayMapTests.Run(Check);
 await ScreenTimelineTests.Run(Check);
 await LiveIntentTests.Run(Check);
 MarkChangeTests.Run(Check);

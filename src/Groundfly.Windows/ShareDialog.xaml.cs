@@ -12,10 +12,15 @@ public partial class ShareDialog : Window
 {
     internal Permission ModeChoice => Mode.SelectedIndex switch
         { 1 => Permission.Guide, 2 => Permission.Preview, _ => Permission.Ask };
+    internal bool MayContinue { get; private set; }
 
     internal ShareDialog(Window owner, WindowFrame frame, string app, ShareMode mode,
         bool dedicated, bool moss = false)
     {
+        bool request = mode == ShareMode.Request && frame.Screen != null && !moss;
+        // Start with the one-image disclosure. Only the explicit desktop
+        // preview choice below may add observations to this single request.
+        if (mode == ShareMode.Request) mode = ShareMode.Text;
         bool steps = mode == ShareMode.Steps;
         if (steps && (moss || frame.Screen != null || frame.Scope == null))
             throw new InvalidOperationException("Window tasks require Qwen and a client preview");
@@ -112,9 +117,8 @@ public partial class ShareDialog : Window
         }
         else
         {
-            Mode.SelectionChanged += (_, _) => Describe(desktop);
+            Mode.SelectionChanged += (_, _) => ShowRecipients();
             ShowRecipients();
-            Describe(desktop);
         }
 
         SizeChanged += (_, _) =>
@@ -133,6 +137,21 @@ public partial class ShareDialog : Window
             // Keep any additional requests visible even after collapsing the details.
             bool captions = live && PartialSpeech.IsChecked == true;
             bool review = dedicated && DecisionOptIn.IsChecked == true;
+            if (request)
+            {
+                MayContinue=ModeChoice==Permission.Preview && !review;
+                Heading.Text=MayContinue ? "允许处理这次请求？" : "发送桌面画面和文字？";
+                Summary.Text=MayContinue
+                    ? "发送文字和下方截图。若需持续协作，会查看当前窗口和你要求打开的应用，直到任务结束。"
+                    : "发送这张截图和文字。麦克风保持关闭。";
+                ScopeNote.Text=MayContinue ? "麦克风关闭 · 按 Esc 结束" :
+                    review ? "操作时会复核应用画面" : "仅发送预览中的这一张截图。";
+                Approve.Content=MayContinue ? "允许并开始" : "发送";
+                AutomationProperties.SetName(Approve,(string)Approve.Content);
+            }
+            else if (mode==ShareMode.Text)
+                ScopeNote.Text=review ? "操作时会复核应用画面" : "仅发送预览中的这一张截图。";
+            Describe(desktop);
             Recipients.Text = (captions, review) switch
             {
                 (true, true) => "字幕和操作复核已开启",
@@ -146,6 +165,7 @@ public partial class ShareDialog : Window
     void Describe(bool desktop) => Explanation.Text = ModeChoice switch
     {
         Permission.Guide => "只标注和解释，不会点击、输入、滚动或按键。",
+        Permission.Preview when MayContinue => "操作前会先预览，随后自动执行。停止后保留已完成的修改。",
         Permission.Preview when desktop => "可打开常用应用和编辑内容。其他操作先问你。",
         Permission.Preview => "可在这个窗口里填空、改稿、勾选、滚动或落子。其余先问你。",
         _ => "可以直接标注。每次操作前都等你确认。"

@@ -12,10 +12,19 @@ public sealed class TaskIntervention
     long revision;
     string? update;
 
+    public QwenTrackPlanner? TrackPlanner { get; internal set; }
     public event Action? Changed;
     public bool Paused { get { lock (gate) return held!=null; } }
     public long Revision { get { lock (gate) return revision; } }
     public bool Current(long expected) { lock (gate) return held==null && revision==expected; }
+    // Only a pre-dispatch check may signal a retired observation. Once a
+    // native effect has been issued, its actual readback must be settled.
+    internal sealed class Superseded : Exception { }
+    public void CheckObservation(long expected)
+    {
+        if (!Current(expected)) throw new Superseded();
+    }
+
     public long Pause()
     {
         long value;
@@ -26,6 +35,19 @@ public sealed class TaskIntervention
         }
         Changed?.Invoke();
         return value;
+    }
+    // A tool asking for an explicit hold must not overwrite a newer pause
+    // or a correction that arrived between display and the state transition.
+    internal bool Hold(long expected)
+    {
+        lock (gate)
+        {
+            if (revision!=expected || held!=null) return false;
+            held=new(TaskCreationOptions.RunContinuationsAsynchronously);
+            ++revision;
+        }
+        Changed?.Invoke();
+        return true;
     }
     public bool Resume(long expected,string? instruction=null)
     {
@@ -65,15 +87,17 @@ public sealed class TaskIntervention
 }
 
 // A live invitation hands the microphone to a narrower control vocabulary
-// on its original connection. Only the separate visual planner can propose
-// desktop input. In particular, a spoken correction is data for a fresh turn.
+// on its original connection. Only the planner for a fresh observation may
+// propose desktop input. A spoken correction is data for that next turn.
 public sealed class TaskVoice(Func<string,TaskIntervention,CancellationToken,Task> run)
 {
     internal const string Tool="control_task";
     string? goal;
     long speech;
-    public TaskIntervention Control { get; }=new();
+    TaskIntervention control=new();
+    public TaskIntervention Control => Volatile.Read(ref control);
     public bool Stopped { get; private set; }
+    internal string Goal => goal ?? throw new InvalidOperationException("Missing task");
     public bool Active => Volatile.Read(ref goal)!=null;
     public void Begin(string text)
     {
@@ -82,12 +106,24 @@ public sealed class TaskVoice(Func<string,TaskIntervention,CancellationToken,Tas
     }
     internal Task RunAsync(CancellationToken ct) => run(goal!,Control,ct);
 
+    // The event reader calls this while the microphone's onset gate is
+    // closed. A hold or callback on the old control can never own a second task.
+    internal bool Rearm(QwenTrackPlanner planner)
+    {
+        if (!Active || Stopped || !ReferenceEquals(Control.TrackPlanner,planner) || !planner.CanReturn) return false;
+        speech=0;
+        Volatile.Write(ref control,new TaskIntervention());
+        Volatile.Write(ref goal,null);
+        return true;
+    }
+
     // Capture happens before the cloud has decided whether this is speech.
     // The returned callback belongs only to the matching server VAD start.
     internal Action Capture()
     {
-        long stamp=Control.Pause();
-        return ()=>speech=stamp;
+        var owner=Control;
+        long stamp=owner.Pause();
+        return ()=>{ if (ReferenceEquals(owner,Control)) speech=stamp; };
     }
     internal void SpeechStarted(Action? matched)
     {
@@ -102,8 +138,8 @@ public sealed class TaskVoice(Func<string,TaskIntervention,CancellationToken,Tas
     {
         instructions="""
             用户已经开始一项持续协作。现在你只负责听取用户对当前任务的实时控制。仅根据用户最新的这一句话调用一次 control_task。
-            “先等等、暂停、别动、先别下”用 pause。“继续、接着下、好了可以继续了”用 resume。明确结束或取消整项任务，例如“不下了、停止协作、结束这局”用 stop。
-            用户明确要求调整当前任务并继续，例如“换个位置下”时用 revise，instruction 只填用户刚说的原话，不做任何推断。不明确、提问、否定继续、背景说话、无关内容或切换任务都用 pause。
+            按整句意图判断交接。要求等待或暂停用 pause，明确交还控制权用 resume，明确结束整项任务用 stop。提问、否定、转述、引用、条件未满足或将来才会交接的说法均不能作为已经交接的依据。
+            用户明确要求调整当前任务并继续，例如“把这一行改成周三”时用 revise，instruction 只填用户刚说的原话，不做任何推断。不明确、提问、否定继续、背景说话、无关内容或切换任务都用 pause。
             不执行桌面操作，不调用其他工具，不复述先前任务。每次只提交这次语音的一个决定。除 revise 外不要传 instruction。
             """,
         tools=new[]{new {type="function",function=new {

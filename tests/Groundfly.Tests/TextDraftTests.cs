@@ -39,6 +39,7 @@ static class TextDraftTests
         check(big.Text.Length == TextDraft.Limit && big.Continue(add,true,out _) == null &&
             big.Continue(more,true,out _) == null && big.Continue(change,true,out _) != null,
             "Text continuation has a bounded in-memory history and allows shortening");
+        Handoffs(check);
         var speech = JsonSerializer.SerializeToElement(QwenTurn.PlanConfig(true,localResult:true));
         var instructions = speech.GetProperty("instructions").GetString()!;
         var ordinary = JsonSerializer.SerializeToElement(QwenTurn.PlanConfig(true));
@@ -65,5 +66,43 @@ static class TextDraftTests
             check(config.Contains($"\"{name}\"") && !JsonSerializer.Serialize(QwenTurn.PlanConfig(true,guideOnly:true)).Contains($"\"{name}\""),
                 name + " is absent from read-only sessions");
         }
+    }
+
+    static void Handoffs(Action<bool,string> check)
+    {
+        var initial = TextDraft.Start("Draft 📅");
+        var append = new DesktopCommand(DesktopAction.Append,"ok");
+        var line = new DesktopCommand(DesktopAction.NewLine,"answer");
+        var replace = new DesktopCommand(DesktopAction.ReplaceLast,"done");
+        string shared = initial.Text + "\r\n\tprivate 备注 🚀  \r\n";
+        var user = initial.WithUserAppend(shared)!;
+        check(ReferenceEquals(initial,initial.WithUserAppend(initial.Text)) && initial.CanReplaceLast &&
+            ReferenceEquals(user,user.WithUserAppend(shared)) && !user.CanReplaceLast &&
+            user.Text == shared && user.LastStart == shared.Length &&
+            user.Continue(replace,true,out _) == null, "a user suffix is protected across repeated observations");
+        check(user.Continue(append,true,out int start)?.Text == shared+"ok" && start == shared.Length &&
+            user.Continue(line,true,out start)?.Continue(replace,true,out start)?.Text == shared+"\r\ndone" &&
+            start == shared.Length+2, "only the newly appended assistant segment can be revised after a handoff");
+        var next = user.Continue(append,true,out _)!;
+        var again = next.WithUserAppend(next.Text+"\r\nuser 2")!;
+        check(!again.CanReplaceLast && again.Continue(replace,true,out _) == null &&
+            again.WithUserAppend(next.Text) == null && again.WithUserAppend(again.Text.Replace("private","updated")) == null &&
+            again.Continue(line,true,out _)?.Text == shared+"ok\r\nuser 2\r\nanswer",
+            "every earlier segment remains protected after another user turn");
+        foreach (var suffix in new[] {"\r","\n","\rX","\0","\u0085","\u2028","\u2029","\u202e","\ud800","\udfff"})
+            check(initial.WithUserAppend(initial.Text+suffix)==null,"no malformed or invisible text in a shared draft");
+        check(initial.WithUserAppend(null)==null && initial.WithUserAppend("")==null &&
+            initial.WithUserAppend("draft 📅")==null && initial.WithUserAppend("Draft x📅")==null &&
+            initial.WithUserAppend("prefix "+initial.Text)==null &&
+            TextDraft.Start("é").WithUserAppend("e\u0301")==null,
+            "a handoff never reconstructs changed, cleared or normalized text");
+        var full = initial.WithUserAppend(initial.Text.PadRight(TextDraft.Limit,'a'))!;
+        check(full.WithUserAppend(full.Text+"z")==null && full.Continue(append,true,out _)==null &&
+            full.Continue(replace,true,out _)==null && full.Continue(line,true,out _)==null,
+            "a full user document cannot be shortened to make room");
+        var json = JsonSerializer.SerializeToElement(again);
+        check(!again.ToString().Contains("private") && !json.TryGetProperty(nameof(TextDraft.Text),out _) &&
+            !json.TryGetProperty(nameof(TextDraft.LastStart),out _) && !json.GetRawText().Contains("private"),
+            "the local draft cannot expose text or offsets through ordinary serialization");
     }
 }

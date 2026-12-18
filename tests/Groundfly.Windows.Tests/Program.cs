@@ -52,6 +52,9 @@ static partial class Program
     {
         using var profileIsolation = ProfileStore.UseTemporaryDirectoryForTests();
         if (args is ["--verify-grant"]) return VoiceGrantTests.VerifyInChild(profileIsolation.Folder);
+        if (args is ["--rtc-host"]) return RtcHostTests.Run().GetAwaiter().GetResult();
+        if (args is ["--accessibility-fixture"]) return ChromiumAccessibilityTests.Fixture();
+        if (args is ["--accessibility-checks"]) return ChromiumAccessibilityTests.Run();
         if (args is ["--dispatch-checks"])
         {
             DesktopDispatchTests.Run().GetAwaiter().GetResult();
@@ -90,7 +93,7 @@ static partial class Program
             return 0;
         }
         if (args is ["--browser"] or ["--browser-qwen"]) return Browser(args[0] == "--browser-qwen");
-        if (args is ["--browser-match"]) return Browser(false,match:true);
+        if (args is ["--browser-typed-fixture"]) return Browser(false,match:true);
         if (args is ["--collaboration-board"] or ["--collaboration-board-qwen"] or ["--collaboration-board-cancel"])
             return CollaborationBoard(args[0]=="--collaboration-board-qwen",args[0]=="--collaboration-board-cancel");
         if (args is ["--collaboration-board-existing"] or ["--collaboration-board-existing-qwen"])
@@ -114,8 +117,10 @@ static partial class Program
         if (args is ["--guide-moss"]) return DayTests.Run(true,true,true);
         if (args is ["--guide"] or ["--guide-live"]) return DayTests.Run(args[0] == "--guide-live",true);
         if (args is ["--day"] or ["--day-live"]) return DayTests.Run(args[0] == "--day-live");
+        if (args is ["--wing-smoke", var packagedExe]) return FloatingTests.WingSmoke(packagedExe).GetAwaiter().GetResult();
         if (args is ["--floating"]) return FloatingTests.Run().GetAwaiter().GetResult();
-        if (args is ["--packaged-text-size"]) return FloatingTests.PackagedTextSize().GetAwaiter().GetResult();
+        if (args is ["--fixture-office"]) return FloatingTests.FixtureOffice().GetAwaiter().GetResult();
+        if (args is ["--fixture-text-size"]) return FloatingTests.FixtureTextSize().GetAwaiter().GetResult();
         if (args is ["--spoken-tour"]) return SpokenTour();
         if (args is ["--tour"]) return DayTests.Tour().GetAwaiter().GetResult();
         if (args is ["--practice-moss"] or ["--redirect-moss"] or ["--dual-moss"])

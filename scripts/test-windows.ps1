@@ -11,6 +11,12 @@ try {
     if ($LASTEXITCODE -ne 0) { throw "Measurement or package checks failed" }
     python -B -m doctest scripts/moss_usage.py
     if ($LASTEXITCODE -ne 0) { throw "Usage checks failed" }
+    # Check the same native runtime used by voice before the slower desktop
+    # scenarios. This creates no media device and sends no SDP to a server.
+    dotnet run --project tests/Groundfly.Windows.Tests -c Release --no-build -- --rtc-host
+    if ($LASTEXITCODE -ne 0) { $failed.Add("WebView2 startup, offers and isolated profile cleanup") }
+    dotnet run --project tests/Groundfly.Windows.Tests -c Release --no-build -- --accessibility-checks
+    if ($LASTEXITCODE -ne 0) { $failed.Add("Foreground Chromium accessibility bridge") }
     dotnet run --project tests/Groundfly.Windows.Tests -c Release --no-build -- --offline
     if ($LASTEXITCODE -ne 0) { $failed.Add("Offline desktop checks") }
     dotnet run --project tests/Groundfly.Windows.Tests -c Release --no-build -- --pause
@@ -81,7 +87,7 @@ public static class ResidentWindow {
         if (!$launcher.HasExited) { $launcher.Kill() }
         $launcher.Dispose()
     }
-    foreach ($arg in @("--smoke-test", "--examples", "--day", "--practice")) {
+    foreach ($arg in @("--smoke-test", "--examples", "--day", "--practice", "--typed-fixture")) {
         $unexpected = Start-Process -FilePath $app -ArgumentList $arg -PassThru -WorkingDirectory $out
         try {
             if (!$unexpected.WaitForExit(7000) -or $unexpected.ExitCode -ne 2) {
@@ -92,35 +98,37 @@ public static class ResidentWindow {
             $unexpected.Dispose()
         }
     }
-    Write-Host "PASS / portable build rejected all four test and gallery entry points"
-    $env:GROUNDFLY_PACKAGED_TEST = $app
-    try {
-        dotnet run --project tests/Groundfly.Windows.Tests -c Release --no-build -- --day
-        if ($LASTEXITCODE -ne 0) { $failed.Add("Day tasks and early pointing") }
-        dotnet run --project tests/Groundfly.Windows.Tests -c Release --no-build -- --guide
-        if ($LASTEXITCODE -ne 0) { $failed.Add("Read-only guidance") }
-        if ($env:GITHUB_ACTIONS -eq "true") {
-            dotnet run --project tests/Groundfly.Windows.Tests -c Release --no-build -- --tour
-            if ($LASTEXITCODE -ne 0) { $failed.Add("Windows fixture demonstration") }
-            dotnet run --project tests/Groundfly.Windows.Tests -c Release --no-build -- --floating
-            if ($LASTEXITCODE -ne 0) { $failed.Add("Floating companion and Notepad") }
-            if ($env:RUNNER_ENVIRONMENT -eq "github-hosted" -and $env:GITHUB_WORKFLOW -eq "Windows validation" -and
-                !$env:GROUNDFLY_PROVIDER -and !$env:DASHSCOPE_API_KEY -and !$env:MOSS_API_KEY) {
-                dotnet run --project tests/Groundfly.Windows.Tests -c Release --no-build -- --spoken-tour
-                if ($LASTEXITCODE -ne 0) { $failed.Add("Offline spoken meeting demonstration") }
-            }
+    Write-Host "PASS / portable build rejected all five test and gallery entry points"
+    if ($env:GITHUB_ACTIONS -eq "true") {
+        dotnet run --project tests/Groundfly.Windows.Tests -c Release --no-build -- --wing-smoke $app
+        if ($LASTEXITCODE -ne 0) { $failed.Add("Published wing, voice setup and microphone permissions") }
+    }
+    Write-Host "Testing the development host beside the Windows test driver"
+    dotnet run --project tests/Groundfly.Windows.Tests -c Release --no-build -- --day
+    if ($LASTEXITCODE -ne 0) { $failed.Add("Day tasks and early pointing") }
+    dotnet run --project tests/Groundfly.Windows.Tests -c Release --no-build -- --guide
+    if ($LASTEXITCODE -ne 0) { $failed.Add("Read-only guidance") }
+    if ($env:GITHUB_ACTIONS -eq "true") {
+        dotnet run --project tests/Groundfly.Windows.Tests -c Release --no-build -- --tour
+        if ($LASTEXITCODE -ne 0) { $failed.Add("Windows fixture demonstration") }
+        dotnet run --project tests/Groundfly.Windows.Tests -c Release --no-build -- --floating
+        if ($LASTEXITCODE -ne 0) { $failed.Add("Typed fixture and Notepad") }
+        if ($env:RUNNER_ENVIRONMENT -eq "github-hosted" -and $env:GITHUB_WORKFLOW -eq "Windows validation" -and
+            !$env:GROUNDFLY_PROVIDER -and !$env:DASHSCOPE_API_KEY -and !$env:MOSS_API_KEY) {
+            dotnet run --project tests/Groundfly.Windows.Tests -c Release --no-build -- --spoken-tour
+            if ($LASTEXITCODE -ne 0) { $failed.Add("Offline spoken meeting demonstration") }
         }
-        dotnet run --project tests/Groundfly.Windows.Tests -c Release --no-build -- --practice
-        if ($LASTEXITCODE -ne 0) { $failed.Add("Practice voice replay") }
-        dotnet run --project tests/Groundfly.Windows.Tests -c Release --no-build -- --dual
-        if ($LASTEXITCODE -ne 0) { $failed.Add("Speech plus image decision review") }
-        dotnet run --project tests/Groundfly.Windows.Tests -c Release --no-build -- --redirect
-        if ($LASTEXITCODE -ne 0) { $failed.Add("Spoken redirection in the practice window") }
-        dotnet run --project tests/Groundfly.Windows.Tests -c Release --no-build -- --redirect-twice
-        if ($LASTEXITCODE -ne 0) { $failed.Add("Two corrections before the only approved edit") }
-        dotnet run --project tests/Groundfly.Windows.Tests -c Release --no-build -- --cancel-plan
-        if ($LASTEXITCODE -ne 0) { $failed.Add("Cancel pending plan without disconnecting") }
-    } finally { $env:GROUNDFLY_PACKAGED_TEST = $null }
+    }
+    dotnet run --project tests/Groundfly.Windows.Tests -c Release --no-build -- --practice
+    if ($LASTEXITCODE -ne 0) { $failed.Add("Practice voice replay") }
+    dotnet run --project tests/Groundfly.Windows.Tests -c Release --no-build -- --dual
+    if ($LASTEXITCODE -ne 0) { $failed.Add("Speech plus image decision review") }
+    dotnet run --project tests/Groundfly.Windows.Tests -c Release --no-build -- --redirect
+    if ($LASTEXITCODE -ne 0) { $failed.Add("Spoken redirection in the practice window") }
+    dotnet run --project tests/Groundfly.Windows.Tests -c Release --no-build -- --redirect-twice
+    if ($LASTEXITCODE -ne 0) { $failed.Add("Two corrections before the only approved edit") }
+    dotnet run --project tests/Groundfly.Windows.Tests -c Release --no-build -- --cancel-plan
+    if ($LASTEXITCODE -ne 0) { $failed.Add("Cancel pending plan without disconnecting") }
     $testHost = Join-Path $repo "tests/Groundfly.Windows.Tests/bin/Release/net10.0-windows/Groundfly.exe"
     if (!(Test-Path $testHost -PathType Leaf)) { throw "Missing Windows test host" }
     $proc = Start-Process -FilePath $testHost -ArgumentList "--smoke-test" -PassThru -WorkingDirectory $out

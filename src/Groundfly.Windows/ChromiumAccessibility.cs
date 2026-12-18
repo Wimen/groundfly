@@ -1,0 +1,122 @@
+using System.ComponentModel;
+using System.Runtime.InteropServices;
+using System.Text;
+using System.Windows.Automation;
+using static Groundfly.Windows.Native;
+
+namespace Groundfly.Windows;
+
+// Request the supported platform interfaces for an already authorized foreground
+// control lookup. A Chromium-style class is a hint, never a browser identity or
+// an input grant. No global screen-reader setting, focus change or page script.
+internal static class ChromiumAccessibility
+{
+    const string Widget = "Chrome_WidgetWin_1", Renderer = "Chrome_RenderWidgetHostHWND";
+    const uint Client = unchecked((uint)-4), Root = 2;
+    static readonly Guid Accessible = new("618736E0-3C3D-11CF-810C-00AA00389B71");
+    static readonly AccessibilityWarmup warmup = new();
+
+    delegate bool Visit(nint hwnd, nint data);
+    [DllImport("user32.dll")] static extern bool EnumChildWindows(nint parent, Visit visit, nint data);
+    [DllImport("user32.dll")] static extern nint GetAncestor(nint hwnd, uint flags);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    static extern int GetClassName(nint hwnd, StringBuilder name, int size);
+    [DllImport("ole32.dll")] static extern int CoInitializeEx(nint reserved, uint mode);
+    [DllImport("ole32.dll")] static extern void CoUninitialize();
+    [DllImport("oleacc.dll")]
+    static extern int AccessibleObjectFromWindow(nint hwnd, uint objectId, in Guid iid, out nint accessible);
+
+    static bool Class(nint hwnd, string expected)
+    {
+        var type = new StringBuilder(64);
+        return GetClassName(hwnd,type,type.Capacity) == expected.Length && type.ToString() == expected;
+    }
+
+    // At most one visible renderer belonging to this root. Never inspect an
+    // unrelated popup, hidden tab, foreign process or ambiguous split view.
+    static bool RendererFor(ControlScope scope, out nint renderer)
+    {
+        int visited = 0;
+        nint found = 0;
+        bool valid = true;
+        EnumChildWindows(scope.Handle, (hwnd, _) =>
+        {
+            if (++visited > 64) return valid = false;
+            if (!IsWindowVisible(hwnd) || !Class(hwnd, Renderer)) return true;
+            if (found != 0 || GetAncestor(hwnd,Root) != scope.Handle ||
+                GetWindowThreadProcessId(hwnd,out var pid) == 0 || pid != scope.Pid)
+                return valid = false;
+            found = hwnd;
+            return true;
+        },0);
+        renderer = found;
+        return valid;
+    }
+
+    static bool Unavailable(Exception ex) => ex is COMException or ElementNotAvailableException or TimeoutException or
+        InvalidOperationException or UnauthorizedAccessException or Win32Exception or ArgumentException or
+        NotSupportedException or DllNotFoundException or EntryPointNotFoundException;
+
+    static void RequestClient(nint hwnd)
+    {
+        // Microsoft sends WM_GETOBJECT on the client's behalf. Release exactly
+        // the native reference we acquired, even on a late COM return.
+        nint pointer = 0;
+        try { _ = AccessibleObjectFromWindow(hwnd,Client,in Accessible,out pointer); }
+        catch (Exception ex) when (Unavailable(ex)) { /* UIA may still be available. */ }
+        finally { if (pointer != 0) Marshal.Release(pointer); }
+    }
+
+    static void Probe(nint hwnd, AccessibilityWarmup.Surface surface, Func<bool> current)
+    {
+        if (CoInitializeEx(0,0) < 0) return; // COINIT_MULTITHREADED, never change an existing STA.
+        try
+        {
+            if (!current()) return;
+            RequestClient(hwnd);
+            // Prefer the renderer when present. The normal lookup always
+            // acquires its own UIA root for the original top-level HWND.
+            if ((surface.Renderer != 0 && hwnd == surface.Root) || !current()) return;
+            var root = AutomationElement.FromHandle(hwnd);
+            if (!current() || root.Current.ProcessId != surface.Pid || !current()) return;
+            _ = root.Current.ControlType;
+            if (hwnd != surface.Renderer || !current()) return;
+            // Chromium distinguishes native UI from web accessibility requests.
+            // Ask for the fragment's role only. Never fetch names, text, values,
+            // patterns or descendants of this first child in the warm-up.
+            var fragment = TreeWalker.RawViewWalker.GetFirstChild(root);
+            if (fragment != null && current() && fragment.Current.ProcessId == surface.Pid && current())
+                _ = fragment.Current.ControlType;
+        }
+        catch (Exception ex) when (Unavailable(ex)) { /* Ordinary lookup remains authoritative. */ }
+        finally { CoUninitialize(); }
+    }
+
+    internal static bool Prepare(DesktopTarget target, ControlScope scope, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        if (Thread.CurrentThread.GetApartmentState() != ApartmentState.MTA || target.Background ||
+            scope.Handle == 0 || target.Handle != scope.Handle || target.Pid != scope.Pid ||
+            GetForegroundWindow() != scope.Handle || !Class(scope.Handle,Widget) ||
+            GetAncestor(scope.Handle,Root) != scope.Handle || !InputSurface.Available(scope.Handle) ||
+            !RendererFor(scope,out var renderer)) return false;
+
+        bool Current()
+        {
+            try
+            {
+                return GetForegroundWindow() == scope.Handle && Class(scope.Handle,Widget) &&
+                    GetAncestor(scope.Handle,Root) == scope.Handle && InputSurface.Available(scope.Handle) &&
+                    ControlScope.Read(target) == scope && (renderer == 0 ||
+                    RendererFor(scope,out var child) && child == renderer);
+            }
+            catch (Exception ex) when (Unavailable(ex)) { return false; }
+        }
+
+        var surface = new AccessibilityWarmup.Surface(scope.Handle,scope.Pid,scope.ProcessStart,renderer);
+        if (!warmup.TryPrepare(surface,Current,(hwnd,valid) => Probe(hwnd,surface,valid),ct))
+            return false;
+        if (!Current()) throw new InvalidOperationException("Window changed during accessibility request");
+        return true;
+    }
+}

@@ -5,9 +5,11 @@ namespace Groundfly.Windows;
 // Keep the two credentials separate for the lifetime of this process. Only Key
 // goes to the selected realtime service. DecisionKey is always a DashScope key.
 internal sealed class CloudProfile(string key, DashScopeOptions options, bool isMoss = false,
-    string? dashScopeKey = null, string? mossKey = null)
+    string? dashScopeKey = null, string? mossKey = null, bool playback = false)
 {
     internal bool IsMoss { get; } = isMoss;
+    internal bool Playback { get; } = playback && !isMoss && options.SupportsRtc;
+    internal bool UseRtc => !IsMoss && Options.SupportsRtc;
     internal string Key { get; } = key;
     internal string? DashScopeKey { get; } = isMoss ? dashScopeKey : key;
     internal string? MossKey { get; } = isMoss ? key : mossKey;
@@ -15,7 +17,7 @@ internal sealed class CloudProfile(string key, DashScopeOptions options, bool is
     internal bool ConflictingKeys => SameKey(DashScopeKey, MossKey);
     internal string? DecisionKey => Options.Dedicated && !ConflictingKeys && ValidDashScopeKey(DashScopeKey) ? DashScopeKey : null;
 
-    internal Uri RealtimeEndpoint => IsMoss ? MossWire.Endpoint : Options.Endpoint;
+    internal Uri RealtimeEndpoint => IsMoss ? MossWire.Endpoint : Options.RtcEndpoint ?? Options.Endpoint;
     internal string ModelName => IsMoss ? "MOSS-Live 1.1" : Options.Model == DashScopeWire.EarlierModel
         ? "Qwen3.5-Omni Flash Realtime" : "Qwen3.8-Omni Flash Realtime";
     internal string RegionName => Options.Region == "cn" ? "北京" : "新加坡";
@@ -35,7 +37,7 @@ internal sealed class CloudProfile(string key, DashScopeOptions options, bool is
     internal static CloudProfile? ForDesktop()
     {
         var profile = Current(out _);
-        return profile is { IsMoss: false } ? profile : null;
+        return profile is { UseRtc: true } ? profile : null;
     }
 
     internal static CloudProfile? Current(out string problem)
@@ -52,6 +54,7 @@ internal sealed class ConnectionDefaults
     internal bool? IsMoss { get; }
     internal string? DashScopeKey { get; }
     internal string? MossKey { get; }
+    internal bool Playback { get; }
     internal DashScopeOptions? Options { get; }
     internal bool ConflictingKeys { get; }
 
@@ -63,6 +66,7 @@ internal sealed class ConnectionDefaults
             DashScopeKey = profile.DashScopeKey;
             MossKey = profile.MossKey;
             Options = profile.Options;
+            Playback = profile.Playback;
         }
         else
         {
@@ -93,15 +97,15 @@ internal sealed class ConnectionDefaults
     {
         problem = "";
         if (ConflictingKeys) problem = CloudProfile.KeyConflict;
-        else if (IsMoss == null) problem = "请在「模型设置」中选择实时模型。";
+        else if (IsMoss == null) problem = "请先完成语音协作设置。";
         else if (IsMoss.Value)
         {
             if (MossKey != null) return new CloudProfile(MossKey, Options ?? new DashScopeOptions(), true, DashScopeKey);
             problem = "请在「模型设置」中填写完整的 MOSS API Key。";
         }
         else if (DashScopeKey == null) problem = "请在「模型设置」中填写完整的百炼 API Key。";
-        else if (Options == null) problem = "请在「模型设置」中检查百炼地域、Base URL 和模型。";
-        else return new CloudProfile(DashScopeKey, Options, mossKey: MossKey);
+        else if (Options == null) problem = "请在设置中检查百炼 Base URL。";
+        else return new CloudProfile(DashScopeKey, Options, mossKey: MossKey, playback: Playback);
         return null;
     }
 }

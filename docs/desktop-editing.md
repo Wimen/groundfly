@@ -1,5 +1,7 @@
 # Continue a note without retyping it
 
+> **Earlier engineering notes.** For the 0.2.0 voice app, see the [current architecture](architecture.md) and [validation record](validation.md#current-windows-build).
+
 [Setup](../README.md#get-started) · [中文说明](../README.zh-CN.md) · [Windows checks](validation.md) · [Window focus](windows-automation.md#what-happens-when-the-active-app-changes)
 
 [Watch the continuous session](v0.1.0/Notepad-Native.mp4) · [1080p with Mandarin captions](v0.1.0/Notepad.mp4) · [Per-turn results and limits](validation.md#voice-on-windows)

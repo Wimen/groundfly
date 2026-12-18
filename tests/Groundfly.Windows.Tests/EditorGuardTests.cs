@@ -53,6 +53,12 @@ internal static class EditorGuardTests
                     case "inspect": break;
                     case "duplicate": AutomationProperties.SetName(owner,Notes); break;
                     case "distinct": AutomationProperties.SetName(owner,Owner); break;
+                    case "protect":
+                        var password = new PasswordBox { Height=36 };
+                        AutomationProperties.SetName(password,Notes);
+                        region.Children.Add(password);
+                        break;
+                    case "unprotect": region.Children.RemoveAt(1); break;
                     case "foreign": body.Text = Manual; break;
                     case "restore": body.Text = First; break;
                     case "clear": body.Clear(); break;
@@ -103,6 +109,7 @@ internal static class EditorGuardTests
             var hwnd = nint.Parse(await child.StandardOutput.ReadLineAsync(ct) ?? throw new InvalidDataException());
             var target = DesktopTarget.ForDesktop(hwnd);
             Require(!target.Background && target.Pid == child.Id && !child.HasExited,"fixture identity");
+            await DraftDisplayTests.Run(new DesktopTarget(hwnd),ct);
             bar = new DesktopBar(target);
             bar.Show();
             bar.Activate();
@@ -136,6 +143,11 @@ internal static class EditorGuardTests
             }
 
             await Inspect("");
+            Require(await Task.Run(()=>target.CanShowDraft(Notes,ct),ct) &&
+                !await Task.Run(()=>target.CanShowDraft(null,ct),ct),"draft requires a unique verified editor");
+            await Inspect("","protect");
+            Require(!await Task.Run(()=>target.CanShowDraft(Notes,ct),ct),"a protected field suppresses the draft");
+            await Inspect("","unprotect");
             await Step(new(DesktopAction.Fill,First),"",Outcome.Rejected,0);
             await Step(Start with { Target = Owner },"",Outcome.Rejected,0);
             await Inspect("","duplicate");

@@ -3,13 +3,13 @@ using System.Security.Cryptography;
 
 namespace Groundfly.Core;
 
-// Local Stopwatch ticks. Sent means the socket write completed. Neither
-// provider acknowledges which picture the model used. VerifiedAt is the
+// Local Stopwatch ticks. Sent means the socket write completed or the
+// media adapter accepted the frame. Neither proves attention. VerifiedAt is the
 // start of the latest matching sample at bind time, even after deduplication.
 public sealed record ScreenStamp(int Sequence, long Revision, long CaptureStarted, long Sent, long VerifiedAt);
 
 // One per live connection. Retain only numeric evidence and SHA-256 digests
-// of the source JPEG, before Qwen framing or MOSS VP8 encoding.
+// of the source image, before any wire-format or video encoding.
 public sealed class ScreenTimeline
 {
     readonly Lock gate = new();
@@ -21,20 +21,21 @@ public sealed class ScreenTimeline
     public ScreenTimeline() : this(Stopwatch.GetTimestamp) { }
     internal ScreenTimeline(Func<long> clock) => this.clock = clock;
 
-    internal sealed class Observation(ScreenTimeline owner, long revision, long started, byte[] digest)
+    internal sealed class Observation(ScreenTimeline owner, long revision, long started, byte[] digest,int width,int height)
     {
         internal long Revision => revision;
         internal long Started => started;
         ReadOnlySpan<byte> Digest => digest;
-        internal bool Matches(Observation other) => revision == other.Revision && Digest.SequenceEqual(other.Digest);
+        (int,int) Size => (width,height);
+        internal bool Matches(Observation other) => revision == other.Revision && Size == other.Size && Digest.SequenceEqual(other.Digest);
         internal void Publish(long sent, bool current) => owner.Publish(this, sent, current);
     }
 
     sealed record Write(ScreenStamp Stamp, Observation Sample, bool Valid);
 
-    internal Observation? Observe(long revision, long started, ReadOnlySpan<byte> jpeg)
+    internal Observation? Observe(long revision, long started, ReadOnlySpan<byte> data,int width=0,int height=0)
     {
-        var sample = new Observation(this, revision, started, SHA256.HashData(jpeg));
+        var sample = new Observation(this, revision, started, SHA256.HashData(data),width,height);
         lock (gate)
         {
             if (observed != null && (revision < observed.Revision || started < observed.Started)) return null;
@@ -78,12 +79,14 @@ public sealed class ScreenTimeline
         get { lock (gate) return writes.Count == 0 ? null : writes[^1].Stamp; }
     }
 
+    internal static readonly TimeSpan Freshness=TimeSpan.FromSeconds(2.5);
+
     bool Fresh(long revision,long now)
     {
         if (observed == null || observed.Revision != revision || writes.Count == 0 ||
             !writes[^1].Valid || !writes[^1].Sample.Matches(observed)) return false;
         return now >= observed.Started && now >= writes[^1].Stamp.Sent &&
-            Stopwatch.GetElapsedTime(observed.Started, now) <= TimeSpan.FromSeconds(2.5);
+            Stopwatch.GetElapsedTime(observed.Started, now) <= Freshness;
     }
 
     public ScreenStamp? Bind(long revision)

@@ -78,9 +78,10 @@ static partial class Program
             },ct);
             bool site=existing,connected=false,finished=false;
             bool aim=existing && !online && DayRecorder.Allowed;
-            int waits=0,stones=0,proposals=0,claims=0,clicks=0;
+            int waits=0,handoffs=0,stones=0,proposals=0,claims=0,clicks=0;
             int paintedMoves=0,paintedWaits=0;
-            long lastPreview=0;
+            long lastPreview=0,verifiedAt=0;
+            Collaboration.Decision? verified=null;
             Rect boardArea=Rect.Empty;
             string? pending=null;
             BrowserControls.Settings? current=null;
@@ -150,7 +151,9 @@ static partial class Program
                     throw new PracticeFailure("old preview had no cancellation receipt");
                 // The site still shows a turn after three black stones. An
                 // invented victory may not reach the overlay or the executor.
-                int number=turn.Number+(existing ? 3 : 0);
+                // A conditional wait shares the original click call. It is
+                // still a turn in the rehearsal but never another proposal.
+                int number=turn.Number+(existing ? 3 : 0)+handoffs;
                 if (!cancel && number==10 && turn.Receipt!="Rejected")
                     throw new PracticeFailure("false finish did not receive its own rejection");
                 int sequence=!cancel && number>9 ? number-1 : number;
@@ -167,6 +170,10 @@ static partial class Program
                     int n when n%2==0 => ("wait",stones==0 ? "你先下黑，我执白。" : "轮到你了。"),
                     _ => ("click","棋盘 "+script[stones]+" 白子")
                 };
+                // Rehearse a legacy click too. The final click carries the
+                // condition but a game result must bypass its wait.
+                if (action=="click" && stones!=2)
+                    return Collaboration.Decision.Decode(JsonSerializer.Serialize(new { steps=new[] { new { action,value,wait_after=true } } }));
                 return Collaboration.Decision.Decode(JsonSerializer.Serialize(new { steps=new[] { new { action,value } } }));
             }
 
@@ -195,6 +202,23 @@ static partial class Program
                 Interlocked.Increment(ref claims);
                 if (m.Board!=null) Interlocked.Increment(ref clicks);
             };
+            void Invite()
+            {
+                if (!connected || waits!=stones || current is not { Turn:"黑方回合",Result:null } || pending!=null)
+                    throw new PracticeFailure("unverified, late or duplicate player turn");
+                waits++;
+                if (interrupt && waits==2) speech!.EndGame();
+                else if (!aim || waits!=1) Answer("WAIT");
+            }
+            bar.CollaborationHandoff+=move=>
+            {
+                if (!ReferenceEquals(verified,move) || !move.WaitAfter || verifiedAt==0 ||
+                    bar.TaskTitle.Text!="轮到你了" || bar.ActiveTaskCue is not { Preview:false,Text:"轮到你了。" })
+                    throw new PracticeFailure("wrong click or missing handoff cue");
+                handoffs++;
+                Mark($"conditional handoff {handoffs}, {Environment.TickCount64-verifiedAt} ms after verified move");
+                Invite();
+            };
             bar.CollaborationStep+=step=>
             {
                 Mark($"proposal {proposals} {step.Action}");
@@ -205,17 +229,15 @@ static partial class Program
                     case "open_app" when !edge.Started && proposals==1 && step.Value=="edge": break;
                     case "visit" when edge.Started && !site: break;
                     case "select" when site && !connected: break;
-                    case "wait" when connected && waits==stones && current is { Turn:"黑方回合",Result:null }:
+                    case "wait":
                         if (waits==0 && !step.Value.Contains('黑') && !step.Value.Contains("先"))
                             throw new PracticeFailure("no invitation to play first");
-                        waits++;
-                        if (interrupt && waits==2) speech!.EndGame();
-                        else if (!aim || waits!=1) Answer("WAIT");
+                        Invite();
                         break;
                     case "click" when connected && waits==stones+1 && current is { Turn:"白方回合",Result:null } &&
                         BoardPoint.Parse(step.Value) is { Color:'W' } point:
                         pending=point.Cell;
-                        Mark($"white proposal {pending}");
+                        Mark($"white proposal {pending}, conditional wait {step.WaitAfter}");
                         break;
                     case "finish" when connected && current?.Result is { } result && stones>=4:
                         if (BoardTurn.ResultLabel(step.Value)!=result)
@@ -252,6 +274,8 @@ static partial class Program
                     stones<4 && receipt.BoardEvidence!=BoardEvidence.Pixels)
                     throw new PracticeFailure("inconsistent board evidence or immediate feedback");
                 stones++;
+                verified=step;
+                verifiedAt=Environment.TickCount64;
                 Answer("STONE "+pending);
                 pending=null;
             };
@@ -325,8 +349,9 @@ static partial class Program
             else
             {
                 var report=await run;
-                Mark($"report {report.Reason}, views {report.Frames}, actions {report.Actions}, waits {report.Waits}");
+                Mark($"report {report.Reason}, views {report.Frames}, actions {report.Actions}, waits {report.Waits}, conditional {report.Handoffs}");
                 if (!finished || report.Reason!=Collaboration.Stop.Finished || report.Frames!=proposals ||
+                    report.Handoffs!=handoffs || !online && handoffs!=3 ||
                     report.Waits!=waits || report.Actions!=stones+(existing?0:3) || claims!=stones+(existing?0:1) || clicks!=stones ||
                     !bar.IsVisible || !bar.CollaborationOpen || !edge.Owns(bar.CurrentTarget.Handle) ||
                     online && (wires.Sum(w=>w.Images)!=proposals || wires.Sum(w=>w.Responses)!=proposals ||

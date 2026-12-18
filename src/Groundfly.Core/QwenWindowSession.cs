@@ -14,13 +14,13 @@ public sealed class QwenWindowSession(IRealtimeWire wire, Func<CancellationToken
     sealed class Session(IRealtimeWire wire,Func<CancellationToken,Task> connect,CancellationToken ct)
         : ImageConversation<WindowTask.Turn,WindowTask.Step>(wire,connect,ct)
     {
-        protected override object Configuration => QwenTurn.PlanConfig(false,windowTask:true);
+        protected override object Configuration(WindowTask.Turn turn) => QwenTurn.PlanConfig(false,windowTask:true);
         protected override string Text(WindowTask.Turn turn) => turn.Text;
         protected override bool First(WindowTask.Turn turn) => turn.Number==1;
         protected override bool Continues(WindowTask.Turn turn,WindowTask.Turn previous,WindowTask.Step step) =>
             turn.Number<=WindowTask.MaxImages && step.Command is { } command && turn.Follows(previous,command);
         protected override string Receipt(string callId, WindowTask.Turn turn) => QwenTurn.Receipt(callId,Outcome.Done);
-        protected override WindowTask.Step? Decode(string? arguments) => WindowTask.Step.Decode(arguments);
+        protected override WindowTask.Step? Decode(WindowTask.Turn turn,string? arguments) => WindowTask.Step.Decode(arguments);
         protected override bool More(WindowTask.Turn turn,WindowTask.Step step) => step.Command!=null;
     }
 }
@@ -39,7 +39,7 @@ public sealed class QwenCollaboration(IRealtimeWire wire,Func<CancellationToken,
         Collaboration.Turn? restart=null)
         : ImageConversation<Collaboration.Turn,Collaboration.Decision>(wire,connect,ct)
     {
-        protected override object Configuration => Collaboration.Config;
+        protected override object Configuration(Collaboration.Turn turn) => turn.Tools.Configuration;
         protected override string Text(Collaboration.Turn turn) => turn.Text;
         protected override bool First(Collaboration.Turn turn) =>
             restart==null ? turn.Number==1 : ReferenceEquals(restart,turn);
@@ -48,8 +48,8 @@ public sealed class QwenCollaboration(IRealtimeWire wire,Func<CancellationToken,
         protected override string Receipt(string callId,Collaboration.Turn turn) =>
             QwenTurn.Packet("conversation.item.create","item",new {
                 type="function_call_output",call_id=callId,output=JsonSerializer.Serialize(new { outcome=turn.Receipt }) });
-        protected override Collaboration.Decision? Decode(string? arguments) => Collaboration.Decision.Decode(arguments);
-        // The site can contradict a claimed finish. Only the same refused
+        protected override Collaboration.Decision? Decode(Collaboration.Turn turn,string? arguments) => turn.Tools.Decode(arguments);
+        // Observed evidence can contradict a claimed finish. Only the same refused
         // decision can receive a rejection on this connection (Turn.Follows).
         protected override bool More(Collaboration.Turn turn,Collaboration.Decision step) =>
             !step.Terminal || turn.CanCheck && step.Action=="finish";
@@ -93,12 +93,12 @@ public sealed class QwenCollaboration(IRealtimeWire wire,Func<CancellationToken,
                 ct=round.Token;
                 ct.ThrowIfCancellationRequested();
                 Collaboration.Turn? resume=null;
-                // Prefer a checkpoint just after our verified board move.
+                // Prefer a checkpoint just after our verified action.
                 // Setting up the next session while the user thinks avoids
-                // doing so on the critical path from their move to our reply.
+                // doing so on the critical path from their edit to our reply.
                 // Keep the ceiling, ordering and one-connection invariant.
                 if (active!=null && turn.CompleteState && (frames>=SegmentFrames ||
-                    frames==SegmentFrames-1 && turn.AfterBoardMove))
+                    frames==SegmentFrames-1 && turn.AfterVerifiedAction))
                 {
                     await active.SettleAsync(turn,check,ct);
                     ct.ThrowIfCancellationRequested();
@@ -136,12 +136,12 @@ public sealed class QwenCollaboration(IRealtimeWire wire,Func<CancellationToken,
 internal abstract class ImageConversation<TTurn,TStep> : IAsyncDisposable
     where TTurn : class where TStep : class
 {
-    protected abstract object Configuration { get; }
+    protected abstract object Configuration(TTurn turn);
     protected abstract bool First(TTurn turn);
     protected abstract string Text(TTurn turn);
     protected abstract bool Continues(TTurn turn, TTurn previous, TStep step);
     protected abstract string Receipt(string callId, TTurn turn);
-    protected abstract TStep? Decode(string? arguments);
+    protected abstract TStep? Decode(TTurn turn,string? arguments);
     protected abstract bool More(TTurn turn,TStep step);
 
     // Each wire phase names the next expected server event.
@@ -286,7 +286,7 @@ internal abstract class ImageConversation<TTurn,TStep> : IAsyncDisposable
                     case (Phase.Hello, "session.created"):
                         phase = Phase.Configured;
                         await wire.SendAsync(QwenTurn.Packet("session.update", "session",
-                            Configuration), ct);
+                            Configuration(request.Turn)), ct);
                         break;
                     case (Phase.Configured, "session.updated"):
                         if (e.TryGetProperty("session", out var session) &&
@@ -316,7 +316,7 @@ internal abstract class ImageConversation<TTurn,TStep> : IAsyncDisposable
                     case (Phase.Arguments, "response.done"):
                     case (Phase.Done, "response.done"):
                         // A text-only answer lacks paired tool arguments.
-                        var step = Decode(response!.Finish(e.GetProperty("response")));
+                        var step = Decode(request.Turn,response!.Finish(e.GetProperty("response")));
                         previous = request.Turn;
                         proposed = step!=null && More(previous,step) ? step : null;
                         pending = null;

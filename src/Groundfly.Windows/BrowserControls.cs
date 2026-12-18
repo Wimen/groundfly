@@ -254,6 +254,7 @@ internal static class BrowserControls
         var ct = ticket.Token;
         var tick = LastInputTick();
         Guard(target,tick,ct);
+        if (ChromiumAccessibility.Prepare(target,ControlScope.Read(target),ct)) Guard(target,tick,ct);
         var root = AutomationElement.FromHandle(target.Handle);
         AutomationElement? address = null;
         for (int i=0; i<25 && address==null; i++)

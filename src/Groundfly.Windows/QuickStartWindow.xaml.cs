@@ -1,4 +1,5 @@
 using System.Windows;
+using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Interop;
 using System.Windows.Media;
@@ -24,24 +25,27 @@ internal partial class QuickStartWindow : Window
         Owner = dock;
         if (dock.VoiceReady)
         {
-            QuickVoice.Text = "鼠标移到翼标上，点麦克风";
-            QuickExit.Text = "点翼标右侧的 × 退出 Groundfly";
+            QuickVoice.Content = "开始语音协作";
+            AutomationProperties.SetHelpText(QuickVoice, "开始桌面语音协作。第一次会询问权限。");
         }
         if (!shortcutAvailable) Shortcut.Visibility = Visibility.Collapsed;
         Left = dock.Left + dock.Capsule.Margin.Left + (dock.Wing.Width - Width) / 2;
         Top = dock.Top + dock.Capsule.Margin.Top + dock.Wing.Height;
         // A non-activating window cannot rely on ButtonBase getting mouse
-        // capture. Only a press and release on the cross dismisses the card.
-        bool pressed = false;
-        CloseButton.PreviewMouseLeftButtonDown += (_,e) => { e.Handled = true; pressed = true; };
-        CloseButton.MouseLeave += (_,_) => pressed = false;
-        CloseButton.PreviewMouseLeftButtonUp += (_,e) =>
+        // capture. A drag across rows must never start voice on release.
+        Button? pressed = null;
+        foreach (var item in new[] { CloseButton, QuickVoice })
         {
-            e.Handled = true;
-            if (!pressed) return;
-            pressed = false;
-            CloseButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-        };
+            item.PreviewMouseLeftButtonDown += (_,e) => { e.Handled = true; pressed = item; };
+            item.MouseLeave += (_,_) => pressed = null;
+            item.PreviewMouseLeftButtonUp += (_,e) =>
+            {
+                e.Handled = true;
+                var match = pressed == item && new Rect(item.RenderSize).Contains(e.GetPosition(item));
+                pressed = null;
+                if (match) item.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            };
+        }
         SourceInitialized += (_,_) =>
         {
             var handle = new WindowInteropHelper(this).Handle;

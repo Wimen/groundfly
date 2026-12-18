@@ -43,6 +43,29 @@ static class MicrophoneAccessTests
         Expect(MicrophoneIssue.None, MicrophoneAccess.Failure(ProviderErrors.Reject(FailureKind.Permission)));
         Expect(MicrophoneIssue.None, MicrophoneAccess.Failure(new OperationCanceledException()));
 
+        var pages=new List<string>();
+        var runtime=new MicrophoneHelp(page=>
+        {
+            pages.Add(page);
+            if (pages.Count==1) throw new Win32Exception(1155);
+        }) { Owner=owner };
+        try
+        {
+            runtime.Show();
+            await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+            if (pages.Count!=0 || !runtime.IsVisible || runtime.Open.IsDefault || !runtime.Dismiss.IsCancel ||
+                runtime.PrivacyLine.IsVisible || !runtime.Advice.Text.Contains("WebView2"))
+                throw new InvalidOperationException("Missing runtime prompt must wait for the user");
+            runtime.Open.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            if (pages.Count!=1 || !runtime.Fallback.IsVisible || !runtime.Fallback.Text.Contains("WebView2"))
+                throw new InvalidOperationException("Missing runtime fallback");
+            runtime.Open.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            if (runtime.IsVisible || pages.Count!=2 ||
+                pages.Any(page=>page!="https://developer.microsoft.com/microsoft-edge/webview2/"))
+                throw new InvalidOperationException("Unexpected runtime page or automatic resume");
+        }
+        finally { if (runtime.IsVisible) runtime.Close(); }
+
         foreach (var (issue, privacyLink) in new[] { (MicrophoneIssue.Denied, false), (MicrophoneIssue.Missing, false),
             (MicrophoneIssue.Busy, false), (MicrophoneIssue.Unavailable, false), (MicrophoneIssue.Unavailable, true) })
         {

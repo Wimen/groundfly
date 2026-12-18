@@ -2,17 +2,15 @@
  xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
  xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
  Title="Groundfly · 确认共享" ThemeMode="Light" WindowStyle="None" AllowsTransparency="True"
- Background="{x:Null}" Foreground="#192541" Width="512" SizeToContent="Height"
- FontFamily="Segoe UI, Microsoft YaHei UI" FontSize="14" WindowStartupLocation="CenterScreen" Topmost="True"
+ Background="{x:Null}" Foreground="{DynamicResource Ink}" Width="512" SizeToContent="Height"
+ FontFamily="Segoe UI Variable Text, Segoe UI, Microsoft YaHei UI" FontSize="14" WindowStartupLocation="CenterScreen" Topmost="True"
  ResizeMode="NoResize" ShowInTaskbar="False" UseLayoutRounding="True" TextOptions.TextFormattingMode="Display">
  <Window.Resources>
   <ResourceDictionary Source="WingChrome.xaml"/>
  </Window.Resources>
  <Grid>
-  <Border Margin="14" CornerRadius="26" Background="White" IsHitTestVisible="False">
-   <Border.Effect><DropShadowEffect Color="#193A68" BlurRadius="14" Opacity=".22" Direction="270" ShadowDepth="3"/></Border.Effect>
-  </Border>
-  <Border Margin="14" CornerRadius="26" Background="{StaticResource Panel}" BorderBrush="#F9FDFF" BorderThickness="1">
+  <Border Margin="14" Style="{StaticResource DialogShadow}"/>
+  <Border Margin="14" Style="{StaticResource DialogSurface}">
    <Grid>
     <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
     <Border MinHeight="60" Background="Transparent" MouseLeftButtonDown="MoveDialog">
@@ -25,12 +23,12 @@
     <Button Click="Dismiss" Width="34" MinHeight="34" Height="34" Margin="0,0,17,0" VerticalAlignment="Center"
       HorizontalAlignment="Right" Background="Transparent" BorderThickness="0" Padding="0"
       AutomationProperties.Name="关闭" AutomationProperties.AutomationId="CloseShare">
-     <Path Data="M0,0 L10,10 M10,0 L0,10" Stroke="#425674" StrokeThickness="1.35" StrokeStartLineCap="Round" StrokeEndLineCap="Round"/>
+     <Path Data="M0,0 L10,10 M10,0 L0,10" Stroke="{StaticResource Muted}" StrokeThickness="1.35" StrokeStartLineCap="Round" StrokeEndLineCap="Round"/>
     </Button>
     <ScrollViewer Grid.Row="1" x:Name="Body" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Focusable="False">
      <StackPanel x:Name="Options" Margin="24,0,24,12">
       <TextBlock x:Name="Summary" TextWrapping="Wrap" LineHeight="22" Margin="0,0,0,14" AutomationProperties.AutomationId="Summary"/>
-      <Border Background="#BDFFFFFF" CornerRadius="14" Padding="12" BorderBrush="#1C263C62" BorderThickness="1">
+      <Border Background="{StaticResource Tint}" CornerRadius="10" Padding="12" BorderBrush="{StaticResource Line}" BorderThickness="1">
        <Grid>
         <Grid.ColumnDefinitions><ColumnDefinition Width="1*"/><ColumnDefinition Width="2.25*"/></Grid.ColumnDefinitions>
         <Border Background="{StaticResource Tint}" CornerRadius="7" VerticalAlignment="Center">
@@ -54,7 +52,7 @@
       <Expander x:Name="More" Margin="0,7,0,0" Padding="0" BorderThickness="0" Background="Transparent"
         Header="本次选项" FontSize="13" Foreground="{StaticResource Muted}"
         IsExpanded="False" HorizontalContentAlignment="Stretch" AutomationProperties.AutomationId="More">
-       <StackPanel Margin="0,8,0,6" TextElement.FontSize="14" TextElement.Foreground="#192541">
+       <StackPanel Margin="0,8,0,6" TextElement.FontSize="14" TextElement.Foreground="{DynamicResource Ink}">
         <TextBlock x:Name="Details" Style="{StaticResource Note}" Margin="0,4,0,14"/>
         <DockPanel x:Name="LiveOptions" Margin="0,0,0,14">
          <CheckBox DockPanel.Dock="Right" x:Name="PartialSpeech" Margin="10,0,0,0" VerticalAlignment="Center"
@@ -83,12 +81,12 @@
       <TextBlock x:Name="Recipients" Style="{StaticResource Note}" Margin="0,0,10,0" VerticalAlignment="Center"
         AutomationProperties.LiveSetting="Polite" AutomationProperties.AutomationId="Recipients"/>
       <Button Grid.Column="1" x:Name="Decline" Content="取消" MinWidth="66" IsCancel="True" AutomationProperties.AutomationId="Decline"/>
-      <Button Grid.Column="2" x:Name="Approve" Background="{StaticResource Primary}" BorderThickness="0" Foreground="White"
+      <Button Grid.Column="2" x:Name="Approve" Style="{StaticResource MainButton}"
         Padding="17,6" Margin="10,0,0,0" Click="Allow" AutomationProperties.AutomationId="ShareOnce" IsEnabled="False">
        <Button.ContentTemplate>
         <DataTemplate>
          <StackPanel Orientation="Horizontal">
-          <Path Stroke="White" StrokeThickness="1.5" Width="14" Height="17" Stretch="Uniform" StrokeStartLineCap="Round" StrokeEndLineCap="Round"
+          <Path Stroke="{StaticResource OnPrimary}" StrokeThickness="1.5" Width="14" Height="17" Stretch="Uniform" StrokeStartLineCap="Round" StrokeEndLineCap="Round"
             VerticalAlignment="Center" Margin="0,0,8,0" Data="M6 3 A3 3 0 0 1 12 3 V8 A3 3 0 0 1 6 8 Z M2.8 7.5 A6.2 6.2 0 0 0 15.2 7.5 M9 13.7 V17"/>
           <TextBlock Text="{Binding}"/>
          </StackPanel>

@@ -7,6 +7,23 @@ static class LiveIntentTests
     internal static async Task Run(Action<bool,string> check)
     {
         var plan = new DesktopPlan([new(DesktopAction.Fill,"Draft"),new(DesktopAction.Check,"Agenda")]);
+        long tick = Stopwatch.Frequency;
+        var age = new ScreenTimeline(() => tick);
+        age.Observe(1,tick,[8])!.Publish(tick += Stopwatch.Frequency / 4,true);
+        tick = 4 * Stopwatch.Frequency;
+        age.Observe(1,tick,[8]);
+        var timing = new LiveIntent(age,1,null,()=>tick);
+        timing.Seal();
+        check(timing.Progress.CaptureToReady == null, "partial speech has no ready timestamp");
+        tick = 5 * Stopwatch.Frequency;
+        timing.Ready(plan,1);
+        tick = 6 * Stopwatch.Frequency;
+        var located = timing.Locate(1,1);
+        timing.Complete();
+        check(timing.Progress.CaptureToReady == TimeSpan.FromSeconds(4) &&
+            timing.Progress.VerifiedToReady == TimeSpan.FromSeconds(1) &&
+            located.CaptureToLocation == TimeSpan.FromSeconds(5),
+            "capture age and latest verification age remain distinct after lookup and completion");
         long now = Stopwatch.Frequency;
         long revision = 12;
         var frames = new ScreenTimeline(()=>now);

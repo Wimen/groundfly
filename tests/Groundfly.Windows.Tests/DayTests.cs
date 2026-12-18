@@ -113,7 +113,7 @@ static class DayTests
             File.WriteAllBytes("artifacts/smoke/day-demo.jpg", WindowFrame.Capture(target).Jpeg);
             Console.WriteLine($"Day walk-through observed move={moved}, fields={Items(Edit(h)).Length}");
             Verify(h, x, expected);
-            Console.WriteLine("PASS / packaged home button, real independent day window, moved meeting, only corrected recipe list");
+            Console.WriteLine("PASS / fixture home button, real independent day window, moved meeting, only corrected recipe list");
             return 0;
         }
         finally

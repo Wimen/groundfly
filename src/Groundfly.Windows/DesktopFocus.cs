@@ -63,12 +63,20 @@ public partial class DesktopBar
         excluded = true;
     }
 
-    void BeginFollowing(WindowFrame approved,bool subtitles,CancellationToken ct)
+    void BeginFollowing(WindowFrame approved,bool subtitles,CancellationToken ct,bool afterTask=false)
     {
         if (!target.Desktop) return;
         if (!DesktopScreen.IsCurrent(approved)) throw new InvalidOperationException("Display layout changed");
         ExcludeControls();
-        if (desktopFrame != null) return;
+        if (afterTask)
+        {
+            // The microphone worker requires the original grant continuously.
+            // Do not clear desktopFrame, even briefly, to re-arm these hooks.
+            if (!voiceInTask || !ReferenceEquals(desktopFrame,approved) || hotkeyHandle!=0 || taskHandle!=0)
+                throw new InvalidOperationException("Invalid task return");
+            voiceInTask=false;
+        }
+        else if (desktopFrame != null) return;
         followingToken = ct;
         followingCaptions = subtitles;
         desktopFrame = approved;

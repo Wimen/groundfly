@@ -9,7 +9,7 @@ using Groundfly.Core;
 using Groundfly.Windows;
 
 // One offline meeting on the disposable Windows validation desktop. The
-// packaged practice app is the only target. No microphone or network client.
+// practice fixture is the only target. No microphone or network client.
 static partial class Program
 {
     static int SpokenTour()
@@ -17,7 +17,7 @@ static partial class Program
         if (!DayRecorder.Allowed || Environment.GetEnvironmentVariable("GITHUB_ACTIONS") != "true" ||
             !string.IsNullOrEmpty(Environment.GetEnvironmentVariable("GROUNDFLY_PROVIDER")) ||
             !string.IsNullOrEmpty(Environment.GetEnvironmentVariable("MOSS_API_KEY")) ||
-            Environment.GetEnvironmentVariable("GROUNDFLY_PACKAGED_TEST") is not { Length: > 0 }) return 2;
+            !File.Exists(Path.Combine(AppContext.BaseDirectory, "Groundfly.exe"))) return 2;
 
         var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
         app.Startup += async (_, _) =>

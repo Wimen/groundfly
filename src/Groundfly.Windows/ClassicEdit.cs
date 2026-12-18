@@ -1,6 +1,7 @@
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Windows.Automation;
+using Groundfly.Core;
 using Microsoft.Win32.SafeHandles;
 using static Groundfly.Windows.Native;
 
@@ -10,7 +11,7 @@ namespace Groundfly.Windows;
 // All buffers cross the process boundary via marshalled system messages only.
 internal static class ClassicEdit
 {
-    const int Limit = 2048;
+    const int Limit = TextDraft.Limit;
     const uint Text = 0x0D, TextLength = 0x0E, GetSelection = 0xB0, SetSelection = 0xB1,
         LineCount = 0xBA, LineIndex = 0xBB, LineLength = 0xC1, ReplaceSelection = 0xC2,
         CanUndo = 0xC6, PasswordChar = 0xD2, TextLimit = 0xD5, TextMode = 0x400+90;
@@ -217,12 +218,49 @@ internal static class ClassicEdit
         return end >= 0 && Selected(hwnd,end,end);
     }
 
+    // Read only a previously verified, focused native control. Never move
+    // the caret, ask UIA for a document value, or accept a truncated prefix.
+    internal static TextDraft? ReadContinuation(DesktopTarget target, nint hwnd, TextDraft draft,
+        CancellationToken token)
+    {
+        bool Focused()
+        {
+            var gui = new ThreadInfo { Size = (uint)Marshal.SizeOf<ThreadInfo>() };
+            return GetForegroundWindow() == target.Handle && GetGUIThreadInfo(0,ref gui) &&
+                gui.Active == target.Handle && gui.Focus == hwnd &&
+                gui.Capture == 0 && gui.MenuOwner == 0 && gui.MoveSize == 0;
+        }
+
+        token.ThrowIfCancellationRequested();
+        if (!Focused() || !Supported(target,hwnd,draft.Text.Contains('\n'),out var rich) ||
+            !Read(hwnd,TextLength,out var size) || size is 0 or > Limit) return null;
+        // Allow one extra UTF-16 unit so growth between WM_GETTEXTLENGTH and
+        // WM_GETTEXT cannot be mistaken for an exact full-length document.
+        var buffer = new StringBuilder(Limit+2);
+        token.ThrowIfCancellationRequested();
+        if (!Focused() || Query(hwnd,Text,(nuint)buffer.Capacity,buffer,Flags,500,out var count) == 0 ||
+            count != (nuint)buffer.Length || count is 0 or > Limit) return null;
+        var actual = buffer.ToString();
+        // Rich Edit may expose compact paragraph marks. Matches reads again
+        // and accepts only one consistent native encoding, with an empty
+        // selection at its true end, including trailing blank paragraphs.
+        if (rich && !actual.Contains('\n')) actual = actual.Replace("\r","\r\n");
+        else if (rich && !actual.Contains('\r')) actual = actual.Replace("\n","\r\n");
+        if (size != (nuint)actual.Length &&
+            (!rich || size != (nuint)(actual.Length-actual.AsSpan().Count('\n')))) return null;
+        var next = draft.WithUserAppend(actual);
+        token.ThrowIfCancellationRequested();
+        if (next == null || !Matches(target,hwnd,next.Text) || !Focused()) return null;
+        token.ThrowIfCancellationRequested();
+        return next;
+    }
+
     internal static bool Fill(DesktopTarget target, AutomationElement item, string value, Action check,
         DesktopDispatch.Ticket dispatch, Action<bool,int>? delivery = null) =>
         Change(target,item,"",0,value,check,dispatch,delivery);
 
-    // expected is the entire document last written and verified by this session.
-    // No attempt to merge foreign edits, assume ownership of a selection, or retry.
+    // expected is the complete document last verified by this session,
+    // including any protected user prefix. Do not merge edits at dispatch.
     internal static bool Change(DesktopTarget target, AutomationElement item, string expected, int start,
         string replacement, Action check, DesktopDispatch.Ticket dispatch, Action<bool,int>? delivery = null)
     {

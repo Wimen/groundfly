@@ -10,15 +10,14 @@ using static Groundfly.Windows.Native;
 
 static partial class FloatingTests
 {
-    // No test switches, provider account or in-process bar. Only the shipped
-    // application gets the requests and physical Escape/Apply/Restore input.
-    internal static async Task<int> PackagedTextSize()
+    // A separate test host receives typed instructions. The physical
+    // Escape, Apply and Restore gestures still exercise real Windows Settings.
+    internal static async Task<int> FixtureTextSize()
     {
         static string? Env(string name) => Environment.GetEnvironmentVariable(name);
-        var path = Path.GetFullPath("artifacts/app/Groundfly.exe");
         if (!DayRecorder.Allowed || !Environment.Is64BitProcess || Env("GITHUB_ACTIONS") != "true" ||
             Env("GITHUB_REPOSITORY") != "Wimen/groundfly" || !string.IsNullOrEmpty(Env("GROUNDFLY_PROVIDER")) ||
-            Env("GROUNDFLY_PACKAGED_TEST") != path || !File.Exists(path) || MeetingFilm.Requested) return 2;
+            !File.Exists(TypedFixture) || MeetingFilm.Requested) return 2;
         var initial = SystemTextSize.SavedPercent();
         if ((initial ?? 100) != 100)
             throw new InvalidOperationException("Expected the default Windows text size");
@@ -26,7 +25,7 @@ static partial class FloatingTests
         var ct = limit.Token;
         SystemTextSize.State? original = null;
         string stage = "startup";
-        using var home = Start(path, [], out var dock);
+        using var home = Start(TypedFixture, [], out var dock);
 
         // Starting Settings cold and reflowing the desktop both take longer
         // than a normal dock transition. Never repeat a pending click.
@@ -44,7 +43,7 @@ static partial class FloatingTests
                 catch (ElementNotAvailableException) { }
                 await Task.Delay(90, ct);
             }
-            throw new InvalidOperationException($"No matching packaged control {id}");
+            throw new InvalidOperationException($"No matching fixture control {id}");
         }
 
         async Task<SystemTextSize.State> Read() =>
@@ -67,7 +66,7 @@ static partial class FloatingTests
                 throw new InvalidOperationException("Unverified text-size preview");
             original ??= before;
             if (from==100 && !cancel) SaveSystemPreview(before,"before");
-            Console.WriteLine($"TEXT PACKAGE / preview {from}% to {to}%, slider and persisted value unchanged");
+            Console.WriteLine($"TEXT FIXTURE / preview {from}% to {to}%, slider and persisted value unchanged");
             if (cancel)
             {
                 stage = "cancel before the first change";
@@ -79,7 +78,7 @@ static partial class FloatingTests
                     SystemTextSize.SavedPercent() != before.RegistryPercent || Find(home.Id,"TaskApply") != null ||
                     Find(home.Id,"TaskRestore") != null)
                     throw new InvalidOperationException("Escape changed Windows text size or left a pending action");
-                Console.WriteLine("TEXT PACKAGE / physical Escape dismissed approval, slider and persisted value unchanged");
+                Console.WriteLine("TEXT FIXTURE / physical Escape dismissed approval, slider and persisted value unchanged");
                 return;
             }
             var apply = await WaitFor("TaskApply", "应用文字大小");
@@ -103,9 +102,9 @@ static partial class FloatingTests
             if (after.Percent != to || (after.RegistryPercent ?? 100) != to ||
                 SystemTextSize.SavedPercent() != after.RegistryPercent ||
                 Find(home.Id, "TaskApply") != null)
-                throw new InvalidOperationException("Windows readback disagreed with packaged result");
+                throw new InvalidOperationException("Windows readback disagreed with fixture result");
             var stored = after.RegistryPercent is int value ? $"{value}%" : "absent (default 100%)";
-            Console.WriteLine($"TEXT PACKAGE / physical Apply, slider={after.Percent}%, persisted={stored}");
+            Console.WriteLine($"TEXT FIXTURE / physical Apply, slider={after.Percent}%, persisted={stored}");
             SaveSystemPreview(after,"applied");
             stage = $"check restore offer {to} to {from}";
             var undo=await WaitFor("TaskRestore", "还原文字大小");
@@ -130,7 +129,7 @@ static partial class FloatingTests
                 if (back.Percent!=from || back.RegistryPercent!=from || Find(home.Id,"TaskRestore")!=null ||
                     Find(home.Id,"TaskApply")!=null || SystemTextSize.SavedPercent()!=from)
                     throw new InvalidOperationException("Restore did not return to the previous non-default size");
-                Console.WriteLine($"TEXT PACKAGE / physical Restore, slider={back.Percent}%, persisted={back.RegistryPercent}%");
+                Console.WriteLine($"TEXT FIXTURE / physical Restore, slider={back.Percent}%, persisted={back.RegistryPercent}%");
                 SaveSystemPreview(back,"restored");
             }
             SettingsEscape(after.Target);
@@ -140,10 +139,10 @@ static partial class FloatingTests
 
         try
         {
-            if (!dock) throw new InvalidOperationException("Expected the portable wing");
+            if (!dock) throw new InvalidOperationException("Expected the typed fixture");
             await WaitFor("ConfigDock");
             CheckHotkeys(true);
-            if (Find(home.Id, "QuickStartTitle") != null) await Click(home.Id, "CloseQuickStart");
+            await RequireTypedDock(home.Id);
             await Task.Delay(300, ct);
             await Change("把系统字体放大", 100, 110, cancel:true);
             await Change("把系统字体放大", 100, 110);
@@ -153,12 +152,12 @@ static partial class FloatingTests
             await Hover(home.Id, configured: false);
             await Click(home.Id, "ExitDock");
             await home.WaitForExitAsync(ct).WaitAsync(TimeSpan.FromSeconds(8), ct);
-            if (home.ExitCode != 0) throw new InvalidOperationException("Unexpected portable app exit");
+            if (home.ExitCode != 0) throw new InvalidOperationException("Unexpected fixture exit");
             CheckHotkeys(false);
         }
         catch (Exception ex)
         {
-            Console.Error.WriteLine($"FAIL / packaged text size at {stage} ({ex.GetType().Name})");
+            Console.Error.WriteLine($"FAIL / fixture text size at {stage} ({ex.GetType().Name})");
             return 1;
         }
         finally
@@ -174,7 +173,7 @@ static partial class FloatingTests
             finally
             {
                 // A fresh deadline and the actual Settings controls are the
-                // safety net even if the package or its second request fails.
+                // safety net even if the host or its second request fails.
                 if (original != null)
                 {
                     using var recovery = new CancellationTokenSource(TimeSpan.FromSeconds(45));
@@ -182,7 +181,7 @@ static partial class FloatingTests
                 }
             }
         }
-        Console.WriteLine("PASS / packaged wing, Enter, physical Apply and Restore, verified 100 to 110 to 120 to 110 to 100 and clean exit");
+        Console.WriteLine("PASS / typed fixture, Enter, physical Apply and Restore, verified 100 to 110 to 120 to 110 to 100 and clean exit");
         return 0;
     }
 
@@ -235,14 +234,14 @@ static partial class FloatingTests
             var encoder=new PngBitmapEncoder();
             encoder.Frames.Add(BitmapFrame.Create(sample));
             Directory.CreateDirectory("artifacts/smoke");
-            using var output=File.Create($"artifacts/smoke/packaged-text-size-windows-{point}-{state.Percent}.png");
+            using var output=File.Create($"artifacts/smoke/fixture-text-size-windows-{point}-{state.Percent}.png");
             encoder.Save(output);
-            Console.WriteLine($"TEXT PACKAGE / native sample only, {point} at {state.Percent}%");
+            Console.WriteLine($"TEXT FIXTURE / native sample only, {point} at {state.Percent}%");
         }
         catch (Exception ex) when (ex is InvalidOperationException or ArgumentException or IOException or
             COMException or System.ComponentModel.Win32Exception or ElementNotAvailableException or NotSupportedException)
         {
-            Console.WriteLine("TEXT PACKAGE / optional native sample unavailable");
+            Console.WriteLine("TEXT FIXTURE / optional native sample unavailable");
         }
     }
 
@@ -273,15 +272,15 @@ static partial class FloatingTests
             var encoder = new PngBitmapEncoder();
             encoder.Frames.Add(BitmapFrame.Create(shot));
             Directory.CreateDirectory("artifacts/smoke");
-            using var output = File.Create(restore ? "artifacts/smoke/packaged-text-size-restore.png" :
-                "artifacts/smoke/packaged-text-size.png");
+            using var output = File.Create(restore ? "artifacts/smoke/fixture-text-size-restore.png" :
+                "artifacts/smoke/fixture-text-size.png");
             encoder.Save(output);
-            Console.WriteLine("TEXT PACKAGE / captured the owned preview window only");
+            Console.WriteLine("TEXT FIXTURE / captured the owned preview window only");
         }
         catch (Exception ex) when (ex is InvalidOperationException or ArgumentException or IOException or
             COMException or System.ComponentModel.Win32Exception or ElementNotAvailableException or NotSupportedException)
         {
-            Console.WriteLine("TEXT PACKAGE / preview image unavailable");
+            Console.WriteLine("TEXT FIXTURE / preview image unavailable");
         }
     }
 }

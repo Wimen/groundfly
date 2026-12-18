@@ -1,6 +1,7 @@
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Windows;
+using System.Windows.Media.Imaging;
 using System.Windows.Interop;
 using Groundfly.Core;
 
@@ -40,6 +41,8 @@ internal static class DesktopScreen
         readonly (nint Id, Rect Area)[] displays;
         internal Rect Bounds { get; }
         internal int Count => displays.Length;
+        internal DisplayMap.Box[] Panels => displays.Select(d => new DisplayMap.Box(
+            (int)d.Area.X, (int)d.Area.Y, (int)d.Area.Width, (int)d.Area.Height)).ToArray();
 
         internal Layout(Rect bounds, params (nint Id, Rect Area)[] monitors)
         {
@@ -159,10 +162,10 @@ internal static class DesktopScreen
         return CaptureLayout(approved);
     }
 
-    internal static WindowFrame Capture(WindowFrame approved)
+    internal static WindowFrame Capture(WindowFrame approved, Func<BitmapSource,BitmapSource>? compose = null)
     {
         if (!IsCurrent(approved)) throw new InvalidOperationException("Desktop changed");
-        return CaptureLayout(approved.Screen!);
+        return CaptureLayout(approved.Screen!, compose);
     }
 
     [DllImport("gdi32.dll")] static extern uint GetPixel(nint dc, int x, int y);
@@ -193,7 +196,22 @@ internal static class DesktopScreen
             throw new InvalidOperationException("Could not prepare the desktop image");
     }
 
-    static WindowFrame CaptureLayout(Layout layout)
+    static WindowFrame CaptureLayout(Layout layout, Func<BitmapSource,BitmapSource>? compose = null) => ReadDesktop(layout,(bitmap,bounds)=>
+    {
+        var frame=WindowFrame.Encode(bitmap,bounds,layout,compose);
+        if (!IsCurrent(frame)) throw new InvalidOperationException("Desktop changed");
+        return frame;
+    });
+
+    internal static QwenPixels CaptureVideo(WindowFrame approved,Func<BitmapSource,BitmapSource>? compose=null)
+    {
+        if (!IsCurrent(approved)) throw new InvalidOperationException("Desktop changed");
+        var pixels=ReadDesktop(approved.Screen!,(bitmap,_)=>WindowFrame.Video(bitmap,compose));
+        if (!IsCurrent(approved)) throw new InvalidOperationException("Desktop changed");
+        return pixels;
+    }
+
+    static T ReadDesktop<T>(Layout layout,Func<nint,Rect,T> read)
     {
         var screen = GetDC(0);
         if (screen == 0) throw new InvalidOperationException();
@@ -210,9 +228,7 @@ internal static class DesktopScreen
             if (blink is { } caret && ClassicEdit.VisibleBlink() == caret)
                 SuppressBlink(dc,bounds,caret);
             if (!layout.SameAs(Current())) throw new InvalidOperationException("Desktop changed");
-            var frame = WindowFrame.Encode(bitmap, bounds, layout);
-            if (!IsCurrent(frame)) throw new InvalidOperationException("Desktop changed");
-            return frame;
+            return read(bitmap,bounds);
         }
         finally
         {

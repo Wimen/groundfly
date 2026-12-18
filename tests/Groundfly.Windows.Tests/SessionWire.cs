@@ -219,7 +219,7 @@ sealed class SessionWire(IRealtimeWire inner, Action<string> log) : IRealtimeWir
                 if (step.ValueKind != JsonValueKind.Object) { log($"step type {step.ValueKind}"); continue; }
                 var fields = step.EnumerateObject().Select(p =>
                 {
-                    var name = p.Name is "action" or "value" or "target" or "x" or "y" ? p.Name : "extra";
+                    var name = p.Name is "action" or "value" or "target" or "wait_after" or "x" or "y" ? p.Name : "extra";
                     if (p.Value.ValueKind == JsonValueKind.String)
                     {
                         var s = p.Value.GetString()!;

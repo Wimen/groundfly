@@ -11,6 +11,8 @@ static partial class ConversationTests
 
     public static async Task Run(Action<bool, string> check)
     {
+        await TrackChecks(check);
+        await DesktopReceipts(check);
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(32));
         foreach (var (error, expected) in new[]
         {
@@ -31,6 +33,8 @@ static partial class ConversationTests
         await LocalStart(check,timeout.Token);
         await SkipBeforeVad(check,timeout.Token);
         await DelayedSpeech(check,timeout.Token);
+        await CorrectionAtCommit(check,timeout.Token);
+        await BlockedUiPreview(check,timeout.Token);
         await ImageRecovery(check,timeout.Token);
         await OutOfOrderSpeech(check,timeout.Token);
         await OverlappingReplies(check,timeout.Token);
@@ -41,6 +45,8 @@ static partial class ConversationTests
         await Captions(check, timeout.Token);
         await RetainedCue(check, timeout.Token);
         HintParser(check);
+        DraftParser(check);
+        await StreamedDrafts(check,timeout.Token);
         await StreamedHints(check,timeout.Token);
         await SkipWaiting(check,timeout.Token);
         await SpokenStop(check,timeout.Token);
@@ -493,6 +499,7 @@ static partial class ConversationTests
         internal readonly Channel<byte[]> Pcm = Channel.CreateUnbounded<byte[]>();
         internal readonly ConcurrentQueue<string> Sent = new();
         internal readonly ConcurrentQueue<string> Receipts = new();
+        internal readonly ConcurrentQueue<JsonElement> Reports = new();
         int writes;
         internal bool AskedForCaptions;
         internal TaskCompletionSource? BlockAudio;
@@ -545,6 +552,7 @@ static partial class ConversationTests
                 if (type == "conversation.item.create")
                 {
                     using var output = JsonDocument.Parse(doc.RootElement.GetProperty("item").GetProperty("output").GetString()!);
+                    Reports.Enqueue(output.RootElement.Clone());
                     LocalResults.Enqueue(output.RootElement.TryGetProperty("turn_complete",out var done) && done.GetBoolean());
                     Receipts.Enqueue(output.RootElement.GetProperty("outcome").GetString()!);
                 }

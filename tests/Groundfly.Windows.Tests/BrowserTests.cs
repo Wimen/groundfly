@@ -95,12 +95,11 @@ static partial class Program
             await BoardHandoff(online,selected,board,anchor,ct);
             return;
         }
-        if (match && DayRecorder.Allowed && Environment.GetEnvironmentVariable("GROUNDFLY_PACKAGED_TEST") is { } path)
+        if (match)
         {
-            await FloatingTests.PackagedMatch(selected,board,path,ct);
+            await FloatingTests.TypedMatch(selected,board,ct);
             return;
         }
-        if (match) throw new InvalidOperationException("A portable build is required");
         var bar = new DesktopBar(selected,anchor);
         var count = 0;
         bar.DispatchStarted += _ => Interlocked.Increment(ref count);

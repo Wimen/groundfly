@@ -65,6 +65,7 @@ $meta = [Diagnostics.FileVersionInfo]::GetVersionInfo($setup.FullName)
 Write-Host "Setup resource product=[$($meta.ProductName)] description=[$($meta.FileDescription)] version=[$($meta.ProductVersion)]"
 if (([string]$meta.ProductName).Trim() -cne 'Groundfly' -or
     ([string]$meta.FileDescription).Trim() -cne 'Groundfly Setup' -or
+    ([string]$meta.ProductVersion).Trim() -cne $version -or
     "$($meta.FileMajorPart).$($meta.FileMinorPart).$($meta.FileBuildPart)" -ne $version) {
     throw 'Unexpected setup product, description or file version.'
 }

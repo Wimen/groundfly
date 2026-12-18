@@ -106,7 +106,7 @@ static partial class Program
         sealed class Judge(IRealtimeWire wire,Func<CancellationToken,Task> connect,CancellationToken token)
             : ImageConversation<string,Answer>(wire,connect,token)
         {
-            protected override object Configuration => new
+            protected override object Configuration(string turn) => new
             {
                 modalities=new[]{"text"},temperature=0.1,turn_detection=(object?)null,
                 audio=new { input=new { format=new { type="pcm",sample_rate=16000 } } },
@@ -121,7 +121,7 @@ static partial class Program
             protected override bool More(string turn,Answer step) => false;
             protected override bool Continues(string turn,string previous,Answer step) => false;
             protected override string Receipt(string callId,string turn) => throw new InvalidOperationException();
-            protected override Answer? Decode(string? arguments)
+            protected override Answer? Decode(string turn,string? arguments)
             {
                 if (arguments==null) return null;
                 try

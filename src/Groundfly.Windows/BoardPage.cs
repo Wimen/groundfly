@@ -89,6 +89,7 @@ internal sealed record BoardPage(ControlScope Scope, string DocumentId, Rect Vie
         var scope = ControlScope.Read(target);
         if (!BrowserWindow.IsBrowser(target,true) || !InputSurface.Available(target.Handle))
             throw new BoardException("请在 Edge 或 Chrome 中打开五子棋网页。");
+        ChromiumAccessibility.Prepare(target,scope,ct);
         var root = AutomationElement.FromHandle(target.Handle);
         if (root.Current.ProcessId != target.Pid) throw new BoardException("浏览器已变化，请重新指示。");
         var documents = root.FindAll(TreeScope.Descendants, new AndCondition(

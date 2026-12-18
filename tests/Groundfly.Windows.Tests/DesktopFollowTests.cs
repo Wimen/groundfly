@@ -293,10 +293,19 @@ internal static partial class DesktopFollowTests
         var frame = await Task.Run(DesktopScreen.Capture);
         var replay = new Replay();
         var wire = new SessionWire(replay,_=>{});
-        int prompts=0, previews=0, writes=0;
-        bar.ConfirmationAvailable += _ => prompts++;
-        using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(11));
-        var session = bar.RunDesktopSessionAsync(wire,replay.Audio(),frame,true,stop.Token,match =>
+        // The previous replay ended with F8. Wait for this session's first
+        // *published* frame, not the earlier callback inside its wire write.
+        // Feed PCM through the production worker queue so painting the bar or
+        // sampling the desktop cannot stretch the synthetic speech on WPF.
+        int prompts=0, previews=0, writes=0, claims=0;
+        void Prompt(DesktopMatch _) => prompts++;
+        void Claim(DesktopMatch _) => Interlocked.Increment(ref claims);
+        bar.ConfirmationAvailable += Prompt;
+        bar.DispatchStarted += Claim;
+        using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        var clock = Stopwatch.StartNew();
+        long started = -1;
+        var session = bar.RunDesktopSessionAsync(wire,new FixtureMic(replay),frame,true,stop.Token,match =>
         {
             if (match.Command is not { Action: DesktopAction.Fill, Value:"项目复盘" } ||
                 match.Method is not (Mechanism.Fill or Mechanism.StandardEdit) ||
@@ -304,27 +313,51 @@ internal static partial class DesktopFollowTests
                 throw new InvalidOperationException("Unexpected request in direct voice replay");
             previews++;
         }, result=> { if (result.Outcome==Outcome.Done) writes++; });
+
+        string Progress() => $"elapsed {clock.ElapsedMilliseconds} ms, speech start {started} ms, " +
+            $"frames {wire.Images}, current {bar.CurrentViewSent}, starts {wire.SpeechStarts}, " +
+            $"commits {wire.SpeechCommits}, replies {wire.Responses}, previews {previews}, " +
+            $"prompts {prompts}, claims {claims}, writes {writes}, receipts {wire.Receipts}, focus {bar.FocusOwner()}";
         try
         {
-            while (wire.Images==0 && !session.IsCompleted) await Task.Delay(20,stop.Token);
+            while (!session.IsCompleted && (wire.Images == 0 || !bar.CurrentViewSent))
+                await Task.Delay(20,stop.Token);
+            if (session.IsCompleted) await session;
+            stop.Token.ThrowIfCancellationRequested();
+            if (session.IsCompleted || !bar.Following || bar.CanSkip || wire.Images==0 ||
+                Native.GetForegroundWindow()!=note.Handle || bar.CurrentTarget.Handle!=note.Handle)
+                throw new InvalidOperationException($"Direct input was not ready, {Progress()}");
+
+            // Keep the edit deadline separate from the initial desktop capture.
+            // One invitation, no replay after an ambiguous or failed receipt.
+            stop.CancelAfter(TimeSpan.FromSeconds(11));
+            started = clock.ElapsedMilliseconds;
             replay.Start(0);
             while (!session.IsCompleted && wire.Outcomes.Count==0)
             {
                 if (bar.Ready || prompts>0 || Native.GetForegroundWindow()!=note.Handle)
-                    throw new InvalidOperationException($"Direct input lost focus or prompted, foreground {bar.FocusOwner()}");
+                    throw new InvalidOperationException($"Direct input lost focus or prompted, {Progress()}");
                 await Task.Delay(20,stop.Token);
             }
             if (session.IsCompleted) await session;
-            if (prompts!=0 || previews!=1 || writes!=1 || !wire.Outcomes.SequenceEqual(["Done"]) ||
+            if (session.IsCompleted || prompts!=0 || previews!=1 || writes!=1 || claims!=1 ||
+                replay.Configurations!=1 || wire.SpeechStarts!=1 || wire.SpeechCommits!=1 ||
+                !replay.Receipts.SequenceEqual(["change-0"]) || !wire.Outcomes.SequenceEqual(["Done"]) ||
                 Native.GetForegroundWindow()!=note.Handle ||
-                !await Task.Run(()=>Read(note)=="项目复盘" && Read(meeting)=="测试会议"))
-                throw new InvalidOperationException($"Direct input verification failed, prompts {prompts}, previews {previews}, writes {writes}");
-            Console.WriteLine("PASS / spoken replay after app switch, one automatic edit, no prompts, Notepad retained keyboard focus");
+                !await Task.Run(()=>Read(note)=="项目复盘" && Read(meeting)=="测试会议").WaitAsync(stop.Token))
+                throw new InvalidOperationException($"Direct input verification failed, {Progress()}");
+            Console.WriteLine($"PASS / spoken replay after app switch, one automatic edit, no prompts, Notepad retained keyboard focus, {Progress()}");
+        }
+        catch (OperationCanceledException error) when (stop.IsCancellationRequested)
+        {
+            throw new TimeoutException($"Direct voice replay deadline, {Progress()}", error);
         }
         finally
         {
             stop.Cancel();
             try { await session; } catch (OperationCanceledException) when (stop.IsCancellationRequested) { }
+            bar.DispatchStarted -= Claim;
+            bar.ConfirmationAvailable -= Prompt;
         }
     }
 

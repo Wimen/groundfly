@@ -28,6 +28,8 @@ internal static class ProfileStore
         public required string Region { get; init; }
         public required string Model { get; init; }
         public required string? BaseUrl { get; init; }
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+        public bool Playback { get; init; }
     }
 
     static readonly JsonSerializerOptions Strict = new()
@@ -54,7 +56,7 @@ internal static class ProfileStore
             return null;
         return value.IsMoss
             ? new CloudProfile(value.MossKey!, options, true, value.DashScopeKey)
-            : new CloudProfile(value.DashScopeKey!, options, mossKey: value.MossKey);
+            : new CloudProfile(value.DashScopeKey!, options, mossKey: value.MossKey, playback: value.Playback);
     });
 
     internal static bool Save(CloudProfile profile)
@@ -63,6 +65,7 @@ internal static class ProfileStore
         var clear = JsonSerializer.SerializeToUtf8Bytes(new Settings
         {
             IsMoss = profile.IsMoss, DashScopeKey = profile.DashScopeKey, MossKey = profile.MossKey,
+            Playback = profile.Playback,
             Region = profile.Options.Region, Model = profile.Options.Model, BaseUrl = profile.Options.BaseUrl
         }, Strict);
         try { return Profile.Write(Purpose, clear); }
@@ -159,12 +162,31 @@ internal static class ProfileStore
     }
 
 #if GROUNDFLY_FIXTURES
-    // Tests can only point the store at a new, disposable directory.
+    const string TemporaryPrefix = "Groundfly-profile-";
+    internal const string FixtureFolderVariable = "GROUNDFLY_TYPED_PROFILE";
+    internal static string TemporaryFolder => testDirectory ??
+        throw new InvalidOperationException("The test driver must own a temporary profile");
+
+    // Only the typed test host opts in, before constructing its desktop UI.
+    // A failed handoff must abort startup, never fall back to the user's profile.
+    internal static bool AttachTypedFixture()
+    {
+        var name = Environment.GetEnvironmentVariable(FixtureFolderVariable);
+        if (testDirectory != null || name == null || !name.StartsWith(TemporaryPrefix, StringComparison.Ordinal) ||
+            name.Length <= TemporaryPrefix.Length || name.Length > 80 ||
+            name.AsSpan(TemporaryPrefix.Length).ContainsAnyExcept("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._-") ||
+            name.EndsWith('.')) return false;
+        var path = Path.Combine(Path.GetTempPath(), name);
+        if (!Directory.Exists(path) || File.GetAttributes(path).HasFlag(FileAttributes.ReparsePoint)) return false;
+        testDirectory = path;
+        return true;
+    }
+
     internal static TemporaryDirectory UseTemporaryDirectoryForTests() => new();
 
     internal sealed class TemporaryDirectory : IDisposable
     {
-        internal string Folder { get; } = Directory.CreateTempSubdirectory("Groundfly-profile-").FullName;
+        internal string Folder { get; } = Directory.CreateTempSubdirectory(TemporaryPrefix).FullName;
         readonly string? previous;
 
         internal TemporaryDirectory()

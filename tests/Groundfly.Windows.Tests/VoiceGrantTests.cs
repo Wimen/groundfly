@@ -68,7 +68,8 @@ static class VoiceGrantTests
         var two = new DesktopScreen.Layout(area,(1,left),(2,new Rect(left.Width,0,area.Width-left.Width,area.Height)));
         var frame = new WindowFrame(jpeg,preview,area) { Screen = one };
         Check(!VoiceGrant.Exists && VoiceGrant.Read(Qwen, one) == null, "start with no permission");
-        var bar = new DesktopBar(DesktopTarget.ForDesktop(0));
+        var dispatch = new DesktopDispatch();
+        var bar = new DesktopBar(DesktopTarget.ForDesktop(0),dispatch:dispatch);
 
         async Task<DesktopBar.ShareChoice?> Review(ShareMode mode = ShareMode.Live,
             Action<VoicePermissionDialog>? approve = null, bool expectDialog = true, bool current = true,
@@ -148,6 +149,62 @@ static class VoiceGrantTests
             });
             Check(task == new DesktopBar.ShareChoice(Permission.Ask) &&
                 VoiceGrant.Read(Qwen,one)?.Mode == Permission.Guide, "a typed task never inherits or overwrites voice permission");
+            const string goal = "等我输入一串数字，等我清空后倒序填回来";
+            Check(DesktopBar.TypedMode(goal,true,false)==ShareMode.Request &&
+                DesktopBar.TypedMode(goal,true,true)==ShareMode.Text &&
+                DesktopBar.TypedMode(goal,false,false)==ShareMode.Text &&
+                DesktopBar.TypedMode(new string('a',257),true,false)==ShareMode.Text,
+                "only a normal desktop send can offer a sustained task");
+            Check(await Review(ShareMode.Request)==null &&
+                await Review(ShareMode.Request,current:false,adjust:_=>{})==null,
+                "a dismissed or outdated typed preview grants no access, even with voice authorization");
+            var request=await Review(ShareMode.Request,adjust: dialog =>
+            {
+                Check(dialog.ScopeNote.Text.Contains("麦克风关闭") && dialog.Summary.Text.Contains("当前窗口") &&
+                    dialog.Summary.Text.Contains("你要求打开的应用") && dialog.Summary.Text.Contains("任务结束") &&
+                    dialog.ModeChoice==Permission.Preview && dialog.MayContinue && dialog.Explanation.Text.Contains("自动执行") &&
+                    dialog.Snapshot.IsVisible &&
+                    dialog.Approve.IsEnabled && !dialog.Approve.IsDefault && !dialog.LiveOptions.IsVisible,
+                    "typed preview names follow-up scope and duration without microphone access");
+                dialog.Mode.SelectedIndex=(int)Permission.Ask;
+                Check(!dialog.MayContinue, "manual review never allows sustained collaboration");
+                dialog.Mode.SelectedIndex=(int)Permission.Guide;
+                Check(!dialog.MayContinue, "guidance never allows sustained collaboration");
+                dialog.Mode.SelectedIndex=(int)Permission.Preview;
+                dialog.DecisionOptIn.IsChecked=true;
+                Check(!dialog.MayContinue, "separate review cannot be bypassed by sustained collaboration");
+                dialog.DecisionOptIn.IsChecked=false;
+            });
+            Check(request==new DesktopBar.ShareChoice(Permission.Preview,MayContinue:true) &&
+                VoiceGrant.Read(Qwen,one)?.Mode==Permission.Guide,
+                "typed consent belongs only to this request and does not rewrite voice permission");
+            Check(await Review(ShareMode.Request,adjust: d=>d.DecisionOptIn.IsChecked=true)
+                ==new DesktopBar.ShareChoice(Permission.Preview,ReviewSteps:true) &&
+                await Review(ShareMode.Request,adjust: d=>d.Mode.SelectedIndex=(int)Permission.Guide)
+                ==new DesktopBar.ShareChoice(Permission.Guide) &&
+                await Review(ShareMode.Request,provider:Moss,adjust:_=>{}) is { MayContinue:false } &&
+                await Review(ShareMode.Request,image:client,adjust:_=>{}) is { MayContinue:false } &&
+                await Review(ShareMode.Text,adjust:_=>{}) is { MayContinue:false },
+                "guide, extra review, MOSS, window and forced one-image requests never grant a transfer");
+            bar.Activate();
+            bar.Command.Text=goal;
+            await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+            var origin=DesktopBar.RequestOrigin.Capture(bar,goal)!;
+            var transfer=new DesktopCommand(DesktopAction.Collaborate,goal);
+            Check(origin.Current() && !origin.Take(transfer with { Value="another goal" }) &&
+                !origin.Take(transfer with { Action=DesktopAction.Fill }) && origin.Take(transfer) &&
+                !origin.Take(transfer), "an exact, current and authorized typed goal can transfer only once");
+            origin=DesktopBar.RequestOrigin.Capture(bar,goal)!;
+            dispatch.InvalidateScreen();
+            Check(!origin.Take(transfer), "a changed screen revision revokes handoff on the same desktop");
+            origin=DesktopBar.RequestOrigin.Capture(bar,goal)!;
+            dispatch.RequireFreshReview=true;
+            Check(!origin.Take(transfer), "a late review requirement blocks automatic handoff");
+            dispatch.RequireFreshReview=false;
+            origin=DesktopBar.RequestOrigin.Capture(bar,goal)!;
+            bar.Command.Text="changed";
+            Check(!origin.Take(transfer), "a changed request revokes transfer even with the same source window");
+            bar.Command.Clear();
             var temporary = await Review(adjust: dialog =>
             {
                 Check(dialog.ModeChoice == Permission.Guide &&

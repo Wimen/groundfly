@@ -1,5 +1,7 @@
 # Opening apps and switching windows
 
+> **Earlier engineering notes.** For the 0.2.0 voice app, see the [current architecture](architecture.md) and [validation record](validation.md#current-windows-build).
+
 [Architecture](architecture.md) · [Windows tests](validation.md) · [中文使用说明](../README.zh-CN.md)
 
 Use `open browser` to start a supported browser or bring an existing instance forward. Use `switch to Edge` to find an existing window. Once the destination is in front, give the next instruction. The [three-request voice check](validation.md#opening-apps-by-voice) covers opening the default browser, opening Notepad and writing a title.

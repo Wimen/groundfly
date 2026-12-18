@@ -1,6 +1,7 @@
 using System.IO;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using Groundfly.Core;
 using System.Windows.Threading;
@@ -10,6 +11,7 @@ static class SettingsTests
 {
     public static async Task Run(MainWindow window)
     {
+        VerifyPalette();
         using var storage = ProfileStore.UseTemporaryDirectoryForTests();
         const string sample = "sk-offline-test-only";
         var dialog = new ConnectionDialog(new ConnectionDefaults(null, _ => null)) { Owner = window };
@@ -21,9 +23,19 @@ static class SettingsTests
                 dialog.Save(dialog, new RoutedEventArgs());
                 if (!dialog.IsVisible || CloudProfile.Override != null) throw new InvalidOperationException("masked key");
                 dialog.Key.Password = sample;
-                dialog.Base.Text = "https://llm-example.cn-beijing.maas.aliyuncs.com/apps/anthropic";
-                dialog.Save(dialog, new RoutedEventArgs());
-                if (!dialog.IsVisible || CloudProfile.Override != null) throw new InvalidOperationException("wrong Base URL");
+                foreach (var invalid in new[]
+                {
+                    "", "https://dashscope.aliyuncs.com/compatible-mode/v1",
+                    "https://llm-example.ap-southeast-1.maas.aliyuncs.com/compatible-mode/v1",
+                    "https://llm-example.cn-beijing.maas.aliyuncs.com/apps/anthropic"
+                })
+                {
+                    dialog.Base.Text = invalid;
+                    dialog.Save(dialog,new RoutedEventArgs());
+                    if (!dialog.IsVisible || !dialog.Error.IsVisible || !dialog.Error.Text.Contains("Base URL") ||
+                        CloudProfile.Override != null || ProfileStore.IsSaved)
+                        throw new InvalidOperationException("invalid Base URL accepted or changed local credentials");
+                }
                 dialog.Base.Text = "https://llm-example.cn-beijing.maas.aliyuncs.com/compatible-mode/v1";
                 dialog.Save(dialog, new RoutedEventArgs());
             }
@@ -32,7 +44,7 @@ static class SettingsTests
         var saved = dialog.ShowDialog();
         await exercise;
         var profile = CloudProfile.Current(out _);
-        if (saved != true || profile == null || !profile.Options.Dedicated || profile.Key != sample ||
+        if (saved != true || profile == null || !profile.UseRtc || profile.Playback || profile.Key != sample ||
             dialog.Key.Password.Length != 0 || profile.ToString()!.Contains(sample))
             throw new InvalidOperationException("settings save");
         var second = new ConnectionDialog { Owner = window };
@@ -40,8 +52,16 @@ static class SettingsTests
         {
             try
             {
-                if (second.Key.Password.Length != 0 || !second.Base.Text.EndsWith("/compatible-mode/v1"))
+                if (second.Key.IsVisible || second.Base.IsVisible || !second.EditCredentials.IsVisible ||
+                    second.Key.Password.Length != 0 || !second.Base.Text.EndsWith("/compatible-mode/v1"))
                     throw new InvalidOperationException("secret echo");
+                second.EditCredentials.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                second.Base.Text = "";
+                second.EditCredentials.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                second.Save(second,new RoutedEventArgs());
+                if (!second.Credentials.IsVisible || !second.Base.IsVisible || !second.Error.IsVisible ||
+                    CloudProfile.Override != profile)
+                    throw new InvalidOperationException("invalid hidden edit must reopen without changing the profile");
             }
             finally { second.Close(); }
         }, DispatcherPriority.ApplicationIdle);
@@ -50,6 +70,34 @@ static class SettingsTests
         CloudProfile.Override = null;
         Console.WriteLine("PASS / offline configuration: masked key and wrong path rejected, dedicated endpoint, no key echo");
         await DesktopConsent(window);
+    }
+
+    static void VerifyPalette()
+    {
+        static double Luminance(Color color)
+        {
+            static double Linear(double v) => v <= .04045 ? v / 12.92 : Math.Pow((v + .055) / 1.055,2.4);
+            return .2126 * Linear(color.R / 255d) + .7152 * Linear(color.G / 255d) + .0722 * Linear(color.B / 255d);
+        }
+
+        var normal = new WingPalette(false);
+        var contrast = new WingPalette(true);
+        foreach (var (foreground,background) in new[]
+        {
+            ("Ink","Panel"), ("Muted","Tint"), ("Blue","Mist"), ("Blue","SoftHover"),
+            ("OnPrimary","Primary"), ("OnPrimary","PrimaryHover"), ("Danger","DangerSurface")
+        })
+        {
+            var a = Luminance(((SolidColorBrush)normal[foreground]).Color);
+            var b = Luminance(((SolidColorBrush)normal[background]).Color);
+            if ((Math.Max(a,b) + .05) / (Math.Min(a,b) + .05) < 4.5)
+                throw new InvalidOperationException($"Low contrast on {foreground} / {background}");
+        }
+        if (((SolidColorBrush)contrast["Panel"]).Color != SystemColors.WindowColor ||
+            ((SolidColorBrush)contrast["Ink"]).Color != SystemColors.WindowTextColor ||
+            ((SolidColorBrush)contrast["Primary"]).Color != SystemColors.HighlightColor ||
+            ((SolidColorBrush)contrast["OnPrimary"]).Color != SystemColors.HighlightTextColor)
+            throw new InvalidOperationException("Contrast mode must honor Windows brush pairs");
     }
 
     static async Task DesktopConsent(MainWindow owner)
@@ -76,7 +124,7 @@ static class SettingsTests
                 if (first.Heading.Text != "允许桌面协作吗？" || first.Approve.Content is not "允许并开始" ||
                     !first.Approve.IsEnabled || !first.RememberNote.Text.Contains("Esc") ||
                     !first.Audio.Text.Contains("语音指令") || first.Scope.Text != "查看整个桌面，含扩展屏" ||
-                    !first.RememberNote.Text.Contains("下次点麦克风") || !first.Mode.IsVisible ||
+                    !first.RememberNote.Text.Contains("下次点翼标") || !first.Mode.IsVisible ||
                     first.ModeChoice != Permission.Preview || first.Mode.Items.Count != 3 ||
                     !first.Explanation.Text.Contains("自动执行"))
                     throw new InvalidOperationException("First use requires product scope and an explicit grant");

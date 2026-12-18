@@ -104,11 +104,34 @@ internal sealed record WindowFrame(byte[] Jpeg, BitmapSource Preview, Rect Bound
         }
     }
 
-    internal static WindowFrame Encode(nint bitmap, Rect bounds, DesktopScreen.Layout? screen = null)
+    internal static QwenPixels Video(nint bitmap,Func<BitmapSource,BitmapSource>? compose)
+    {
+        var source=Imaging.CreateBitmapSourceFromHBitmap(bitmap,0,Int32Rect.Empty,BitmapSizeOptions.FromEmptyOptions());
+        return Video(source,compose);
+    }
+
+    internal static QwenPixels Video(BitmapSource source,Func<BitmapSource,BitmapSource>? compose=null)
+    {
+        // Make every alpha byte opaque before crossing the shared boundary.
+        // Pad bits in a source DIB must not become data or visual changes.
+        BitmapSource view=new FormatConvertedBitmap(source,PixelFormats.Bgr24,null,0);
+        if (compose!=null) view=compose(view);
+        double scale=Math.Min(1,Math.Min(1280d/view.PixelWidth,900d/view.PixelHeight));
+        if (scale<1) view=new TransformedBitmap(view,new ScaleTransform(scale,scale));
+        var packed=new FormatConvertedBitmap(view,PixelFormats.Bgra32,null,0);
+        int width=packed.PixelWidth,height=packed.PixelHeight;
+        var bytes=GC.AllocateUninitializedArray<byte>(checked(width*height*4));
+        packed.CopyPixels(bytes,width*4,0);
+        return new(bytes,width,height);
+    }
+
+    internal static WindowFrame Encode(nint bitmap, Rect bounds, DesktopScreen.Layout? screen = null,
+        Func<BitmapSource,BitmapSource>? compose = null)
     {
         var source = Imaging.CreateBitmapSourceFromHBitmap(bitmap, 0, Int32Rect.Empty, BitmapSizeOptions.FromEmptyOptions());
-        var opaque = new FormatConvertedBitmap(source, PixelFormats.Bgr24, null, 0);
-        var scale = Math.Min(1, Math.Min(1280d / source.PixelWidth, 900d / source.PixelHeight));
+        BitmapSource opaque = new FormatConvertedBitmap(source, PixelFormats.Bgr24, null, 0);
+        if (compose != null) opaque = compose(opaque);
+        var scale = Math.Min(1, Math.Min(1280d / opaque.PixelWidth, 900d / opaque.PixelHeight));
         // For dense desktops only, allow a second, smaller pass instead of
         // silently dropping a busy scene or sending an over-budget frame.
         for (int pass = 0; pass < (screen == null ? 1 : 2); pass++, scale *= .5)

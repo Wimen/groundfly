@@ -27,10 +27,11 @@ internal sealed class ProviderSession : IDisposable
         };
     }
 
-    internal Task<DesktopPlan?> PlanTextAsync(string text, byte[] jpeg, CancellationToken ct, bool guideOnly = false) =>
+    internal Task<DesktopPlan?> PlanTextAsync(string text, byte[] jpeg, CancellationToken ct, bool guideOnly = false,
+        bool allowCollaboration = false, Action? check = null) =>
         Wire is IMossWire moss
             ? new MossTurn(moss).PlanTextAsync(text, jpeg, ct, guideOnly)
-            : new QwenTurn(Wire).PlanTextAsync(text, jpeg, ct, guideOnly);
+            : new QwenTurn(Wire).PlanTextAsync(text, jpeg, ct, guideOnly, allowCollaboration, check);
 
     internal QwenWindowSession StartWindowTask(CancellationToken ct) =>
         Wire is DashScopeWire ? new QwenWindowSession(Wire, ConnectAsync, ct)

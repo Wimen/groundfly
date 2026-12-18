@@ -153,15 +153,18 @@ public sealed partial class QwenTurn(IRealtimeWire wire)
         return JsonSerializer.Serialize(data);
     }
 
-    internal static string Receipt(string callId, Outcome outcome, bool localResult = false) =>
-        Packet("conversation.item.create", "item", new
+    internal static string Receipt(string callId, Outcome outcome, bool localResult = false, DesktopStatus? status = null)
+    {
+        var output = new Dictionary<string,object> { ["outcome"] = outcome.ToString() };
+        if (localResult && outcome is Outcome.Done or Outcome.Pointed) output["turn_complete"] = true;
+        status?.AppendTo(output);
+        return Packet("conversation.item.create", "item", new
         {
             type = "function_call_output",
             call_id = callId,
-            output = localResult && outcome is Outcome.Done or Outcome.Pointed
-                ? JsonSerializer.Serialize(new { outcome = outcome.ToString(), turn_complete = true })
-                : JsonSerializer.Serialize(new { outcome = outcome.ToString() })
+            output = JsonSerializer.Serialize(output)
         });
+    }
 
     internal static void CheckImage(byte[] jpeg)
     {
@@ -179,6 +182,26 @@ public sealed partial class QwenTurn(IRealtimeWire wire)
 
     async Task Stream(IAsyncEnumerable<byte[]> audio, byte[] jpeg, CancellationToken recording, CancellationToken ct)
     {
+        if (wire is IQwenLiveConnection tracks)
+        {
+            // A one-utterance request is bound to the single approved still.
+            // It must not start the continuous desktop capture loop.
+            var still=tracks.SendVideoAsync(new(jpeg,System.Diagnostics.Stopwatch.GetTimestamp(),0),ct);
+            long offset=0;
+            try
+            {
+                await foreach (var pcm in audio.WithCancellation(recording))
+                {
+                    recording.ThrowIfCancellationRequested();
+                    CheckAudio(pcm);
+                    if (still.IsFaulted || still.IsCanceled) await still;
+                    await tracks.SendAudioAsync(new(pcm,offset),recording);
+                    offset+=pcm.Length/2;
+                }
+            }
+            finally { await still; }
+            return;
+        }
         bool sentFrame = false;
         await foreach (var pcm in audio.WithCancellation(recording))
         {

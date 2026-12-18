@@ -98,6 +98,29 @@ public static partial class InstantCommand
     public static bool AppRequest(string text) => DesktopCommand.Literal(text,800) &&
         OpenApp().IsMatch(Polite().Replace(text.Trim(),"",1));
 
+    // A complete, safe application name can be the first clause of a
+    // longer request. Do not infer the task from any words in the remainder.
+    // Reuse the launch grammar, retaining the local rejection of paths,
+    // web addresses, command arguments and shells before sharing anything.
+    public static bool UnsupportedLaunch(string text)
+    {
+        if (!AppRequest(text) || Parse(text)?.Requested.Action==DesktopAction.OpenApp) return false;
+        if (!DesktopCommand.Literal(text,256) || SpeechCue.IncompleteCorrection(text)) return true;
+        var phrase=Polite().Replace(text.Trim(),"",1).Replace(". ","。",StringComparison.Ordinal);
+        int start=OpenApp().Match(phrase).Groups["app"].Index;
+        int split=phrase.IndexOfAny(['，',',','。'],start);
+        if (split<0 || Parse(phrase[..split])?.Requested.Action!=DesktopAction.OpenApp) return true;
+        var rest=phrase[(split+1)..].Trim().TrimEnd('。','！','!','.');
+        if (rest.Length==0 || !char.IsLetterOrDigit(rest[0]) || rest[^1] is '，' or ',' or '、' || rest.Any(c=>
+            !char.IsLetterOrDigit(c) && c is not (' ' or '，' or ',' or '。' or '、' or '“' or '”' or '「' or '」')))
+            return true;
+        // Conjunctions are fine outside an app name. Avoid losing word
+        // boundaries when a shell name touches Han text.
+        static bool Unsafe(string clause) =>
+            AppConflict().Matches(clause).Any(hit=>!hit.Groups["join"].Success);
+        return Unsafe(rest) || Unsafe(new string(rest.Select(c=>char.IsAscii(c) ? c : ' ').ToArray()));
+    }
+
     // Only an app label can reach the Windows catalog. Browser names also
     // have fixed aliases independent of the language of the Start menu.
     internal static string? ApplicationName(string app)
@@ -124,7 +147,7 @@ public static partial class InstantCommand
         };
     }
 
-    [GeneratedRegex(@"打开|启动|切换|切到|网页|网址|访问|命令|脚本|终端|控制台|注册表|(?:可以)?[吗呢吧嘛]$|\b(?:and|then|cmd|terminal|powershell|pwsh|regedit|wscript|cscript|bash|wsl)\b",
+    [GeneratedRegex(@"打开|启动|切换|切到|网页|网址|访问|命令|脚本|终端|控制台|注册表|(?:可以)?[吗呢吧嘛]$|\b(?:(?<join>and|then)|cmd|terminal|powershell|pwsh|regedit|wscript|cscript|bash|wsl)\b",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex AppConflict();
 

@@ -1,8 +1,8 @@
 """Exercise the public local two-player board in a fresh Chromium profile.
 
 --probe checks only the site's input and public move history. The separate
---driver uses the Windows client. With --match --packaged, Playwright only
-observes the public history while the unpacked app handles keyboard input.
+--driver uses the Windows client. With --typed-fixture, Playwright
+observes the public history while the test host handles keyboard input.
 """
 import argparse
 import os
@@ -32,24 +32,21 @@ def options():
                         default="msedge" if sys.platform == "win32" else "chromium")
     parser.add_argument("--qwen", action="store_true", help="two voice requests, a center hint and a move")
     parser.add_argument("--conversation", action="store_true", help="one two-turn session, replayed unless --qwen is set")
-    parser.add_argument("--packaged", action="store_true", help="verify first-use setup and a user-specified move")
-    parser.add_argument("--match", action="store_true", help="compatibility flag for --packaged")
+    parser.add_argument("--typed-fixture", action="store_true", help="test offline approval of one typed move")
     parser.add_argument("--handoff", action="store_true",
                         help="follow the board requests with a spoken switch and a Notepad edit")
     parser.add_argument("--short", action="store_true", help="stop after the first stone and occupied-cell check")
     parser.add_argument("--artifacts", type=Path)
     args = parser.parse_args()
-    if args.match != args.packaged:
-        parser.error("use --match and --packaged together for the portable app check")
-    if args.packaged and (not args.driver or args.qwen or args.handoff or args.short or args.conversation):
-        parser.error("the portable app check requires a dedicated offline Windows driver")
+    if args.typed_fixture and (not args.driver or args.qwen or args.handoff or args.short or args.conversation):
+        parser.error("the typed fixture requires a dedicated offline Windows driver")
     if args.handoff:
         if args.short or args.conversation:
             parser.error("select one board scenario")
         args.conversation = True
     if not args.artifacts:
         folder = "qwen-board" if args.qwen else "browser"
-        args.artifacts = Path("artifacts") / (folder + ("-match" if args.packaged else "-handoff" if args.handoff else "-conversation" if args.conversation else ""))
+        args.artifacts = Path("artifacts") / (folder + ("-match" if args.typed_fixture else "-handoff" if args.handoff else "-conversation" if args.conversation else ""))
     if (args.qwen or args.conversation) and not args.driver:
         parser.error("voice requires the Windows driver")
     if args.driver:
@@ -182,26 +179,24 @@ def exercise(board, args, moves, model_settings):
         print(answer.decode("ascii"), flush=True)
 
     board.page.bring_to_front()
-    mode = "--browser" + ("-match" if args.packaged else "-handoff" if args.handoff else "-conversation" if args.conversation else "") + ("-qwen" if args.qwen else "")
+    mode = "--browser" + ("-typed-fixture" if args.typed_fixture else "-handoff" if args.handoff else "-conversation" if args.conversation else "") + ("-qwen" if args.qwen else "")
     driver_env = child_environment() | model_settings
-    if args.handoff or args.packaged:
+    if args.handoff or args.typed_fixture:
         for name in ("GITHUB_REPOSITORY", "GITHUB_REF"):
             if name in os.environ:
                 driver_env[name] = os.environ[name]
     if args.handoff and "GROUNDFLY_RECORD_HANDOFF" in os.environ:
         driver_env["GROUNDFLY_RECORD_HANDOFF"] = os.environ["GROUNDFLY_RECORD_HANDOFF"]
-    if args.packaged:
-        driver_env["GROUNDFLY_PACKAGED_TEST"] = str(Path("artifacts/app/Groundfly.exe").resolve(strict=True))
     with subprocess.Popen(["dotnet", str(args.driver.resolve()), mode],
                           stdin=subprocess.PIPE, stdout=subprocess.PIPE, env=driver_env,
                           creationflags=subprocess.CREATE_NO_WINDOW) as process:
         reader = threading.Thread(target=read_output, args=(process.stdout,), daemon=True)
         reader.start()
         try:
-            if args.packaged:
+            if args.typed_fixture:
                 # No browser input after setup. The app must stay idle for
                 # both an invitation without a key and an unconfirmed preview.
-                exchange(None, "PACKAGE EMPTY")
+                exchange(None, "FIXTURE EMPTY")
                 board.verify()
                 exchange("PREVIEW H8")
                 board.verify()
@@ -234,8 +229,8 @@ def exercise(board, args, moves, model_settings):
             if reader.is_alive() or replies.get_nowait() is not None:
                 raise RuntimeError("driver protocol continued after DONE")
             board.verify()
-            if args.packaged:
-                print("PASS / portable app, empty board until approval, only H8 after Escape and exit", flush=True)
+            if args.typed_fixture:
+                print("PASS / typed fixture, empty board until approval, only H8 after Escape and exit", flush=True)
         finally:
             if process.poll() is None:
                 process.kill()

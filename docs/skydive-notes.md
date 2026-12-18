@@ -1,5 +1,7 @@
 # Skydive interaction design and Windows implementation
 
+> **Earlier engineering notes.** For the 0.2.0 voice app, see the [current architecture](architecture.md) and [validation record](validation.md#current-windows-build).
+
 [Windows architecture](architecture.md) · [Window switching](windows-automation.md) · [Validation](validation.md)
 
 A search box makes the difference between sending an action and seeing its effect unusually clear. After typing a query, Windows can report the right text while a previous suggestion is still clickable. Groundfly needs a fresh observation before the next click. Higher video throughput alone cannot resolve this race.

@@ -36,7 +36,7 @@ public partial class DesktopBar : Window
     bool submitting;
     uint? providerTick;
     int version;
-    internal static int PreviewMs { get; set; } = 430;
+    internal static int PreviewMs { get; set; } = PacePreference.Load();
     Point? anchor;
     bool dragging;
 #if GROUNDFLY_FIXTURES
@@ -69,7 +69,7 @@ public partial class DesktopBar : Window
             FitDisplay(VisualTreeHelper.GetDpi(this).DpiScaleX);
             Position();
             Activate();
-            Command.Focus();
+            if (voiceEntry) Voice.Focus(); else Command.Focus();
             watch.Start();
         };
         DpiChanged += (_, args) =>
@@ -114,7 +114,7 @@ public partial class DesktopBar : Window
             {
                 var seconds = Math.Max(0, (sharedUntil - Environment.TickCount64 + 999) / 1000);
                 if (!windowTaskActive) ShareStatus.Text = seconds <= 10 ? "即将结束" : "共享中";
-                Capsule.ToolTip = $"{sharedMode} · 剩余 {seconds} 秒{reviewStatus}";
+                Capsule.ToolTip = $"{sharedMode} · Esc 结束{reviewStatus}";
             }
         };
         PreviewKeyUp += (_,e) =>
@@ -129,6 +129,15 @@ public partial class DesktopBar : Window
         {
             if (e.Key == Key.Escape) { e.Handled = true; Close(); return; }
             if (CollaborationOpen) return;
+            if (voiceEntry)
+            {
+                if (e.Key == Key.F8 && CanSkip)
+                {
+                    e.Handled=true;
+                    if (!e.IsRepeat) CancelLivePlan();
+                }
+                return;
+            }
             if (demoRunning) { e.Handled = true; return; }
             if (e.Key == Key.F9 && Keyboard.Modifiers == ModifierKeys.None)
             {
@@ -577,14 +586,22 @@ public partial class DesktopBar : Window
     {
         if (submitting || sharing || demoRunning || CollaborationOpen || string.IsNullOrWhiteSpace(Command.Text)) return;
         var text = Command.Text;
-        if (!sendScreen && (MarkStyle.Parse(text) != null || MarkStyle.NoteRequest(text) || DayCommand(text) || DesktopPlan.GuideRequest(text) || InstantCommand.Parse(text) != null ||
-            TextSizeRequest.Parse(text) != null || Collaboration.Goal(text) != null || BoardPoint.Local(text) != null || DesktopCommand.Parse(text) != null))
-            await PreviewAsync(direct:target.Desktop && !manual);
-        else if (!sendScreen && InstantCommand.AppRequest(text))
+        var goal = Collaboration.Goal(text);
+        // A complete local command has already passed its own grammar.
+        // Check the inner request too if an explicit task prefix was used.
+        if (goal!=text.Trim() && InstantCommand.UnsupportedLaunch(goal ?? text))
             Cancel("只支持按名称打开应用，不能附带网址、文件路径或参数。试试「打开浏览器」。");
+        else if (!sendScreen && (MarkStyle.Parse(text) != null || MarkStyle.NoteRequest(text) || DayCommand(text) || DesktopPlan.GuideRequest(text) || InstantCommand.Parse(text) != null ||
+            TextSizeRequest.Parse(text) != null || goal != null || BoardPoint.Local(text) != null || DesktopCommand.Parse(text) != null))
+            await PreviewAsync(direct:target.Desktop && !manual);
         else if (manual) Hint.Text = "无法在本机预览。按 Enter 选择是否发送给模型。";
-        else await ShareAsync(ShareMode.Text);
+        else await ShareAsync(TypedMode(text,target.Desktop,sendScreen));
     }
+
+    // A local command always wins. Otherwise Enter and the send button may
+    // offer a task, while Ctrl+Enter is deliberately a one-image request.
+    internal static ShareMode TypedMode(string text,bool desktop,bool singleImage) =>
+        !singleImage && desktop && DesktopCommand.Literal(text.Trim(),256) ? ShareMode.Request : ShareMode.Text;
 
     internal async Task PreviewAsync(bool direct = false)
     {
@@ -700,10 +717,11 @@ public partial class DesktopBar : Window
     async Task ApplyLocalAsync(DesktopMatch match, CancellationTokenSource source)
     {
         Hint.Text = match.Destination?.Title ?? "即将执行 · Esc 停止";
-        source.CancelAfter(PreviewMs + (match.Application != null ? 9500 : 6000));
+        var preview = PreviewTiming.For(match.Command.Action, PreviewMs);
+        source.CancelAfter(preview + (match.Application != null ? 9500 : 6000));
         try
         {
-            await Task.Delay(PreviewMs,source.Token);
+            await Task.Delay(preview,source.Token);
             if (request != source || !ReferenceEquals(pending,match) || guard == null) return;
             if (InputTakenOver()) { Cancel("你已接管，操作已停止"); return; }
             var result = await CommitAsync(match,source.Token);

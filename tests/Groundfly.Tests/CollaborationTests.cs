@@ -2,7 +2,7 @@ using System.Text.Json;
 using Groundfly.Core;
 using static Groundfly.Core.Collaboration;
 
-static class CollaborationTests
+static partial class CollaborationTests
 {
     const string Wait = """{"steps":[{"action":"wait","value":"请先输入"}]}""";
     const string Fill = """{"steps":[{"action":"type","value":"42"}]}""";
@@ -19,6 +19,8 @@ static class CollaborationTests
         await Checkpoints(check);
         await Binding(check);
         await ScreenEvidence(check);
+        await Handoffs(check);
+        await SharedEditing(check);
         await Boundaries(check);
         await Interrupt(check);
     }
@@ -147,6 +149,26 @@ static class CollaborationTests
         check(new[]{"陪我下五子棋","跟我玩一盘五子棋","我们来一局五子棋吧","我想和你下一盘五子棋，我先手",
             "打开浏览器，然后陪我下五子棋，你先手","陪我下五子棋，我执白","play gomoku as black"}
             .All(x=>Collaboration.Goal(x)==x),"route the invitation verbatim, including requested side or opening order");
+        const string paired="打开浏览器，和我下一局五子棋，我先下，你执白";
+        check(AssistantSide(paired)=='W' && !CurrentBoard(paired) && Collaboration.Goal(paired)==paired &&
+            AssistantSide("和我下一局五子棋，我执黑，你执白。")=='W' &&
+            AssistantSide("陪我下五子棋，你先手 我下白棋！")=='B',
+            "paired roles keep the original invitation and respect who plays first");
+        var roles=new (string Clause,char Side)[]{
+            ("我先下",'W'),("我执黑棋",'W'),("你下白子",'W'),
+            ("你先手",'B'),("你执黑",'B'),("我下白",'B')
+        };
+        check(roles.All(a=>roles.All(b=>
+        {
+            var text=$"在这里下五子棋，{a.Clause},{b.Clause}。";
+            return a.Side==b.Side
+                ? CurrentBoard(text) && AssistantSide(text)==a.Side && Collaboration.Goal(text)==text
+                : !CurrentBoard(text) && AssistantSide(text)==null && Collaboration.Goal(text)==null;
+        })),"both clauses must imply the same assistant side, including same-player and reverse-order pairs");
+        check(AssistantSide("和我下五子棋，我先，你先")==null &&
+            AssistantSide("和我下五子棋，我先，你执白，你执黑")==null &&
+            AssistantSide("和我下五子棋，我先，你执白，然后打开记事本")==null,
+            "reject contradictory, extra and unrelated clauses instead of matching a prefix");
         check(new string?[]{null,"持续协作：","不要陪我下五子棋","指一下五子棋","五子棋下在H8","怎么玩五子棋？",
             "输入 跟我玩一盘五子棋","play gomoku then type","collaborate "+new string('a',256)}
             .All(x=>Collaboration.Goal(x)==null),"negations, quotes, questions and single moves do not start a session");
@@ -197,8 +219,8 @@ static class CollaborationTests
             """{"steps":[{"action":"click","value":"Entry","x":0,"y":0}]}""",
             """{"steps":[{"action":"finish","value":"ok"}],"reason":true}""",
             Step("finish"," "),Step("blocked",new string('a',81)),Step("select",new string('x',65)),
-            Step("type",new string('x',257)),Step("open_app","notepad"),Step("visit","playgomokuonline.com.evil"),
-            Step("scroll","left"),Step("key","enter"),Step("switch","Edge"),Step("type","a\nb")];
+            Step("type",new string('x',257)),Step("open_app","powershell"),Step("visit","playgomokuonline.com.evil"),
+            Step("scroll","left"),Step("key","enter"),Step("switch","https://invalid.example"),Step("type","a\nb")];
         foreach (var (index,sample) in invalid.Index())
             check(Decision.Decode(sample)==null,$"reject malformed or out-of-scope collaboration decision {index+1}");
     }
@@ -266,8 +288,9 @@ static class CollaborationTests
                 var actions=schema.GetProperty("items").GetProperty("properties").GetProperty("action")
                     .GetProperty("enum").EnumerateArray().Select(x=>x.GetString()).ToHashSet();
                 check(schema.GetProperty("minItems").GetInt32()==1 && schema.GetProperty("maxItems").GetInt32()==1 &&
-                    actions.SetEquals(["open_app","visit","select","type","check","uncheck","scroll","click",
-                        "wait","finish","blocked"]),"the Qwen session requests one decision from the collaboration action set");
+                    actions.SetEquals(["open_app","switch","type","append","new_line","replace_last","check","uncheck","scroll","click",
+                        "wait","await_user","finish","blocked"]) &&
+                    !e.GetProperty("session").GetProperty("instructions").GetString()!.Contains("棋"),"the Qwen session requests one decision from the collaboration action set");
             }
             if (e.GetProperty("type").GetString()=="conversation.item.create")
                 prompts.Add(e.GetProperty("item").GetProperty("content")[0].GetProperty("text").GetString()!);
@@ -326,7 +349,7 @@ static class CollaborationTests
                     using var text=JsonDocument.Parse(e.GetProperty("item").GetProperty("content")[0]
                         .GetProperty("text").GetString()!);
                     var root=text.RootElement;
-                    if (root.GetProperty("frame").GetInt32()!=views || root.GetProperty("goal").GetString()!="test" ||
+                    if (root.GetProperty("frame").GetInt32()!=views || root.GetProperty("goal").GetString()!="陪我下五子棋" ||
                         root.GetProperty("facts").GetString()!="view "+views ||
                         views==(mode=="after-click" ? 6 : 7) && (root.GetProperty("previous").GetString()!="Done" ||
                             (mode=="history" ? root.TryGetProperty("lastAction",out _) :
@@ -351,7 +374,7 @@ static class CollaborationTests
             {
                 try
                 {
-                    report=await RunAsync("test",_=>Task.FromResult(new View(Image(++views),"view "+views,mode!="history")),
+                    report=await RunAsync("陪我下五子棋",_=>Task.FromResult(new View(Image(++views),"view "+views,mode!="history")),
                         (turn,image,ct)=>session.ProposeAsync(turn,image,()=>{},ct),
                         (_,_)=>{ writes++; return Task.FromResult(Outcome.Done); },_=>{},session.Token);
                 }
@@ -418,7 +441,7 @@ static class CollaborationTests
             (Step("click","棋盘 D8 白子"),Outcome.Stale,false,Stop.Unchanged),
             (Step("click","棋盘 D8 白子"),Outcome.Done,true,Stop.Unchanged),
             (Step("click","棋盘 D8 白子"),Outcome.Unverified,true,Stop.Unverified),
-            (Fill,Outcome.Stale,true,Stop.Unchanged)
+            (Fill,Outcome.Stale,true,Stop.Finished)
         })
         {
             int proposed=0,sent=0;
@@ -426,7 +449,7 @@ static class CollaborationTests
                 (turn,_,_)=>Task.FromResult(Decision.Decode(++proposed==1 ? first : Finish)),
                 (_,_)=>{sent++;return Task.FromResult(result);},_=>{},CancellationToken.None);
             check(attempt.Reason==expect && sent==1 && proposed==(expect==Stop.Finished ? 2 : 1),
-                $"only a consciously resumed, unissued board move can request a fresh look at an identical view ({result}, {resumed})");
+                $"only a consciously resumed, unissued input can request a fresh look at an identical view ({result}, {resumed})");
         }
         int reads=0, attempts=0, displayed=0;
         Task<Report> Scenario(Func<int,string> response,Outcome result=Outcome.Done,bool frozen=false,string facts="")

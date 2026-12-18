@@ -2,8 +2,11 @@ namespace Groundfly.Core;
 
 // Validate the model's proposal against visible page evidence. This has no
 // move generator, board scoring, line search or local victory test.
-public sealed record BoardTurn(char Assistant,string Turn,string? Result,IntersectionGrid? Grid)
+public sealed record BoardTurn(char Assistant,string Turn,string? Result,IntersectionGrid? Grid) : Collaboration.IEvidence
 {
+    bool Collaboration.IEvidence.ConfirmsHandoff(Collaboration.IEvidence previous,Collaboration.Decision step) =>
+        previous is BoardTurn before && ConfirmsHandoff(before,step);
+
     // Only complete, recognized winner labels can agree. The browser may
     // expose a different spelling from the one printed on its canvas.
     public static string? ResultLabel(string? label) => label?.Trim().TrimEnd('！','!','。').ToLowerInvariant() switch
@@ -14,9 +17,20 @@ public sealed record BoardTurn(char Assistant,string Turn,string? Result,Interse
         _=>null
     };
 
+    // A conditional handoff belongs to one specific proposal. Require a
+    // legal move on the original board, the exact visual delta in the same
+    // geometry and an ongoing opposite turn. A fast human reply, a reset or
+    // a result banner must instead reach the model as a new observation.
+    public bool ConfirmsHandoff(BoardTurn before,Collaboration.Decision move) =>
+        before.Assistant==Assistant && Result==null && before.Result==null &&
+        before.Grid!=null && Grid!=null && move.Action=="click" &&
+        Turn==(Assistant=='W' ? "黑方回合" : "白方回合") &&
+        BoardPoint.Parse(move.Value) is { Color:{ } side } cell && side==Assistant &&
+        before.Conflict(move)==null && cell.Verified(before.Grid,Grid);
+
     public string? Conflict(Collaboration.Decision step)
     {
-        if (step.Action=="blocked") return null;
+        if (step.Action=="blocked" || step.RequiresResume) return null;
         if (Result!=null)
         {
             if (step.Action=="finish" && ResultLabel(Result) is { } shown &&

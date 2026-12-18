@@ -83,22 +83,32 @@ public partial class DesktopBar
         return frame;
     }
 
-    async Task<DesktopMatch> ResolvePoint(DesktopCommand point, DesktopReview? review, Action check, CancellationToken ct)
+    async Task<DesktopMatch> ResolvePoint(DesktopCommand point, DesktopReview? review, Action check,
+        CancellationToken ct, DisplayBinding? displays)
     {
-        if (review == null) return await LocateAsync(point, ct);
+        Rect? projected = null;
+        if (displays != null && point.Point is { } pixel)
+        {
+            var (area, active) = displays.Mark(pixel);
+            // The foreground control tree cannot identify a thumbnail target.
+            if (!active || target.Background || !target.Frame.IntersectsWith(area))
+                return new(point, target.Frame, area, [], Mechanism.Highlight);
+            projected = area;
+        }
+        if (review == null && projected == null) return await LocateAsync(point, ct);
         async Task<DesktopMatch[]> Candidates()
         {
             check();
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
             timeout.CancelAfter(TimeSpan.FromSeconds(4));
             var token = timeout.Token;
-            var options = await Task.Run(() => target.PointCandidates(point, token), token).WaitAsync(token);
+            var options = await Task.Run(() => target.PointCandidates(point, token, projected), token).WaitAsync(token);
             check();
             return options;
         }
         var choices = await Candidates();
         if (choices.Length == 1) return choices[0];
-        if (choices.Length is < 2 or > 8) throw new InvalidOperationException("Ambiguous highlights");
+        if (review == null || choices.Length is < 2 or > 8) throw new InvalidOperationException("Ambiguous highlights");
         var picture = await ReviewFrame(check, ct);
         var labels = choices.Select((choice,i) =>
         {

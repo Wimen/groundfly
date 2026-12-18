@@ -1,11 +1,78 @@
 using System.Diagnostics;
 using System.IO;
+using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Automation;
+using Groundfly.Core;
 using Groundfly.Windows;
 
 static class NotepadTests
 {
+    // Only this test's own freshly launched, unsaved, verified native EDIT.
+    [DllImport("user32.dll", EntryPoint="SendMessageTimeoutW", CharSet=CharSet.Unicode, ExactSpelling=true)]
+    static extern nint UserAppend(nint hwnd,uint message,nuint undo,string text,uint flags,uint timeout,out nuint result);
+
+    static async Task ContinueDraft(Process process, DesktopTarget note, DesktopMatch first)
+    {
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(20));
+        var token = deadline.Token;
+        if (first.Method != Mechanism.StandardEdit || first.Edit is not { } initial ||
+            initial.Verified(first) is not { } seed || initial.Before.Length != 0)
+            throw new InvalidDataException("Missing initial native draft");
+        if (Native.GetForegroundWindow()!=note.Handle && !Native.SetForegroundWindow(note.Handle))
+            throw new InvalidOperationException("Notepad foreground");
+        await Task.Delay(200,token);
+        bool Has(string expected) => !process.HasExited && note.Pid == process.Id &&
+            Native.GetForegroundWindow() == note.Handle && ControlScope.Read(note) == first.Scope &&
+            ClassicEdit.Matches(note,initial.Handle,expected);
+        void User(string current,string suffix)
+        {
+            if (!Has(current) || UserAppend(initial.Handle,0xC2,1,suffix,0x22,500,out _)==0 || !Has(current+suffix))
+                throw new InvalidDataException("Synthetic Notepad input failed");
+        }
+        if (await Task.Run(()=>seed.TryContinue(note,token),token) != seed)
+            throw new InvalidDataException("Unchanged draft was not recognized");
+        const string title="Groundfly 测试", suffix="\r\n  我写的内容 📝", shared=title+suffix;
+        User(title,suffix);
+        var draft = await Task.Run(()=>seed.TryContinue(note,token),token)
+            ?? throw new InvalidDataException("Missing user handoff");
+        if (draft.Draft.Text != shared || draft.Draft.CanReplaceLast || !Has(shared))
+            throw new InvalidDataException("User append was not retained");
+        var correction = new DesktopCommand(DesktopAction.ReplaceLast,"补充完成");
+        try
+        {
+            await Task.Run(()=>note.Locate(correction,token,draft),token);
+            throw new InvalidDataException("A correction could replace the user's text");
+        }
+        catch (EditorIssue issue) when (!issue.InvalidatesDraft) { }
+        var dispatch = new DesktopDispatch();
+        async Task Apply(DesktopCommand command,string expected)
+        {
+            var next = await Task.Run(()=>note.Locate(command,token,draft),token);
+            if (next.Edit?.Prior != draft || next.Edit.Start < shared.Length || next.Edit.After != expected ||
+                next.Edit.Handle != initial.Handle || !next.Id.SequenceEqual(first.Id) || !Has(next.Edit.Before))
+                throw new InvalidDataException("Unsafe native continuation preview");
+            var result = await dispatch.RunAsync(ticket=>note.Commit(next,note.Handle,null,ticket),token);
+            if (result.Outcome != Outcome.Done || !Has(expected) || next.Edit.Verified(next) is not { } updated)
+                throw new InvalidDataException("Native continuation readback failed");
+            draft = updated;
+        }
+        await Apply(new(DesktopAction.NewLine,"待补充"),shared+"\r\n待补充");
+        const string revised = shared+"\r\n补充完成";
+        await Apply(correction,revised);
+        var pending = await Task.Run(()=>note.Locate(new(DesktopAction.Append,"stale"),token,draft),token);
+        User(revised,"!");
+        int claims=0;
+        try
+        {
+            await dispatch.RunAsync(ticket=>note.Commit(pending,note.Handle,null,ticket),token,onClaim:()=>claims++);
+            throw new InvalidDataException("Stale draft was accepted");
+        }
+        catch (EditorIssue issue) when (issue.InvalidatesDraft) { }
+        if (claims!=0 || !Has(revised+"!")) throw new InvalidDataException("Input during preview was overwritten");
+        Console.WriteLine("PASS / Notepad user suffix preserved, assistant continuation and correction verified, stale preview blocked");
+    }
+
     // Only the fresh Windows runner's own blank, unsaved Notepad instance.
     // No screenshots, cloud access, pre-existing windows or personal files.
     internal static int Run()
@@ -49,6 +116,7 @@ static class NotepadTests
                         });
                         throw new InvalidOperationException($"No Notepad preview, {bar.Hint.Text}");
                     }
+                    var first = bar.CurrentMatch ?? throw new InvalidDataException("Missing preview");
                     await bar.ConfirmAsync();
                     await Task.Delay(200);
                     var result = await Task.Run(() =>
@@ -63,6 +131,7 @@ static class NotepadTests
                         return ((ValuePattern)edit.GetCurrentPattern(ValuePattern.Pattern)).Current.Value == "Groundfly 测试";
                     });
                     if (!result) throw new InvalidDataException("Notepad text mismatch");
+                    await ContinueDraft(editor,target,first);
                     if (bar.IsVisible) bar.Close();
                     Console.WriteLine("PASS / real Notepad: confirmed Unicode input in the runner's isolated unsaved document");
                 }

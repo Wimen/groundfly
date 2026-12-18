@@ -8,8 +8,9 @@ using Groundfly.Core;
 
 const int rate = 16000, ms = rate / 1000, packet = 40;
 var clips = Directory.GetFiles("tests/Groundfly.Windows.Tests", "*.wav")
+    .Concat(Directory.GetFiles("tests/Groundfly.Windows.Tests/LaunchAudio", "*.wav"))
     .Order(StringComparer.Ordinal).ToDictionary(path => Path.GetFileNameWithoutExtension(path), Read);
-if (clips.Count != 15) throw new InvalidDataException("Expected the 15 test recordings.");
+if (clips.Count < 22) throw new InvalidDataException("Expected at least 22 test recordings.");
 var first = clips["initial-title"];
 int firstDuration = (first.Length + 10 * ms - 1) / (10 * ms) * 10;
 // Supply an integer after -- to replay a different noise sequence.
@@ -18,8 +19,8 @@ var random = new Random(seed);
 var noise = Enumerable.Range(0, 7 * rate)
     .Select(_ => (random.NextDouble() * 2 - 1) * Math.Sqrt(3) * Math.Pow(10, -36 / 20d)).ToArray();
 
-Console.WriteLine("background,gain_db,second_voice_ms,replays,before_430,before_850,before_1500");
-foreach (var (bed, gain) in new[] { ("quiet", 0), ("noise", 0), ("noise", -12), ("noise", -24) })
+Console.WriteLine("background,gain_db,second_voice_ms,replays,before_430,before_650,before_850,before_1500");
+foreach (var (bed, gain) in new[] { ("quiet", 0), ("quiet", -12), ("quiet", -24), ("noise", 0), ("noise", -12), ("noise", -24) })
 {
     var scale = Math.Pow(10, gain / 20d);
     int Detect(int phase, int delay, short[] second, int active)
@@ -57,7 +58,8 @@ foreach (var (bed, gain) in new[] { ("quiet", 0), ("noise", 0), ("noise", -12), 
                         select Detect(phase, delay, clip, FirstActive(clip))).ToArray();
         // A block arriving on the boundary has no spare time for cancellation.
         Console.WriteLine(string.Join(',', bed, gain, delay, arrivals.Length,
-            arrivals.Count(t => t < 430), arrivals.Count(t => t < 850), arrivals.Count(t => t < 1500)));
+            arrivals.Count(t => t < 430), arrivals.Count(t => t < 650),
+            arrivals.Count(t => t < 850), arrivals.Count(t => t < 1500)));
     }
 }
 

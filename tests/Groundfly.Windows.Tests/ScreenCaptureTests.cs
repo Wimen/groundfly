@@ -86,6 +86,7 @@ internal static class ScreenCaptureTests
     internal static async Task Run()
     {
         Geometry();
+        await Task.Run(DisplayCompositionTests.Run);
         Caret();
         // Local offline tests never sample a user's screen. The hosted test
         // covers the disposable display with solid colors and stores no files.

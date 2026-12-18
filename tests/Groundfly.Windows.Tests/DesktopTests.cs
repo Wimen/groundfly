@@ -372,18 +372,24 @@ static class DesktopTests
                 guide.Show();
                 await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
                 if (guide.IsActive || guide.Shortcut.IsVisible || help.Contains("Ctrl+Alt+G") ||
-                    !guide.QuickVoice.Text.Contains("麦克风") || guide.QuickVoice.Text.Contains("配置"))
+                    guide.QuickVoice.Content is not "开始语音协作" || guide.Speech.Text != "看到「正在听」，试着说" ||
+                    !guide.Examples.Text.Contains("打开浏览器") || !guide.Examples.Text.Contains("把系统字体放大"))
                     throw new InvalidOperationException("Configured guide suggested setup or an unavailable shortcut");
                 await SaveWindow(guide,"quick-start-ready");
             }
             finally { guide.Close(); }
             var wing = dock.Wing.PointToScreen(new Point());
+            dock.Identify();
+            await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+            if (!dock.DockRunning.IsVisible || dock.IsActive || dock.Wing.PointToScreen(new Point()) != wing ||
+                dock.FirstHint.IsVisible || dock.Voice.IsVisible || dock.ConfigDock.IsVisible)
+                throw new InvalidOperationException("Identifying the existing dock opened a control or moved the launcher");
             var notice = ProviderErrors.Brief(new MicrophoneStalledException());
             dock.ShowNotice(notice);
             await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
             var textBounds = dock.FirstHint.TransformToAncestor(dock).TransformBounds(new Rect(dock.FirstHint.RenderSize));
             if (!new Rect(dock.RenderSize).Contains(textBounds) || dock.IsActive || Native.GetForegroundWindow() == new System.Windows.Interop.WindowInteropHelper(dock).Handle ||
-                !dock.FirstHint.IsVisible || dock.Voice.IsVisible || dock.ConfigDock.IsVisible ||
+                !dock.FirstHint.IsVisible || dock.Voice.IsVisible || dock.ConfigDock.IsVisible || dock.DockRunning.IsVisible ||
                 dock.Wing.PointToScreen(new Point()) != wing || dock.FirstHint.Text != notice ||
                 dock.FirstHint.ActualHeight is < 31 or > 34 ||
                 !System.Windows.Automation.AutomationProperties.GetHelpText(dock.InputButton).Contains("麦克风"))
@@ -430,7 +436,8 @@ static class DesktopTests
                 if (bar.LivePanel.Children.OfType<TextBlock>().Single() != bar.LiveState ||
                     bar.LiveState.FontSize != 16 || !bar.LiveState.IsVisible ||
                     !bar.SharingNotice.IsVisible || !bar.StopShortcut.IsVisible ||
-                    !Bounds(bar.Capsule).Contains(Bounds(bar.LiveState)))
+                    !Bounds(bar.Capsule).Contains(Bounds(bar.LiveState)) ||
+                    !Bounds(bar.Capsule).Contains(Bounds(bar.StopShortcut)))
                     throw new InvalidOperationException("Listening should expose one status line and a visible stop hint");
                 var stop = Center(bar.Voice);
                 var wing = Center(bar.Orb);
@@ -443,6 +450,7 @@ static class DesktopTests
                 var label = Bounds(bar.ActionLabel);
                 if (bar.LiveState.FontSize >= 16 || (Center(bar.Voice) - stop).Length > 1 || (Center(bar.Orb) - wing).Length > 1 ||
                     !capsule.Contains(Bounds(bar.Voice)) || !capsule.Contains(Bounds(bar.Hint)) ||
+                    !capsule.Contains(Bounds(bar.SharingNotice)) || !capsule.Contains(Bounds(bar.StopShortcut)) ||
                     !capsule.Contains(label) || label.Right > Bounds(bar.Voice).Left ||
                     available == 328 && label.Height <= 21)
                     throw new InvalidOperationException("Stop or wing moved, or wrapped proposal was clipped");

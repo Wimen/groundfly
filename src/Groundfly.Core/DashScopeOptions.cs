@@ -10,6 +10,9 @@ public sealed partial class DashScopeOptions
     public string Model { get; }
     public string? BaseUrl { get; }
     public Uri Endpoint { get; }
+    // The Qwen 3.8 WebRTC guide documents a workspace-bound Beijing host.
+    public bool SupportsRtc => Dedicated && Region == "cn" && Model == DashScopeWire.DefaultModel;
+    public Uri? RtcEndpoint => SupportsRtc ? QwenRtcSignaling.Endpoint(this) : null;
     public bool Dedicated => Endpoint.Host.EndsWith(".maas.aliyuncs.com", StringComparison.Ordinal);
 
     [GeneratedRegex(@"\Ahttps://(?<host>(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.(?:cn-beijing|ap-southeast-1)\.maas|dashscope(?:-intl)?)\.aliyuncs\.com)(?:/compatible-mode/v1)?/?\z", RegexOptions.CultureInvariant)]
@@ -42,6 +45,25 @@ public sealed partial class DashScopeOptions
                 throw new ArgumentException("Region does not match the selected Base URL", nameof(region));
         }
         Endpoint = new($"wss://{host}/api-ws/v1/realtime?model={Model}");
+    }
+
+    // Accept the values as copied from the Beijing console. Expand the
+    // workspace identifier only in this dedicated field, never in a URL,
+    // a key or an arbitrary host. The strict URL parser remains authoritative.
+    [GeneratedRegex(@"\Allm-[a-z0-9](?:[a-z0-9-]{0,57}[a-z0-9])?\z", RegexOptions.CultureInvariant)]
+    private static partial Regex WorkspaceId();
+
+    public static DashScopeOptions FromConsole(string input)
+    {
+        var value=input.Trim();
+        const string suffix=".cn-beijing.maas.aliyuncs.com";
+        if (WorkspaceId().IsMatch(value)) value+=suffix;
+        if (!value.Contains('/') && value.EndsWith(suffix,StringComparison.Ordinal))
+            value="https://"+value+"/compatible-mode/v1";
+        var options=new DashScopeOptions(baseUrl:value);
+        if (!options.SupportsRtc || options.Endpoint.Host.StartsWith("sk-",StringComparison.Ordinal))
+            throw new ArgumentException("A Beijing workspace address is required",nameof(input));
+        return options;
     }
 
     public static DashScopeOptions FromEnvironment() =>

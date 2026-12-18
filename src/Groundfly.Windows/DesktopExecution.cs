@@ -95,7 +95,7 @@ public partial class DesktopBar
     // onset or focus loss invalidates outstanding confirmations and previews.
     internal async Task<Outcome> ExecutePlanAsync(DesktopPlan plan, bool allowSimple, CancellationToken ct,
         Action<DesktopMatch>? preview = null, Action<Applied>? applied = null, DesktopReview? review = null, bool guidance = false,
-        LiveIntent? intent = null, WindowStepGuard? windowTask = null)
+        LiveIntent? intent = null, WindowStepGuard? windowTask = null, DisplayBinding? displays = null)
     {
         if (plan.Steps.Count is < 1 or > DesktopPlan.Limit) return Outcome.Rejected;
         // Match invitations have their own foreground and session checks.
@@ -141,6 +141,8 @@ public partial class DesktopBar
             if (!OwnsFocus()) throw new InvalidOperationException($"No foreground consent ({FocusOwner()})");
             if (frame.IsEmpty) throw new InvalidOperationException("Target unavailable");
             if (frame != target.Frame) throw new InvalidOperationException("Target frame changed");
+            if (displays != null && !issued &&
+                (dispatch.ScreenRevision != displays.Map.Revision || !displays.Current())) throw new StaleView();
         }
         try
         {
@@ -167,7 +169,7 @@ public partial class DesktopBar
                 foreach (var point in points)
                 {
                     Check();
-                    var match = await ResolvePoint(point, review, Check, ct);
+                    var match = await ResolvePoint(point, review, Check, ct, displays);
                     Check();
                     if (!match.ReadOnly || match.Frame != frame || marks.Any(m => m.Bounds == match.Bounds))
                         throw new InvalidOperationException("Guide targets must be distinct");
@@ -199,7 +201,7 @@ public partial class DesktopBar
                 bool mismatch = false;
                 try
                 {
-                    match = step.Action == DesktopAction.Point ? await ResolvePoint(step, review, Check, ct) :
+                    match = step.Action == DesktopAction.Point ? await ResolvePoint(step, review, Check, ct, displays) :
                         await LocateAsync(step, ct);
                 }
                 catch (InvalidOperationException ex) when (windowTask == null && ex is not EditorIssue && step.Action == DesktopAction.Fill && step.Target != null)
@@ -212,6 +214,8 @@ public partial class DesktopBar
                     mismatch = true;
                 }
                 Check();
+                if (displays != null && step.Point is { } pixel &&
+                    (issued || !match.ReadOnly && !displays.Hits(pixel, match.Bounds))) throw new StaleView();
                 match = WithEvidence(match,intent,i+1);
                 if (windowTask != null) match = windowTask.Bind(match);
                 if (!match.ReadOnly) resultGate?.Verify(match);
@@ -222,6 +226,7 @@ public partial class DesktopBar
                 carry = false;
                 if (match.AlreadySet)
                 {
+                    intent?.AlreadySatisfied(i + 1);
                     touched = true;
                     Hint.Text = prefix + match.SatisfiedLabel;
                     continue;
@@ -234,14 +239,18 @@ public partial class DesktopBar
                 {
                     Hint.Text = "已标出位置，没有点击。";
                     if (plan.Steps.Skip(i + 1).Any(s => s.Action != DesktopAction.Explain))
-                        await Task.Delay(PreviewMs + 450, ct);
+                    {
+                        // Leave an intermediate pointer visible for the current pace.
+                        // The next action will have its own cancellable preview.
+                        await Task.Delay(Math.Max(PreviewTiming.Transition, PreviewMs), ct);
+                    }
                     continue;
                 }
                 WindowFrame? before = null;
                 string? manualReason = allowSimple && !automatic && InputSinceSpeech(Native.GetForegroundWindow(),Native.LastInputTick())
                     ? "刚才有新输入，请核对当前页面后确认。" :
                     changed ? "画面有变化，请核对当前目标。" : null;
-                var previewDelay = automatic ? Task.Delay(PreviewMs, ct) : Task.CompletedTask;
+                var previewDelay = automatic ? Task.Delay(PreviewTiming.For(step.Action, PreviewMs), ct) : Task.CompletedTask;
                 if (review != null)
                 {
                     Hint.Text = "正在复核，尚未执行";

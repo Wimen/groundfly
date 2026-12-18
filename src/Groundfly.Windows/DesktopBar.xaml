@@ -4,7 +4,7 @@
  xmlns:local="clr-namespace:Groundfly.Windows"
  Title="Groundfly · 协作" SizeToContent="WidthAndHeight" WindowStyle="None" AllowsTransparency="True"
  Background="{x:Null}" ResizeMode="NoResize" ShowInTaskbar="False" Topmost="True"
- FontFamily="Segoe UI, Microsoft YaHei UI" FontSize="14" Foreground="#192541" UseLayoutRounding="True">
+ FontFamily="Segoe UI Variable Text, Segoe UI, Microsoft YaHei UI" FontSize="14" Foreground="{DynamicResource Ink}" UseLayoutRounding="True">
  <Window.Resources>
   <ResourceDictionary>
    <ResourceDictionary.MergedDictionaries>
@@ -12,7 +12,7 @@
    </ResourceDictionary.MergedDictionaries>
    <local:CompactChrome x:Key="Compact"/>
    <Style x:Key="Manual" TargetType="Button">
-    <Setter Property="Foreground" Value="White"/>
+    <Setter Property="Foreground" Value="{StaticResource OnPrimary}"/>
     <Setter Property="Background" Value="{StaticResource Primary}"/>
     <Setter Property="FontWeight" Value="SemiBold"/>
     <Setter Property="FocusVisualStyle" Value="{StaticResource RoundFocus}"/>
@@ -26,19 +26,17 @@
      <Setter.Value>
       <ControlTemplate TargetType="Button">
        <Grid>
-        <Border CornerRadius="20" Background="{TemplateBinding Background}" BorderThickness="1" BorderBrush="{StaticResource Rim}">
-         <Border.Effect><DropShadowEffect Color="#154FFF" BlurRadius="12" ShadowDepth="3" Direction="270" Opacity=".17"/></Border.Effect>
-        </Border>
+        <Border CornerRadius="19" Background="{TemplateBinding Background}"/>
         <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" VerticalAlignment="Center">
-         <Path Name="Check" Data="M1 6 L5 10 13 2" Stroke="White" StrokeThickness="1.7"
+         <Path Name="Check" Data="M1 6 L5 10 13 2" Stroke="{StaticResource OnPrimary}" StrokeThickness="1.7"
            StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round" Margin="0,0,10,0" VerticalAlignment="Center"/>
          <ContentPresenter VerticalAlignment="Center"/>
         </StackPanel>
        </Grid>
        <ControlTemplate.Triggers>
         <Trigger Property="Width" Value="60"><Setter TargetName="Check" Property="Visibility" Value="Collapsed"/></Trigger>
-        <Trigger Property="IsMouseOver" Value="True"><Setter Property="Background" Value="#174EDA"/></Trigger>
-        <Trigger Property="IsPressed" Value="True"><Setter Property="Background" Value="#103FAA"/></Trigger>
+        <Trigger Property="IsMouseOver" Value="True"><Setter Property="Background" Value="{StaticResource PrimaryHover}"/></Trigger>
+        <Trigger Property="IsPressed" Value="True"><Setter Property="Background" Value="{StaticResource PrimaryPressed}"/></Trigger>
        </ControlTemplate.Triggers>
       </ControlTemplate>
      </Setter.Value>
@@ -70,8 +68,8 @@
  <Border x:Name="Backing" Padding="16,10,16,18" Width="480" MinHeight="166">
   <StackPanel x:Name="Cards" VerticalAlignment="Top">
    <Grid x:Name="TaskStrip" Visibility="Collapsed">
-    <Border Style="{StaticResource Shadow}" CornerRadius="23"/>
-    <Border Style="{StaticResource Shell}" CornerRadius="23" Padding="14,8,8,8">
+    <Border Style="{StaticResource Shadow}" CornerRadius="17"/>
+    <Border Style="{StaticResource Shell}" CornerRadius="17" Padding="14,8,8,8">
      <DockPanel>
       <Grid DockPanel.Dock="Left" VerticalAlignment="Center">
        <Image Source="Assets/Wing.png" Width="54" Height="32" Margin="-11,0,-1,0"
@@ -87,14 +85,17 @@
         </Image.Style>
        </Image>
        <Border x:Name="TaskMic" Visibility="Collapsed" CornerRadius="15" Width="30" Height="30" Margin="0,0,9,0"
-        Background="#E7F0FF" AutomationProperties.AutomationId="TaskMicrophone" AutomationProperties.Name="语音与画面共享中"
-        ToolTip="语音与画面共享中。可以说「暂停」「继续」或「结束协作」。">
-        <Path HorizontalAlignment="Center" VerticalAlignment="Center" Stroke="#235CF1" StrokeThickness="1.7"
-         StrokeStartLineCap="Round" StrokeEndLineCap="Round" Data="M4,4 A3,3 0 0 1 10,4 V9 A3,3 0 0 1 4,9 Z M1,9 A6,6 0 0 0 13,9 M7,15 V18 M4,18 H10"/>
+        Background="{StaticResource Mist}" AutomationProperties.AutomationId="TaskMicrophone" AutomationProperties.Name="语音控制中"
+        ToolTip="说「暂停」「继续」，也可以直接改口。按 Esc 结束。">
+        <Grid IsHitTestVisible="False">
+         <Ellipse x:Name="TaskMicLevel" Stroke="{StaticResource Blue}" StrokeThickness="2" Opacity="0"/>
+         <Path HorizontalAlignment="Center" VerticalAlignment="Center" Stroke="{StaticResource Blue}" StrokeThickness="1.7"
+          StrokeStartLineCap="Round" StrokeEndLineCap="Round" Data="M4,4 A3,3 0 0 1 10,4 V9 A3,3 0 0 1 4,9 Z M1,9 A6,6 0 0 0 13,9 M7,15 V18 M4,18 H10"/>
+        </Grid>
        </Border>
       </Grid>
       <Button DockPanel.Dock="Right" Width="32" Height="32" Cursor="Hand" VerticalAlignment="Center"
-        Click="LeaveTask" ToolTip="结束协作" AutomationProperties.Name="结束协作" FocusVisualStyle="{StaticResource RoundFocus}">
+        Click="LeaveTask" ToolTip="结束协作" AutomationProperties.Name="结束协作" AutomationProperties.AutomationId="LeaveTask" FocusVisualStyle="{StaticResource RoundFocus}">
        <Button.Template>
         <ControlTemplate TargetType="Button">
          <Border x:Name="Surface" CornerRadius="16" Background="Transparent">
@@ -102,7 +103,7 @@
            Stroke="{StaticResource Muted}" StrokeThickness="1.6" StrokeStartLineCap="Round" StrokeEndLineCap="Round"/>
          </Border>
          <ControlTemplate.Triggers>
-          <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Surface" Property="Background" Value="#DFE9FA"/></Trigger>
+          <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Surface" Property="Background" Value="{StaticResource SoftHover}"/></Trigger>
          </ControlTemplate.Triggers>
         </ControlTemplate>
        </Button.Template>
@@ -114,7 +115,8 @@
       <local:ApprovalButton x:Name="TaskResume" DockPanel.Dock="Right" Style="{StaticResource Manual}"
         Click="ResumeObservation" Content="继续" Margin="4,0,6,0" AutomationProperties.Name="重新查看并继续"/>
       <StackPanel VerticalAlignment="Center" Margin="0,0,5,0">
-       <TextBlock x:Name="TaskTitle" TextTrimming="CharacterEllipsis" FontWeight="SemiBold" FontSize="15" AutomationProperties.LiveSetting="Polite"/>
+       <TextBlock x:Name="TaskTitle" TextTrimming="CharacterEllipsis" FontWeight="SemiBold" FontSize="15" AutomationProperties.LiveSetting="Polite"
+         ToolTip="{Binding Text,RelativeSource={RelativeSource Self}}"/>
        <TextBlock x:Name="TaskDetail" Foreground="{StaticResource Muted}" FontSize="12" TextWrapping="Wrap" Margin="0,2,0,0"/>
       </StackPanel>
      </DockPanel>
@@ -154,7 +156,7 @@
       <Grid Grid.Column="1" x:Name="EntryPanel" MinHeight="42" Margin="0,0,8,0">
        <TextBox Name="Command" AutomationProperties.Name="桌面指令" TextChanged="Changed" VerticalContentAlignment="Center"
          MaxLength="800" TextWrapping="Wrap" MaxLines="3" Padding="0,2" BorderThickness="0" FontSize="16" Background="Transparent"
-         CaretBrush="{StaticResource Signal}" Foreground="{StaticResource Ink}" SelectionBrush="#80ABDA" VerticalScrollBarVisibility="Hidden"
+         CaretBrush="{StaticResource Blue}" Foreground="{StaticResource Ink}" SelectionBrush="#80ABDA" VerticalScrollBarVisibility="Hidden"
          AutomationProperties.HelpText="试试输入「打开浏览器」。Enter 提交，Shift+Enter 仅预览本机操作，按住 F9 本机听写，Ctrl+Enter 看屏发送，Ctrl+Shift+Enter 分步处理当前窗口，Ctrl+Shift+Space 说一句，Esc 收起。"/>
        <TextBlock x:Name="Placeholder" Text="试试「打开浏览器」" Foreground="{StaticResource Muted}" FontSize="16"
          TextTrimming="CharacterEllipsis" AutomationProperties.LiveSetting="Polite"
@@ -188,8 +190,8 @@
         <Button.Style>
          <Style TargetType="Button">
           <Setter Property="Visibility" Value="Collapsed"/>
-          <Setter Property="Background" Value="#E8F0FF"/>
-          <Setter Property="Foreground" Value="#194FC6"/>
+          <Setter Property="Background" Value="{StaticResource Tint}"/>
+          <Setter Property="Foreground" Value="{StaticResource Muted}"/>
           <Setter Property="FontSize" Value="13"/>
           <Setter Property="FontWeight" Value="SemiBold"/>
           <Setter Property="Cursor" Value="Hand"/>
@@ -212,8 +214,8 @@
             </MultiDataTrigger.Conditions>
             <Setter Property="Visibility" Value="Visible"/>
            </MultiDataTrigger>
-           <Trigger Property="IsMouseOver" Value="True"><Setter Property="Background" Value="#D6E6FF"/></Trigger>
-           <Trigger Property="IsPressed" Value="True"><Setter Property="Background" Value="#C0D9FF"/></Trigger>
+           <Trigger Property="IsMouseOver" Value="True"><Setter Property="Background" Value="{StaticResource Mist}"/></Trigger>
+           <Trigger Property="IsPressed" Value="True"><Setter Property="Background" Value="{StaticResource SoftHover}"/></Trigger>
           </Style.Triggers>
          </Style>
         </Button.Style>
@@ -286,7 +288,7 @@
         </local:InputWaveform>
         <StackPanel VerticalAlignment="Center">
          <DockPanel x:Name="LivePanel" Visibility="Collapsed" Margin="0,0,0,3" TextElement.FontSize="12" TextElement.Foreground="{StaticResource Muted}">
-          <Ellipse Width="7" Height="7" Margin="0,0,6,0" Fill="{StaticResource Signal}" VerticalAlignment="Center">
+          <Ellipse Width="7" Height="7" Margin="0,0,6,0" Fill="{StaticResource Blue}" VerticalAlignment="Center">
            <Ellipse.Style>
             <Style TargetType="Ellipse">
              <Setter Property="Visibility" Value="Collapsed"/>
@@ -332,6 +334,24 @@
            </Style>
           </TextBlock.Style>
          </TextBlock>
+         <!-- Keep the capture state, skip and exit affordances in the
+              same column as the voice turn, even on a narrow display. -->
+         <Border x:Name="SharingNotice" Visibility="{Binding Visibility,ElementName=LivePanel}"
+           Margin="0,3,0,0" TextElement.FontSize="12" TextElement.Foreground="{StaticResource Muted}">
+          <WrapPanel Orientation="Horizontal">
+           <StackPanel Orientation="Horizontal">
+            <Path Data="M2 2 H12 Q13 2 13 3 V9 Q13 10 12 10 H2 Q1 10 1 9 V3 Q1 2 2 2 Z M7 10 V13 M4 13 H10"
+              Stroke="{StaticResource Muted}" StrokeThickness="1.1" StrokeLineJoin="Round"
+              VerticalAlignment="Center" Margin="0,0,5,0"/>
+            <TextBlock x:Name="ShareStatus" Text="共享中" AutomationProperties.LiveSetting="Polite"/>
+           </StackPanel>
+           <TextBlock x:Name="SkipShortcut" Visibility="Collapsed" Text="  ·  F8 跳过本轮"/>
+           <Button x:Name="SkipNow" Visibility="Collapsed" Content="跳过本轮" Click="SkipTurn"
+             Margin="6,-3,0,-3" Padding="6,3" FontSize="12" Foreground="{StaticResource Ink}"
+             Background="{StaticResource Tint}" BorderThickness="0" Cursor="Hand" ToolTip="F8 已被占用，点击跳过本轮"/>
+           <TextBlock x:Name="StopShortcut" Text="  ·  Esc 结束" TextWrapping="Wrap"/>
+          </WrapPanel>
+         </Border>
         </StackPanel>
        </DockPanel>
       </Border>
@@ -345,7 +365,7 @@
      <ItemsControl.ItemTemplate>
       <DataTemplate>
        <DockPanel Margin="0,2" TextElement.FontSize="13">
-        <Path Data="M1,5 L5,9 L12,1" Stroke="#08795D" StrokeThickness="1.8" StrokeStartLineCap="Round"
+        <Path Data="M1,5 L5,9 L12,1" Stroke="{StaticResource Positive}" StrokeThickness="1.8" StrokeStartLineCap="Round"
          StrokeEndLineCap="Round" StrokeLineJoin="Round" Margin="0,0,9,0" VerticalAlignment="Center"/>
         <TextBlock Text="{Binding}" TextTrimming="CharacterEllipsis" Foreground="{StaticResource Muted}"/>
        </DockPanel>
@@ -366,19 +386,6 @@
       </StackPanel>
      </DataTemplate></ListBox.ItemTemplate>
     </ListBox>
-   </Border>
-   <Border x:Name="SharingNotice" Visibility="{Binding Visibility,ElementName=LivePanel}" HorizontalAlignment="Center" Margin="0,8,0,0"
-     Style="{StaticResource Shell}" Padding="11,4" TextElement.FontSize="12" TextElement.Foreground="{StaticResource Muted}">
-    <WrapPanel Orientation="Horizontal">
-     <Path Data="M7 1 L13 3 V6 C13 10 10 12 7 14 C4 12 1 10 1 6 V3 Z M4 7 L6 9 10 5"
-       Stroke="{StaticResource Muted}" StrokeThickness="1.1" StrokeLineJoin="Round" VerticalAlignment="Center" Margin="0,0,6,0"/>
-     <TextBlock x:Name="ShareStatus" Text="共享中" AutomationProperties.LiveSetting="Polite"/>
-     <TextBlock x:Name="SkipShortcut" Visibility="Collapsed" Text="  ·  F8 跳过本轮"/>
-     <Button x:Name="SkipNow" Visibility="Collapsed" Content="跳过本轮" Click="SkipTurn"
-       Margin="8,-3,0,-3" Padding="6,3" FontSize="12" Foreground="{StaticResource Ink}"
-       Background="#EFF3F7" BorderThickness="0" Cursor="Hand" ToolTip="F8 已被占用，点击跳过本轮"/>
-     <TextBlock x:Name="StopShortcut" Text="  ·  Esc 结束"/>
-    </WrapPanel>
    </Border>
   </StackPanel>
  </Border>

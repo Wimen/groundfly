@@ -12,7 +12,7 @@ internal sealed record CollaborationView(DesktopTarget Target, WindowFrame? Fram
     uint? Tick, string Facts, BrowserControls.Settings? Page, BoardPage? Board)
 {
     public static CollaborationView Read(DesktopTarget target, long revision, bool requirePage,
-        bool restricted, CancellationToken ct, bool offerExisting=false, bool boundExisting=false)
+        bool restricted, CancellationToken ct, bool offerExisting=false, bool boundExisting=false, bool inspectBoard=true)
     {
         ct.ThrowIfCancellationRequested();
         var before = Native.LastInputTick();
@@ -25,7 +25,7 @@ internal sealed record CollaborationView(DesktopTarget Target, WindowFrame? Fram
         WindowFrame? capture=null;
         WindowFrame BoardFrame()=>capture??=WindowFrame.CaptureBoard(target,ct);
         string facts = "当前应用的客户区画面。";
-        if (BrowserWindow.IsBrowser(target,true))
+        if (inspectBoard && BrowserWindow.IsBrowser(target,true))
         {
             if (boundExisting) (page,board)=ExistingBoard.Observe(target,ct,true,BoardFrame());
             else

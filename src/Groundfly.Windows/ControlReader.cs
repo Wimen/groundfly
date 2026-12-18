@@ -61,6 +61,7 @@ internal static class ControlReader
         ct.ThrowIfCancellationRequested();
         var clock = Stopwatch.StartNew();
         var scope = ControlScope.Read(target);
+        if (labels) ChromiumAccessibility.Prepare(target,scope,ct);
         var request = Properties();
         AutomationElement root;
         using (request.Activate()) root = AutomationElement.FromHandle(scope.Handle);

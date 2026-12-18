@@ -1,49 +1,40 @@
-# Speaking over a pending edit
+# Interrupting a voice request
 
-[Windows checks](validation.md) · [Live correction](validation.md#spoken-correction) · [中文说明](review.zh-CN.md)
+[Windows controls](README.md#controls) · [English guide](../README.md) · [简体中文](../README.zh-CN.md) · [Windows checks](validation.md)
 
-Speak again while an earlier title is still in preview, or press **F8** to skip the request. Use **Esc** to end sharing. Once Windows delivers input, cancellation cannot recall it. For more time to react, select **Normal** or **Slow** under [operation speed](settings-qwen.png).
+**If a preview looks wrong, press F8.** Groundfly can stop pending work, but Windows may already have delivered a click or keystroke. If a title changed before you interrupted a checkbox preview, the new title stays in place.
 
-## How a pending request stops
+| Situation | What to do |
+| --- | --- |
+| A pending voice request or edit | Press **F8** or click **跳过本轮** when shown. The microphone stays available for your next request. |
+| An ongoing task with a microphone indicator | Press **F8** or say “Pause.” While paused, the microphone keeps listening. Say “Continue,” give a correction or click **继续**. Groundfly checks the screen again before proceeding. |
+| You want to end the session | Press **Esc** or use the stop control. To quit the app, right-click the wing and choose **退出 Groundfly**. |
 
-The [detector](../src/Groundfly.Core/SpeechOnset.cs) estimates stable background sound. A sustained rise can trigger local cancellation before the provider recognizes a new utterance. [Microphone capture](../src/Groundfly.Core/LiveCapture.cs) continues to stream the original audio. A new sound can also stop a preview when nobody spoke.
-
-Qwen compares a usable speech start time with the audio already captured at the last skip. When overlapping sounds cannot be matched reliably, Groundfly can end the share and ask for a fresh session. [Delayed speech tests](../tests/Groundfly.Tests/DelayedSpeechTests.cs) cover repeated skips, reordered starts and merged utterances. The [Windows test](../tests/Groundfly.Windows.Tests/DelayedFocusTests.cs) checks that delayed requests do not revive a cancelled edit.
-
-In the [Qwen correction test](validation.md#spoken-correction), the app withdrew permission for the old edit 34 ms after the first audible block of the correction. This is a single paced replay on hosted Windows. It does not measure microphone capture or how long someone takes to notice a preview.
+You can also speak over a preview. The [local detector](../src/Groundfly.Core/SpeechOnset.cs) looks for sustained sound in 10 ms slices. The [microphone reader](../src/Groundfly.Core/LiveCapture.cs) can withdraw a pending action before Qwen finishes recognizing the correction. Quiet speech may arrive too late, and sustained noise can also interrupt a turn. If spoken replies are enabled, headphones help keep the microphone from picking up the speaker.
 
 ## Is the preview long enough?
 
-Fast is the default. Use Normal to demonstrate spoken corrections. With a steady background and the second voice arriving 350 ms after a preview appeared, the local detector met the Fast deadline in 0 of 60 replays. It met the Normal deadline in all 60. Very soft speech can be missed even at Slow.
+While idle, press **Ctrl+Alt+Shift+G** to open settings. Under **操作速度**, choose **Slow** for more time to intervene. **Normal** is the default. Groundfly saves the [speed preference](../src/Groundfly.Windows/PacePreference.cs) separately from the API key. Changing speed never skips a required confirmation.
 
-| Background | Voice gain | Second voice starts after preview | Fast (430 ms) | Normal (850 ms) | Slow (1,500 ms) |
-| --- | --- | ---: | ---: | ---: | ---: |
-| Quiet | Original | 250 ms | 56/60 | 60/60 | 60/60 |
-| Noise | Original | 250 ms | 43/60 | 60/60 | 60/60 |
-| Noise | Original | 350 ms | 0/60 | 60/60 | 60/60 |
-| Noise | −12 dB | 250 ms | 27/60 | 60/60 | 60/60 |
-| Noise | −24 dB | 250 ms | 0/60 | 0/60 | 1/60 |
+For actions you allow to run automatically, the [preview timer](../src/Groundfly.Core/PreviewTiming.cs) gives you a chance to interrupt. The last two columns count corrections detected before the **edit** deadline in an offline replay.
 
-The [offline replay](measure-preview.cs) uses 15 synthetic Mandarin recordings at four offsets in a 40 ms audio block, with the default noise seed `20261216` and noise at −36 dBFS. The table counts detections strictly before each deadline. The delays are fixed inputs. No human reaction time, device buffering, UI rendering or network delay is included.
+| Speed | Open or switch app | Edit | Original volume | Volume reduced by 24 dB |
+| --- | ---: | ---: | ---: | ---: |
+| Slow (慢) | 1,500 ms | 1,500 ms | 88/88 | 85/88 |
+| Normal (正常) | 650 ms | 850 ms | 88/88 | 71/88 |
+| Fast (快) | 430 ms | 430 ms | 0/88 | 0/88 |
 
-Run from the repository root with .NET 10. The second command changes the noise seed.
+Each correction began 350 ms into the preview. At Fast, only 80 ms remained. The [replay](measure-preview.cs) used 22 synthetic Mandarin clips at four positions within a 40 ms audio block, with background noise at −36 dBFS and seed `20261216`. It measures local detection only. Human reaction time, microphone buffering, rendering and WebRTC latency are outside the test.
 
-~~~sh
+## What happens after an interruption?
+
+In 0.2.0, [Qwen 3.8 Omni receives audio and video over WebRTC](../src/Groundfly.Windows/Media/DesktopMedia.cs). A [task pause](../src/Groundfly.Core/TaskVoice.cs) invalidates the previous observation. A late reply cannot resume a newer pause. A [desktop receipt](../src/Groundfly.Core/DesktopProgress.cs) distinguishes issued steps from verified changes. If the session ends unexpectedly, check the document before clicking the wing to start again.
+
+To reproduce the replay and run the offline tests, use the .NET 10 SDK from the repository root. No key or microphone is required.
+
+```sh
 dotnet run --file docs/measure-preview.cs
-dotnet run --file docs/measure-preview.cs -- 1
-~~~
-
-## Reproduce the checks
-
-Run `dotnet run --project tests/Groundfly.Tests -c Release` with .NET 10. [SpeechOnsetTests](../tests/Groundfly.Tests/SpeechOnsetTests.cs) covers the 15 checked-in clips, three packet sizes and three steady noise levels, plus short taps, repeated clicks, falling noise, same-tone gain and two successive interruptions. [LiveBoundaryTests](../tests/Groundfly.Tests/LiveBoundaryTests.cs) checks a delayed server notification after F8. [ConversationTests](../tests/Groundfly.Tests/ConversationTests.cs) and [MossLiveTests](../tests/Groundfly.Tests/MossLiveTests.cs) exercise blocked sends using scripted provider events. These tests need no API key.
-
-On an interactive Windows desktop, build `Groundfly.slnx` in Release, then run the two cases separately.
-
-```powershell
-dotnet run --project tests/Groundfly.Windows.Tests -c Release --no-build -- --redirect-quiet
-dotnet run --project tests/Groundfly.Windows.Tests -c Release --no-build -- --redirect-ambient
+dotnet run --project tests/Groundfly.Tests -c Release
 ```
 
-The [Windows fixture](../tests/Groundfly.Windows.Tests/PracticeTests.cs) sends the same two recordings into a practice window. Both start with one second of background. The ambient case adds a continuous 150 Hz tone at −35.9 dBFS, including the wait for the first preview. The mock withholds its second speech notification until Groundfly has revoked the old preview. The test reads the external field while it should still be empty, expects one automatic edit and verifies the revised title in the app’s own preview. Offline playback is accelerated, so **its log times do not measure live latency**.
-
-The [live workflow](../.github/workflows/compare.yml) offers the same two scenarios with a Qwen connection. They require billing consent and recording disabled. See [the workflow guide](voice-trials.md).
+The [earlier live correction trial](validation.md#spoken-correction) used a WebSocket build. See [current validation](validation.md#current-windows-build) for the status of 0.2.0.

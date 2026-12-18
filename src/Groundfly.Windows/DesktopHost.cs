@@ -18,8 +18,16 @@ internal sealed class DesktopHost
     bool quitting;
     nint Handle => new WindowInteropHelper(dock).Handle;
 
+#if GROUNDFLY_FIXTURES
+    readonly bool typedFixture;
+    internal DesktopHost(bool typedFixture=false)
+#else
     internal DesktopHost()
+#endif
     {
+#if GROUNDFLY_FIXTURES
+        this.typedFixture=typedFixture;
+#endif
         dock = new FloatingDock((window,voice) => Open(window,voice,true), () => Preferences(true), Quit);
         dock.QuickStartItem.Visibility = Visibility.Visible;
         dock.QuickStartItem.Click += (_,_) => ShowQuickStart();
@@ -53,17 +61,32 @@ internal sealed class DesktopHost
         Application.Current.MainWindow = dock;
         ShowDock();
         seenQuickStart = QuickStartWindow.Seen;
+#if GROUNDFLY_FIXTURES
+        if (typedFixture) return true;
+#endif
         if (!seenQuickStart) ShowQuickStart();
         return true;
+    }
+
+    internal void Identify()
+    {
+        if (!quitting && bar == null && settings == null && quickStart == null && dock.IsVisible)
+            dock.Identify();
     }
 
     void ShowQuickStart()
     {
         if (quitting || !dock.IsVisible || bar != null || settings != null || quickStart != null) return;
-        quickStart = new QuickStartWindow(dock,shortcutAvailable);
-        quickStart.CloseButton.Click += (_,_) => ClearQuickStart(true);
-        quickStart.Closed += (_,_) => quickStart = null;
-        quickStart.Show();
+        var card = quickStart = new QuickStartWindow(dock,shortcutAvailable);
+        card.CloseButton.Click += (_,_) => ClearQuickStart(true);
+        card.QuickVoice.Click += (_,_) =>
+        {
+            if (!card.IsVisible || quickStart != card) return;
+            if (dock.VoiceReady) Open(GetForegroundWindow(),true,true);
+            else Preferences(true);
+        };
+        card.Closed += (_,_) => quickStart = null;
+        card.Show();
     }
 
     void ClearQuickStart(bool clicked)
@@ -77,7 +100,11 @@ internal sealed class DesktopHost
     void ShowDock()
     {
         if (quitting) return;
-        dock.SetConfigured(CloudProfile.ForDesktop() != null);
+#if GROUNDFLY_FIXTURES
+        dock.SetConfigured(CloudProfile.ForDesktop()!=null,typedFixture);
+#else
+        dock.SetConfigured(CloudProfile.ForDesktop()!=null);
+#endif
         dock.Show();
     }
 
@@ -110,17 +137,38 @@ internal sealed class DesktopHost
         if (settings != null) settings.Activate();
         else if (w == Setup) Preferences();
         else if (bar != null) bar.Close();
-        else Open(GetForegroundWindow(),false);
+#if GROUNDFLY_FIXTURES
+        else if (typedFixture) Open(GetForegroundWindow(),false);
+#endif
+        else Open(GetForegroundWindow(),true);
         return 0;
     }
 
     bool Open(nint foreground,bool voice,bool clicked = false)
     {
         if (bar != null || settings != null || quitting) return false;
+#if GROUNDFLY_FIXTURES
+        bool compose=typedFixture && !voice;
+#else
+        const bool compose=false;
+#endif
+        if (!compose && !dock.VoiceReady)
+        {
+            Preferences(clicked);
+            return true;
+        }
         ClearQuickStart(clicked);
         try
         {
             var current = new DesktopBar(DesktopTarget.ForDesktop(foreground),dock.Anchor,dispatch);
+#if GROUNDFLY_FIXTURES
+            if (compose)
+            {
+                if (!dock.VoiceReady) current.RequireVoiceSetup(() => ConfigureFromBar(current));
+            }
+            else
+#endif
+            current.PrepareVoiceEntry();
             bar = current;
             current.Closed += (_,_) =>
             {
@@ -131,7 +179,7 @@ internal sealed class DesktopHost
             dock.Hide();
             current.Show();
             if (!current.IsActive && !current.Activate()) { current.Close(); return false; }
-            if (voice) current.BeginVoice();
+            if (!compose) current.BeginVoice();
             return true;
         }
         catch (Exception)
@@ -142,6 +190,19 @@ internal sealed class DesktopHost
             return false;
         }
     }
+
+#if GROUNDFLY_FIXTURES
+    // Opening preferences from the microphone keeps the draft and desktop
+    // target in place. A successful save does not start capture.
+    bool ConfigureFromBar(DesktopBar current)
+    {
+        if (settings != null || quitting || current != bar || !current.IsVisible) return false;
+        settings = new ConnectionDialog { Owner = current, FirstRun = true, ShowInTaskbar = false, Topmost = true };
+        try { return settings.ShowDialog() == true && CloudProfile.ForDesktop() != null; }
+        finally { settings = null; }
+    }
+
+#endif
 
     void Quit()
     {

@@ -14,6 +14,7 @@ AppPublisher=Groundfly
 AppPublisherURL=https://github.com/Wimen/groundfly
 AppUpdatesURL=https://github.com/Wimen/groundfly/releases
 VersionInfoVersion={#AppVersion}
+VersionInfoProductVersion={#AppVersion}
 VersionInfoDescription=Groundfly Setup
 VersionInfoProductName=Groundfly
 MinVersion=10.0
@@ -26,6 +27,7 @@ DisableProgramGroupPage=yes
 DisableWelcomePage=yes
 DisableReadyPage=yes
 AppMutex=Groundfly.DesktopHost
+SetupMutex=Groundfly.UserSetup
 CloseApplications=no
 RestartApplications=no
 UninstallDisplayName=Groundfly
@@ -53,16 +55,16 @@ DialogFontSize=9
 WelcomeFontName=Microsoft YaHei UI
 
 [Messages]
-SetupWindowTitle=Groundfly
-WizardSelectTasks=安装 Groundfly
+SetupWindowTitle=%1
+WizardSelectTasks=安装 Groundfly {#AppVersion}
 SelectTasksDesc=仅安装到当前 Windows 账户。
-SelectTasksLabel2=可以从「开始」菜单打开 Groundfly。%n默认不会随 Windows 启动。
+SelectTasksLabel2=以后从「开始」菜单打开。Groundfly 不会开机自启。%n更新时会保留你的设置。
 ButtonNext=安装(&I)
 FinishedHeadingLabel=Groundfly 已安装
-FinishedLabel=点击蓝色翼标，输入「打开记事本」，按 Enter。%n%n也可以按 Ctrl+Alt+G 唤出输入框。
-ClickFinish=按 Esc 结束协作。鼠标移到翼标上，点 × 退出。
-SetupAppRunningError=%1 正在运行。%n%n请将鼠标移到翼标上，点击 × 退出，再点「确定」继续安装。
-UninstallAppRunningError=%1 正在运行。%n%n请将鼠标移到翼标上，点击 × 退出，再点「确定」继续卸载。
+FinishedLabel=点屏幕上方的翼标配置语音，再点一次开始。%n看到「正在听」，说「打开浏览器」。
+ClickFinish=按 Esc 结束协作。右键点击翼标可退出。
+SetupAppRunningError=%1 正在运行。%n%n按 Esc 结束协作，右键点击翼标，选择「退出 Groundfly」。%n退出后点「确定」继续安装。
+UninstallAppRunningError=%1 正在运行。%n%n按 Esc 结束协作，右键点击翼标，选择「退出 Groundfly」。%n退出后点「确定」继续卸载。
 ConfirmUninstall=要卸载 %1 吗？%n%n此账户的设置和已保存的密钥会保留。
 
 [Tasks]

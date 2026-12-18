@@ -55,10 +55,37 @@ internal static class SpeechOnsetTests
     {
         var fixtures = Directory.GetFiles(Path.Combine(AppContext.BaseDirectory, "TestAudio"), "*.wav")
             .Order().Select(Fixture).ToArray();
-        check(fixtures.Length >= 15, "interrupt tests include all 15 shipped Mandarin voice clips");
+        check(fixtures.Length >= 22, $"interrupt tests include all {fixtures.Length} shipped Mandarin voice clips");
+        foreach (var action in Enum.GetValues<DesktopAction>())
+        {
+            bool guide = action is DesktopAction.Point or DesktopAction.Annotation or DesktopAction.ScreenNote or DesktopAction.Explain;
+            bool foreground = action is DesktopAction.OpenApp or DesktopAction.Switch;
+            int normal = guide ? 0 : foreground ? 650 : 850;
+            check(PreviewTiming.For(action) == normal && PreviewTiming.For(action, -1) == normal &&
+                PreviewTiming.For(action, PreviewTiming.Fast) == (guide ? 0 : 430) &&
+                PreviewTiming.For(action, PreviewTiming.Slow) == (guide ? 0 : 1500),
+                $"{action} preview keeps the selected pace with a bounded fallback and immediate visual guidance");
+        }
         foreach (int block in new[] { 20, 40, 80 })
         {
             string suffix = $" ({block} ms blocks)";
+            // At 40 ms per packet a tap can straddle two packets, and at
+            // 80 ms it can fit inside a single one. Neither is 80 ms of speech.
+            foreach (int duration in new[] { 12, 40, 60 })
+            {
+                var quietTaps = Signal(4000, i => i % (453 * 16) < duration * 16 ? Tone(i, 320, 0.06) : 0);
+                check(Starts(quietTaps, block).Count == 0, $"{duration} ms repeated taps in quiet do not revoke a preview" + suffix);
+                var random = new Random(2);
+                var noisyTaps = Signal(4000, i => (random.NextDouble() * 2 - 1) * 0.016 * Math.Sqrt(3) +
+                    (i > Rate && i % (453 * 16) < duration * 16 ? Tone(i, 320, 0.06) : 0));
+                check(Starts(noisyTaps, block).SequenceEqual([0]),
+                    $"{duration} ms repeated taps on broadband noise do not cause a second onset" + suffix);
+            }
+            var quietRandom = new Random(21);
+            var quietWord = Signal(4000, i => (quietRandom.NextDouble() * 2 - 1) * 0.016 * Math.Sqrt(3) +
+                (i - Lead is >= 0 and < 4800 ? Tone(i, 380, 0.013) : 0));
+            check(Starts(quietWord, block) is [0, >= Lead and < Lead + 1600],
+                "a sustained soft voiced rise interrupts over steady broadband sound" + suffix);
             var bed = Signal(4000, i => Tone(i, 150, 0.016));
             check(Starts(bed, block).SequenceEqual([0]) && Starts(Signal(4000, _ => 0.08), block).Count == 0,
                 "a steady tone causes at most one start and a DC offset causes none" + suffix);

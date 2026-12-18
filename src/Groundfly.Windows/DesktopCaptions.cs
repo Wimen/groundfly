@@ -53,6 +53,7 @@ public partial class DesktopBar
 
     void HideMedia()
     {
+        RetireDraft();
         RetireCue();
         learning?.Cancel();
         learning = null;
@@ -65,6 +66,7 @@ public partial class DesktopBar
         ComposerMode();
         Orb.Working(false);
         Waveform.Level(null);
+        if (voiceEntry) return;
         EntryPanel.Visibility = Visibility.Visible;
         if (IsVisible && IsActive) Command.Focus();
     }

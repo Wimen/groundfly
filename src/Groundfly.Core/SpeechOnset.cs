@@ -7,39 +7,33 @@ namespace Groundfly.Core;
 internal sealed class SpeechOnset
 {
     const int SamplesPerMs = 16;
-    internal const int Attack = 80 * SamplesPerMs;
+    const int Attack = 80 * SamplesPerMs;
     const int Release = 200 * SamplesPerMs;
     const int StableWindow = 480 * SamplesPerMs;
     const int MaxSpike = 60 * SamplesPerMs;
     const int SpikeBudget = 180 * SamplesPerMs;
-    const double MinimumRms = 0.012;
+    const double MinimumRms = 0.010;
     int voicedSamples, quietSamples;
-    bool high;
+    bool high, quietSupport;
     double floor = 0.0015;
 
     int stableSamples, belowSamples, totalSpikeSamples, spikeSamples;
-    double stableMin, stableMax, background, backgroundSlope;
+    double stableMin, stableMax, background, backgroundSlope, slopeSum;
     bool sameTone;
 
     public double Level { get; private set; }
     internal int VoicedSamples => voicedSamples;
+    // Require extra evidence when a soft slice contributes to the attack,
+    // so a marginal noisy edge cannot turn a short click into an onset.
+    internal int RequiredSamples => Attack + (quietSupport ? 20 * SamplesPerMs : 0);
 
     public bool Push(ReadOnlySpan<byte> pcm)
     {
-        var rms = Measure(pcm, out var slope);
+        var rms = Measure(pcm, out _);
         Level = Math.Clamp(rms * 9, 0, 1);
 
-        // Preserve the quiet-room meter and packet timing. A loud packet
-        // may contain a short click. Use 10 ms slices for learning the
-        // background and for subsequent rises over that background.
-        bool usePacket = background == 0;
-        if (usePacket)
-        {
-            if (!high) stableSamples = 0;
-            if (Observe(rms, pcm.Length / 2, slope)) return true;
-            if (!high) return false;
-        }
-
+        // Measure actual 10 ms slices. One key tap crossing a packet
+        // boundary must not count as two 40 ms blocks of speech.
         const int bytesPerSlice = 2 * 10 * SamplesPerMs;
         while (!pcm.IsEmpty)
         {
@@ -47,7 +41,7 @@ internal sealed class SpeechOnset
             pcm = pcm[slice.Length..];
             var level = Measure(slice, out var partSlope);
             FollowBackground(level, slice.Length / 2, partSlope);
-            if (usePacket || !Observe(level, slice.Length / 2, partSlope)) continue;
+            if (!Observe(level, slice.Length / 2, partSlope)) continue;
             // LiveCapture counts the entire packet before asking for the
             // onset offset. Include the tail after a mid-packet detection.
             voicedSamples += pcm.Length / 2;
@@ -61,9 +55,17 @@ internal sealed class SpeechOnset
         // A new rise must stand clear of the background. Once heard,
         // tolerate quieter syllables without repeatedly declaring a start.
         var threshold = background == 0 ? 3.5 * floor : (high ? 1.2 : 1.6) * background;
-        if (rms < Math.Max(MinimumRms, threshold))
+        var strong = rms >= Math.Max(MinimumRms, threshold);
+        // A quieter vowel may raise the RMS only slightly while decreasing
+        // the normalized first difference of a stable broadband background.
+        // In quiet, reject low hum and unvoiced hiss on the soft path.
+        var soft = background == 0
+            ? floor < 0.003 && rms > Math.Max(3 * floor, 0.006) && slope is >= 0.12 and <= 1.0
+            : backgroundSlope > 1.15 && rms > 1.05 * background && slope < Math.Min(1.414, backgroundSlope) * 0.9;
+        if (!strong && !soft)
         {
             voicedSamples = 0;
+            quietSupport = false;
             quietSamples += count;
             if (quietSamples >= Release)
             {
@@ -78,9 +80,10 @@ internal sealed class SpeechOnset
         if (!high)
             sameTone = background > 0 && (voicedSamples == 0 || sameTone) &&
                 backgroundSlope is > 0 and < 0.28 && Math.Abs(backgroundSlope - slope) < 0.012;
+        quietSupport |= !strong;
         voicedSamples += count;
         quietSamples = 0;
-        if (high || voicedSamples < Attack) return false;
+        if (high || voicedSamples < RequiredSamples) return false;
         high = true;
         return !sameTone;
     }
@@ -109,24 +112,26 @@ internal sealed class SpeechOnset
             stableSamples = 0;
         }
         spikeSamples = 0;
-        if (!high || rms is < 0.009 or > 0.05)
+        if (!high || rms is < 0.006 or > 0.05)
         {
             stableSamples = 0;
             return;
         }
         if (stableSamples == 0 || rms * 1.25 < stableMax)
         {
+            slopeSum = 0;
             stableMin = stableMax = rms;
             stableSamples = totalSpikeSamples = 0;
         }
         stableMin = Math.Min(stableMin, rms);
         stableMax = Math.Max(stableMax, rms);
         stableSamples += count;
+        slopeSum += slope * count;
         if (stableSamples < StableWindow) return;
         background = (stableMin + stableMax) * 0.5;
-        backgroundSlope = slope;
+        backgroundSlope = slopeSum / stableSamples;
         stableSamples = belowSamples = totalSpikeSamples = 0;
-        high = false;
+        high = quietSupport = false;
         quietSamples = Release;
         voicedSamples = 0;
     }

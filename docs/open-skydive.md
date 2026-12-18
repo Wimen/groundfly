@@ -1,5 +1,7 @@
 # When the desktop can respond before a plan is ready
 
+> **Earlier engineering notes.** For the 0.2.0 voice app, see the [current architecture](architecture.md) and [validation record](validation.md#current-windows-build).
+
 [Available commands](architecture.md#commands-available-to-the-model) · [Skydive and OpenDive](skydive-notes.md) · [Windows validation](validation.md)
 
 A request such as “会议主题输入项目复盘，然后勾选显示议程” has two targets. The assistant can outline the title while it waits to learn the second step. The confirmation clock starts only after the complete plan arrives and the application is checked again.

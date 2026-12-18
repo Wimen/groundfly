@@ -157,12 +157,19 @@ internal static class CanvasNode
         void RelationCount(); void Relation(); void Relations(); void ExtendedRoleId(); void ScrollTo();
         void ScrollToPoint(); void GroupPosition(); void States(); void ExtendedRole(); void LocalizedExtendedRole();
         void ExtendedStateCount(); void ExtendedStates(); void LocalizedExtendedStates(); void UniqueId();
-        void WindowHandle(); void IndexInParent(); void Locale(); void Attributes();
+        [PreserveSig] int WindowHandle(out nint handle); void IndexInParent(); void Locale(); void Attributes();
         // IAccessible2_2::get_attribute
         [PreserveSig] int Attribute([MarshalAs(UnmanagedType.BStr)] string key,
             [MarshalAs(UnmanagedType.Struct)] out object? value);
     }
 
+    internal static nint Owner(Accessibility.IAccessible a)
+    {
+        var iid=typeof(IAccessible2_2).GUID;
+        return a is IServiceProvider services &&
+            services.QueryService(typeof(Accessibility.IAccessible).GUID,iid,out var node)==0 && node!=null &&
+            node.WindowHandle(out var h)==0 ? h : 0;
+    }
     internal static bool At(Point at,Rect expected)
     {
         var point=new WindowNavigation.Point { X=(int)at.X,Y=(int)at.Y };

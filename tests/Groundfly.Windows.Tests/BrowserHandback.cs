@@ -81,6 +81,8 @@ internal sealed partial class BrowserResultFixture
                 for(int n=0;n<6 && accessible!=null;n++)
                 {
                     var ok=WindowFromAccessibleObject(accessible,out var own)==0;
+                    nint ia=CanvasNode.Owner(accessible);
+                    Console.WriteLine($"FIXTURE IA2 owner level={n} same={ia==renderer} root={ia==scope.Handle} valid={ia!=0}");
                     Console.WriteLine($"FIXTURE MSAA level={n} hwnd={ok} "+Describe(scope,own,renderer,nativePoint));
                     accessible=accessible.accParent as Accessibility.IAccessible;
                 }

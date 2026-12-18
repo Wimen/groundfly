@@ -324,6 +324,9 @@ internal static partial class DesktopFollowTests
                 await Task.Delay(20,stop.Token);
             if (session.IsCompleted) await session;
             stop.Token.ThrowIfCancellationRequested();
+            if (new FrameworkElement[] { bar.Capsule, bar.LiveState, bar.Voice, bar.SharingNotice,
+                bar.Orb, bar.TaskMic, bar.TaskTitle, bar.StopTaskButton }.Any(System.Windows.Controls.ToolTipService.GetIsEnabled))
+                throw new InvalidOperationException("A popup could obscure the shared desktop during the preview");
             if (session.IsCompleted || !bar.Following || bar.CanSkip || wire.Images==0 ||
                 Native.GetForegroundWindow()!=note.Handle || bar.CurrentTarget.Handle!=note.Handle)
                 throw new InvalidOperationException($"Direct input was not ready, {Progress()}");
@@ -359,6 +362,8 @@ internal static partial class DesktopFollowTests
             bar.DispatchStarted -= Claim;
             bar.ConfirmationAvailable -= Prompt;
         }
+        if (!System.Windows.Controls.ToolTipService.GetIsEnabled(bar.LiveState))
+            throw new InvalidOperationException("The reusable bar did not restore tips after sharing ended");
     }
 
     // Simulate the user returning to the meeting, then speaking twice while

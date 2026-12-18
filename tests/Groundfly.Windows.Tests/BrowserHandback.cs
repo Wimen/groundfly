@@ -74,7 +74,33 @@ internal sealed partial class BrowserResultFixture
             Console.WriteLine("FIXTURE hit "+Describe(scope,nativePoint,renderer,nativePoint));
             Console.WriteLine($"FIXTURE rendererKnown={rendererKnown} found={renderer!=0} usable={InputSurface.Available(renderer)} "+
                 $"current={GetForegroundWindow()==target.Handle} owner={InputSurface.Available(target.Handle)}");
-            if (projected is not { } area || !bounds.Contains(area) || !tag || (canvas!=null)==stacked)
+            bool good=projected is { } area && bounds.Contains(area) && tag;
+            if(good && renderer!=0)
+            {
+                var w=TreeWalker.RawViewWalker;
+                var renderRoot=AutomationElement.FromHandle(renderer);
+                var condition=new PropertyCondition(AutomationElement.ControlTypeProperty,ControlType.Document);
+                var found=renderRoot.FindAll(TreeScope.Descendants,condition).Cast<AutomationElement>().ToArray();
+                var desktop=AutomationElement.FromHandle(scope.Handle);
+                var docs=desktop.FindAll(TreeScope.Descendants,condition).Cast<AutomationElement>().ToArray();
+                var hit=AutomationElement.FromPoint(center);
+                for(int i=0;hit!=null && hit.Current.ControlType!=ControlType.Document && i<18;i++)hit=w.GetParent(hit);
+                Console.WriteLine($"FIXTURE accessible-renderer enabled={renderRoot.Current.IsEnabled} doc={found.Length} root-docs={docs.Length} "+
+                    $"same={renderRoot.Current.NativeWindowHandle==renderer} ready={canvas!=null}");
+                foreach(var doc in found.Concat(docs).Take(4))
+                {
+                    var parent=w.GetParent(doc);
+                    var owner=parent.Current.NativeWindowHandle;
+                    var url=doc.GetCurrentPropertyValue(ValuePattern.ValueProperty,true) is string link && link==Report;
+                    var same=hit!=null && Automation.Compare(doc,hit);
+                    var isChild=Automation.Compare(parent,renderRoot);
+                    var sameGraphic=doc.FindAll(TreeScope.Descendants,new PropertyCondition(AutomationElement.ControlTypeProperty,
+                        ControlType.Image)).Cast<AutomationElement>().Any(el=>Automation.Compare(el,AutomationElement.FromPoint(center)));
+                    Console.WriteLine($"FIXTURE found-doc same={same} url={url} child={isChild} owner={owner==renderer} graphic={sameGraphic} "+
+                        $"enabled={doc.Current.IsEnabled} parentEnabled={parent.Current.IsEnabled}");
+                }
+            }
+            if (!good || (canvas!=null)==stacked)
             {
                 Console.WriteLine($"FIXTURE stacked={stacked} tag={tag} point={point} area={projected} center={center} " +
                     $"fits={BrowserCanvas.Fits(scope,bounds,center)} bounds={bounds} ready={canvas!=null}");
@@ -100,7 +126,7 @@ internal sealed partial class BrowserResultFixture
                         Console.WriteLine($"FIXTURE extra-sample={n} ready={canvas!=null} renderer-available={InputSurface.Available(renderer)}");
                     }
                 }
-                if(projected==null || !tag || (canvas!=null)==stacked && stacked)
+                if(!good || canvas!=null && stacked)
                     throw new InvalidOperationException($"Unexpected browser binding for stacked={stacked}");
             }
             return point;
@@ -118,7 +144,7 @@ internal sealed partial class BrowserResultFixture
         await fixture.Start(edge);
         await Task.Delay(600,ct);
         var single=await fixture.ShowDrawing(target,false);
-        Console.WriteLine("PASS / unobstructed Edge canvas recognized without input");
+        Console.WriteLine("OBS / single Edge canvas inspected");
         var point=await fixture.ShowDrawing(target,true);
         if (single!=point) throw new InvalidOperationException("Canvas moved");
         Console.WriteLine("PASS / aligned overlapping drawing layers at the same coordinate withheld");

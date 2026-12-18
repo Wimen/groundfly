@@ -42,7 +42,7 @@ public static partial class Collaboration
         // flight. Do not present a prompt that refers to an old screen.
         public Func<CancellationToken,Task<bool>>? WaitStillCurrent { get; init; }
     }
-    static readonly JsonSerializerOptions Json=new() { Encoder=JavaScriptEncoder.Create(UnicodeRanges.All) };
+    internal static readonly JsonSerializerOptions Json=new() { Encoder=JavaScriptEncoder.Create(UnicodeRanges.All) };
 
     // Session-local bookkeeping survives a transport rotation. Keep the
     // sequence of acknowledged action *kinds*, never field contents, user
@@ -333,6 +333,12 @@ public static partial class Collaboration
             // Only unissued proposals can be reconsidered on an unchanged
             // screen. The new frame still spends budget and gets a new ID.
             conflict=step.Action=="blocked" ? null : current.Conflict?.Invoke(step);
+            // A participant moved before we could even announce a wait.
+            // Reconcile one conflicting wait against another fresh read.
+            // The proof has now been consumed. A second wait is final, and
+            // an explicit voice-only hold is never reconsidered.
+            if (participant && receipt=="Dispatched" && step.Action=="wait" && objections==0)
+                conflict="上次点击后，参与者已经操作，先核对最新画面中的当前操作者和进度。轮到你时完成你的一步；仍须等待时说明还在等什么。";
             if (repeat) conflict="这条标注已显示。请等待用户或继续下一步。";
             if (pendingHandoff!=null && !step.Terminal && !step.IsDrawing && !step.Waiting)
                 conflict="上一次点击已经发出。请先核对最新画面，等待对方操作或结束，不要重复点击。";

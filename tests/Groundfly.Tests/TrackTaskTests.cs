@@ -171,6 +171,8 @@ static partial class ConversationTests
                 return;
             }
             var observation=output.GetProperty("observation");
+            if (scenario=="visual" && !item.GetProperty("output").GetString()!.Contains(request,StringComparison.Ordinal))
+                throw new Exception("Chinese instructions were escaped inside function_call_output");
             bool supplemented=observe && frame==2;
             if (supplemented)
             {

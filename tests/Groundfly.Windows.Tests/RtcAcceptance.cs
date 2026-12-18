@@ -22,7 +22,8 @@ internal sealed partial class RtcAcceptance
     readonly Stopwatch clock = Stopwatch.StartNew();
     string stage = "environment";
     int attempts;
-    void Log(string label) => Console.WriteLine($"rtc-window {clock.ElapsedMilliseconds,6} ms {label}");
+    bool aside,offline;
+    void Log(string label) => Console.WriteLine($"{(offline ? "rtc-scripted-offline" : "rtc-window")} {clock.ElapsedMilliseconds,6} ms {label}");
     void Stage(string value) { stage = value; Log("stage=" + value); }
     static void Require(bool condition)
     {
@@ -43,11 +44,12 @@ internal sealed partial class RtcAcceptance
 
     (CloudProfile Profile,bool Visual) Configure()
     {
+        aside=Env("GROUNDFLY_RTC_ASIDE")=="1";
         Require(OperatingSystem.IsWindows() && Environment.Is64BitProcess &&
             Env("GITHUB_ACTIONS")=="true" && Env("GITHUB_REPOSITORY")=="Wimen/groundfly" &&
             Env("RUNNER_ENVIRONMENT")=="github-hosted" && Env("RUNNER_OS")=="Windows" &&
             Env("GITHUB_WORKFLOW")=="Native WebRTC voice check" && Env("GITHUB_EVENT_NAME")=="workflow_dispatch" &&
-            Env("GITHUB_REF")=="refs/heads/main" && Env("GITHUB_RUN_ATTEMPT")=="1" &&
+            Env("GITHUB_REF")==(aside ? "refs/heads/test/voice-aside" : "refs/heads/main") && Env("GITHUB_RUN_ATTEMPT")=="1" &&
             Env("GROUNDFLY_RTC_WINDOW_LIVE")=="1" && Env("GROUNDFLY_RTC_VISUAL_FOLLOWUP") is null or "" or "0" or "1");
         bool visual=Env("GROUNDFLY_RTC_VISUAL_FOLLOWUP")=="1";
         Require(Env("GROUNDFLY_RTC_TASK_TRIAL") is null or "" or "0" or "1");
@@ -59,6 +61,7 @@ internal sealed partial class RtcAcceptance
             "control" or "video" when taskTrial => Env("GROUNDFLY_RTC_SILENT"),
             _ => throw new InvalidOperationException()
         };
+        Require(!aside || taskTrial && !visual && silent==null);
         var options=DashScopeOptions.FromConsole(Env("DASHSCOPE_BASE_URL") ?? "");
         Environment.SetEnvironmentVariable("DASHSCOPE_BASE_URL", options.BaseUrl);
         var profile=CloudProfile.ForDesktop() ?? throw new InvalidOperationException();
@@ -84,7 +87,8 @@ internal sealed partial class RtcAcceptance
                 {
                     await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
                     await probe.Exercise(profile,visual);
-                    probe.Log(probe.silent!=null ? "PASS one utterance, new visible code, verified input and return to listening" :
+                    probe.Log(probe.aside ? "PASS independent note, task end and fresh voice guide on one peer, zero writes" :
+                        probe.silent!=null ? "PASS one utterance, new visible code, verified input and return to listening" :
                         probe.taskTrial ? "PASS task, spoken handback and a new desktop guide on one peer" :
                         visual ? "PASS edit and fresh visual circle on one peer" : "PASS verified edit on one peer");
                     result=0;
@@ -116,12 +120,31 @@ internal sealed partial class RtcAcceptance
         Log($"FAIL stage={stage} category={reason} native_dispatches={attempts}");
     }
 
-    async Task Exercise(CloudProfile profile,bool visual)
+    Task Exercise(CloudProfile profile,bool visual) =>
+        IsolatedWindow(visual,async (document,bar,dispatch,clips,token)=>
+        {
+            Stage("webview2");
+            bool playback=profile.Playback;
+            var host=await RtcHost.CreateAsync(token,playback);
+            var trace=new TracePeer(host,this);
+            Stage("signaling");
+            // Same peer, key, options and playback policy as DesktopMedia.
+            await using var connection=await QwenRtcConnection.OpenAsync(trace,profile.Options,
+                profile.DashScopeKey!,token,playback);
+            Require(connection.SupportsPixels);
+            if (aside) await ConverseAside(connection,trace,document,bar,dispatch,clips,token);
+            else if (silent!=null) await ConverseSilent(connection,trace,document,bar,dispatch,clips,profile,token);
+            else if (taskTrial) await ConverseTask(connection,trace,document,bar,dispatch,clips,token);
+            else await Converse(connection,trace,document,bar,dispatch,clips,token);
+        });
+
+    async Task IsolatedWindow(bool visual,
+        Func<Document,DesktopBar,DesktopDispatch,byte[][],CancellationToken,Task> exercise)
     {
         Stage("fixture-start");
-        byte[][] clips=silent!=null ? [Program.RtcVisibleClip()] : taskTrial ? Program.RtcTaskClips() :
+        byte[][] clips=aside ? Program.RtcAsideClips() : silent!=null ? [Program.RtcVisibleClip()] : taskTrial ? Program.RtcTaskClips() :
             visual ? [Program.RtcClip(false),Program.RtcClip(true)] : [Program.RtcClip(false)];
-        using var child=StartFixture(silent);
+        using var child=StartFixture(silent,aside);
         try
         {
             using var warmup=new CancellationTokenSource(TimeSpan.FromSeconds(16));
@@ -143,19 +166,8 @@ internal sealed partial class RtcAcceptance
                 var document=new Document(child,target,scope,hwnd);
                 await document.ValidateBlank(warmup.Token);
                 AudioWorkers.Prepare();
-                Stage("webview2");
                 using var budget=new CancellationTokenSource(TimeSpan.FromSeconds(55));
-                bool playback=profile.Playback;
-                var host=await RtcHost.CreateAsync(budget.Token,playback);
-                var trace=new TracePeer(host,this);
-                Stage("signaling");
-                // Same peer, key, options and playback policy as DesktopMedia.
-                await using var connection=await QwenRtcConnection.OpenAsync(trace,profile.Options,
-                    profile.DashScopeKey!,budget.Token,playback);
-                Require(connection.SupportsPixels);
-                if (silent!=null) await ConverseSilent(connection,trace,document,bar,dispatch,clips,profile,budget.Token);
-                else if (taskTrial) await ConverseTask(connection,trace,document,bar,dispatch,clips,budget.Token);
-                else await Converse(connection,trace,document,bar,dispatch,clips,budget.Token);
+                await exercise(document,bar,dispatch,clips,budget.Token);
             }
             finally { if (bar.IsVisible) bar.Close(); }
         }

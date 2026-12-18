@@ -7,7 +7,7 @@ internal sealed partial class RtcAcceptance
 {
     // Transparent observation below QwenRtcConnection. Event payloads, IDs,
     // candidates, SDP and media buffers are never copied into diagnostics.
-    sealed class TracePeer(RtcHost host,RtcAcceptance test) : QwenRtcConnection.IRawPeer
+    sealed class TracePeer(QwenRtcConnection.IRawPeer host,RtcAcceptance test) : QwenRtcConnection.IRawPeer
     {
         int receiptId;
         string? lastVAD;
@@ -50,7 +50,7 @@ internal sealed partial class RtcAcceptance
                 if(index==2)
                     Require(tools.SequenceEqual(["propose_steps","control_task"]));
                 else
-                    Require(Volatile.Read(ref Receipts)==4 && test.taskReceipts==15 &&
+                    Require(Volatile.Read(ref Receipts)==(test.aside ? 2 : 4) && test.taskReceipts==(test.aside ? 3 : 15) &&
                         session.EnumerateObject().All(p=>JsonElement.DeepEquals(p.Value,desktopConfig.GetProperty(p.Name))));
             }
             test.Log($"session configuration sent index={index} tools={tools.Length}");
@@ -102,7 +102,7 @@ internal sealed partial class RtcAcceptance
                         {
                             if(Restored)
                             {
-                                Require(Receipts==5 && Interlocked.Increment(ref test.guideSummaries)==1);
+                                Require(Receipts==(test.aside ? 3 : 5) && Interlocked.Increment(ref test.guideSummaries)==1);
                                 test.Log("desktop guide summary requested");
                             }
                             else test.Log("task continuation requested count="+Interlocked.Increment(ref test.taskRequests));

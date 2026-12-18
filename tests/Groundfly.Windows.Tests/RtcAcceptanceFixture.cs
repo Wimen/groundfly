@@ -14,7 +14,7 @@ using Groundfly.Windows;
 internal sealed partial class RtcAcceptance
 {
     const string Label="会议主题", Expected="项目复盘";
-    static Process StartFixture(string? silent)
+    static Process StartFixture(string? silent,bool readOnly)
     {
         var launch=new ProcessStartInfo(Path.Combine(AppContext.BaseDirectory,"Groundfly.Windows.Tests.exe"))
         {
@@ -25,6 +25,7 @@ internal sealed partial class RtcAcceptance
         foreach(var name in Allowed)
             if(Env(name) is { } value) launch.Environment[name]=value;
         launch.Environment["GROUNDFLY_RTC_CHILD"]="1";
+        if(readOnly) launch.Environment["GROUNDFLY_RTC_READ_ONLY"]="1";
         if(silent!=null) launch.Environment["GROUNDFLY_RTC_SILENT"]=silent;
         return Process.Start(launch) ?? throw new InvalidOperationException();
     }
@@ -35,7 +36,8 @@ internal sealed partial class RtcAcceptance
             !Console.IsInputRedirected || !Console.IsOutputRedirected) return 2;
         RenderOptions.ProcessRenderMode=RenderMode.SoftwareOnly;
         var app=new Application();
-        var field=new TextBox { FontSize=27, Padding=new Thickness(9), Height=62, MaxLength=16, CaretBrush=Brushes.Transparent };
+        bool readOnly=Env("GROUNDFLY_RTC_READ_ONLY")=="1";
+        var field=new TextBox { IsReadOnly=readOnly, FontSize=27, Padding=new Thickness(9), Height=62, MaxLength=16, CaretBrush=Brushes.Transparent };
         AutomationProperties.SetName(field,Label);
         int writes=0,clicks=0;
         field.TextChanged+=(_,_)=>writes++;
@@ -108,7 +110,8 @@ internal sealed partial class RtcAcceptance
                             writes==0 && field.Text=="" && clicks==0 ? "empty" : "other");
                         continue;
                     }
-                    Require(writes==1 && field.Text==expected && clicks==0);
+                    if(readOnly) Require(field.IsReadOnly && writes==0 && field.Text=="" && clicks==0);
+                    else Require(writes==1 && field.Text==expected && clicks==0);
                     if(command=="check") { Console.WriteLine("ok"); continue; }
                     Require(mode==null && command=="reveal" && !revealed);
                     revealed=true;
@@ -122,6 +125,7 @@ internal sealed partial class RtcAcceptance
                     await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
                     Console.WriteLine($"{blue} {gray}");
                 }
+                if(readOnly) Require(field.IsReadOnly && writes==0 && field.Text=="" && clicks==0);
                 app.Shutdown(0);
             }
             catch(Exception) { app.Shutdown(1); }
@@ -129,7 +133,7 @@ internal sealed partial class RtcAcceptance
         return app.Run(window);
     }
 
-    sealed class Document(Process child,DesktopTarget target,ControlScope scope,nint bar)
+    sealed partial class Document(Process child,DesktopTarget target,ControlScope scope,nint bar)
     {
         sealed record Element(int[] Id,Rect Bounds);
         Element? editor,blue,gray;

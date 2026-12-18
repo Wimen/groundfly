@@ -39,7 +39,7 @@ internal sealed partial class RtcAcceptance
             if (body.TryGetProperty("steps",out var steps) && steps.GetArrayLength()==1) body=steps[0];
             if(body.TryGetProperty("action",out var value) && value.GetString() is { } kind &&
                 kind is "collaborate" or "type" or "await_user" or "wait" or "finish" or "blocked"
-                    or "resume" or "stop" or "pause" or "revise" or "point") action=kind;
+                    or "resume" or "stop" or "pause" or "revise" or "query" or "end_task" or "point") action=kind;
         }
         catch (Exception) { /* Observation only. The real parser owns validation. */ }
         lock(taskCalls)
@@ -48,6 +48,10 @@ internal sealed partial class RtcAcceptance
                 (0,"propose_steps","collaborate") or (1,"propose_steps","type") or
                 (2,"propose_steps","await_user") or (3,"control_task","resume") or
                 (4,"propose_steps","finish") or (5,"propose_steps","point");
+            if (aside)
+                ordered=(taskCalls.Count,tool,action) is
+                    (0,"propose_steps","collaborate") or (1,"propose_steps","await_user") or
+                    (2,"control_task","query") or (3,"control_task","end_task") or (4,"propose_steps","point");
             if (silent!=null)
                 ordered=tool=="propose_steps" && (taskCalls.Count,action) is
                     (0,"collaborate") or (1,"wait") or (2,"type") or (3,"finish");
@@ -65,11 +69,19 @@ internal sealed partial class RtcAcceptance
         // the fourth call (control_task), never the pending third call.
         int expectedCalls=index switch { 1=>1, 2=>2, 3=>4, 4=>5, 5=>6, _=>0 };
         if (silent!=null) expectedCalls=index;
+        if (aside) expectedCalls=index switch { 1=>1, 2=>4, 3=>5, _=>0 };
         bool owner;
         lock(taskCalls)
             owner=expectedCalls>0 && !invalidTaskCall && taskCalls.Count==expectedCalls &&
                 item.GetProperty("type").GetString()=="function_call_output" &&
                 item.GetProperty("call_id").GetString()==taskCalls[^1];
+        if (aside)
+        {
+            Require(owner);
+            CheckAsideReceipt(result,index);
+            Interlocked.Or(ref taskReceipts,1<<(index-1));
+            return;
+        }
         if (silent!=null)
         {
             Require(owner);

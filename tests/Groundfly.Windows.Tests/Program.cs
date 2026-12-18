@@ -196,6 +196,8 @@ static partial class Program
                     await CheckOffline(nameof(ControlWatchTests), () => ControlWatchTests.Run());
                     await CheckOffline(nameof(ScreenCaptureTests), () => ScreenCaptureTests.Run());
                     await CheckOffline(nameof(DesktopFollowTests), () => DesktopFollowTests.Run());
+                    if (DayRecorder.Allowed && Environment.GetEnvironmentVariable("GITHUB_REF")=="refs/heads/test/voice-aside")
+                        await CheckOffline(nameof(RtcAcceptance.RehearseAside), RtcAcceptance.RehearseAside);
                     await CheckOffline(nameof(SettingsTests), () => SettingsTests.Run(window));
                     await CheckOffline(nameof(MicrophoneAccessTests), () => MicrophoneAccessTests.Run(window));
                     await CheckOffline(nameof(VoiceGrantTests), () => VoiceGrantTests.Run(window));

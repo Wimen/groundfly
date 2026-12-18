@@ -1,40 +1,80 @@
+# Temporary manual job. No checkout, source execution or model credentials.
 name: Windows validation
-run-name: Verify the installed 034f432 to 3cc5dbd update as a standard user
+run-name: Verify and attach the tested Groundfly 0.1.0 installer
 on:
   workflow_dispatch:
     inputs:
-      source_run:
-        description: The exact main build under review
-        type: string
+      attach:
+        description: Upload the pinned installer to the existing v0.1.0 release
+        type: boolean
         required: true
-permissions:
-  contents: read
-  actions: read
+        default: false
+permissions: {}
 jobs:
-  reinstall:
-    if: github.repository == 'Wimen/groundfly' && github.ref == 'refs/heads/test/check-transport' && github.run_attempt == 1 && inputs.source_run == '50259493174'
-    runs-on: windows-latest
-    timeout-minutes: 7
+  attach-installer:
+    if: github.repository == 'Wimen/groundfly' && github.ref == 'refs/heads/test/check-transport' && github.run_attempt == 1 && inputs.attach
+    permissions:
+      contents: write
+      actions: read
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          persist-credentials: false
-      - name: Verify the release currently in use and the new successful main build
+      - name: Check the exact build, verify the archive, attach once and re-download
         env:
           GH_TOKEN: ${{ github.token }}
-          RUN_ID: '50259493174'
         shell: bash
         run: |
           set -euo pipefail
-          test "$(gh api repos/Wimen/groundfly/actions/runs/$RUN_ID --jq .head_sha)" = 3cc5dbd249a3f4ebf000f2c363d97016fe38560f
-          python scripts/fetch_windows_build.py --installer
-          gh api -H "Accept: application/octet-stream" repos/Wimen/groundfly/releases/assets/899591869 > old.zip
-          echo '50564536c7fde74e09284c72ac447a6ff9278095a6aef7c944f333fa9ecbe084  old.zip' | sha256sum -c -
-          mkdir -p artifacts/original
-          python -c 'import pathlib,zipfile; pathlib.Path("artifacts/original/Groundfly-Setup.exe").write_bytes(zipfile.ZipFile("old.zip").read("Groundfly-Setup.exe"))'
-          echo '87f822aea9a24a00bff5f6decd2113bcffc9753a2f6949af5cba15c38394ba3a  artifacts/original/Groundfly-Setup.exe' | sha256sum -c -
-      - name: Update existing 0.1.0 and verify the new settings button and preserved profile marker
-        env:
-          GROUNDFLY_FIRST_VOICE: '1'
-          GROUNDFLY_TEST_WIZARD: '1'
-        run: ./installer/test.ps1
+          base=repos/Wimen/groundfly
+          release=485814237
+          revision=3cc5dbd249a3f4ebf000f2c363d97016fe38560f
+          run_id=50259493174
+          verify_id=50261290393
+          artifact_id=17210222866
+          sha=f6329d12d6b4dc024d18f191e0b2ad8fc2c34ecbeae4588b1d80f9beacd70912
+          binary=c512af810f0639d54f1b9aebbd10c6261b726ac97099ebab55d4d86c5aa5107d
+          name=Groundfly-Setup-0.1.0-win-x64-next-3cc5dbd.zip
+          test "$(gh api "$base/commits/main" --jq '.sha')" = "$revision"
+          test "$(gh api "$base/git/ref/tags/v0.1.0" --jq '.object.sha')" = "034f432d132fb78c654251d959091946c94ad1c9"
+          for n in "$run_id" "$verify_id"; do
+            source_event=push
+            if [[ "$n" = "$verify_id" ]]; then source_event=workflow_dispatch; fi
+            gh api "$base/actions/runs/$n" | jq -e --arg sha "$revision" --arg ev "$source_event" '
+              .conclusion=="success" and .status=="completed" and .head_branch=="main" and
+              .head_sha==$sha and .path==".github/workflows/windows.yml" and
+              .head_repository.full_name=="Wimen/groundfly" and .event==$ev' >/dev/null
+          done
+          gh api "$base/actions/runs/$verify_id/jobs" | jq -e '
+            [.jobs[] | select(.name=="installer-smoke" and .conclusion=="success")]|length==1' >/dev/null
+          artifact=$(gh api "$base/actions/runs/$run_id/artifacts" | jq -ce '
+            [.artifacts[]|select(.name=="Groundfly-Setup-win-x64" and .expired==false)]|select(length==1)|.[0]')
+          [[ "$(jq -r .id <<<"$artifact")" = "$artifact_id" && "$(jq -r .digest <<<"$artifact")" = "sha256:$sha" ]]
+          gh api "$base/actions/artifacts/$artifact_id/zip" > "$name"
+          echo "$sha  $name" | sha256sum -c -
+          test "$(unzip -Z1 "$name" | LC_ALL=C sort | paste -sd, -)" = "Groundfly-Setup.exe,SHA256SUMS.txt"
+          test "$(unzip -p "$name" Groundfly-Setup.exe | sha256sum | cut -f1 -d' ')" = "$binary"
+          test "$(unzip -p "$name" SHA256SUMS.txt | tr -d '\r')" = "$binary  Groundfly-Setup.exe"
+          verify_release() {
+            gh api "$base/releases/$release" | jq -ce '
+              select(.id==485814237 and .tag_name=="v0.1.0" and .draft==false and .prerelease==false and .immutable!=true)
+              | select([.assets[]|select(.id==899591869 and .digest=="sha256:50564536c7fde74e09284c72ac447a6ff9278095a6aef7c944f333fa9ecbe084")]|length==1)'
+          }
+          meta=$(verify_release)
+          existing=$(jq -r --arg file "$name" '[.assets[]|select(.name==$file)]|length' <<<"$meta")
+          if [[ "$existing" = "0" ]]; then
+            test "$(jq '.assets|length' <<<"$meta")" = 1
+            curl --fail --silent --show-error --max-time 180 --request POST \
+              --header "Authorization: Bearer $GH_TOKEN" --header 'Content-Type: application/zip' \
+              --data-binary "@$name" "https://uploads.github.com/$base/releases/$release/assets?name=$name" > result.json
+          else
+            test "$existing" = "1"
+          fi
+          asset=$(verify_release | jq -ce --arg file "$name" --arg hash "sha256:$sha" '
+            [.assets[]|select(.name==$file and .state=="uploaded" and .digest==$hash)]|select(length==1)|.[0]')
+          asset_id=$(jq -r .id <<<"$asset")
+          [[ "$asset_id" =~ ^[0-9]+$ ]]
+          test "$(jq -r .size <<<"$asset")" = "$(stat -c %s "$name")"
+          gh api -H 'Accept: application/octet-stream' "$base/releases/assets/$asset_id" > verified.zip
+          echo "$sha  verified.zip" | sha256sum -c -
+          cmp -s "$name" verified.zip
+          echo "Verified release asset $asset_id with ZIP $sha and installer $binary"

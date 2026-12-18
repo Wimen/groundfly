@@ -18,6 +18,7 @@ internal sealed class TaskBrowser(string goal)
     bool used;
     bool retry;
     bool foreground;
+    string request=goal;
 
     internal static bool Handles(DesktopCommand? command) =>
         command?.Action is DesktopAction.WebSearch or DesktopAction.OpenResult;
@@ -28,6 +29,23 @@ internal sealed class TaskBrowser(string goal)
         query!=null ? " 搜索页暂未读到可打开的结果标题。" : "";
     internal bool HasResults => rows.Length>0;
     internal bool ReadingResults => query!=null;
+    internal bool Allows(string words) => !used && TaskSearch.FromRequest(request,words);
+
+    internal void Resume(string? correction)
+    {
+        // Never carry an actionable row ID across an interruption. On a
+        // plain resume re-read the page and verify the same query again.
+        rows=[];
+        foreground=false;
+        if (correction==null)
+        {
+            retry=query!=null;
+            return;
+        }
+        Retire();
+        request=correction;
+        used=false;
+    }
 
     internal void Recheck(CollaborationView current)
     {
@@ -104,7 +122,7 @@ internal sealed class TaskBrowser(string goal)
         if (command.Action==DesktopAction.WebSearch)
         {
             if (used) return "已经搜索过，请从本轮提供的结果中选择或请用户接手。";
-            if (!TaskSearch.FromRequest(goal,command.Value)) return "只从用户原话中按原顺序摘录搜索词。不要增加词语或地址。";
+            if (!Allows(command.Value)) return "只从用户最新要求中按原顺序摘录搜索词。不要增加词语或地址。";
             return null;
         }
         return Find(command,scope,view.Tick)==null ? "当前没有这个搜索结果，请根据最新编号选择或请用户接手。" : null;

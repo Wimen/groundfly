@@ -398,13 +398,13 @@ public partial class DesktopBar
         {
             if (observed!=control.Revision)
             {
-                browser?.Retire();
                 motion?.Reset();
                 // A manual Continue can give the non-activating strip focus.
                 // The only permissible return is to our same task window.
                 participant.Clear();
                 observed=control.Revision;
                 control.CheckObservation(observed);
+                browser?.Resume(control.PendingInstruction(observed));
                 mayRebase=true;
                 if (!target.Background && GetForegroundWindow()==host)
                 {
@@ -643,11 +643,16 @@ public partial class DesktopBar
             {
                 if (!selected.Desktop) return Outcome.Rejected;
                 var (choices,application)=await Task.Run(()=>ResolveSwitch(command,cancel),cancel).WaitAsync(cancel);
+                if (choices.Length>1)
+                {
+                    explicitWait="有多个窗口，请切到你要用的那个";
+                    return PauseAction(step,cancel);
+                }
                 if (command.Action==DesktopAction.Switch)
                 {
                     if (choices.Length!=1 || choices[0].Handle==selected.Handle) return Outcome.Rejected;
                 }
-                else if (application?.CanPreview!=true || choices.Length>1) return Outcome.Rejected;
+                else if (application?.CanPreview!=true) return Outcome.Rejected;
                 match=new(command,selected.Frame,selected.Frame,[],Mechanism.Switch)
                     { Application=application,Destination=choices.SingleOrDefault(),RequireUniqueDestination=true };
             }

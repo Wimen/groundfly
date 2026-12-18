@@ -7,7 +7,7 @@ on:
         type: boolean
         required: true
         default: false
-        description: Run three short Qwen WebRTC probes and one manual image observation on synthetic speech, random labels and no desktop
+        description: Run eight short Qwen WebRTC probes and two manual image observations on synthetic speech, random labels and no desktop
 permissions:
   contents: read
 concurrency:
@@ -31,8 +31,8 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Delayed observation failed' }
           python -B tests/browser/webrtc.py --continuation --probe stale
           if ($LASTEXITCODE -ne 0) { throw 'Stale observation failed' }
-      - name: Check the Edge accessibility tree, a fresh manual image and a text-only follow-up
-        timeout-minutes: 4
+      - name: Replicate visual observations with matched silent and spoken controls
+        timeout-minutes: 5
         shell: pwsh
         env:
           DASHSCOPE_API_KEY: ${{ secrets.DASHSCOPE_API_KEY }}

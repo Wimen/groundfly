@@ -11,7 +11,7 @@ def compare():
     if not base.startswith("https://"):
         base="https://"+base
     if not key or not HOST.fullmatch(base): raise SystemExit("Missing live configuration")
-    for arm in ("ax","pixels","text"):
+    for arm in ("late","pixels","ax","speech","ax","late","speech","pixels"):
         try:
             r=sp.run([sys.executable,"-B",str(Path(__file__).with_name("webrtc.py")),"--qwen-continuation","--probe",arm],
                      capture_output=True,text=True,timeout=40,env=dict(os.environ,DASHSCOPE_BASE_URL=base,DASHSCOPE_API_KEY=key))

@@ -1,12 +1,11 @@
 using Groundfly.Core;
 using Groundfly.Windows;
-using System.Runtime.InteropServices;
+using System.Diagnostics;
 using System.Windows.Automation;
 using static Groundfly.Windows.Native;
 
 internal static class BrowserSearchTests
 {
-    [DllImport("user32.dll")] static extern uint SendInput(uint n,WindowNavigation.Input[] strokes,int size);
     const string Query="双人五子棋网页版";
     internal static async Task<int> Run()
     {
@@ -25,33 +24,17 @@ internal static class BrowserSearchTests
         var browser=DesktopTarget.ForDesktop(current);
         await Task.Delay(1400,ct);
         var dispatch=new DesktopDispatch();
-        var result=await dispatch.RunAsync(ticket=>BrowserControls.NewTab(browser,ticket),ct);
-        Console.WriteLine($"SEARCH opened={result.Outcome}");
-        if (result.Outcome!=Outcome.Done) return 3;
-        void Guard() {
-            if (LastInputTick()!=result.GestureTick || !edge.Owns(current) || GetForegroundWindow()!=current ||
-                !InputSurface.Available(current)) throw new InvalidOperationException("lost browser");
-        }
-        Guard();
+        var clock=Stopwatch.StartNew();
+        var result=await dispatch.RunAsync(ticket=>BrowserSearch.Search(browser,Query,ticket),ct);
+        Console.WriteLine($"SEARCH submitted={result.Outcome} status={result.Message} elapsed_ms={clock.ElapsedMilliseconds}");
+        await Task.Delay(2800,ct);
+        if (!edge.Owns(current)||GetForegroundWindow()!=current) return 7;
+        clock.Restart();
+        var candidates=await Task.Run(()=>BrowserSearch.Results(browser,ct,Query),ct);
+        Console.WriteLine($"SEARCH candidates={candidates.Length} keyword={candidates.Count(c=>c.Title.Contains("五子棋"))} elapsed_ms={clock.ElapsedMilliseconds}");
         var root=AutomationElement.FromHandle(current);
         AutomationElement[] Get(ControlType kind) => root.FindAll(TreeScope.Descendants,
             new PropertyCondition(AutomationElement.ControlTypeProperty,kind)).Cast<AutomationElement>().ToArray();
-        var field=Get(ControlType.Edit).Single(f=>BrowserControls.AddressField(root,f));
-        var pattern=(ValuePattern)field.GetCurrentPattern(ValuePattern.Pattern);
-        Console.WriteLine($"SEARCH starting focused={field.Current.HasKeyboardFocus} blank={pattern.Current.Value==""}");
-        var text="? "+Query;
-        Guard();
-        if (!field.Current.HasKeyboardFocus) return 4;
-        pattern.SetValue(text);
-        await Task.Delay(330,ct);
-        Guard();
-        Console.WriteLine($"SEARCH value same={pattern.Current.Value==text} queryonly={pattern.Current.Value==Query} focus={field.Current.HasKeyboardFocus}");
-        if (pattern.Current.Value!=text && pattern.Current.Value!=Query || !field.Current.HasKeyboardFocus) return 5;
-        var enter=new WindowNavigation.Input{Type=1,Code=13};
-        Guard();
-        if (SendInput(2,[enter,enter with {Flags=2}],40)!=2) return 6;
-        await Task.Delay(5000,ct);
-        if (!edge.Owns(current)||GetForegroundWindow()!=current) return 7;
         foreach (var d in Get(ControlType.Document).Take(5)) {
             var v=d.GetCurrentPropertyValue(ValuePattern.ValueProperty,true) as string;
             if (Uri.TryCreate(v,UriKind.Absolute,out var uri))
@@ -60,7 +43,7 @@ internal static class BrowserSearchTests
         }
         var links=Get(ControlType.Hyperlink);
         Console.WriteLine($"SEARCH links={links.Length} visible={links.Count(l=>!l.Current.IsOffscreen)}");
-        foreach(var element in links.Where(e=>!e.Current.IsOffscreen).Take(24))
+        foreach(var element in links.Where(e=>!e.Current.IsOffscreen && e.Current.Name.Contains("五子棋")).Take(10))
         {
             bool invoke=element.TryGetCurrentPattern(InvokePattern.Pattern,out _);
             var href=element.GetCurrentPropertyValue(ValuePattern.ValueProperty,true) as string;
@@ -68,11 +51,15 @@ internal static class BrowserSearchTests
             var levels=new List<string>();
             for (int i=0;i<5 && ancestor!=null; i++) {
                 var heading=ancestor.GetCurrentPropertyValue(AutomationElement.HeadingLevelProperty,true);
-                levels.Add(ancestor.Current.ControlType.ProgrammaticName[12..]+"="+(heading is int h?h.ToString():heading.GetType().Name));
+                levels.Add(ancestor.Current.ControlType.ProgrammaticName[12..]+"="+(heading.ToString()));
                 ancestor=TreeWalker.RawViewWalker.GetParent(ancestor);
             }
+            var hit=element.TryGetClickablePoint(out var pt);
+            bool contains=Get(ControlType.Document).Any(d=>d.Current.BoundingRectangle.Contains(element.Current.BoundingRectangle));
+            string host=Uri.TryCreate(href,UriKind.Absolute,out var link)?link.Host:"none";
+            Console.WriteLine($"SEARCH probe parentPID={element.Current.ProcessId==browser.Pid} clickable={hit} contains={contains} bing={host.EndsWith(".bing.com")}");
             Console.WriteLine($"SEARCH link name={element.Current.Name.Length} keyword={element.Current.Name.Contains("五子棋")} invoke={invoke} https={href?.StartsWith("https:")} chain={string.Join('/',levels)}");
         }
-        return 0;
+        return result.Outcome==Outcome.Done && candidates.Length>0 ? 0 : 8;
     }
 }

@@ -52,7 +52,7 @@ def permitted(home, number):
     return marker(home / f"wait-{number}")
 
 
-def foreground(title, *, opening=False):
+def foreground(expected_pid, *, opening=False):
     """Verify the top-level browser before publishing its HWND or clicking."""
     if sys.platform != "win32":
         return 0  # local headless harness only
@@ -76,20 +76,21 @@ def foreground(title, *, opening=False):
         user.IsWindowVisible.argtypes = [w.HWND]
         @enum
         def scan(window, data):
-            if (user.IsWindowVisible(window) and user.GetClassNameW(window, name, len(name)) and
-                    name.value == "Chrome_WidgetWin_1" and user.GetWindowTextW(window, name, len(name)) and
-                    title and title in name.value):
+            owner = w.DWORD()
+            if (user.GetWindowThreadProcessId(window, c.byref(owner)) and owner.value == expected_pid and
+                    user.IsWindowVisible(window) and user.GetClassNameW(window, name, len(name)) and
+                    name.value == "Chrome_WidgetWin_1" and user.GetWindowTextW(window, name, len(name))):
                 candidates.append(window)
             return True
         user.EnumWindows.argtypes = [enum, w.LPARAM]
         user.EnumWindows(scan, 0)
-        require(len(candidates) == 1, "no unique isolated Edge title")
+        require(len(candidates) == 1, f"Edge window count {len(candidates)}")
         hwnd = candidates[0]
     require(hwnd and user.GetClassNameW(hwnd, name, len(name)) and
             name.value == "Chrome_WidgetWin_1", "browser not foreground")
-    require(user.GetWindowTextW(hwnd, name, len(name)) and title and title in name.value,
+    require(user.GetWindowTextW(hwnd, name, len(name)),
             "browser title changed")
-    require(user.GetWindowThreadProcessId(hwnd, c.byref(pid)), "unknown foreground owner")
+    require(user.GetWindowThreadProcessId(hwnd, c.byref(pid)) and pid.value == expected_pid, "unknown foreground owner")
     handle = kernel.OpenProcess(0x1000, False, pid.value)
     require(handle, "unknown foreground process")
     try:
@@ -121,13 +122,23 @@ def prepare(board):
     page.set_default_timeout(1800)
     require(history(board.history.inner_text()) == [], "not a fresh match")
     board.check_session()
+    if sys.platform == "win32":
+        # Read the disposable browser PID only. Page role, moves, bounds and
+        # coordinates never enter the product or the planner.
+        control = page.context.browser.new_browser_cdp_session()
+        try:
+            [board.process] = [p["id"] for p in control.send("SystemInfo.getProcessInfo")["processInfo"] if p["type"] == "browser"]
+        finally:
+            control.detach()
+    else:
+        board.process = None
     # A fresh Edge profile can update its native title shortly after load.
     for _ in range(12):
         try:
-            return foreground(page.title(), opening=True)
+            return foreground(board.process, opening=True)
         except RuntimeError:
             page.wait_for_timeout(100)
-    return foreground(page.title(), opening=True)
+    return foreground(board.process, opening=True)
 
 
 def terminal(page):
@@ -178,7 +189,7 @@ def place_black(board, hwnd, rows, home, log):
     y = box["y"] + box["height"] * int(cell[1:]) / 16
     require(board.canvas.evaluate("(c,[x,y]) => document.elementFromPoint(x,y) === c", [x, y]),
             "another element covers the intersection")
-    require(foreground(page.title()) == hwnd and history(board.history.inner_text()) == rows
+    require(foreground(board.process) == hwnd and history(board.history.inner_text()) == rows
             and page.get_by_text("黑方回合", exact=True).is_visible(), "turn changed before click")
     if marker(home / "stop"):
         return None

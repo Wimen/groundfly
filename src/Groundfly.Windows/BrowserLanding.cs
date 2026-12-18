@@ -10,6 +10,25 @@ internal static partial class BrowserSearch
     internal const string Pending="还没看清页面，请稍后继续";
     internal const string Moving="页面仍在变化，请稍后继续";
 
+    // A clock in a page title can keep changing after navigation. A
+    // stable document alone can only yield a handback, never success.
+    internal sealed class LandingObservation
+    {
+        string? page,title;
+        long arrived,changed;
+        internal enum State { Waiting, Stable, Ask }
+        internal void Reset() => page=null;
+        internal State See(string stamp,string caption,bool exact,long now)
+        {
+            if (page!=stamp) arrived=changed=now;
+            if (title!=caption) changed=now;
+            page=stamp;
+            title=caption;
+            if (now-changed>=(exact ? 900 : 1700)) return State.Stable;
+            return now-arrived>=3000 ? State.Ask : State.Waiting;
+        }
+    }
+
     // A navigation receipt proves an address, not usable content. Only
     // classify prominent page states. Never collect the document body,
     // form contents or instructions for completing a challenge.

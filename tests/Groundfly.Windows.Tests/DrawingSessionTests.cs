@@ -10,6 +10,13 @@ internal static partial class DesktopFollowTests
     // window. Only the decoded controls are scripted. No model or device.
     static async Task TaskAsideOverlay(DesktopTarget window)
     {
+        await TaskAsideOverlay(window,resumed:true);
+        await TaskAsideOverlay(window,resumed:false);
+        Console.WriteLine("PASS / task strip waits for reset and distinguishes a return to voice from a closed session");
+    }
+
+    static async Task TaskAsideOverlay(DesktopTarget window,bool resumed)
+    {
         using var stop=new CancellationTokenSource(TimeSpan.FromSeconds(14));
         var ct=stop.Token;
         var bar=new DesktopBar(DesktopTarget.ForDesktop(window.Handle));
@@ -59,6 +66,17 @@ internal static partial class DesktopFollowTests
                 (await run).Reason!=Collaboration.Stop.Cancelled || bar.VisibleNotes!=null || claims!=0 ||
                 proposals!=1 || wire.Sent.Count!=0 || await Task.Run(()=>Read(window),ct)!="")
                 throw new InvalidOperationException("Task close left an overlay or changed the application");
+            // A reset may take several seconds. The old strip must not
+            // invite a new utterance while speech still vetoes the reset.
+            await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+            if (!bar.CollaborationOpen || bar.TaskTitle.Text!="任务已结束" || bar.TaskDetail.Text!="" ||
+                bar.TaskDetail.IsVisible || bar.TaskResume.IsEnabled)
+                throw new InvalidOperationException("Task end prematurely advertised another request");
+            bar.SettleTaskStrip(resumed);
+            if (resumed ? bar.CollaborationOpen || !bar.ComposerCard.IsVisible :
+                !bar.CollaborationOpen || bar.TaskTitle.Text!="语音已结束" || !bar.TaskDetail.IsVisible ||
+                !bar.TaskDetail.Text.Contains("翼标") || bar.TaskResume.IsEnabled || bar.ComposerCard.IsVisible)
+                throw new InvalidOperationException("Task return left misleading voice controls");
             Console.WriteLine("PASS / held task displays independent answers and notes without input or new inference");
         }
         finally

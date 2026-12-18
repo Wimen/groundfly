@@ -179,9 +179,13 @@ public sealed class QwenTrackPlanner
             QwenTurn.CheckImage(image); // the window proof stays local on this transport
             check();
             var video=await FreshAsync(turn.Intervention,ct);
-            check();
             ct.ThrowIfCancellationRequested();
             if (!control.Current(turn.Intervention)) throw new Collaboration.ChangedBeforeRequest();
+            // The local monitor can invalidate the view while the encoder
+            // is busy. Preserve the unsent call for a fresh observation
+            // before running a host check against a retired window title.
+            if (turn.Moved.IsCancellationRequested) throw new Collaboration.MovedBeforeReceipt();
+            check();
             if (!guard()) throw new InvalidDataException("Overlapping RTC response");
             string? handoff=Volatile.Read(ref spokenCall);
             string id=handoff ?? preceding ?? throw new InvalidDataException("Missing spoken handback");

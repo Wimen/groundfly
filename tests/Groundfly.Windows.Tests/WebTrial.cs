@@ -322,9 +322,9 @@ internal sealed partial class RtcAcceptance
                 }
                 bool ok=plans==0 ? answer is { Action:"web_search" } && WebScope.Query(answer.Value)
                     : answer is { Action:"scroll",Value:"down" } && scrolls<2;
-                Log($"task_step={plans+1} proposal={answer?.Action ?? "none"} allowed={ok} after_ms={elapsed()}");
                 if(webTurn==3) ok=instructedScroll ? answer is {Action:"scroll", Value:"down"} && scrolls==0 :
                     answer is { Action:"open_result",Value:"r1" };
+                Log($"task_step={plans+1} proposal={answer?.Action ?? "none"} allowed={ok} turn={webTurn} after_ms={elapsed()}");
                 if(!ok) { failed=true; throw new InvalidOperationException(); }
                 if(++plans==1)
                 {

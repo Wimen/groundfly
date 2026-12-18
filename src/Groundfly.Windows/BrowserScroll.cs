@@ -72,7 +72,7 @@ internal static partial class BrowserSearch
         bool SameDocument() => browser.Selected(tab) &&
             browser.Page() is { } current && Automation.Compare(current,doc) && PageUrl(current) is { } page &&
             expected.Owns(PageStamp(tab,current,page),current.Current.BoundingRectangle);
-        bool Ready() => SameDocument() && Position(doc) is { CanAdvance:true } now &&
+        bool Ready() => SameDocument() && Interruption(doc)==null && Position(doc) is { CanAdvance:true } now &&
             ScrollPosition.Aligned(start,now) &&
             expected.Current(browser.Scope,browser.Tick);
         if (!Ready()) throw new DesktopDispatch.InputChanged();

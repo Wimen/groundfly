@@ -6,7 +6,7 @@ using Groundfly.Core;
 using Groundfly.Windows;
 using static Groundfly.Windows.Native;
 
-// Supply two offline HTML responses solely to the test-owned Edge process.
+// Supply offline HTML responses solely to the test-owned Edge process.
 // No production path connects to DevTools. The synthetic .test pages receive
 // no requests from the network, script, cookies, credentials, or model input.
 internal sealed class BrowserResultFixture(CancellationToken ct) : IDisposable
@@ -166,6 +166,16 @@ internal sealed class BrowserResultFixture(CancellationToken ct) : IDisposable
         var view=CollaborationView.Read(target,1,false,true,ct);
         var original=BrowserSearch.ReadPage(target,ct,"weekly report") ?? throw new InvalidOperationException();
         var searchScope=view.Frame!.Scope!.Value;
+        var resized=new TaskBrowser("weekly report");
+        var previousDpi=searchScope with {Dpi=searchScope.Dpi+24};
+        resized.Complete(new(DesktopAction.WebSearch,"weekly report"),previousDpi,original.Stamp);
+        await resized.ReadAsync(view,ct);
+        if (resized.BoundPage) throw new InvalidOperationException("A changed surface leaked through before handback");
+        resized.Resume(null);
+        await resized.ReadAsync(view,ct);
+        if (resized.Titles is not { Length:2 } || !resized.BoundPage ||
+            resized.Find(new(DesktopAction.OpenResult,"r1"),previousDpi,view.Tick)!=null)
+            throw new InvalidOperationException("An explicit handback failed to bind only the fresh geometry");
         lookup.Complete(new(DesktopAction.WebSearch,"weekly report"),searchScope,original.Stamp);
         await lookup.ReadAsync(view,ct);
         if (lookup.Titles is not ["Public weather report","Public weather news"] ||
@@ -263,6 +273,10 @@ internal sealed class BrowserResultFixture(CancellationToken ct) : IDisposable
         await empty.ReadAsync(CollaborationView.Read(target,dispatch.ScreenRevision,false,true,ct),ct);
         if (empty.Titles is not [] || empty.HasResults || empty.Next==null)
             throw new InvalidOperationException("A verified empty viewport must be distinct from an unbound page");
+        empty.Resume("open the first one");
+        await empty.ReadAsync(CollaborationView.Read(target,dispatch.ScreenRevision,false,true,ct),ct);
+        if (empty.Reordered() || empty.Titles is not [])
+            throw new InvalidOperationException("The first re-read should still be empty");
         if (!BrowserSearch.Inspect(target,ct,"weekly report",original.Stamp).Left ||
             BrowserSearch.Inspect(target,ct,"weekly report",page.Stamp).Left)
             throw new InvalidOperationException("Reloading identical search words must retire the original document");
@@ -273,6 +287,11 @@ internal sealed class BrowserResultFixture(CancellationToken ct) : IDisposable
         await lookup.ReadAsync(CollaborationView.Read(target,dispatch.ScreenRevision,false,true,ct),ct);
         if (lookup.ReadingResults || lookup.BoundPage)
             throw new InvalidOperationException("Explicit handback failed to retire a changed document");
+        resized.Resume("open the first one");
+        await resized.ReadAsync(CollaborationView.Read(target,dispatch.ScreenRevision,false,true,ct),ct);
+        if (resized.ReadingResults || resized.BoundPage || !resized.Reordered() || resized.Reordered() ||
+            resized.Allows("open"))
+            throw new InvalidOperationException("A spoken choice crossed into a replacement document");
         Console.WriteLine("PASS / corrected selection re-read and different document with the same query rejected");
         var paused=Permit();
         var vetoed=await dispatch.RunAsync(t=>BrowserSearch.NextPage(target,page,t,paused),ct,
@@ -299,7 +318,8 @@ internal sealed class BrowserResultFixture(CancellationToken ct) : IDisposable
         if (claims!=1) throw new InvalidOperationException("Stale scroll acquired input");
         Console.WriteLine("PASS / empty search viewport, speech veto, verified document scroll and stale position refusal");
 
-        empty.Resume("open the first one");
+        // The first read after speech matched. Now simulate a resample
+        // after a layout change retired the original proposal.
         var shown=CollaborationView.Read(target,dispatch.ScreenRevision,false,true,ct);
         await empty.ReadAsync(shown,ct);
         if (!empty.Reordered() || empty.Titles is not ["Public weather report"])
@@ -318,10 +338,13 @@ internal sealed class BrowserResultFixture(CancellationToken ct) : IDisposable
         if (claims!=2 || held is not { Outcome:Outcome.Unverified,CanReview:true,Message:BrowserSearch.Verification } ||
             held.GestureTick!=LastInputTick())
             throw new InvalidOperationException("A matching HTTPS address with a verification page was accepted");
-        empty.HandBack(target);
+        empty.HandBack(searchScope);
         empty.Resume(null);
-        var waiting=CollaborationView.Read(target,dispatch.ScreenRevision,false,true,ct);
-        if (empty.Titles!=null || empty.ReadingResults || !empty.NeedsLandingCheck(target) ||
+        var returned=DesktopTarget.ForDesktop(target.Handle);
+        var waiting=CollaborationView.Read(returned,dispatch.ScreenRevision,false,true,ct);
+        if (empty.Titles!=null || empty.ReadingResults || !empty.NeedsLandingCheck(waiting.Frame?.Scope) ||
+            !empty.NeedsLandingCheck(searchScope with { Dpi=144 }) ||
+            empty.NeedsLandingCheck(searchScope with { ProcessStart=searchScope.ProcessStart+1 }) ||
             await empty.CheckLandingAsync(waiting,ct)!=BrowserSearch.Verification ||
             await empty.CheckLandingAsync(waiting with {Tick=null},ct)!=BrowserSearch.Pending)
             throw new InvalidOperationException("Resuming before verification cleared a pending handback");
@@ -331,12 +354,20 @@ internal sealed class BrowserResultFixture(CancellationToken ct) : IDisposable
             <h1>Weather</h1><p>Security check</p>
             """);
         await Task.Delay(650,ct);
-        var ready=CollaborationView.Read(target,dispatch.ScreenRevision,false,true,ct);
-        if (await empty.CheckLandingAsync(ready,ct)!=null || !empty.NeedsLandingCheck(target))
+        var ready=CollaborationView.Read(DesktopTarget.ForDesktop(target.Handle),dispatch.ScreenRevision,false,true,ct);
+        if (await empty.CheckLandingAsync(ready,ct)!=null || !empty.NeedsLandingCheck(ready.Frame?.Scope))
             throw new InvalidOperationException("Normal document content was treated as a verification screen");
-        empty.AcceptLanding(target);
-        if (empty.NeedsLandingCheck(target) || claims!=2 || ready.Tick!=waiting.Tick)
+        empty.AcceptLanding(ready.Frame!.Scope!.Value);
+        if (empty.NeedsLandingCheck(searchScope) || claims!=2 || ready.Tick!=waiting.Tick)
             throw new InvalidOperationException("Verification handback replayed a gesture");
         Console.WriteLine("PASS / exact URL with verification heading held, early handback refused, fresh page checked without input");
+        await fixture.Send("Page.navigate",new { url=Search });
+        await fixture.Serve(Search,Html.Replace("<h1>Results</h1>","<h1>Security check</h1>"));
+        await Task.Delay(650,ct);
+        var blocked=await Task.Run(()=>BrowserSearch.Inspect(target,ct,"weekly report",null),ct);
+        if (blocked is not {Found:null,Interruption:BrowserSearch.Verification} ||
+            BrowserSearch.Results(target,ct,"weekly report").Length!=0 || claims!=2)
+            throw new InvalidOperationException("A verification screen offered a heading for input");
+        Console.WriteLine("PASS / search interstitial exposed no result IDs or scroll authority");
     }
 }

@@ -57,6 +57,7 @@ internal sealed class CanvasHandoff : IDisposable
     }
 
     readonly Notify callback;
+    readonly VisualHistory exclusions;
     readonly Func<CancellationToken,Task<CollaborationView>> read;
     readonly Func<bool> interrupted;
     readonly CancellationToken lifetime;
@@ -68,8 +69,9 @@ internal sealed class CanvasHandoff : IDisposable
     BrowserCanvas? canvas;
 
     internal CanvasHandoff(Func<CancellationToken,Task<CollaborationView>> read,Func<bool> interrupted,
-        CancellationToken lifetime)
+        CancellationToken lifetime,VisualHistory exclusions)
     {
+        this.exclusions=exclusions;
         this.read=read;
         this.interrupted=interrupted;
         this.lifetime=lifetime;
@@ -221,11 +223,12 @@ internal sealed class CanvasHandoff : IDisposable
         using var limit=CancellationTokenSource.CreateLinkedTokenSource(ct);
         limit.CancelAfter(1400);
         var token=limit.Token;
+        Rect changed=Rect.Empty;
         bool SameCanvas()
         {
             var area=surface.Surface;
             var center=new Point(area.Left+area.Width/2,area.Top+area.Height/2);
-            return VisualChange.LocalChange(original.Preview,a.Preview,b.Preview,scope.Client,area) &&
+            return VisualChange.LocalChange(original.Preview,a.Preview,b.Preview,scope.Client,area,out changed) &&
                 BrowserCanvas.At(scope,center,token)==surface;
         }
         try
@@ -236,6 +239,7 @@ internal sealed class CanvasHandoff : IDisposable
                 LastInputTick()==current.Tick && GetForegroundWindow()==scope.Handle &&
                 ChromiumAccessibility.RendererFor(scope,out var visible) && visible==renderer)
             {
+                exclusions.Protect(surface,changed);
                 confirmed=current;
                 return dispatch;
             }

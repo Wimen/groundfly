@@ -49,10 +49,14 @@ internal static class VisualChange
         Compare(before,first,second,client,surface,area,out changed);
 
     // A scoped capture event carries no user coordinates. Look for one
-    // dominant, stable patch on the same canvas instead. Never return a
-    // location or use this comparison to target an input.
+    // dominant stable patch. Its bounds may only veto a proposed click,
+    // not generate one. Never include these bounds in an observation.
     internal static bool LocalChange(BitmapSource before,BitmapSource first,BitmapSource second,
-        Rect client,Rect surface) => Compare(before,first,second,client,surface,null,out _);
+        Rect client,Rect surface) => LocalChange(before,first,second,client,surface,out _);
+
+    internal static bool LocalChange(BitmapSource before,BitmapSource first,BitmapSource second,
+        Rect client,Rect surface,out Rect changed) =>
+        Compare(before,first,second,client,surface,null,out changed);
 
     static bool Compare(BitmapSource before,BitmapSource first,BitmapSource second,
         Rect client,Rect surface,Rect? expected,out Rect changed)
@@ -88,8 +92,8 @@ internal static class VisualChange
             Read(second,2*height*stride);
             if (expected==null && !Center(pixels,width,height,out x,out y)) return false;
             if (!Persistent(pixels,width,height,x,y,radius,expected==null,out var region)) return false;
-            // Only assistant dispatches can produce a local exclusion area.
-            // Participant gestures still return one bit, never a location.
+            // A local region is derived from screen pixels alone. It cannot
+            // identify the user's input coordinates or authorize a gesture.
             if (!region.IsEmpty)
             {
                 changed=new Rect(client.Left+(left+x-radius+region.X)/sx,
@@ -165,7 +169,7 @@ internal static class VisualChange
             for (int dy=-2;dy<=2;dy++)
             for (int dx=-2;dx<=2;dx++) filled+=mask[(cy+dy)*side+cx+dx];
             if (filled<22) continue;
-            if (!inferred) region=Component(mask,side,cx,cy);
+            region=Component(mask,side,cx,cy);
             return true;
         }
         return false;

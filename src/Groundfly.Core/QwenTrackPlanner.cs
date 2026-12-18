@@ -195,7 +195,8 @@ public sealed class QwenTrackPlanner
             using var data=JsonDocument.Parse(turn.Text);
             var result=new Dictionary<string,object>
             {
-                ["outcome"]=freshChoice ? "Resumed" : previous==null ? "Done" : turn.Receipt,
+                ["outcome"]=freshChoice || handoff!=null && turn.Reconsidering ? "Resumed" :
+                    previous==null ? "Done" : turn.Receipt,
                 ["observation"]=data.RootElement
             };
             if (NeedsView(turn))

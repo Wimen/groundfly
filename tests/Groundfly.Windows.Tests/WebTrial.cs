@@ -293,6 +293,7 @@ internal sealed partial class RtcAcceptance
                     // These categories contain no model text or page content.
                     var facts=data.RootElement.GetProperty("facts").GetString() ?? "";
                     var reason=facts.Contains("你已点击过") ? "same_coordinate"
+                        : facts.Contains("已经变化的图形") ? "overlap"
                         : facts.Contains("上一次点击已经发出") ? "no_participant"
                         : facts.Contains("所选位置不在前台") ? "outside"
                         : facts.Contains("当前画面无法标注") ? "no_frame" : "other";
@@ -409,7 +410,13 @@ internal sealed partial class RtcAcceptance
             Volatile.Write(ref webTurn,3);
             Volatile.Write(ref mic.Requested,3);
             await WaitUntil(()=>retired || Exists("failed") || participant.HasExited ||
-                ongoing.RepeatControl || (Exists("finished") && finished),140);
+                ongoing.RepeatControl || ongoing.NeedsPositionHelp || (Exists("finished") && finished),140);
+            if(ongoing.NeedsPositionHelp)
+            {
+                int frozen=trace.Frames;
+                await Task.Delay(1750,ct);
+                Log($"position_help={ongoing.NeedsPositionHelp} still_open={mic.DeviceStops==0} held_frames={trace.Frames-frozen}");
+            }
             Require(finished && Exists("finished") && !Exists("failed") && !participant.HasExited);
             await WaitUntil(()=>retired,10);
             await Task.Delay(1800,ct);

@@ -225,7 +225,7 @@ public partial class DesktopBar
         }
         bool leaveResult=false;
         long observed=control.Revision;
-        using var participant=new CanvasHandoff(Read,Interrupted,ct);
+        using var participant=new CanvasHandoff(Read,Interrupted,ct,visualHistory);
         bool Interrupted()=>!control.Current(observed);
         string StopHint()=>!spoken ? "按 Esc 随时结束" : "随时说「暂停」 · Esc 结束";
         // A window-bound fixture or unresolved dispatch stays scoped.
@@ -280,6 +280,11 @@ public partial class DesktopBar
                 resumeStamp=control.Revision;
                 CloseOverlay();
                 if (control.EndingTask) TaskStatus("正在结束任务",dispatch.Busy ? "正在核对最后一步" : "");
+                else if (control.NeedsPositionHelp)
+                {
+                    TaskStatus("没找准位置，这次没点","请接手这一步，然后说「继续」",wrap:true);
+                    TaskResume.IsEnabled=control.CanResume;
+                }
                 else if (control.NeedsSpokenChoice && browser is { BoundPage:true,HasResults:false })
                     TaskStatus("这屏没有可选标题","说「往下看」，或滚动后说「继续」",wrap:true);
                 else if (control.RepeatSpokenChoice)

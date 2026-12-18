@@ -377,9 +377,28 @@ public static partial class Collaboration
                 conflict="相同输入已核对成功，本轮没有重复写入。请核对剩余目标，不确定时请用户接手。";
             if (conflict!=null)
             {
-                if (++objections>2 || !DesktopCommand.Literal(conflict,160) || !turn.Reject(step)) return End(Stop.Invalid);
+                if (!DesktopCommand.Literal(conflict,160) || !turn.Reject(step)) return End(Stop.Invalid);
                 receipt="Rejected";
                 Stage(Phase.Withheld);
+                if (++objections>2)
+                {
+                    // A complete but repeatedly vetoed visual proposal never
+                    // touched the desktop. Keep the original task and stop
+                    // observing until explicit handback. This grants no
+                    // participant proof or retry of an uncertain dispatch.
+                    if (control==null || step.Command is not { Action:DesktopAction.Click,Point:not null } ||
+                        current.ReadChangedView==null || current.StillCurrent==null || current.Conflict==null ||
+                        pendingHandoff!=null || frames>=MaxFrames || progress.Dispatched==0)
+                        return End(Stop.Invalid);
+                    if (control.HoldForPosition(revision))
+                    {
+                        waits++;
+                        Stage(Phase.Waiting);
+                    }
+                    objections=0;
+                    refreshView=true;
+                    conflict="目标位置未能核对，点击没有发出。用户已重新交回控制，请重新看图确认是否已经完成这一步，不要重放旧指令。";
+                }
                 continue;
             }
             if (!step.IsDrawing) objections=0;

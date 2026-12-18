@@ -32,8 +32,14 @@ internal static class VisualChangeTests
         if (offset.Conflict(new(546,527))==null || offset.Conflict(new(566,527))!=null ||
             offset.Conflict(new(546,486))!=null || offset.Facts().Contains("546"))
             throw new InvalidOperationException("A nearby proposal ignored the changed region or leaked its coordinates");
+        var facts=offset.Facts();
+        offset.Protect(canvas,new(473,389,21,21));
+        offset.Protect(canvas with { Renderer=8 },new(409,392,19,19));
+        if (offset.Conflict(new(471,526))==null || offset.Conflict(new(410,526))!=null ||
+            offset.Facts()!=facts)
+            throw new InvalidOperationException("An unrelated surface vetoed a click or exposed protected locations");
         offset.Observe(scope,11,layout);
-        if (offset.Conflict(new(546,527))!=null)
+        if (offset.Conflict(new(546,527))!=null || offset.Conflict(new(471,526))!=null)
             throw new InvalidOperationException("A stale visual region survived a document change");
         history.Observe(scope,10,layout);
         if (history.Facts()!="" || history.Conflict(new(512,333))!=null)

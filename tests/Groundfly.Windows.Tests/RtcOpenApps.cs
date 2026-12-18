@@ -94,7 +94,8 @@ internal sealed partial class RtcAcceptance
         var browser=BrowserLaunch.Resolve("default",ct);
         var editor=InstalledApps.Resolve("记事本",ct);
         Require(browser?.Name=="Edge" && editor?.Name=="记事本");
-        Require(WindowCatalog.Find("Edge",ct).Length==0 && WindowCatalog.Find("记事本",ct).Length==0);
+        Require(WindowCatalog.Find("Edge",ct).Length==0 && WindowCatalog.Find("记事本",ct).Length==0 &&
+            WindowCatalog.Find("default",ct,browser).Length==0 && WindowCatalog.Find("记事本",ct,editor).Length==0);
         var clips=Program.AppClips(reverseOpen);
         var start=DateTime.UtcNow.ToFileTimeUtc();
         Log($"clean_host=True default_resolution=Edge activation_fixture=False editor_first={reverseOpen}");

@@ -83,6 +83,7 @@ internal static partial class DesktopFollowTests
         try
         {
             var meeting = await WaitForWindow(practice);
+            await TaskAsideOverlay(meeting);
             using var fresh = Launch(Path.Combine(Environment.SystemDirectory, "notepad.exe"));
             try
             {

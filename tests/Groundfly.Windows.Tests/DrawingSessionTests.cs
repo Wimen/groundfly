@@ -6,6 +6,69 @@ using Groundfly.Windows;
 
 internal static partial class DesktopFollowTests
 {
+    // Exercise the actual task strip and excluded text layer in a held
+    // window. Only the decoded controls are scripted. No model or device.
+    static async Task TaskAsideOverlay(DesktopTarget window)
+    {
+        using var stop=new CancellationTokenSource(TimeSpan.FromSeconds(14));
+        var ct=stop.Token;
+        var bar=new DesktopBar(DesktopTarget.ForDesktop(window.Handle));
+        var wire=new FakeWire("desktop");
+        var voice=new TaskVoice((_,_,_)=>throw new InvalidOperationException());
+        const string goal="Review the heading";
+        voice.Begin(goal);
+        var control=voice.Control;
+        using var media=new LiveMedia(wire,new LiveCapture(wire.Audio(),_=>throw new InvalidOperationException(),
+            ()=>true,()=>{},_=>{}));
+        control.TrackPlanner=new(goal,control,media,"invite",()=>true);
+        int claims=0,proposals=0;
+        bar.DispatchStarted+=_=>Interlocked.Increment(ref claims);
+        Task<Collaboration.Report>? run=null;
+        try
+        {
+            bar.Show();
+            bar.Activate();
+            await Task.Delay(300,ct);
+            await FocusTestBar(bar);
+            if (!DesktopScreen.Exclude(bar)) throw new InvalidOperationException("Cannot exclude the task strip");
+            run=bar.RunCollaborationAsync(goal,(_,_,_,_)=>
+            {
+                if (++proposals!=1) throw new InvalidOperationException("A question resumed the task");
+                return Task.FromResult(Collaboration.Decision.Decode("""{"steps":[{"action":"await_user","value":"等你说继续。"}]}"""));
+            },ct,control:control);
+            while (!control.CanResume && !run.IsCompleted) await Task.Delay(20,ct);
+            if (run.IsCompleted) throw new InvalidOperationException("No active task hold");
+            async Task Question(string id,string args,string expected,int lines)
+            {
+                voice.SpeechStarted(null);
+                if (voice.Apply(args,id)!="answered") throw new InvalidOperationException("Unanswered task question");
+                await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+                if (!control.Paused || !bar.TaskResume.IsEnabled || bar.TaskTitle.Text!=expected ||
+                    bar.TaskTitle.TextWrapping!=TextWrapping.Wrap || bar.VisibleNotes?.Lines.Count!=lines ||
+                    bar.VisibleNotes.IsHitTestVisible || Native.GetForegroundWindow()!=window.Handle)
+                    throw new InvalidOperationException("A side question disturbed the pause, text or foreground");
+            }
+            await Question("one","""{"action":"query","screen_note":"这里先留空。"}""","这里先留空。",1);
+            var layer=bar.VisibleNotes!;
+            await Question("two","""{"action":"query","reply":"等你确认后再继续。"}""","等你确认后再继续。",1);
+            await Question("three","""{"action":"query","screen_note":"日期稍后再填。"}""","日期稍后再填。",2);
+            if (layer!=bar.VisibleNotes || layer.Scene.Items[0].Text!="这里先留空。")
+                throw new InvalidOperationException("A new note replaced its predecessor");
+            voice.SpeechStarted(null);
+            if (voice.Apply("""{"action":"end_task"}""","end")!="ending" ||
+                (await run).Reason!=Collaboration.Stop.Cancelled || bar.VisibleNotes!=null || claims!=0 ||
+                proposals!=1 || wire.Sent.Count!=0 || await Task.Run(()=>Read(window),ct)!="")
+                throw new InvalidOperationException("Task close left an overlay or changed the application");
+            Console.WriteLine("PASS / held task displays independent answers and notes without input or new inference");
+        }
+        finally
+        {
+            stop.Cancel();
+            if (bar.IsVisible) bar.Close();
+            if (run!=null) try { await run; } catch (OperationCanceledException) when (ct.IsCancellationRequested) { }
+        }
+    }
+
     // Use a second process and the actual bar, speaking over a scripted
     // connection. No sound device or outside network is involved.
     internal static async Task DrawingSession(DesktopBar bar, WindowFrame frame)

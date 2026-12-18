@@ -45,6 +45,7 @@ static partial class ConversationTests
             await ContinueOnTracks(scenario,check);
         await TrackInputChecks(check);
         await TaskReturnChecks(check);
+        await TaskAsideChecks(check);
     }
 
     static async Task ContinueOnTracks(string scenario,Action<bool,string> check)

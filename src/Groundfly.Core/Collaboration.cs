@@ -10,7 +10,7 @@ namespace Groundfly.Core;
 public static partial class Collaboration
 {
     public const int MaxFrames=36, MaxActions=16, Seconds=180;
-    public enum Stop { Finished, Blocked, Invalid, Unverified, Limit, Unchanged }
+    public enum Stop { Finished, Blocked, Invalid, Unverified, Limit, Unchanged, Cancelled }
     public readonly record struct Report(Stop Reason, int Frames, int Actions, int Waits);
     // Evidence for a silent continuation. It has no tool, target or dispatch
     // authority. Only an already published video frame may leave this boundary.
@@ -179,6 +179,7 @@ public static partial class Collaboration
         {
             token.ThrowIfCancellationRequested();
             var (revision,update)=control==null ? (0L,(string?)null) : await control.Ready(token);
+            if (control?.Ending!=null) return End(Stop.Cancelled);
             bool interrupted=lastRevision.HasValue && revision!=lastRevision;
             if (interrupted && update!=null) verifiedEdit=null;
             var captureStart=Stopwatch.GetTimestamp();
@@ -193,6 +194,18 @@ public static partial class Collaboration
             if (control?.Current(revision)==false) continue;
             QwenTurn.CheckImage(current.Image);
             if (current.Facts.Length>4096) return End(Stop.Invalid);
+            // A question during a visual wait is not permission to act.
+            // Establish a new baseline, including edits made during speech,
+            // and wait for a subsequent change before asking for a decision.
+            if (control?.TakeWaitBaseline(revision)==true)
+            {
+                if (last?.Action!="wait" || receipt!="Changed") return End(Stop.Invalid);
+                prior=current;
+                lastRevision=revision;
+                refreshView=false;
+                await Task.Delay(180,token);
+                continue;
+            }
             // An explicit resume needs a new decision even if no pixels
             // changed. Never replay a confirmed or uncertain input.
             bool resume=current.UserResumed && receipt=="Stale";
@@ -205,6 +218,7 @@ public static partial class Collaboration
                 await Task.Delay(180,token);
                 continue;
             }
+            control?.Watch(revision,false);
             var facts=conflict==null ? current.Facts : current.Facts+" 上次建议没有执行。核对结果："+conflict;
             observedAt=captureStart;
             frames++;
@@ -257,6 +271,9 @@ public static partial class Collaboration
             }
             token.ThrowIfCancellationRequested();
             if (step==null) return End(Stop.Invalid);
+            // The single outstanding proposal has now been attributed and
+            // drained. Even a late finish cannot replace a spoken task end.
+            if (control?.Ending!=null) return End(Stop.Cancelled);
             Stage(Phase.Proposed);
             bool repeat=receipt=="Displayed" && !turn.ChangedAfterDrawing && step.IsDrawing &&
                 step.Command==last?.Command && step.Action!="annotation";
@@ -382,6 +399,7 @@ public static partial class Collaboration
                 // Do not poll or upload during an explicit hold. A later
                 // revision wakes Ready and forces a new image even if equal.
                 if (step.RequiresResume) control!.Hold(revision);
+                else control?.Watch(revision,true);
                 Stage(Phase.Waiting);
                 receipt="Changed";
                 continue;

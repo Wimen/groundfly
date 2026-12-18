@@ -170,7 +170,7 @@ sealed class SessionWire(IRealtimeWire inner, Action<string> log) : IRealtimeWir
                     {
                         using var args=JsonDocument.Parse(packet.GetProperty("arguments").GetString()!);
                         var action=RealtimeResponse.Str(args.RootElement,"action");
-                        if (action is "pause" or "resume" or "stop" or "revise")
+                        if (action is "pause" or "resume" or "stop" or "revise" or "query" or "end_task")
                             log($"task control {action}, fields {args.RootElement.EnumerateObject().Count()}");
                     }
                     catch (JsonException) { log("invalid task control data"); }

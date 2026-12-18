@@ -1,5 +1,5 @@
 name: Windows validation
-run-name: Check the voice reply on compact and regular Windows layouts
+run-name: Verify the installed 034f432 to 06966e3 update as a standard user
 on:
   workflow_dispatch:
     inputs:
@@ -12,7 +12,7 @@ permissions:
   actions: read
 jobs:
   reinstall:
-    if: github.repository == 'Wimen/groundfly' && github.ref == 'refs/heads/test/check-transport' && github.run_attempt == 1 && inputs.source_run == '50246524122'
+    if: github.repository == 'Wimen/groundfly' && github.ref == 'refs/heads/test/check-transport' && github.run_attempt == 1 && inputs.source_run == '50250350251'
     runs-on: windows-latest
     timeout-minutes: 7
     steps:
@@ -22,11 +22,11 @@ jobs:
       - name: Verify the release currently in use and the new successful main build
         env:
           GH_TOKEN: ${{ github.token }}
-          RUN_ID: '50246524122'
+          RUN_ID: '50250350251'
         shell: bash
         run: |
           set -euo pipefail
-          test "$(gh api repos/Wimen/groundfly/actions/runs/$RUN_ID --jq .head_sha)" = ce0960978e4990ef5ece3cb1b53072b02271e2ee
+          test "$(gh api repos/Wimen/groundfly/actions/runs/$RUN_ID --jq .head_sha)" = 06966e33a14ae28afc608a24f2aacfe1f79d4c1e
           python scripts/fetch_windows_build.py --installer
           gh api -H "Accept: application/octet-stream" repos/Wimen/groundfly/releases/assets/899591869 > old.zip
           echo '50564536c7fde74e09284c72ac447a6ff9278095a6aef7c944f333fa9ecbe084  old.zip' | sha256sum -c -
@@ -38,53 +38,3 @@ jobs:
           GROUNDFLY_FIRST_VOICE: '1'
           GROUNDFLY_TEST_WIZARD: '1'
         run: ./installer/test.ps1
-  launches:
-    if: github.repository == 'Wimen/groundfly' && github.ref == 'refs/heads/test/check-transport' && github.run_attempt == 1 && inputs.source_run == 'launches'
-    runs-on: windows-latest
-    permissions:
-      contents: read
-    timeout-minutes: 8
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          persist-credentials: false
-      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73
-        with:
-          dotnet-version: '10.0.x'
-      - name: Verify exact source and build the isolated launcher
-        run: |
-          if ((git rev-parse HEAD:src) -ne '31f4e4d19d9649e4ee93e39191f90f3f14899da2') { throw 'Wrong app' }
-          dotnet build tests/Groundfly.Windows.Tests -c Release
-      - name: Start with fresh windows and a new profile for each trial
-        shell: pwsh
-        run: |
-          $trials = 6
-          $good = 0
-          for ($i=1; $i -le $trials; $i++) {
-            Write-Host "Trial $i"
-            dotnet tests/Groundfly.Windows.Tests/bin/Release/net10.0-windows/Groundfly.Windows.Tests.dll --only-edge
-            if ($LASTEXITCODE -eq 0) { $good++ }
-          }
-          Write-Host "$good of $trials full launch sequences passed"
-          if ($good -ne $trials) { throw 'Launch checks failed' }
-  answers:
-    if: github.repository == 'Wimen/groundfly' && github.ref == 'refs/heads/test/check-transport' && github.run_attempt == 1 && inputs.source_run == 'answers'
-    runs-on: windows-latest
-    permissions:
-      contents: read
-    timeout-minutes: 6
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          persist-credentials: false
-      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73
-        with:
-          dotnet-version: '10.0.x'
-      - run: dotnet run --project tests/Groundfly.Windows.Tests -c Release -- --desktop
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
-        if: always()
-        with:
-          name: voice-answer
-          path: artifacts/smoke/layout-*.png
-          if-no-files-found: error
-          retention-days: 3

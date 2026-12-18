@@ -16,7 +16,7 @@ internal sealed class CanvasHandoff : IDisposable
 {
     const uint CaptureStart=8,CaptureEnd=9,SkipOwnProcess=2;
     delegate void Notify(nint hook,uint kind,nint window,int obj,int child,uint thread,uint when);
-    [DllImport("user32.dll")] static extern nint SetWinEventHook(uint first,uint last,nint module,
+    [DllImport("user32.dll",SetLastError=true)] static extern nint SetWinEventHook(uint first,uint last,nint module,
         Notify callback,uint process,uint thread,uint flags);
     [DllImport("user32.dll")] static extern bool UnhookWinEvent(nint hook);
     [DllImport("user32.dll")] static extern nint WindowFromPoint(WindowNavigation.Point point);
@@ -103,11 +103,14 @@ internal sealed class CanvasHandoff : IDisposable
         Clear();
         var target=view.Target;
         uint thread=GetWindowThreadProcessId(target.Handle,out var pid);
-        if (thread==0 || pid<=0 || target.Pid!=pid || target.Handle!=GetForegroundWindow() ||
-            view.Tick is not uint sent || view.Frame?.Scope is not { } scope || view.Layout==null ||
-            !ChromiumAccessibility.RendererFor(scope,out renderer) || renderer==0 || renderer!=surface.Renderer) return;
+        if (thread==0 || pid<=0 || target.Pid!=pid || target.Handle!=GetForegroundWindow())
+        { Trace?.Invoke("listen-owner");return; }
+        if(view.Tick is not uint sent || view.Frame?.Scope is not { } scope || view.Layout==null)
+        { Trace?.Invoke($"listen-incomplete tick={view.Tick!=null} scope={view.Frame?.Scope!=null} layout={view.Layout!=null}");return; }
+        if(!ChromiumAccessibility.RendererFor(scope,out renderer) || renderer==0 || renderer!=surface.Renderer)
+        { Trace?.Invoke($"listen-renderer empty={renderer==0}");return; }
         hook=SetWinEventHook(CaptureStart,CaptureEnd,0,callback,(uint)pid,thread,SkipOwnProcess);
-        if (hook==0) return;
+        if (hook==0) {Trace?.Invoke("listen-hook-error="+Marshal.GetLastPInvokeError()); return;}
         baseline=view;
         canvas=surface;
         gesture=new(sent);

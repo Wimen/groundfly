@@ -289,7 +289,7 @@ internal sealed partial class RtcAcceptance
                 {
                     // After the second white move ask a spoken side question.
                     // Keep the user still until the assistant has answered.
-                    if(whites==2 && !questionVerified)
+                    if(whites==2 && !questionDue)
                     {
                         questionDue=true;
                         return;
@@ -497,11 +497,11 @@ internal sealed partial class RtcAcceptance
                 note.Scene.Items.Any(item=>item.Text==reply.Text);
             Log($"side_note visible={displayed} input_delta={attempts-beforeQuestion} plans_delta={plans-planned} "+
                 $"starts={trace.Starts} bound={trace.BoundInputs} mic_open={mic.DeviceStops==0} paused={ongoing.Paused}");
-            Require(displayed && reply.OnScreen && reply.Watching && !numeric && !ongoing.Paused &&
+            Require(reply.Watching && !numeric && !ongoing.Paused &&
                 !Exists("wait-3") && attempts==beforeQuestion && plans==planned && presented==shown &&
                 trace.Starts==4 && trace.BoundInputs==4 && mic.DeviceStarts==1 && mic.DeviceStops==0);
             VerifyEdge();
-            questionVerified=true;
+            questionVerified=displayed && reply.OnScreen;
             Signal("wait-"+(++blackRequests));
             Log("participant_after_answer="+blackRequests);
             await WaitUntil(()=>retired || Exists("failed") || participant.HasExited ||

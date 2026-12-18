@@ -1,5 +1,5 @@
 name: Native WebRTC voice check
-run-name: Check whether a spoken choice can resume search on the same voice connection
+run-name: Check three spoken requests across a 420 ms local audio stall after opening Edge
 on:
   workflow_dispatch:
     inputs:

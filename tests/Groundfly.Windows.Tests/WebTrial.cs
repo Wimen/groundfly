@@ -381,7 +381,7 @@ internal sealed partial class RtcAcceptance
                 stable=stamp.Title==next.Title && bar.CurrentViewSent && !bar.CanSkip ? stable+1 : 0;
                 stamp=next;
             }
-            Require(stable>=14 && trace.Frames>before && mic.DeviceStarts==1 && mic.DeviceStops==0);
+            Require(stable>=14 && trace.Frames>before && mic.DeviceStarts==1 && mic.DeviceStops==0 && trace.Delayed==1);
             Log("verified_edge=True foreground=True new_process=True");
             film?.Clip(Interlocked.Read(ref mic.ClipStart),speechEnd());
             Stage("speak-search-and-collaborate");
@@ -448,7 +448,7 @@ internal sealed partial class RtcAcceptance
             finally
             {
                 if(film!=null) await film.SaveAsync(verified,clips);
-                Log($"web_totals starts={trace.Starts} bound={trace.BoundInputs} mic={mic.DeviceStarts} "+
+                Log($"web_totals starts={trace.Starts} bound={trace.BoundInputs} mic={mic.DeviceStarts} stalls={trace.Delayed} "+
                     $"desktop_proposals={proposals} task={webTask} task_plans={plans} search={searches} "+
                     $"open={opens} scrolls={scrolls} confirmed={confirmed} frames={trace.Frames} pcm={trace.AudioBlocks}");
             }

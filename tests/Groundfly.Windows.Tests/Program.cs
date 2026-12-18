@@ -167,6 +167,7 @@ static partial class Program
                 if(args[0]=="--offline" && Environment.GetEnvironmentVariable("CHECK_FOCUS")=="1")
                 {
                     await DesktopFollowTests.Run();
+                    await BrowserLaunchTests.Run();
                     app.Shutdown(0);
                     return;
                 }

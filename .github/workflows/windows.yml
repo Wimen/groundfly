@@ -1,5 +1,5 @@
 name: Windows validation
-run-name: Diagnose withheld edits after switching to Notepad on a clean desktop
+run-name: Verify tooltip behavior and foreground input with a clean app stack
 on:
   workflow_dispatch:
 permissions:
@@ -7,6 +7,10 @@ permissions:
 jobs:
   offline:
     if: github.repository == 'Wimen/groundfly' && github.ref == 'refs/heads/test/focus-evidence' && github.run_attempt == 1
+    strategy:
+      fail-fast: false
+      matrix:
+        check: [one, two]
     runs-on: windows-latest
     timeout-minutes: 8
     steps:
@@ -21,11 +25,10 @@ jobs:
         run: |
           $env:CHECK_FOCUS='1'
           $failed=0
-          foreach ($version in @('current','previous')) {
-            if ($version -eq 'previous') { git restore --source=ce0960978e4990ef5ece3cb1b53072b02271e2ee -- src/Groundfly.Windows/DesktopBar.xaml }
+          foreach ($version in @('current')) {
             dotnet build tests/Groundfly.Windows.Tests -c Release -v:q
             if ($LASTEXITCODE) { throw 'Build failed' }
-            for ($i=1; $i -le 3; $i++) {
+            for ($i=1; $i -le 1; $i++) {
               Write-Host "Run $version $i"
               dotnet tests/Groundfly.Windows.Tests/bin/Release/net10.0-windows/Groundfly.Windows.Tests.dll --offline
               if ($LASTEXITCODE) { $failed++ }

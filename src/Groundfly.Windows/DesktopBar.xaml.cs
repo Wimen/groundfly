@@ -62,6 +62,17 @@ public partial class DesktopBar : Window
         // current target field on every tick, including after a switch.
         target = initialTarget;
         InitializeComponent();
+        foreach (var item in new FrameworkElement[]{LiveState,SharingNotice,Orb,Voice,Capsule})
+        {
+            item.ToolTipOpening+=(_,e)=>
+            {
+                if(desktopFrame!=null)
+                {
+                    Console.WriteLine($"Tooltip opening {item.Name} following={Following}");
+                    e.Handled=true;
+                }
+            };
+        }
         Confirm.IsEnabled = false;
         DescribeTarget();
         Loaded += (_, _) =>

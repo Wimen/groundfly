@@ -193,7 +193,9 @@ public sealed class QwenTrackPlanner
                     detail=proof.Detail
                 };
             }
-            var output=JsonSerializer.Serialize(result);
+            // The function output is itself a string inside the transport
+            // envelope. Preserve readable text after that envelope is parsed.
+            var output=JsonSerializer.Serialize(result,Collaboration.Json);
             await media.SendAsync(QwenTurn.Packet("conversation.item.create","item",new
                 {type="function_call_output",call_id=id,output}),ct,()=>
             {

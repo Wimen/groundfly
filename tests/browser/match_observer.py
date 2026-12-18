@@ -343,22 +343,29 @@ def windows_black(board, hwnd, rows, home, log, cell, x, y):
                 "system pointer did not hit the selected black intersection")
         require(check_page() == view, "page changed during pointer movement")
         log("black_input", cell=cell, source="SendInput", before_tick=before, hover_tick=aimed)
-        # A single batch releases the button and parks away from the board.
+        # One native down/up. Dwell briefly as a participant would, then
+        # move into the verified margin without issuing another click.
         # Never send a second click, even if the site's response is uncertain.
-        events = (Input * 3)(Input(0, Mouse(0, 0, 0, 2, 0, 0)),
-                             Input(0, Mouse(0, 0, 0, 4, 0, 0)), motion(park))
+        events = (Input * 2)(Input(0, Mouse(0, 0, 0, 2, 0, 0)),
+                             Input(0, Mouse(0, 0, 0, 4, 0, 0)))
         guard(target, park)
         require(cursor() == target and tick() == aimed, "pointer changed before black input")
-        sent = user.SendInput(3, events, c.sizeof(Input))
+        sent = user.SendInput(2, events, c.sizeof(Input))
         if sent == 1:
             user.SendInput(1, c.byref(events[1]), c.sizeof(Input))  # release only
-        require(sent == 3, "incomplete native mouse input")
+        require(sent == 2, "incomplete native mouse input")
+        log("black_released", cell=cell, tick=tick())
+        board.page.wait_for_timeout(175)
+        guard(target, park)
+        require(cursor() == target, "cursor displaced before parking")
+        event = motion(park)
+        require(user.SendInput(1, c.byref(event), c.sizeof(Input)) == 1, "native pointer park failed")
         for _ in range(8):
             board.page.wait_for_timeout(16)
             if cursor() == park and tick() != before:
                 break
         require(cursor() == park and tick() != before, "native input not observed or pointer displaced")
-        log("black_released", cell=cell, tick=tick())
+        log("black_parked", cell=cell, tick=tick())
     finally:
         user.SetThreadDpiAwarenessContext(old)
         if probe is not None:

@@ -21,6 +21,34 @@ internal sealed partial class RtcAcceptance
     static bool Has(string name)=>File.Exists(Flag(name));
     static void Say(string name) => File.Open(Flag(name), FileMode.CreateNew).Dispose();
 
+    // Only static presence bits from the read-only model on this synthetic
+    // board. Do not log the observation itself or steer planning in any way.
+    sealed class Audit(RtcHost inner,Action<string> log) : QwenRtcConnection.IRawPeer
+    {
+        public ValueTask DisposeAsync()=>inner.DisposeAsync();
+        public Task<string> ReceiveAsync(CancellationToken token)=>inner.ReceiveAsync(token);
+        public Task SendPixelsAsync(int id,ReadOnlyMemory<byte> value,int width,int height,long stamp,CancellationToken token)=>
+            inner.SendPixelsAsync(id,value,width,height,stamp,token);
+        public Task SendAsync(string envelope,CancellationToken token)
+        {
+            using var outer=JsonDocument.Parse(envelope);
+            if(outer.RootElement.GetProperty("type").GetString()=="event")
+            {
+                using var packet=JsonDocument.Parse(outer.RootElement.GetProperty("json").GetString()!);
+                if(packet.RootElement.GetProperty("type").GetString()=="conversation.item.create")
+                {
+                    using var reply=JsonDocument.Parse(packet.RootElement.GetProperty("item").GetProperty("output").GetString()!);
+                    if(reply.RootElement.TryGetProperty("current_view",out var view))
+                    {
+                        string text=view.GetProperty("detail").GetString()!;
+                        log($"view_read white_turn={text.Contains("白方回合") || text.Contains("白棋回合")} black_turn={text.Contains("黑方回合") || text.Contains("黑棋回合")} new_input={text.Contains("G8")} chars={text.Length}");
+                    }
+                }
+            }
+            return inner.SendAsync(envelope,token);
+        }
+    }
+
     internal static int Match()
     {
         var probe=new RtcAcceptance();
@@ -107,7 +135,8 @@ internal sealed partial class RtcAcceptance
                     && edge.Visible && bar.IsVisible && !Has("failed") && !player.HasExited;
                 Stage("WebRTC");
                 AudioWorkers.Prepare();
-                await using var peer=await DesktopMedia.ConnectAsync(profile,budget.Token,true);
+                var host=await RtcHost.CreateAsync(budget.Token,false);
+                await using var peer=await QwenRtcConnection.OpenAsync(new Audit(host,Log),profile.Options,profile.DashScopeKey!,budget.Token,false);
                 Require(InFront() && peer.SupportsPixels);
                 await RecordMatch(peer,frame,hwnd,bar,clip,profile,InFront,budget.Token);
             }

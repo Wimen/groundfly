@@ -32,6 +32,13 @@ public partial class DesktopBar
     ScreenTimeline? screens;
     (LiveIntent Intent, EditorSurface Surface, DesktopScreen.Layout Layout)? editBinding;
     internal bool CurrentViewSent => screens?.Latest?.Revision == dispatch.ScreenRevision;
+
+    // A task invitation has no input arguments or location. The track
+    // planner starts by requesting a newer frame. It cannot reuse this
+    // observation as permission for a click, edit or settings change.
+    internal static bool CanObserveAgain(DesktopCommand command,FrameCheck view,bool onTracks) =>
+        onTracks && view==FrameCheck.Review &&
+        command==new DesktopCommand(DesktopAction.Collaborate,command.Value);
     internal event Action<IntentProgress>? IntentChanged;
 
     void InvalidateView()
@@ -753,6 +760,7 @@ public partial class DesktopBar
         string? guideHint = null;
         DesktopTarget? spokenOver = null;
         var timeline = screens = new ScreenTimeline();
+        bool onTracks=taskVoice!=null && wire is IQwenLiveConnection && frame.Screen!=null && scopedSource==null;
         int? spokenTitle = null;
         void BeginIntent(DesktopTarget? appAtStart, long revision, int? title)
         {
@@ -896,9 +904,11 @@ public partial class DesktopBar
                 if (plan.Steps is [{ Action:DesktopAction.Collaborate or DesktopAction.TextSize } task])
                 {
                     current.Token.ThrowIfCancellationRequested();
-                    bool permitted=task.Action==DesktopAction.TextSize
-                        ? wire is not IMossWire && view==FrameCheck.Current : canPreview;
                     bool withVoice=task.Action==DesktopAction.Collaborate && taskVoice!=null;
+                    bool observeAgain=automatic && wire is not IMossWire && withVoice && CanObserveAgain(task,view,onTracks);
+                    bool permitted=task.Action==DesktopAction.TextSize
+                        ? wire is not IMossWire && view==FrameCheck.Current : canPreview || observeAgain;
+                    trace?.Invoke($"invitation frame={view} fresh_read={observeAgain} permitted={permitted}");
                     if (!permitted || guidance || review != null || !withVoice && handoff == null ||
                         voiceEntry && task.Action==DesktopAction.Collaborate && !withVoice || !Following || !OwnsFocus() ||
                         RequireFreshReview || dispatch.Busy)
@@ -1067,7 +1077,7 @@ public partial class DesktopBar
                 originalSource.CancelAfter(remaining);
                 sharedUntil=Environment.TickCount64+(long)remaining.TotalMilliseconds;
             } : null,
-            TaskOnTracks=taskVoice!=null && wire is IQwenLiveConnection && frame.Screen!=null && scopedSource==null,
+            TaskOnTracks=onTracks,
             CapturePixels=wire is QwenRtcConnection { SupportsPixels:true } && frame.Screen!=null && scopedSource==null
                 ? VideoPixels : null,
             ScreenRevision = () => dispatch.ScreenRevision,

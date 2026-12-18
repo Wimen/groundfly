@@ -1,280 +1,32 @@
 name: Windows validation
+run-name: Measure native spoken launch through the WSS replay on six fresh Edge profiles
 on:
-  push:
-    branches: [main]
-    # Documentation and recordings use no runner time. Packaging inputs
-    # such as START.txt and the third-party notices still trigger validation.
-    paths-ignore:
-      - '**/*.md'
-      - 'docs/**/*.png'
-      - 'docs/**/*.gif'
-      - 'docs/**/*.mp4'
-      - 'docs/**/*.svg'
-      - 'docs/**/*.mmd'
   workflow_dispatch:
-    inputs:
-      browser:
-        description: Rehearse spoken launch, native Edge tabs and waiting for a Notepad edit without a provider.
-        type: boolean
-        default: false
-      installer_only:
-        description: Rehearse setup, update and uninstall as a standard user.
-        type: boolean
-        default: false
-      desktop_checks:
-        description: Verify Windows Settings, native browser tabs and offline visual checks on an isolated desktop.
-        type: boolean
-        default: false
-      capture_probe:
-        description: Measure Windows Graphics Capture with a dedicated test window.
-        type: boolean
-        default: false
-      source_run:
-        description: For browser or installer_only, check downloads from a successful main push. For draft_id, select the build to attach.
-        type: string
-        default: ''
-      draft_id:
-        description: Optional existing private release draft ID. Leave empty for a new build.
-        type: string
-        default: ''
 permissions:
   contents: read
-concurrency:
-  group: windows-${{ github.ref }}-${{ inputs.draft_id || inputs.installer_only && 'installer' || inputs.desktop_checks && 'desktop' || inputs.browser && 'browser' || 'build' }}
-  cancel-in-progress: true
 jobs:
-  windows:
-    if: github.event_name == 'push' || (!inputs.installer_only && !inputs.desktop_checks && !inputs.browser && inputs.source_run == '' && inputs.draft_id == '')
+  check:
+    timeout-minutes: 8
     runs-on: windows-latest
-    timeout-minutes: 20
+    if: github.ref == 'refs/heads/test/replay-timing' && github.repository == 'Wimen/groundfly'
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73
         with:
           dotnet-version: '10.0.x'
-      - name: Compile, run offline tests and smoke-test WPF
+      - name: Build and compare six independent runs without keys or model calls
         shell: pwsh
-        run: ./scripts/test-windows.ps1
-      - name: Store test result and sample chart
-        if: always()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: groundfly-smoke
-          path: artifacts/smoke/
-          retention-days: 7
-      - name: Package Windows x64 desktop app
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: Groundfly-win-x64
-          path: |
-            artifacts/app/Groundfly.exe
-            artifacts/app/SHA256SUMS.txt
-            artifacts/app/START.txt
-            artifacts/app/NOTICES.txt
-          if-no-files-found: error
-          retention-days: 30
-      - name: Build setup from the verified portable application
-        run: ./installer/build.ps1
-      - name: Verify Install, Finish, the opened app, update and uninstall as a standard user
-        env:
-          GROUNDFLY_TEST_WIZARD: '1'
-        run: ./installer/test.ps1
-      - name: Package the verified installer
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: Groundfly-Setup-win-x64
-          path: artifacts/installer/
-          if-no-files-found: error
-          retention-days: 30
-  installer-smoke:
-    if: github.event_name == 'workflow_dispatch' && inputs.installer_only && !inputs.browser && inputs.draft_id == ''
-    runs-on: windows-latest
-    timeout-minutes: 8
-    permissions:
-      actions: read
-      contents: read
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
-        with:
-          dotnet-version: '10.0.x'
-      - name: Download and verify the original installer and portable app
-        if: inputs.source_run != ''
-        env:
-          GH_TOKEN: ${{ github.token }}
-          RUN_ID: ${{ inputs.source_run }}
-        run: python scripts/fetch_windows_build.py --installer
-      - name: Publish the Windows app
-        if: inputs.source_run == ''
-        run: ./scripts/publish-windows.ps1
-      - name: Build the setup program
-        if: inputs.source_run == ''
-        run: ./installer/build.ps1
-      - name: Test as a standard user
-        env:
-          GROUNDFLY_FIRST_VOICE: '1'
-          GROUNDFLY_TEST_WIZARD: '1'
-        run: ./installer/test.ps1
-      - name: Keep only the two installer pages
-        if: "!cancelled() && hashFiles('artifacts/wizard/*.png') != ''"
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: wizard
-          path: artifacts/wizard/*.png
-          retention-days: 3
-      - name: Check Windows Settings with the typed test host
-        run: dotnet run --project tests/Groundfly.Windows.Tests -c Release -- --fixture-text-size
-      - name: Keep the fixture's text size and restore prompts
-        if: "!cancelled() && hashFiles('artifacts/smoke/fixture-text-size.png') != ''"
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: text-size
-          path: artifacts/smoke/fixture-text-size*.png
-          retention-days: 3
-  browser:
-    if: github.event_name == 'workflow_dispatch' && inputs.browser && !inputs.installer_only && inputs.draft_id == ''
-    runs-on: windows-latest
-    timeout-minutes: 8
-    permissions:
-      actions: read
-      contents: read
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
-        with:
-          dotnet-version: '10.0.x'
-      - name: Build the offline Edge and Notepad checks
-        run: ./scripts/browser-test.ps1 -Build
-      - name: Verify the selected successful main-branch Windows package
-        if: inputs.source_run != ''
-        env:
-          GH_TOKEN: ${{ github.token }}
-          RUN_ID: ${{ inputs.source_run }}
-        run: python scripts/fetch_windows_build.py
-      - name: Check the downloaded voice wing and microphone setup
-        if: inputs.source_run != ''
         run: |
-          $app = (Resolve-Path artifacts/app/Groundfly.exe).Path
-          dotnet tests/Groundfly.Windows.Tests/bin/Release/net10.0-windows/Groundfly.Windows.Tests.dll --wing-smoke $app
-      - name: Enlarge and restore Windows text with the typed test host
-        if: inputs.source_run != ''
-        run: dotnet tests/Groundfly.Windows.Tests/bin/Release/net10.0-windows/Groundfly.Windows.Tests.dll --fixture-text-size
-      - name: Follow a spoken launch, preserve the first tab and wait for a Notepad edit
-        run: ./scripts/browser-test.ps1
-      - name: Retain the typed text-size test evidence
-        if: always() && inputs.source_run != ''
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: browser-text-size
-          path: artifacts/smoke/fixture-text-size*.png
-          retention-days: 5
-  desktop-checks:
-    if: github.event_name == 'workflow_dispatch' && inputs.desktop_checks && inputs.source_run == '' && inputs.draft_id == ''
-    runs-on: windows-latest
-    timeout-minutes: 8
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
-        with:
-          dotnet-version: '10.0.x'
-      - name: Build the desktop tests without credentials
-        id: build
-        run: dotnet build Groundfly.slnx -c Release
-      # Use the same clean desktop as the full application suite. These tests
-      # launch duplicate windows and verify their initial focus.
-      - name: Rehearse control changes and captions without a provider
-        if: "!cancelled() && steps.build.outcome == 'success'"
-        run: dotnet tests/Groundfly.Windows.Tests/bin/Release/net10.0-windows/Groundfly.Windows.Tests.dll --offline
-      - name: Move only the controls near the end of speech and check the final mark
-        run: dotnet tests/Groundfly.Windows.Tests/bin/Release/net10.0-windows/Groundfly.Windows.Tests.dll --speech-position
-      - name: Inspect the Windows text size page without making changes
-        if: "!cancelled() && steps.build.outcome == 'success'"
-        run: dotnet tests/Groundfly.Windows.Tests/bin/Release/net10.0-windows/Groundfly.Windows.Tests.dll --text-size-probe
-      - name: Change the text size through Settings, verify the value and restore it
-        run: dotnet tests/Groundfly.Windows.Tests/bin/Release/net10.0-windows/Groundfly.Windows.Tests.dll --text-size-apply
-      - name: Exercise the request, cancellation, approval, readback and restoration
-        run: dotnet tests/Groundfly.Windows.Tests/bin/Release/net10.0-windows/Groundfly.Windows.Tests.dll --text-size
-      - name: Run offline short questions
-        if: "!cancelled() && steps.build.outcome == 'success'"
-        run: dotnet tests/Groundfly.Windows.Tests/bin/Release/net10.0-windows/Groundfly.Windows.Tests.dll --short-checks
-      - name: Keep the original Edge tab and verify the new one
-        if: "!cancelled() && steps.build.outcome == 'success'"
-        run: dotnet tests/Groundfly.Windows.Tests/bin/Release/net10.0-windows/Groundfly.Windows.Tests.dll --new-tab
-      - name: Rehearse speech through browser startup and a verified Notepad edit
-        if: "!cancelled() && steps.build.outcome == 'success'"
-        run: dotnet tests/Groundfly.Windows.Tests/bin/Release/net10.0-windows/Groundfly.Windows.Tests.dll --launch
-  capture-probe:
-    if: github.event_name == 'workflow_dispatch' && inputs.capture_probe && !inputs.browser && inputs.source_run == '' && inputs.draft_id == ''
-    runs-on: windows-latest
-    timeout-minutes: 8
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
-        with:
-          dotnet-version: '10.0.x'
-      - name: Compare two window capture paths on a self-owned test pattern
-        run: ./scripts/probe-capture.ps1
-      - name: Retain aggregate measurements only
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: capture-probe
-          path: artifacts/capture-probe/report.json
-          if-no-files-found: error
-          retention-days: 7
-  attach-to-draft:
-    if: github.event_name == 'workflow_dispatch' && inputs.draft_id != '' && inputs.source_run != '' && github.ref == 'refs/heads/main' && github.event.repository.private
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    permissions:
-      actions: read
-      contents: write
-    steps:
-      - name: Attach one verified archive to an existing private draft
-        env:
-          GH_TOKEN: ${{ github.token }}
-          RUN_ID: ${{ inputs.source_run }}
-          DRAFT_ID: ${{ inputs.draft_id }}
-        shell: bash
-        run: |
-          set -euo pipefail
-          [[ "$RUN_ID" =~ ^[0-9]+$ && "$DRAFT_ID" =~ ^[0-9]+$ ]]
-          base="repos/$GITHUB_REPOSITORY"
-          gh api "$base" --jq '.private' | grep -qx true
-          run=$(gh api "$base/actions/runs/$RUN_ID")
-          jq -e '.path == ".github/workflows/windows.yml" and .conclusion == "success" and .head_branch == "main" and (.event == "push" or .event == "workflow_dispatch")' <<<"$run" >/dev/null
-          revision=$(jq -r .head_sha <<<"$run")
-          [[ "$revision" =~ ^[a-f0-9]{40}$ ]]
-          draft=$(gh api "$base/releases/$DRAFT_ID")
-          jq -e --arg sha "$revision" '.draft and (.prerelease == (.tag_name | contains("-preview."))) and .target_commitish == $sha and (.assets|length) == 0' <<<"$draft" >/dev/null
-          tag=$(jq -r .tag_name <<<"$draft")
-          [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-preview\.[0-9]+)?$ ]]
-          file="Groundfly-${tag#v}-win-x64.zip"
-          artifact=$(gh api "$base/actions/runs/$RUN_ID/artifacts" | jq -ce '[.artifacts[]|select(.name == "Groundfly-win-x64" and .expired == false)] | select(length == 1) | .[0]')
-          id=$(jq -r .id <<<"$artifact")
-          digest=$(jq -r .digest <<<"$artifact")
-          [[ "$digest" =~ ^sha256:[a-f0-9]{64}$ ]]
-          gh api "$base/actions/artifacts/$id/zip" > "$file"
-          echo "${digest#sha256:}  $file" | sha256sum --check
-          test "$(unzip -Z1 "$file" | sort | paste -sd, -)" = "Groundfly.exe,NOTICES.txt,SHA256SUMS.txt,START.txt"
-          header=$(unzip -p "$file" START.txt | tr -d '\r' | sed -n '1p')
-          test "$header" = "Groundfly ${tag#v}    Windows x64"
-          executable=$(unzip -p "$file" Groundfly.exe | sha256sum | cut -d' ' -f1)
-          unzip -p "$file" SHA256SUMS.txt | tr -d '\r' | grep -Fxq "$executable  Groundfly.exe"
-          # Do not create a tag, publish, overwrite or accept a user-supplied upload host.
-          gh api "$base/releases/$DRAFT_ID" | jq -e --arg tag "$tag" --arg sha "$revision" \
-            '.draft and .tag_name == $tag and .target_commitish == $sha and (.assets|length) == 0' >/dev/null
-          curl --fail --silent --show-error --max-time 120 --request POST \
-            --header "Authorization: Bearer $GH_TOKEN" --header 'Content-Type: application/zip' \
-            --data-binary "@$file" "https://uploads.github.com/$base/releases/$DRAFT_ID/assets?name=$file" > result.json
-          jq -e --arg digest "$digest" '.state == "uploaded" and .digest == $digest' result.json >/dev/null
-          echo "Verified $file at $revision ($digest)"
+          if ($env:DASHSCOPE_API_KEY -or $env:MOSS_API_KEY) { throw 'No provider keys allowed' }
+          dotnet build tests/Groundfly.Windows.Tests -c Release
+          if ($LASTEXITCODE) { throw 'Driver build failed' }
+          $failed=0
+          foreach ($i in 1..6) {
+            Write-Host "REPLAY $i"
+            dotnet tests/Groundfly.Windows.Tests/bin/Release/net10.0-windows/Groundfly.Windows.Tests.dll --launch
+            if ($LASTEXITCODE) { $failed++ }
+          }
+          Write-Host "Failures $failed of 6"
+          if ($failed) { exit 1 }

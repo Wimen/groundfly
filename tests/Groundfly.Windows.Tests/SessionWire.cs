@@ -62,6 +62,7 @@ sealed class SessionWire(IRealtimeWire inner, Action<string> log) : IRealtimeWir
     internal readonly List<string> Outcomes = [];
     public async Task SendAsync(string json, CancellationToken token)
     {
+        long wireStart=System.Diagnostics.Stopwatch.GetTimestamp();
         using var parsed = JsonDocument.Parse(json);
         var e = parsed.RootElement;
         if (Continuous && RealtimeResponse.Str(e,"event_id") is { } id && sent.Count < 320)
@@ -77,6 +78,8 @@ sealed class SessionWire(IRealtimeWire inner, Action<string> log) : IRealtimeWir
         // Preserve context for UI observers. A measured image with no UI
         // callback can release the shared sender as soon as the wire writes.
         bool useContext = ImageSent != null || RealtimeResponse.Str(e,"type") != "input_image_buffer.append";
+        if (inner is IPlaybackTiming clock && RealtimeResponse.Str(e,"type")=="input_audio_buffer.append")
+            clock.Wire(wireStart,System.Diagnostics.Stopwatch.GetTimestamp());
         await inner.SendAsync(json, token).ConfigureAwait(useContext);
         switch (e.GetProperty("type").GetString())
         {

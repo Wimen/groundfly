@@ -4,6 +4,11 @@ using System.Threading.Channels;
 using Groundfly.Core;
 using Groundfly.Windows;
 
+interface IPlaybackTiming
+{
+    void Wire(long start,long sent);
+}
+
 static partial class Program
 {
     enum Trial { Draft, Launch }
@@ -11,7 +16,7 @@ static partial class Program
     // The same media source and guards wrap both transports. Offline VAD and
     // tool events are triggered by the actual PCM packets, never a timer.
     sealed class VerifiedExchange(IRealtimeWire? live, byte[] initial, Trial trial,
-        Action<VerifiedExchange>? clipStarted = null) : IRealtimeWire
+        Action<VerifiedExchange>? clipStarted = null) : IRealtimeWire,IPlaybackTiming
     {
         public string? QwenModel => live?.QwenModel;
         readonly byte[][] clips = trial == Trial.Launch ?
@@ -61,6 +66,12 @@ static partial class Program
         AudioHandoff peak;
         int peakBlock;
         long peakCaptureLag;
+        long wrapperStart,wrapperEnd;
+        public void Wire(long start,long sent) { wrapperStart=start; wrapperEnd=sent; }
+        readonly record struct WireTiming(long Called,long Parsed,long Forwarded,long Entered,long Classified,
+            long Decoded,long Compared,long Seen,long Last);
+        WireTiming top,previousTiming,final;
+        long previousSender;
         ReplayMicrophone? device;
 
         void ReportTiming(int i,long lag)
@@ -78,6 +89,12 @@ static partial class Program
                 $"pace {Ms(p.Dequeued,p.Paced)}, prepare {Ms(p.Paced,p.Waiting)}, " +
                 $"wait for socket {Ms(p.Waiting,p.Acquired)}, check permission {Ms(p.Acquired,p.Checked)}";
             Mark($"turn {i+1}, at peak sender slip in ms, {Stages(peak)}");
+            static string Transport(WireTiming w) =>
+                $"check to wrapper {Ms(w.Called,w.Parsed)}, wrapper {Ms(w.Parsed,w.Forwarded)}, forward {Ms(w.Forwarded,w.Entered)}, "+
+                $"parse {Ms(w.Entered,w.Classified)}, decode {Ms(w.Classified,w.Decoded)}, compare {Ms(w.Decoded,w.Compared)}, "+
+                $"clock {Ms(w.Compared,w.Seen)}, gap {Ms(w.Last,w.Seen)}";
+            Mark($"turn {i+1}, peak transport in ms, {Transport(top)}");
+            Mark($"turn {i+1}, before peak in ms, {Transport(previousTiming)}");
             // The single sender cannot start another packet before this call
             // returns. Report recovery once, off the capture thread.
             var last = device!.LastHandoff;
@@ -220,6 +237,7 @@ static partial class Program
         int Length(int i) => (clips[i].Length+FrameSize-1)/FrameSize;
         public async Task SendAsync(string json,CancellationToken ct)
         {
+            long entered=Stopwatch.GetTimestamp();
             using var doc = JsonDocument.Parse(json);
             var e = doc.RootElement;
             var type = e.GetProperty("type").GetString();
@@ -241,7 +259,9 @@ static partial class Program
             long? finalLag = null;
             if (type == "input_audio_buffer.append")
             {
+                long classified=Stopwatch.GetTimestamp();
                 var audio = e.GetProperty("audio").GetBytesFromBase64();
+                long decoded=Stopwatch.GetTimestamp();
                 // Advance can leave a few queued silence packets from the
                 // preceding turn before the producer sees the new index.
                 int first = Volatile.Read(ref start[i]);
@@ -253,10 +273,17 @@ static partial class Program
                     throw new PracticeFailure("unexpected audio");
                 if (n > 0)
                 {
+                    long compared=Stopwatch.GetTimestamp();
                     if (offset == 0) sendSlip = 0;
                     long lag = Clock.ElapsedMilliseconds - clipOrigin[i] - offset/32;
+                    long seen=Stopwatch.GetTimestamp();
+                    var previous=final;
+                    final=new(device!.LastHandoff.Checked,wrapperStart,wrapperEnd,entered,classified,decoded,compared,seen,previousSender);
+                    previousSender=seen;
                     if (Math.Abs(lag) >= sendSlip)
                     {
+                        top=final;
+                        previousTiming=previous;
                         sendSlip = Math.Abs(lag);
                         peak = device!.LastHandoff;
                         peakBlock = block-first+1;

@@ -37,7 +37,8 @@ internal static class EditorGuardTests
         var region = new Grid { Children = { body } };
         var window = new Window
         {
-            Title = "Groundfly draft fixture", Width = 460, Height = 245, Left = 60, Top = 110,
+            // The test bar owns keyboard input throughout draft and review.
+            ShowActivated = false, Title = "Groundfly draft fixture", Width = 460, Height = 245, Left = 60, Top = 110,
             Content = new StackPanel { Margin = new Thickness(24), Children =
                 { new TextBlock { Text = Owner },owner,new TextBlock { Text = Notes },region } }
         };
@@ -112,8 +113,7 @@ internal static class EditorGuardTests
             await DraftDisplayTests.Run(new DesktopTarget(hwnd),ct);
             bar = new DesktopBar(target);
             bar.Show();
-            bar.Activate();
-            await Task.Delay(180,ct);
+            await FixtureFocus.AcquireAsync(bar,ct);
             int claims = 0, withdrawn = 0;
             bar.PreviewRevoked += () => withdrawn++;
             bar.DispatchStarted += _ => Interlocked.Increment(ref claims);

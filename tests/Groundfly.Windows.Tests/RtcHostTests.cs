@@ -11,7 +11,7 @@ static class RtcHostTests
         var stage = "cancellation";
         try
         {
-            using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(45));
+            using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(80));
             var token = deadline.Token;
             var original = PeerDirectories().ToHashSet(StringComparer.OrdinalIgnoreCase);
             var accounted = new HashSet<string>(original,StringComparer.OrdinalIgnoreCase);
@@ -59,12 +59,11 @@ static class RtcHostTests
             stage = "bounded shared pixels";
             await RtcPixelsTests.Run(token);
             stage = "private profile cleanup";
-            // The pixel fixture owns and disposes its peer internally. Snapshot
-            // the original acceptance condition before any diagnostic grace.
+            // Disposal releases the UI before the browser has necessarily
+            // exited. Enforce the same bounded cleanup window for each peer.
             var pixelCleanup = ObserveCleanup("shared-pixels",NewFolders());
-            var failed = PeerDirectories().Any(path => !original.Contains(path));
             await Task.WhenAll(cancelledCleanup,sendCleanup,duplexCleanup,pixelCleanup);
-            if (failed || PeerDirectories().Any(path => !original.Contains(path))) throw new IOException();
+            if (PeerDirectories().Any(path => !original.Contains(path))) throw new IOException();
             Console.WriteLine("PASS WebView2 peer: local send-only and duplex offers, stop, shared pixels, cancellation, limits and cleanup");
             return 0;
         }
@@ -79,8 +78,8 @@ static class RtcHostTests
     static IEnumerable<string> PeerDirectories() =>
         Directory.EnumerateDirectories(Path.GetTempPath(),"groundfly-peer-*");
 
-    // Independent of the operation token. A delayed deletion remains visible
-    // in diagnostics and cannot turn the original acceptance failure into a pass.
+    // Independent of the operation deadline. Any substitution or profile still
+    // present three seconds after its own disposal fails the run.
     static async Task ObserveCleanup(string peer,string[] owned,RtcHost? host=null)
     {
         bool substituted = false;

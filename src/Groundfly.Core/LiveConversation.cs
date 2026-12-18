@@ -703,8 +703,12 @@ internal sealed class LiveConversation<T>(
                     var directive=completed.Finish(end);
                     if (directive!=null && completed.CallId is { } idForTask && calls.Add(idForTask))
                     {
-                        var state=voice.Apply(directive);
+                        var state=voice.Apply(directive,idForTask);
                         if (state=="stopped") { endedByVoice=true; break; }
+                        // The planner will answer this control call once, with
+                        // the fresh observation. A terminal ack here would
+                        // close the turn before the observation can be sent.
+                        if (trackTask!=null && state is ("resumed" or "revised")) break;
                         await media.SendAsync(QwenTurn.Receipt(idForTask,
                             state=="ignored" ? Outcome.Rejected : Outcome.Done,true),ct);
                     }

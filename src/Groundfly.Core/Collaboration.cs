@@ -140,6 +140,10 @@ public static partial class Collaboration
         }
         object session=new();
         Decision? last=null;
+        // A fresh local frame does not mean a silent tool continuation
+        // used it. Keep one local edit identity until another action or a
+        // fresh user turn. Never include its text in progress or receipts.
+        DesktopCommand? verifiedEdit=null;
         View? prior=null;
         string receipt="Start";
         string? conflict=null;
@@ -151,6 +155,7 @@ public static partial class Collaboration
             token.ThrowIfCancellationRequested();
             var (revision,update)=control==null ? (0L,(string?)null) : await control.Ready(token);
             bool interrupted=lastRevision.HasValue && revision!=lastRevision;
+            if (interrupted && update!=null) verifiedEdit=null;
             var captureStart=Stopwatch.GetTimestamp();
             View current;
             try { current=await observe(token).WaitAsync(token); }
@@ -246,6 +251,9 @@ public static partial class Collaboration
             // Only unissued proposals can be reconsidered on an unchanged
             // screen. The new frame still spends budget and gets a new ID.
             conflict=step.Action=="blocked" ? null : current.Conflict?.Invoke(step);
+            if (conflict==null && control!=null && turn.CanCheck && verifiedEdit!=null &&
+                step.Command==verifiedEdit)
+                conflict="相同输入已核对成功，本轮没有重复写入。请核对剩余目标，不确定时请用户接手。";
             if (conflict!=null)
             {
                 if (++objections>2 || !DesktopCommand.Literal(conflict,160) || !turn.Reject(step)) return End(Stop.Invalid);
@@ -330,6 +338,7 @@ public static partial class Collaboration
                 Stage(outcome==Outcome.Unverified ? Phase.Uncertain : Phase.Withheld);
                 return End(Stop.Unverified);
             }
+            verifiedEdit=step.Command is { WritesText:true } edit ? edit : null;
             progress.Applied(step);
             receipt="Done";
             actions++;

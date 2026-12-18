@@ -49,13 +49,17 @@ public sealed class TaskIntervention
         Changed?.Invoke();
         return true;
     }
-    public bool Resume(long expected,string? instruction=null)
+    public bool Resume(long expected,string? instruction=null) => Resume(expected,instruction,null);
+    internal bool Resume(long expected,string? instruction,string? spokenCall)
     {
         if (instruction!=null && !DesktopCommand.Literal(instruction,120)) return false;
         TaskCompletionSource signal;
         lock (gate)
         {
             if (held==null || expected!=revision) return false;
+            // Publish ownership before the observer can see this hold lift.
+            // A stale speech result must never claim the next observation.
+            if (spokenCall!=null) TrackPlanner?.Handoff(spokenCall);
             signal=held;
             held=null;
             ++revision;
@@ -150,7 +154,7 @@ public sealed class TaskVoice(Func<string,TaskIntervention,CancellationToken,Tas
         }}}
     };
 
-    internal string Apply(string? arguments)
+    internal string Apply(string? arguments,string? spokenCall=null)
     {
         if (arguments is not {Length:>0 and <=1024} || speech==0) return "ignored";
         long stamp=speech;
@@ -166,13 +170,13 @@ public sealed class TaskVoice(Func<string,TaskIntervention,CancellationToken,Tas
             if (action=="pause" && data.EnumerateObject().Count()==1) return "paused";
             if (Control.Revision!=stamp) return "ignored";
             if (action=="revise" && data.EnumerateObject().Count()==2 &&
-                RealtimeResponse.Str(data,"instruction") is { } text && Control.Resume(stamp,text))
+                RealtimeResponse.Str(data,"instruction") is { } text && Control.Resume(stamp,text,spokenCall))
                 return "revised";
             if (data.EnumerateObject().Count()!=1) return "ignored";
             if (action=="stop") { Stopped=true; return "stopped"; }
             return action switch
             {
-                "resume" when Control.Resume(stamp)=>"resumed",
+                "resume" when Control.Resume(stamp,null,spokenCall)=>"resumed",
                 _=>"ignored"
             };
         }

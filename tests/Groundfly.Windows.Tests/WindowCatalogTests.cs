@@ -3,6 +3,7 @@ using System.IO;
 using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Interop;
+using System.Windows.Threading;
 using Groundfly.Core;
 using Groundfly.Windows;
 using static Groundfly.Windows.Native;
@@ -48,7 +49,11 @@ internal static class WindowCatalogTests
             return;
         }
         var fixtures = new List<Process>();
-        var bar = new Window { Title = "Groundfly switch test", Width = 250, Height = 80, ShowInTaskbar = false };
+        var bar = new Window
+        {
+            Title = "Groundfly switch test", Width = 250, Height = 80, ShowInTaskbar = false,
+            WindowStyle = WindowStyle.None, Topmost = true, WindowStartupLocation = WindowStartupLocation.CenterScreen
+        };
         using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(60));
         var ct = limit.Token;
         async Task<nint> Start()
@@ -72,10 +77,7 @@ internal static class WindowCatalogTests
         {
             var handles = await Task.WhenAll(Start(), Start());
             bar.Show();
-            bar.Activate();
-            var owner = new WindowInteropHelper(bar).Handle;
-            await Task.Delay(150, ct);
-            Require(GetForegroundWindow() == owner, "Test owner did not get focus");
+            var owner = await FixtureFocus.AcquireAsync(bar,ct);
             var choices = (await Find()).Where(c => handles.Contains(c.Handle)).ToArray();
             Require(choices.Length == 2 && choices[0].Pid != choices[1].Pid, "Duplicate titles were merged");
             var first = choices.Single(c => c.Handle == handles[0]);
@@ -86,15 +88,13 @@ internal static class WindowCatalogTests
 
             var picker = new DesktopBar(DesktopTarget.ForDesktop(second.Handle));
             picker.Show();
-            picker.Activate();
             try
             {
-                await Task.Delay(140,ct);
+                var pickerHandle = await FixtureFocus.AcquireAsync(picker,ct);
                 // Consent leaves the bar in front. Introduce a second eligible
                 // window at preview time without activating it or moving the mouse.
                 int claims = 0;
                 picker.DispatchStarted += _ => Interlocked.Increment(ref claims);
-                var pickerHandle = new WindowInteropHelper(picker).Handle;
                 EnableWindow(first.Handle, false);
                 bool raced = false;
                 var result = await picker.ExecutePlanAsync(new([new(DesktopAction.Switch, second.Title)]), true, ct,
@@ -128,9 +128,7 @@ internal static class WindowCatalogTests
                 Console.WriteLine("PASS / a new duplicate blocks automatic switching and fresh manual selection still works");
             }
             finally { if (picker.IsVisible) picker.Close(); }
-            bar.Activate();
-            await Task.Delay(120,ct);
-            Require(GetForegroundWindow() == owner, "Test owner did not regain focus");
+            Require(await FixtureFocus.AcquireAsync(bar,ct) == owner, "Test owner was replaced");
 
             var dispatch = new DesktopDispatch();
             Task<Applied> Switch(WindowChoice choice, nint from) =>
@@ -188,5 +186,54 @@ internal static class WindowCatalogTests
                 child.Dispose();
             }
         }
+    }
+}
+
+// Hosted test setup only. WPF can report activation while a freshly opened
+// child still owns the native foreground. Never recover focus during a plan.
+internal static class FixtureFocus
+{
+    [DllImport("user32.dll")] static extern nint WindowFromPoint(WindowNavigation.Point point);
+
+    internal static async Task<nint> AcquireAsync(Window window, CancellationToken ct)
+    {
+        await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+        var handle = new WindowInteropHelper(window).Handle;
+        if (!DayRecorder.Allowed || !DesktopScreen.CanInteract() || !window.IsVisible || handle == 0)
+            throw new InvalidOperationException("Missing interactive fixture window");
+        window.Activate();
+        var wait = Stopwatch.StartNew();
+        long? stable = null;
+        bool clicked = false;
+        while (window.IsVisible && wait.ElapsedMilliseconds < 3000)
+        {
+            ct.ThrowIfCancellationRequested();
+            long now = wait.ElapsedMilliseconds;
+            if (window.IsActive && GetForegroundWindow() == handle)
+            {
+                stable ??= now;
+                if (now - stable.Value >= 120) return handle;
+            }
+            else
+            {
+                stable = null;
+                // Windows can deny foreground activation. Use at most one
+                // gesture on our own blank owner or empty command field.
+                FrameworkElement area = window is DesktopBar bar ? bar.Command : window;
+                if (!clicked && now >= 200 && area.IsVisible && area.ActualWidth > 10 && area.ActualHeight > 8)
+                {
+                    var p = area.PointToScreen(new Point(area.ActualWidth / 2,area.ActualHeight / 2));
+                    var at = new WindowNavigation.Point { X = (int)p.X, Y = (int)p.Y };
+                    if (WindowFromPoint(at) == handle && DesktopScreen.CanInteract())
+                    {
+                        clicked = true;
+                        await FloatingTests.ClickAt(Environment.ProcessId,at.X,at.Y);
+                    }
+                }
+            }
+            await Task.Delay(25,ct);
+        }
+        throw new InvalidOperationException($"Unstable fixture focus ({window.GetType().Name}, visible {window.IsVisible}, " +
+            $"active {window.IsActive}, foreground {GetForegroundWindow() == handle}, clicked {clicked})");
     }
 }

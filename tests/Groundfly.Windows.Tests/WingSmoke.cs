@@ -51,7 +51,14 @@ static partial class FloatingTests
         {
             try
             {
-                var blank = new Window { Title = "Wing smoke", Left = 24, Top = 180, Width = 330, Height = 185 };
+                // WPF schedules ContentRendered when the Window receives
+                // content. A never-populated Window can show its frame alone
+                // without raising the event that starts this test.
+                var blank = new Window
+                {
+                    Title = "Wing smoke", Left = 24, Top = 180, Width = 330, Height = 185,
+                    Content = new System.Windows.Controls.Border { Background = System.Windows.Media.Brushes.White }
+                };
                 blank.ContentRendered += (_,_) => ready.TrySetResult((blank,new WindowInteropHelper(blank).Handle));
                 blank.ShowDialog();
             }
@@ -62,6 +69,9 @@ static partial class FloatingTests
         var (surface,target) = await ready.Task.WaitAsync(TimeSpan.FromSeconds(8));
         try
         {
+            if (!IsWindowVisible(target) || GetWindowThreadProcessId(target,out var driver) == 0 ||
+                driver != Environment.ProcessId)
+                throw new InvalidOperationException("Expected a visible driver-owned surface before first launch");
             await Front(target);
             CheckHotkeys(false);
             using var home = StartWing();

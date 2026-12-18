@@ -33,19 +33,12 @@ static class DraftDisplayTests
     internal static async Task Run(DesktopTarget target,CancellationToken token)
     {
         using var stop=CancellationTokenSource.CreateLinkedTokenSource(token);
-        stop.CancelAfter(TimeSpan.FromSeconds(10));
         var ct=stop.Token;
-        var frame=await Task.Run(()=>WindowFrame.Capture(target),ct);
         var wire=new Wire();
         var bar=new DesktopBar(target);
         var claims=0;
         bar.DispatchStarted+=_=>claims++;
-        bar.Show();
-        bar.Activate();
-        await Task.Delay(150,ct);
-        wire.Emit(new { type="session.created" });
-        var run=bar.RunDesktopSessionAsync(wire,new FakeWire("desktop").Audio(),frame,true,ct,
-            subtitles:true,scopedSource:_=>Task.FromResult(frame.Jpeg));
+        Task run=Task.CompletedTask;
         async Task Until(Func<bool> ready)
         {
             while (!ready() && !run.IsCompleted) await Task.Delay(20,ct);
@@ -55,6 +48,17 @@ static class DraftDisplayTests
             response_id="r",call_id="c",item_id="i",output_index=0,delta });
         try
         {
+            bar.Show();
+            await FixtureFocus.AcquireAsync(bar,ct);
+            // A window-scoped session requires the bar to retain foreground
+            // and the editor to match the exact post-activation client area.
+            var frame=await Task.Run(()=>WindowFrame.Capture(target),ct);
+            if (!frame.IsClientCurrent(target) || !bar.IsActive || bar.FocusOwner()!="bar")
+                throw new InvalidOperationException("Draft fixture changed before starting the session");
+            stop.CancelAfter(TimeSpan.FromSeconds(10));
+            wire.Emit(new { type="session.created" });
+            run=bar.RunDesktopSessionAsync(wire,new FakeWire("desktop").Audio(),frame,true,ct,
+                subtitles:true,scopedSource:_=>Task.FromResult(frame.Jpeg));
             await Until(()=>wire.Image);
             wire.Emit(new { type="input_audio_buffer.speech_started",item_id="u" });
             wire.Emit(new { type="conversation.item.input_audio_transcription.delta",item_id="u",text="原话",stash="" });
@@ -67,13 +71,14 @@ static class DraftDisplayTests
             await Until(()=>bar.ShowingDraft && bar.LiveState.Text.Contains("项目"));
             Fragment("计划");
             await Until(()=>bar.LiveState.Text.Contains("项目计划"));
-            if (bar.Heard.Text!="原话" || Keyboard.FocusedElement!=focus || !bar.IsActive ||
+            if (bar.Heard.Text!="原话" || Keyboard.FocusedElement!=focus || !bar.IsActive || bar.FocusOwner()!="bar" ||
                 bar.CurrentMatch!=null || bar.Ready || claims!=0 || wire.Receipts!=0)
                 throw new InvalidOperationException("The draft displaced a caption, focus or actual review");
             bar.CancelLivePlan();
             Fragment("不应重现\"}]}");
             await Task.Delay(150,ct);
-            if (bar.ShowingDraft || bar.LiveState.Text.Contains("项目") || claims!=0 || wire.Receipts!=0)
+            if (run.IsCompleted || !bar.IsActive || bar.FocusOwner()!="bar" ||
+                bar.ShowingDraft || bar.LiveState.Text.Contains("项目") || claims!=0 || wire.Receipts!=0)
                 throw new InvalidOperationException("A cancelled draft was retained or dispatched");
             Console.WriteLine("PASS / WPF draft follows Qwen fragments, keeps focus and caption, F8 clears without a write");
         }

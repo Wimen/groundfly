@@ -40,7 +40,7 @@ static partial class ConversationTests
         var stale=new ListeningWindow(5_000);
         check(stale.OnSpeech(4_999)==TimeSpan.Zero && stale.OnSpeech(5_001)==TimeSpan.Zero,
             "a reversed local clock cannot revive an expired deadline");
-        foreach (var scenario in new[]{"complete","vad","duplicate","revision","visual"})
+        foreach (var scenario in new[]{"complete","manual","revise","vad","duplicate","revision","visual"})
             await ContinueOnTracks(scenario,check);
         await TaskReturnChecks(check);
     }
@@ -83,7 +83,7 @@ static partial class ConversationTests
                         throw new Exception("RTC changed the model's visual point or failed to pause");
                     return Task.FromResult(Outcome.Pointed);
                 }
-                if (scenario!="complete" || step.Action!="type" || step.Value!=secret ||
+                if (scenario is not ("complete" or "manual" or "revise") || step.Action!="type" || step.Value!=secret ||
                     Interlocked.Increment(ref writes)!=1) throw new Exception("Stale or unexpected task write");
                 Volatile.Write(ref screen,4);
                 return Task.FromResult(Outcome.Done);
@@ -140,6 +140,10 @@ static partial class ConversationTests
                 observation.GetProperty("facts").GetString()!="surface-"+frame ||
                 observation.GetProperty("previous").GetString()!=previous)
                 throw new Exception("Wrong task frame or observation for "+id);
+            if (previous=="Resumed")
+                check(scenario=="revise" ? observation.GetProperty("user_update").GetString()=="Use the new title"
+                    : !observation.TryGetProperty("user_update",out _),
+                    "only accepted spoken revisions add the new instruction to resumed video: "+scenario);
             if (previous=="HandedBack")
             {
                 var progress=observation.GetProperty("progress");
@@ -204,8 +208,7 @@ static partial class ConversationTests
                 wire.Begin("go");
                 wire.End("go");
                 Reply("go","control_task","""{"action":"resume"}""");
-                await Receipt("go");
-                await Receipt("guide",3,"HandedBack");
+                await Receipt("go",3,"HandedBack");
                 Proposal(wire,"finished",args:finish);
                 await Receipt("finished");
             }
@@ -237,11 +240,20 @@ static partial class ConversationTests
                 check(before==polls && frames==tracks.Video.Count && tracks.Detaches==0 && peer.Outgoing.IsEmpty &&
                     tracks.Audio.Last().FirstSample==640 && !wire.MicClosed,
                     "await_user stops observation and video publication while the same microphone continues");
-                wire.Begin("go");
-                wire.End("go");
-                Reply("go","control_task","""{"action":"resume"}""");
-                await Receipt("go");
-                await Receipt("hold",3,"Resumed");
+                if (scenario=="manual")
+                {
+                    if (!voice.Control.Resume(voice.Control.Revision)) throw new Exception("Manual handback failed");
+                    await Receipt("hold",3,"Resumed");
+                }
+                else
+                {
+                    wire.Begin("go");
+                    wire.End("go");
+                    Reply("go","control_task",scenario=="revise"
+                        ? """{"action":"revise","instruction":"Use the new title"}"""
+                        : """{"action":"resume"}""");
+                    await Receipt("go",3,"Resumed");
+                }
                 Proposal(wire,"edit",args:"""{"steps":[{"action":"type","value":"LOCAL-DRAFT-792"}]}""");
                 await Receipt("edit",4,"Done");
                 Proposal(wire,"finished",args:finish);
@@ -252,7 +264,7 @@ static partial class ConversationTests
                 "only the accepted initial utterance renews listening, never task audio, video or receipts: "+scenario);
             bool correct=scenario switch
             {
-                "complete"=>result==new Report(Stop.Finished,4,1,2) && writes==1 && shown.SequenceEqual(["wait","await_user","type","finish"]),
+                "complete" or "manual" or "revise"=>result==new Report(Stop.Finished,4,1,2) && writes==1 && shown.SequenceEqual(["wait","await_user","type","finish"]),
                 "visual"=>result==new Report(Stop.Finished,3,0,2) && guides==1 && writes==0 && shown.SequenceEqual(["wait","click","finish"]),
                 "revision"=>result==new Report(Stop.Finished,2,0,0) && shown.SequenceEqual(["finish"]),
                 "duplicate"=>result?.Reason==Stop.Invalid && shown.IsEmpty,

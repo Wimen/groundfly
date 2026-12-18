@@ -11,6 +11,7 @@ static partial class CollaborationTests
         await WaitSemantics(check);
         await UserWindowChange(check);
         await UserOwnedSteps(check);
+        await RepeatedEdit(check);
         void CheckScope()
         {
             var setup=JsonSerializer.SerializeToElement(manual.Configuration);
@@ -226,6 +227,39 @@ static partial class CollaborationTests
             (_,_)=>Task.FromResult(Outcome.Duplicate),_=>{},ct,control);
         check(blocked==new Report(Stop.Unchanged,2,0,0),
             "an unchanged checkbox cannot trigger an endless loop of duplicate plans");
+    }
+
+    static async Task RepeatedEdit(Action<bool,string> check)
+    {
+        using var limit=new CancellationTokenSource(TimeSpan.FromSeconds(6));
+        var ct=limit.Token;
+        foreach (var action in new[]{"type","append","new_line","replace_last"})
+        {
+            var control=new TaskIntervention();
+            int reads=0,changes=0,shown=0,rejected=0;
+            var proposals=new Queue<string>([Step(action,"ONE-3391"),Step(action,"ONE-3391"),
+                Step(action,"ONE-3391"),Step(action,"TWO"),Finish]);
+            Turn? before=null;
+            Decision? last=null;
+            var report=await RunAsync("Complete the draft",
+                _=>Task.FromResult(new View(Image(++reads),"active editor"){Conflict=_=>null}),
+                (turn,_,_)=>
+                {
+                    if (before!=null && !turn.Follows(before,last!)) throw new Exception("Lost receipt identity");
+                    if (turn.Receipt=="Rejected")
+                    {
+                        if (!turn.Text.Contains("重复写入") || turn.Text.Contains("ONE-3391"))
+                            throw new Exception("Receipt must report the withheld repeat without its text");
+                        rejected++;
+                    }
+                    before=turn;
+                    return Task.FromResult(last=TaskTools.Desktop.Decode(proposals.Dequeue()));
+                },
+                (_,_)=>{ changes++; return Task.FromResult(Outcome.Done); },
+                step=>{ if (!step.Terminal) shown++; },ct,control);
+            check(report==new Report(Stop.Finished,5,2,0) && shown==2 && changes==2 && rejected==2,
+                $"a changed frame cannot replay a verified {action} or expose the text in the rejection");
+        }
     }
 
     static async Task UserWindowChange(Action<bool,string> check)

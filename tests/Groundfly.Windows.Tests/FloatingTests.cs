@@ -787,21 +787,44 @@ static partial class FloatingTests
             await Wait(home.Id,"Placeholder","已核对");
             revised = await TakeOverNotepad(home.Id,note,editor,revised);
             Mark("Human room edit preserved, caret returned to the start");
-            if (!GetWindowRect(other,out var bounds)) throw new InvalidOperationException("Lost practice window");
-            // The floating command bar may overlap part of this title.
-            // Only click an exposed portion and stay away from caption buttons.
-            int captionY = bounds.Top+15;
-            int captionX = Enumerable.Range(0,12).Select(i=>bounds.Left+66+42*i)
-                .FirstOrDefault(x => x < bounds.Right-180 &&
-                    WindowFromPoint(new() { X=x, Y=captionY }) == other);
-            if (captionX == 0) throw new InvalidOperationException("No exposed title area on the practice window");
-            await ClickAt(practice.Id,captionX,captionY);
-            await Task.Delay(280);
-            if (GetForegroundWindow() != other) throw new InvalidOperationException("Failed to switch apps");
-            Mark("practice foreground");
+            async Task FromPractice()
+            {
+                if (!GetWindowRect(other,out var bounds)) throw new InvalidOperationException("Lost practice window");
+                // The floating command bar may overlap part of this title.
+                // Only click an exposed portion and stay away from caption buttons.
+                int captionY = bounds.Top+15;
+                int captionX = Enumerable.Range(0,12).Select(i=>bounds.Left+66+42*i)
+                    .FirstOrDefault(x => x < bounds.Right-180 &&
+                        WindowFromPoint(new() { X=x, Y=captionY }) == other);
+                if (captionX == 0) throw new InvalidOperationException("No exposed title area on the practice window");
+                await ClickAt(practice.Id,captionX,captionY);
+                await Task.Delay(280);
+                if (GetForegroundWindow() != other) throw new InvalidOperationException("Failed to switch apps");
+                Mark("practice foreground");
+                await Wait(home.Id,"OpenBar");
+                await Task.Delay(180);
+                await OpenBar(home.Id,other);
+            }
+
+            // Only the test knows where Home left the caret. The product
+            // verified key delivery alone, so the next action requires a
+            // fresh review even when the requested window is unique.
+            await FromPractice();
+            await Enter(home.Id,"切换到 Notepad");
+            await Wait(home.Id,"Confirm");
+            await Wait(home.Id,"ActionLabel","切换到 记事本");
+            if (WindowCatalog.Find("Notepad",CancellationToken.None) is not [var only] ||
+                only.Handle != editor || only.Pid != note.Id || GetForegroundWindow() == editor)
+                throw new InvalidOperationException("Expected a pending switch to the original Notepad");
+            await Click(home.Id,"Confirm");
             await Wait(home.Id,"OpenBar");
-            await Task.Delay(180);
-            await OpenBar(home.Id,other);
+            if (GetForegroundWindow() != editor || Text(editor) != revised || Text(other).Length != 0)
+                throw new InvalidOperationException("Reviewed switch lost focus or changed a document");
+            Mark("review after Home completed, Notepad foreground verified");
+
+            // A verified switch restores automatic previews. Check that a
+            // later request after passive guidance needs no further click.
+            await FromPractice();
             await Enter(home.Id,"指引 会议主题：先填写会议名称；显示议程：按需勾选；指向 预览：最后查看效果");
             var guideAt = Stopwatch.StartNew();
             try { await Wait(home.Id,"Placeholder","3 个位置"); }

@@ -15,6 +15,11 @@ public sealed class QwenTrackPlanner
     readonly CollisionGuard guard;
     readonly string goal;
     string? preceding;
+    string? spokenCall;
+    // A new VAD turn supersedes the pending tool of the preceding turn.
+    // Its accepted control call owns the next observation. Manual handback
+    // has no new call, so it keeps the existing pending tool.
+    internal void Handoff(string id) => Volatile.Write(ref spokenCall,id);
     Collaboration.Turn? previous;
     Collaboration.Decision? accepted;
     long? finishedRevision;
@@ -119,7 +124,8 @@ public sealed class QwenTrackPlanner
             ct.ThrowIfCancellationRequested();
             if (!control.Current(turn.Intervention)) throw new Collaboration.ChangedBeforeRequest();
             if (!guard()) throw new InvalidDataException("Overlapping RTC response");
-            string id=preceding;
+            string? handoff=Volatile.Read(ref spokenCall);
+            string id=handoff ?? preceding;
             using var data=JsonDocument.Parse(turn.Text);
             var output=JsonSerializer.Serialize(new
             {
@@ -135,6 +141,7 @@ public sealed class QwenTrackPlanner
                 if (!guard()) throw new InvalidDataException("Overlapping RTC response");
                 check();
             });
+            if (handoff!=null) Interlocked.CompareExchange(ref spokenCall,null,handoff);
             preceding=null;
             // A user taking control here invalidates this turn, even if
             // the provider has already accepted the preceding receipt.
@@ -242,7 +249,8 @@ public sealed class QwenTrackPlanner
         if (Interlocked.Exchange(ref closed,1)!=0) return;
         bool rejected=discarded && report.Reason==Collaboration.Stop.Invalid &&
             previous?.Number==report.Frames && accepted==null;
-        if (preceding==null && !rejected) return;
+        string? terminal=Volatile.Read(ref spokenCall) ?? preceding;
+        if (terminal==null && !rejected) return;
         var result=report.Reason switch
         {
             Collaboration.Stop.Finished when accepted?.Action=="finish" => Outcome.Done,
@@ -252,7 +260,7 @@ public sealed class QwenTrackPlanner
         };
         // A text-only reply has no call. Never reuse the prior call ID or
         // request more inference. An unsupported tool gets one rejection.
-        if (preceding!=null) await media.SendAsync(QwenTurn.Receipt(preceding,result,true),ct);
+        if (terminal!=null) await media.SendAsync(QwenTurn.Receipt(terminal,result,true),ct);
         if ((result==Outcome.Done || rejected && guard()) && previous!=null &&
             Volatile.Read(ref busy)==0 && !ct.IsCancellationRequested)
             finishedRevision=previous.Intervention;

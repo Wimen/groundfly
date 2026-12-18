@@ -101,11 +101,11 @@ internal sealed class TaskCue : MarkLayer
 
     protected override void OnRender(DrawingContext context)
     {
-        bool visible=!ScreenBounds.IsEmpty;
+        bool wasEmpty=ScreenBounds.IsEmpty;
         try { RenderCaption(context); }
         finally
         {
-            if (visible==ScreenBounds.IsEmpty) PlacementChanged?.Invoke(this);
+            if (wasEmpty!=ScreenBounds.IsEmpty) PlacementChanged?.Invoke(this);
         }
     }
 

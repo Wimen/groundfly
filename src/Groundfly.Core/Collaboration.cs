@@ -76,6 +76,7 @@ public static partial class Collaboration
         public bool Reconsidering => Receipt=="Rejected";
         internal bool CompleteState { get; }
         internal bool ChangedAfterDrawing { get; init; }
+        internal bool ParticipantActed { get; init; }
         internal bool AfterVerifiedAction => CompleteState && Receipt=="Done" && last?.Command!=null;
         internal TaskTools Tools => TaskTools.Desktop;
         internal bool HasGoal(string requested) => goal==requested;
@@ -233,7 +234,7 @@ public static partial class Collaboration
             bool participant=pendingHandoff==revision && current.ParticipantAfterDispatch==progress.Dispatched &&
                 current.StillCurrent!=null && current.ReadChangedView!=null &&
                 (last?.Waiting!=true || prior!=null && !current.Image.AsSpan().SequenceEqual(prior.Image));
-            if (participant) facts+=" 上次点击后还观察到参与者操作及局部画面变化。请核对当前步骤。";
+            if (participant) facts+=" 顺序已确认：先是你的点击，之后又观察到参与者操作及局部画面变化。本帧已包含两次变化。请按 current_view 核对当前轮次与结束状态，不要再等待已经发生的那次操作。";
             observedAt=captureStart;
             frames++;
             using var moved=current.ReadChangedView==null ? null : new CancellationTokenSource();
@@ -241,6 +242,7 @@ public static partial class Collaboration
                 progress.Snapshot(frames,waits))
             {
                 Intervention=revision,CanCheck=current.Conflict!=null || current.StillCurrent!=null || current.ShowDrawing!=null,
+                ParticipantActed=participant,
                 ChangedAfterDrawing=receipt=="Displayed" && prior!=null &&
                     (interrupted || participant || current.Facts!=prior.Facts || !current.Image.AsSpan().SequenceEqual(prior.Image)),
                 ReadChangedView=current.ReadChangedView,Moved=moved?.Token ?? default

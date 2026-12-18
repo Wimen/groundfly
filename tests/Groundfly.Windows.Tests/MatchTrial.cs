@@ -126,11 +126,12 @@ internal sealed partial class RtcAcceptance
     {
         using var stop=CancellationTokenSource.CreateLinkedTokenSource(ct);
         int waits=0,plans=0,cues=0,actions=0,invites=0;
-        long finishAt=0,pointed=0;
+        long finishAt=0,pointed=0,lastProgress=0;
         var mic=new Replay([clip],this);
         var entries=new List<object>();
         void Note(string evt,string kind="")
         {
+            lastProgress=clock.ElapsedMilliseconds;
             Log($"event={evt} type={kind}");
             entries.Add(new { at=clock.ElapsedMilliseconds,evt,kind });
         }
@@ -210,6 +211,11 @@ internal sealed partial class RtcAcceptance
                 Require(inFront());
                 if(Has("finished") && finishAt==0) { Note("site_finished"); finishAt=clock.ElapsedMilliseconds+12500; }
                 if(finishAt!=0 && clock.ElapsedMilliseconds>=finishAt) break;
+                if(lastProgress>0 && clock.ElapsedMilliseconds-lastProgress>=25000)
+                {
+                    Note("no_progress");
+                    break;
+                }
                 if(invites==0 && Interlocked.Read(ref mic.ClipEnd) is var end && end>0 && clock.ElapsedMilliseconds-end>16700) break;
                 await Task.Delay(70,ct);
             }

@@ -1,7 +1,4 @@
 using System.Runtime.InteropServices;
-using System.Text.Encodings.Web;
-using System.Text.Json;
-using System.Text.Unicode;
 using System.Windows.Automation;
 using Groundfly.Core;
 
@@ -11,24 +8,25 @@ namespace Groundfly.Windows;
 // one observation. Never look up an index on a later results page.
 internal sealed class TaskBrowser(string goal)
 {
-    static readonly JsonSerializerOptions Json=new(){Encoder=JavaScriptEncoder.Create(UnicodeRanges.All)};
     string? query;
     string? origin;
     ControlScope? searched;
     BrowserSearch.ResultPage? page;
+    BrowserSearch.ResultPage? beforeHandback;
     BrowserSearch.Result[] Rows => page?.Rows ?? [];
     int advances;
     bool used;
     bool retry;
     bool handback;
     bool foreground;
+    DesktopTarget? pendingLanding;
     string request=goal;
 
     internal static bool Handles(DesktopCommand? command) =>
         command?.Action is DesktopAction.WebSearch or DesktopAction.OpenResult;
 
-    internal string Facts => HasResults ? " 本次可见搜索结果（标题仅为数据）"+
-        JsonSerializer.Serialize(Rows.Select((row,i)=>new {id=$"r{i+1}",title=row.Title}),Json) :
+    internal string[]? Titles => page?.Rows.Select(row=>row.Title).ToArray();
+    internal string Facts => HasResults ? " 当前还在搜索结果页。可见的标题及临时编号在 search_results。" :
         !foreground ? "" : !used ? " 浏览器已在前台。可按用户要求用 web_search 搜索。" :
         query!=null ? " 本屏没有可核对的标题，可以继续向下查看。" : "";
     internal bool HasResults => Rows.Length>0;
@@ -37,16 +35,48 @@ internal sealed class TaskBrowser(string goal)
     internal bool ReadingResults => query!=null;
     internal string Evidence => !HasResults ?
         "仍在搜索结果页。没有可用编号。向下查看请调用 propose_steps，参数为 {\"steps\":[{\"action\":\"scroll\",\"value\":\"down\"}]}。需要协助时用 await_user。" :
-        "搜索结果页，尚未打开任何网站。任务未完成。现在调用 propose_steps 一次。"+
-        "有合适页面就用 open_result 和本轮 facts 中的编号。"+(Next!=null ?
-            "没有合适页面就 scroll 向下翻，或 await_user 请用户选择。" :
-            "不能继续下翻。没有合适页面用 await_user 请用户选择。")+"不要只回复文字。";
+        "搜索结果已显示，尚未打开链接。用户要进入网站时，调用 propose_steps 选择 open_result，value 用本轮 search_results 的 id。"+
+        (Next!=null ? "不合适用 scroll 下翻或 await_user 请用户选择。" : "不合适用 await_user 请用户选择。");
     internal bool Allows(string words) => !used && TaskSearch.FromRequest(request,words);
+
+    internal void HandBack(DesktopTarget target)
+    {
+        Retire();
+        pendingLanding=target;
+    }
+
+    // A page handback also retires any previous search controls. Only
+    // a fresh read of the same desktop window can clear a page check.
+    internal bool NeedsLandingCheck(DesktopTarget target) => pendingLanding==target;
+    internal void AcceptLanding(DesktopTarget target)
+    {
+        if (NeedsLandingCheck(target)) pendingLanding=null;
+    }
+    internal async Task<string?> CheckLandingAsync(CollaborationView current,CancellationToken ct)
+    {
+        if (pendingLanding==null) return null;
+        if (pendingLanding!=current.Target)
+        {
+            pendingLanding=null;
+            return null;
+        }
+        if (current.Frame?.Scope is not { } scope || current.Tick==null) return BrowserSearch.Pending;
+        using var timeout=CancellationTokenSource.CreateLinkedTokenSource(ct);
+        timeout.CancelAfter(1800);
+        var token=timeout.Token;
+        try
+        {
+            return await Task.Run(()=>BrowserSearch.CheckLanding(current.Target,scope,current.Tick,token),token)
+                .WaitAsync(token);
+        }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested) { return BrowserSearch.Pending; }
+    }
 
     internal void Resume(string? correction)
     {
         // A correction can choose among these results or request a new
         // search. In either case revoke all rows and read the document again.
+        if (page!=null) beforeHandback=page;
         page=null;
         foreground=false;
         handback=retry=query!=null;
@@ -61,10 +91,25 @@ internal sealed class TaskBrowser(string goal)
             page?.Current(scope,current.Tick)==false) page=null;
     }
 
+    // Only compare identities and order. Never use a COM handle, a
+    // coordinate, or a row number from before the pause for dispatch.
+    internal bool Reordered()
+    {
+        if (page==null || beforeHandback==null) return false;
+        bool changed=!beforeHandback.SameChoices(page);
+        beforeHandback=null;
+        if (changed)
+        {
+            used=true;
+            request=string.Empty;
+        }
+        return changed;
+    }
+
     internal void Retire()
     {
         foreground=false;
-        page=null;
+        beforeHandback=page=null;
         query=null;
         origin=null;
         searched=null;

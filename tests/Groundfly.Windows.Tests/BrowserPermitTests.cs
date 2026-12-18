@@ -7,6 +7,12 @@ internal static class BrowserPermitTests
 {
     internal static async Task Run()
     {
+        if (BrowserSearch.Interruption(" Just a moment... ")!=BrowserSearch.Verification ||
+            BrowserSearch.Interruption("请稍候…")!=BrowserSearch.Verification ||
+            BrowserSearch.Interruption("ACCESS DENIED")!=BrowserSearch.Unavailable ||
+            BrowserSearch.Interruption("Definitions of security check and human verification")!=null ||
+            BrowserSearch.Interruption("请稍候，我要确认订单")!=null)
+            throw new InvalidOperationException("A page title is a narrow signal, not instructions to follow");
         // The same viewport may be 50% of a short document or only 20%
         // after the page lazily appends content below it.
         BrowserSearch.ScrollPosition before=new(50,50), longer=new(12.5,20);

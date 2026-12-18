@@ -250,6 +250,12 @@ internal sealed partial class RtcAcceptance
             VerifyEdge();
             Log($"task_has_search_subject={goal.Contains("五子棋")} has_website={goal.Contains("网站")}");
             var planner=control.TrackPlanner ?? throw new InvalidOperationException();
+            control.Changed+=()=>
+            {
+                if(!control.NeedsSpokenChoice) return;
+                Log("retained_choice=True mic_open="+(mic.DeviceStops==0)+" can_resume="+control.CanResume);
+                failed=true;
+            };
             Log($"task_invitation_after_ms={elapsed()}");
             async Task<Collaboration.Decision?> Plan(Collaboration.Turn turn,byte[] jpeg,Action current,CancellationToken cancel)
             {

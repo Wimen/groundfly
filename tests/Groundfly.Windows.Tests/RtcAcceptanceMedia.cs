@@ -208,6 +208,14 @@ internal sealed partial class RtcAcceptance
                             test.TraceTaskTool(packet.RootElement);
                     }
                     break;
+                case "failed":
+                    var reason=RealtimeResponse.Str(data,"reason");
+                    test.Log("peer_failed="+(reason is "channel_closed" or "channel_error" or "audio_backlog"
+                        or "invalid_event" or "disconnected" or "audio_output_unavailable" or "media_before_ready"
+                        or "audio_failed" or "video_failed" or "event_failed" or "suspension_failed"
+                        or "unknown_command" or "invalid_ticket" ? reason : "other"));
+                    break;
+                case "stopped": test.Log("peer_stopped"); break;
                 default: test.Log("unrecognized peer event"); break;
             }
             return original;
